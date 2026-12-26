@@ -35,6 +35,18 @@ thumbnail is its first gallery picture, best drawn 16:9 at 1920 x 1080; a mod wi
 its name. `--refresh` fetches the catalogue and its pictures again; the website workflow does that on every deploy and
 once a day.
 
+## The front page's pictures
+
+The picture carousel, the comparison with BTD6, the video and the speed chart on the home page are written by
+`python website/build_showcase.py` between the page's `showcase:start`/`end` markers; its header names the
+files under `public/showcase/`. The owner's rule (2026-12-23): whole screenshots and clips of the running
+game, ours or BTD6, may be public to promote RustTD6; files taken out of the game (sprites, models, fonts,
+sounds, data) may not, not even cropped out of a capture. No account names or other personal things in a
+picture, and lives and cash as in a normal game. `showcase.js` runs the carousel, the enlarged view, the
+comparison slider and plays the video once it is in view; the page works without it. The speed chart's numbers
+are in `perf_sample.json`; while it says `"sample": true` the chart is left off the page (`tools/publish.sh`
+refuses a page that shows it).
+
 ## Progress section
 
 The home page's Progress (the "Still to match" list, the whole-game estimates, and every tower and hero behind "Show every tower and hero") comes from `progress.json`: one block per section (Towers, Heroes, Maps, Monkey Knowledge,

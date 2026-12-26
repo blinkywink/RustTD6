@@ -56,6 +56,11 @@ html:active, html:active *, html a:hover, html a:hover *, html summary:hover, ht
   cursor: url("/cursor/hand-down.png") 14 3, pointer !important;
   cursor: image-set(url("/cursor/hand-down.png") 1x, url("/cursor/hand-down@2x.png") 2x) 14 3, pointer !important;
 }
+/* The carousel's own buttons: the hand only goes down while one is pressed. */
+html .carousel button:hover:not(:active) {
+  cursor: url("/cursor/hand.png") 14 3, auto !important;
+  cursor: image-set(url("/cursor/hand.png") 1x, url("/cursor/hand@2x.png") 2x) 14 3, auto !important;
+}
 html:root pre, html:root pre *, html:root code, html:root code * { cursor: text !important; }
 html:root a:hover code, html:root a:hover pre { cursor: inherit !important; }
 /* Code shows the characters typed: no ligatures (!= stays !=). */
@@ -500,7 +505,7 @@ main .block { position: relative; }
 /* Names wrap instead of being cut short: many start the same way ("Every tier vs ...", "Tier 5 crosspaths
    vs ...") and only differ at the end. The count column fits "905/1179"; a row with nothing recorded says
    so on two short lines. */
-.prow { display: grid; grid-template-columns: minmax(0, 13em) minmax(3em, 1fr) 5.9em; align-items: center; gap: 12px; font-size: 14px; }
+.prow { display: grid; grid-template-columns: minmax(0, 13em) minmax(3em, 1fr) 6.2em; align-items: center; gap: 12px; font-size: 14px; }
 .pname { font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .pbar { height: 8px; border-radius: 4px; background: var(--deeper); overflow: clip; }
 .pbar i { display: block; width: var(--p); height: 100%; border-radius: inherit; background: var(--paper); transform-origin: left; }
@@ -549,7 +554,7 @@ main .block { position: relative; }
   .todo li { padding: 5px 11px; font-size: 13px; }
   .todo span { font-size: 12px; }
   .prows { padding: 16px 18px; gap: 10px; }
-  .prow { grid-template-columns: minmax(0, 1fr) 26% 5.9em; gap: 10px; font-size: 13.5px; }
+  .prow { grid-template-columns: minmax(0, 1fr) 26% 6em; gap: 10px; font-size: 13.5px; }
   .pcount { font-size: 12px; }
   .snippet { padding: 16px 18px 18px; }
   .snippet code { font-size: 12px; }
@@ -574,3 +579,67 @@ main .block { position: relative; }
 @media (max-width: 640px) {
   .phist .prow { grid-template-columns: minmax(0, 1fr) 26% 7.4em; }
 }
+
+/* The front page's pictures (build_showcase.py; showcase.js). */
+.compare { margin: 0; }
+.carousel { position: relative; }
+.slides { list-style: none; margin: 0; padding: 0 0 4px; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: 16px; }
+.slides::-webkit-scrollbar { display: none; }
+.slides > li { flex: 0 0 100%; scroll-snap-align: start; }
+.slides figure { position: relative; margin: 0; border-radius: 16px; overflow: hidden; }
+.shot { display: block; }
+.slides img, .slides video, .slides .waiting, .compare img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--deep); }
+.slides .waiting { display: grid; border-radius: 0; background: #8c97a8; }
+.carousel .arrow { position: absolute; top: calc(50% - 35px); width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--paper); color: var(--paper-ink); font: 700 28px/1 Inter, system-ui, sans-serif; cursor: pointer; }
+.carousel .prev { left: 10px; }
+.carousel .next { right: 10px; }
+.dots { display: flex; justify-content: center; gap: 4px; margin-top: 8px; }
+.dot { width: 18px; height: 18px; padding: 0; border: 0; background: radial-gradient(circle, rgba(255, 255, 255, .55) 0 4px, transparent 5px); cursor: pointer; pointer-events: auto; }
+.dot[aria-current="true"] { background: radial-gradient(circle, #fff 0 6px, transparent 7px); }
+@media (max-width: 640px) { .carousel .arrow { width: 34px; height: 34px; top: calc(50% - 30px); font-size: 22px; } }
+.compare-box { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.compare-box > div { position: relative; min-width: 0; border-radius: 14px; overflow: hidden; }
+.compare-box > div > span { position: absolute; left: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: var(--paper); color: var(--paper-ink); font-size: 12px; font-weight: 700; }
+/* With showcase.js: one picture over the other, split where the slider stands. */
+.compare-box.slide { display: block; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 0 var(--deep); }
+.slide > div { border-radius: 0; }
+.slide > .compare-rusttd6 { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--pos, 50%)); }
+.slide > .compare-rusttd6 > span { left: auto; right: 10px; }
+.slide::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--pos, 50%) - 2px); width: 4px; background: var(--paper); pointer-events: none; }
+.slide input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: pan-y; }
+.slide:focus-within { outline: 3px solid var(--ink); outline-offset: 4px; }
+.lightbox { width: min(1600px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 12px; border: 0; border-radius: 16px; background: var(--paper); color: var(--paper-ink); }
+.lightbox::backdrop { background: rgba(10, 40, 100, .8); }
+.lightbox img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.lightbox div { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; font-size: 14px; font-weight: 700; }
+.lightbox a { color: var(--blue-text); }
+.waiting { display: grid; place-items: center; width: 100%; height: 100%; aspect-ratio: 16 / 9; border-radius: 14px; background: #8c97a8; color: #fff; text-align: center; font-weight: 700; font-size: 14px; padding: 8px; }
+.waiting small { font-weight: 400; font-size: 11px; }
+.compare-rusttd6 .waiting { background: #707b8c; }
+.compare-btd6 .waiting span { margin-right: 50%; }
+.compare .waiting small { display: none; }
+.compare-rusttd6 .waiting span { margin-left: 50%; }
+.mods-links { display: flex; flex-wrap: wrap; gap: 12px; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.cards li { padding: 14px 16px; border-radius: 14px; background: var(--card); box-shadow: 0 4px 0 var(--deep); color: var(--muted); font-size: 14px; line-height: 1.55; }
+.cards strong { display: block; margin-bottom: 4px; }
+.after { margin: 12px 0 0; font-size: 14px; }
+@media (max-width: 720px) { .cards { grid-template-columns: 1fr; } }
+.perf figcaption { margin: 0 0 10px; text-align: center; color: var(--muted); font-size: 13.5px; }
+#main > .block { padding: 40px 0; }
+#main > .block h2 { margin-bottom: 14px; }
+@media (max-width: 640px) { #main > .block { padding: 30px 0; } }
+.perf { margin: 0; padding: 16px 16px 10px; border-radius: 16px; background: var(--card); box-shadow: 0 4px 0 var(--deep); }
+.perf svg { display: block; width: 100%; max-width: 660px; height: auto; margin: 0 auto; }
+.perf .grid { stroke: rgba(255, 255, 255, .2); stroke-width: 1; }
+.perf .tick { fill: var(--faint); font: 600 10px Inter, system-ui, sans-serif; }
+.perf polyline { fill: none; stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; }
+.perf polyline.btd6 { stroke: #ffd257; }
+.perf polyline.rusttd6 { stroke: #fff; }
+.perf .name { font: 400 13px "Luckiest Guy", sans-serif; }
+.perf .name.btd6 { fill: #ffd257; }
+.perf .name.rusttd6 { fill: #fff; }
+.sample { display: table; margin: 0 auto 10px; padding: 5px 14px; border-radius: 999px; background: #ffd257; color: #13306b; font-size: 13px; font-weight: 800; }
+.clip { margin: 0 0 18px; }
+.clip video, .clip .waiting { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 16px; box-shadow: 0 4px 0 var(--deep); }
+.clip .waiting { display: grid; font-size: 17px; }

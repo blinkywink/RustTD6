@@ -1,0 +1,7 @@
+{
+  "_how": "Stand-in numbers for the layout, NOT measurements. While \"sample\" is true the chart says so and tools/publish.sh refuses to publish. Replace with measured runs (tools/perf_compare.py) and set it to false.",
+  "sample": true,
+  "rounds": [1, 20, 40, 60, 80, 100],
+  "btd6": [120, 105, 85, 62, 40, 24],
+  "rusttd6": [240, 225, 200, 170, 135, 100]
+}

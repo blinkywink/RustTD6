@@ -101,33 +101,64 @@
   <section id="about" class="block">
     <h2>So, what is RustTD6?</h2>
     <div class="about-text">
-      <p>RustTD6 is Bloons TD 6, rebuilt from scratch. It uses the art and sounds from your own copy of the game, then runs on its own engine, written in Rust. It's free, open source and made by fans.</p>
-      <p>The new engine is built for speed: 5× the average FPS, with more graphics options, such as an uncapped frame rate, VSync, texture resolution and custom aspect ratios.</p>
-      <p>You can play with friends in <a href="/coop/">private co-op</a>, over an encrypted peer-to-peer room, and the host can even share their mods with everyone in it. Every tower, upgrade and hero is available from the start. Monkey XP still counts up, so you can see which towers you use most.</p>
-      <p>It's also made to be changed. Mods can add towers, bloons, rounds, modes and their own UI, and the <a href="/docs/">Mod API docs</a> show how.</p>
-      <p>RustTD6 isn't finished yet. <a href="/progress/">Progress</a> shows how closely it matches the real game today.</p>
+      <p>RustTD6 is Bloons TD 6, rebuilt from scratch on its own engine, written in Rust. It uses the art and sounds from your own copy of BTD6.</p>
+      <p>It's free, open source and made by fans, and it isn't finished yet.</p>
     </div>
   </section>
 
-  <!-- progress:start -->
-  <section id="progress" class="block">
-    <h2>Progress</h2>
-    <p class="intro">Runs recorded in the real game are replayed in RustTD6 and compared frame by frame.</p>
-    <div class="psummary">
-      <div class="psummary-top"><span class="ppct">93%</span><p><strong>19280 of 20785</strong> recorded runs match<span>0 of 27 towers exact · updated 23 December 2026</span></p></div>
-      <span class="pbar"><i style="--p:93%"></i></span>
+  <!-- showcase:start -->
+  <section id="pictures" class="block" aria-label="Screenshots" aria-roledescription="carousel">
+    <div class="carousel">
+      <ul class="slides" tabindex="0" aria-label="Screenshots of RustTD6">
+      <li><figure>
+        <a class="shot" href="/showcase/main-menu.webp"><img src="/showcase/main-menu-small.webp" srcset="/showcase/main-menu-small.webp 960w, /showcase/main-menu.webp 1920w" sizes="(max-width: 940px) 100vw, 900px" width="960" height="540" alt="The main menu."></a>
+      </figure></li>
+      <li><figure>
+        <a class="shot" href="/showcase/paragon.webp"><img src="/showcase/paragon-small.webp" srcset="/showcase/paragon-small.webp 960w, /showcase/paragon.webp 1920w" sizes="(max-width: 940px) 100vw, 900px" width="960" height="540" loading="lazy" alt="Paragons in a very late round."></a>
+      </figure></li>
+      <li><figure>
+        <a class="shot" href="/showcase/late-round.webp"><img src="/showcase/late-round-small.webp" srcset="/showcase/late-round-small.webp 960w, /showcase/late-round.webp 1920w" sizes="(max-width: 940px) 100vw, 900px" width="960" height="540" loading="lazy" alt="A late round: MOAB-class bloons against upgraded monkeys."></a>
+      </figure></li>
+      <li><figure>
+        <a class="shot" href="/showcase/boss.webp"><img src="/showcase/boss-small.webp" srcset="/showcase/boss-small.webp 960w, /showcase/boss.webp 1920w" sizes="(max-width: 940px) 100vw, 900px" width="960" height="540" loading="lazy" alt="A boss bloon on the track, its health bar at the top."></a>
+      </figure></li>
+      <li><figure>
+        <a class="shot" href="/showcase/hero-ability.webp"><img src="/showcase/hero-ability-small.webp" srcset="/showcase/hero-ability-small.webp 960w, /showcase/hero-ability.webp 1920w" sizes="(max-width: 940px) 100vw, 900px" width="960" height="540" loading="lazy" alt="A hero attacking a line of bloons."></a>
+      </figure></li>
+      </ul>
     </div>
-    <p class="more-link"><a class="pill-link" href="/progress/">See every tower, hero and map <span aria-hidden="true">→</span></a></p>
   </section>
-  <!-- progress:end -->
+
+  <section id="same" class="block">
+    <h2>Pixel Perfect</h2>
+    <p class="intro">RustTD6 aims to look and play just like the original. Drag to compare.</p>
+    <figure class="compare">
+      <div class="compare-box">
+        <div class="compare-btd6"><img src="/showcase/compare-battle-btd6.webp" width="1280" height="720" loading="lazy" alt="A busy round in Bloons TD 6"><span>Bloons TD 6</span></div>
+        <div class="compare-rusttd6"><img src="/showcase/compare-battle-rusttd6.webp" width="1280" height="720" loading="lazy" alt="A busy round in RustTD6"><span>RustTD6</span></div>
+        <input type="range" min="0" max="100" value="50" aria-label="A busy round: how much of each picture shows" hidden>
+      </div>
+    </figure>
+    <p class="after"><a href="#progress">See how closely it matches the real game today</a></p>
+  </section>
+
+  <section id="faster" class="block">
+    <h2>Much faster</h2>
+    <p class="intro">RustTD6 runs on a new engine, written in Rust.</p>
+    <figure class="clip"><video muted loop playsinline controls preload="none" poster="/showcase/clip-late-round-poster.webp" width="1280" height="720" aria-label="A very late round with the frame rate on the screen."><source src="/showcase/clip-late-round.mp4" type="video/mp4"></video></figure>
+  </section>
+  <script src="/showcase.js" defer></script>
+  <!-- showcase:end -->
 
   <section id="mods" class="block">
-    <h2>Make it yours</h2>
+    <h2>Yours to change</h2>
     <div class="mods">
       <div class="mods-text">
         <p>Change almost anything with a few lines of Python: towers, bloons, rounds, modes, the shop, models and even your own UI. Add scripts in Rhai or Rust when you want new mechanics.</p>
-        <a class="pill-link" href="/docs/">Read the Mod API docs <span aria-hidden="true">→</span></a>
-        <a class="pill-link" href="/mod-gallery/">See the mods <span aria-hidden="true">→</span></a>
+        <div class="mods-links">
+          <a class="pill-link" href="/docs/">Read the Mod API docs <span aria-hidden="true">→</span></a>
+          <a class="pill-link" href="/mod-gallery/">See the mods <span aria-hidden="true">→</span></a>
+        </div>
       </div>
       <div class="code-window">
         <div class="code-bar"><span class="code-file">mods/quickstart/mod.py</span><button class="copy" type="button" hidden>Copy</button></div>
@@ -141,6 +172,27 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
       </div>
     </div>
   </section>
+
+  <section id="more" class="block">
+    <h2>Also in the box</h2>
+    <ul class="cards">
+      <li><strong>Co-op</strong> Play with friends in <a href="/coop/">private co-op</a>, over an encrypted peer-to-peer room. The host can share their mods with everyone.</li>
+      <li><strong>Graphics</strong> Uncapped frame rate, VSync, texture resolution and custom aspect ratios.</li>
+      <li><strong>Everything unlocked</strong> Every tower, upgrade and hero is available from the start. Monkey XP still counts up, so you can see which towers you use most.</li>
+    </ul>
+  </section>
+
+  <!-- progress:start -->
+  <section id="progress" class="block">
+    <h2>Progress</h2>
+    <p class="intro">Runs recorded in the real game are replayed in RustTD6 and compared frame by frame.</p>
+    <div class="psummary">
+      <div class="psummary-top"><span class="ppct">93%</span><p><strong>19280 of 20785</strong> recorded runs match<span>0 of 27 towers exact · updated 23 December 2026</span></p></div>
+      <span class="pbar"><i style="--p:93%"></i></span>
+    </div>
+    <p class="more-link"><a class="pill-link" href="/progress/">See every tower, hero and map <span aria-hidden="true">→</span></a></p>
+  </section>
+  <!-- progress:end -->
 
   <section id="faq" class="block">
     <h2>FAQ</h2>
@@ -207,7 +259,7 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
       <a href="/whats-new/">What's new</a>
     </nav>
   </div>
-  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi, and its art belongs to them. You need your own copy of the game.</p>
 </footer>
 <script src="/site.js" defer></script>
 </body>
