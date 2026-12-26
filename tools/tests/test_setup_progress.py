@@ -212,7 +212,7 @@ class BatchTests(unittest.TestCase):
 
     def test_completed_outputs_do_not_start_a_process(self):
         with tempfile.TemporaryDirectory() as temp:
-            out = Path(temp);(out / "meta.json").write_text('{"shadow": null}')
+            out = Path(temp);(out / "meta.json").write_text('{"shadows": []}')
             (out / "outline.bin").write_bytes(b"complete")
             with patch("model_batch.subprocess.Popen") as child:
                 run_models("game", [[str(out), "bundle", "prefab"]])
@@ -442,7 +442,7 @@ class ProjectileExportTests(unittest.TestCase):
 class StaticMeshReuseTests(unittest.TestCase):
     def test_mesh_state_is_reset_and_arguments_restore_on_failure(self):
         import static_model_batch as batcher
-        fake=types.SimpleNamespace(_envs={},tex_cache={},parts=[],verts=[],idxs=[],vnormals=[],vcolors=[])
+        fake=types.SimpleNamespace(_envs={},tex_cache={},parts=[],verts=[],idxs=[],vnormals=[],vcolors=[],vhulls=[])
         scene=object();seen=[]
         def main(env):
             self.assertIs(env,scene)

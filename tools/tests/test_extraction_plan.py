@@ -243,7 +243,7 @@ class PlanTests(unittest.TestCase):
                 "prefab": "Assets/210-FutureTower .prefab", "bundle": "fixture.bundle"}}}))
             target = root / "local_extracted/models/FutureTower/tiers/210-FutureTower"
             target.mkdir(parents=True)
-            (target / "meta.json").write_text('{"shadow": []}')
+            (target / "meta.json").write_text('{"shadows": []}')
             (target / "outline.bin").write_bytes(b"fixture")
             with chdir(root), patch.object(sys, "argv", ["export_tower_tiers.py", "game", "FutureTower"]), \
                     patch("subprocess.run") as child, redirect_stdout(io.StringIO()):
