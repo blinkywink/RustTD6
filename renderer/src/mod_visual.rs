@@ -38,7 +38,7 @@ pub fn color(s: &str) -> Option<[u8; 3]> {
 }
 
 /// A status declaration's `visual`.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct Visual {
     /// Colour the entity is multiplied by.

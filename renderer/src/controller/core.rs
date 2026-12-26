@@ -168,6 +168,8 @@ pub struct Core {
     pub targets: Vec<Target>,
     /// More of them, out of sight in a list.
     pub away: Vec<Target>,
+    /// The small ones that lie on one of them (`Target::card`).
+    pub parts: Vec<Target>,
     /// The hand in a menu.
     pub(super) menu: super::menu::Menu,
     /// Shift is down because of us.
@@ -304,6 +306,7 @@ impl Core {
         if !matches!(place, Place::Match | Place::Popup) {
             if pressed.has(Button::L1) { self.tap(KeyCode::Left, out); }
             if pressed.has(Button::R1) { self.tap(KeyCode::Right, out); }
+            if pressed.has(Button::West) && glides && !busy { self.next_part(now); }
         }
         if pressed.has(Button::Start) && place == (Place::Menu { pause: true }) { self.tap(KeyCode::Escape, out); }
         self.scroll(now, settings, out);
@@ -389,6 +392,9 @@ impl Core {
             Place::Match => game.can_cancel,
         }
     }
+
+    /// This key went down this frame because of a controller.
+    pub(super) fn tapped(&self, key: KeyCode) -> bool { self.tapped.contains(&key) }
 
     pub(super) fn tap(&mut self, key: KeyCode, out: &mut impl Out) {
         if self.tapped.contains(&key) { return; }

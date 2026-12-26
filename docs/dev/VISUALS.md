@@ -60,7 +60,7 @@ effect names, model behaviours the data builder never reads).
   levels (RootOfAllNatureCycloneT3-T5, Wrath T4) are exported as effects (export_particles.py; NoiseModule
   unsupported). The cyclone comes from Primordial Wrath's `ToggleEffectWhileAbilityActiveModel` (ability
   `toggle_fx`: the Wrath cyclone while active, the plain one otherwise): the plain one now loops on the
-  Paragon, swapped by degree. STAND-IN: Primordial Wrath isn't simulated, so the Wrath cyclone never shows.
+  Paragon, swapped by degree. The Wrath cyclone shows while Primordial Wrath is on (`Tower.pab.primordial`).
 
 - **MOAB Takedown hooks** (`CreateRopeEffectModel`, takedown `rope`): the hooks weren't drawn at all;
   now chain links every 12 from 12 out along the tower-to-hook line and the hook at its end (Buccaneer

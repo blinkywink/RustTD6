@@ -99,8 +99,11 @@ def write_effect_json(value, path):
         text = _dumps_with_shared_samples(value)
     except ValueError:
         text = json.dumps(finite(value))
-    with open(path, "w") as f:
+    path = os.fspath(path)  # (some exporters pass a Path)
+    # (Whole or not at all: later steps and runs skip an effect that has its effect.json.)
+    with open(path + ".pending", "w") as f:
         f.write(text)
+    os.replace(path + ".pending", path)
 
 
 _SAMPLES_JSON = {}  # id(sample list) -> (that list, its JSON): kept alive, so ids aren't reused
@@ -178,11 +181,16 @@ def system(ps, out_tex, env):
                       "radius": sh["radius"]["value"] if isinstance(sh.get("radius"), dict) else sh.get("radius", 1.0),
                       "thickness": sh.get("radiusThickness", 1.0),
                       "arc": sh["arc"]["value"] if isinstance(sh.get("arc"), dict) else 360.0,
+                      # Where round the arc: 0 random, 1 loop, 2 ping-pong (turns a second), 3 a burst spread evenly; spread: in steps.
+                      "arc_mode": sh["arc"].get("mode", 0) if isinstance(sh.get("arc"), dict) else 0,
+                      "arc_spread": sh["arc"].get("spread", 0.0) if isinstance(sh.get("arc"), dict) else 0.0,
+                      "arc_speed": curve(sh["arc"]["speed"]) if isinstance(sh.get("arc"), dict) and "speed" in sh["arc"] else None,
                       "box": vec(sh.get("m_Scale", {"x": 1, "y": 1, "z": 1})),
                       "pos": vec(sh.get("m_Position", {"x": 0, "y": 0, "z": 0})),
                       "rot": vec(sh.get("m_Rotation", {"x": 0, "y": 0, "z": 0})),
                       "random_dir": sh.get("randomDirectionAmount", 0.0),
-                      "spherize": sh.get("sphericalDirectionAmount", 0.0)}
+                      "spherize": sh.get("sphericalDirectionAmount", 0.0),
+                      "jitter": sh.get("randomPositionAmount", 0.0)}
         if sh["type"] == 17:
             s["shape"]["donut"] = sh["donutRadius"]
     for name, key in (("SizeModule", "size"), ("RotationModule", "rotation")):
@@ -196,6 +204,7 @@ def system(ps, out_tex, env):
         m = t[name]
         if m["enabled"]:
             s[key] = {"x": curve(m["x"]), "y": curve(m["y"]), "z": curve(m["z"]), "world": bool(m.get("inWorldSpace")),
+                      **({"per_frame": True} if m.get("randomizePerFrame") else {}),
                       "orbital": [curve(m[k]) for k in ("orbitalX", "orbitalY", "orbitalZ")] if "orbitalX" in m else None,
                       "radial": curve(m["radial"]) if "radial" in m else None,
                       "speed_mod": curve(m["speedModifier"]) if "speedModifier" in m else None,
@@ -267,8 +276,23 @@ def system(ps, out_tex, env):
 # Particle materials drawn with the game's own shader translated to GLSL (dxbc_glsl.py, fx.rs):
 # shader-graph effects with no plain texture to stand in for them (the Wizard's fire: Fireball,
 # Wall of Fire, Dragon's Breath, the Phoenix's fireballs).
-TRANSLATED = {"Shader Graphs/Molotov"}
-SHADERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local_extracted", "shaders")
+# (ParticleGlow: colour = tex^_pow x _Tint x (vertex colour x _Glow x 2), clamped at the end, blend SrcAlpha One: drawn with the game's own
+# fragment code, since a per-vertex byte colour can't carry a factor above 1.)
+# (Lightning, Inferno, Puke, MatrixRune, FireballCore: no texture property the particle material reads, so without their own
+# shader those particles drew nothing: the Skywarden explosion's arcs, picture vis_look_t3_17_155.)
+TRANSLATED = {"Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Graphs/BeamLightMesh", "Lightning", "Inferno",
+              "Shader Graphs/Puke", "NinjaKiwi/BTD6/MatrixRune", "Shader Graphs/FireballCore", "NinjaKiwi/BTD6/GodRay",
+              # These cut their shape out of the texture's channels between two levels (_AlphaMin.._AlphaMax): drawn as a plain
+              # texture the quad's faint alpha showed as a hard-edged box (Gwendolin's Firestorm).
+              "NinjaKiwi/BTD6/FireStorm", "BTD6/CartoonAddictive", "NinjaKiwi/BTD6/CartoonParticle",
+              "NinjaKiwi/BTD6/ParticleAlphaNoZTest", "NinjaKiwi/BTD6/VFX/Butterfly",
+              # 2 x _TintColor x particle colour x texture, times the particle's alpha once more.
+              "Shader Graphs/LegacyAlphaBlendedParticles",
+              # Meshes inside effects: Ray of Doom's arcs, the Magus Perfectus' wings, Etienne's beam, the energy net.
+              "DartlingLightning", "Shader Graphs/WindBoost", "Unlit/DroneLight", "NinjaKiwi/BTD6/Gradient_3Color",
+              "Shader Graphs/ScrollingCutOut", "NinjaKiwi/BTD6/Pool"}
+# (RRBTD6_SHADERS: another folder for the translated shaders, for a test export that must not touch the game data.)
+SHADERS = os.environ.get("RRBTD6_SHADERS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local_extracted", "shaders")
 
 
 # A caller's lookup of a PPtr into a bundle not loaded here (export_home_event_fx.py: the home
@@ -338,10 +362,8 @@ def uvzw_variant(file):
     src, dst = os.path.join(SHADERS, file), os.path.join(SHADERS, var)
     if os.path.exists(src) and not os.path.exists(dst):
         r = json.load(open(src))
-        vs = r["vs"]
-        vs = vs.replace("vec4(texcoord.x, 1.0 - texcoord.y, 0.0, 0.0)", "vec4(texcoord.x, 1.0 - texcoord.y, normal.x, normal.y)")
-        vs = vs.replace("vec4(normal.x, normal.y, -normal.z, 0.0)", "vec4(0.0, 0.0, 1.0, 0.0)")
-        r["vs"] = vs
+        import dxbc_glsl
+        r["vs"] = dxbc_glsl.stream_variant(r["vs"])
         json.dump(r, open(dst, "w"), indent=1)
     return var
 
@@ -424,7 +446,7 @@ def renderer(r, out_tex):
            "pivot": vec(t.get("m_Pivot", {"x": 0, "y": 0, "z": 0})), "fudge": t.get("m_SortingFudge", 0.0),
            "align": t.get("m_RenderAlignment", 0), "enabled": bool(t.get("m_Enabled", 1)),
            # Renderer.sortingOrder: transparent renderers draw in this order (then by distance).
-           "order": t.get("m_SortingOrder", 0)}
+           "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0)}
     # Custom vertex streams (ParticleSystemVertexStream): what follows UV in TEXCOORD0.zw.
     if t.get("m_UseCustomVertexStreams"):
         out["uv_extra"] = uv_extra(t.get("m_VertexStreams", []))
@@ -453,7 +475,7 @@ def renderer(r, out_tex):
                     tris = []
                     for tri in (subs[0] if subs else []):
                         tris.extend(tri if isinstance(tri, (list, tuple)) else [tri])
-                    fn = f"pmesh_{mesh.m_Name}.json"
+                    fn = f"pmesh_{file_name(mesh.m_Name)}.json"
                     out_dir = os.path.dirname(out_tex)
                     os.makedirs(out_dir, exist_ok=True)
                     json.dump({"v": [a + b for a, b in zip(v, uv)], "i": [int(i) for i in tris]}, open(os.path.join(out_dir, fn), "w"))
@@ -509,7 +531,8 @@ def renderer(r, out_tex):
     sg = (out.get("shader") or "").startswith("Shader Graphs/") and so is not None and shader_blend(so)
     if sg:
         out["blend"] = sg
-    elif src is not None and dst is not None:
+    # (A legacy shader's pass has a fixed blend: _SrcBlend / _DstBlend are left over from another shader.)
+    elif src is not None and dst is not None and not (out.get("shader") or "").startswith("Legacy Shaders/"):
         out["blend"] = "add" if dst == 1 else ("premul" if src == 1 and dst == 10 else "alpha")
     else:
         n = (out.get("shader") or "").lower()
@@ -518,7 +541,9 @@ def renderer(r, out_tex):
         out["blend"] = (shader_blend(so) if so is not None else None) or ("add" if "add" in n else ("premul" if "premultipl" in n else "alpha"))
     # URP Particles/Unlit: _BaseColor (materials keep a stale legacy _TintColor). Legacy particle
     # shaders: 2 x _TintColor.
-    urp = (out.get("shader") or "").startswith("Universal Render Pipeline") or "_BaseColor" in cols
+    urp = (out.get("shader") or "").startswith("Universal Render Pipeline") or (
+        # (The Shader Graph copy of the legacy shader reads _TintColor, whatever else its material keeps.)
+        "_BaseColor" in cols and out.get("shader") != "Shader Graphs/LegacyAlphaBlendedParticles")
     tint = cols.get("_BaseColor") if urp else (cols.get("_TintColor") or cols.get("_Color"))
     out["tint_x2"] = not urp and "_TintColor" in cols
     # URP Particles/Unlit colour mode (0 multiply, 1 additive, ...) with the particle colour.
@@ -598,13 +623,13 @@ def trail_material(r, pp, out_tex):
     sg = (shader or "").startswith("Shader Graphs/") and so is not None and shader_blend(so)
     if sg:
         out["blend"] = sg
-    elif src is not None and dst is not None:
+    elif src is not None and dst is not None and not (shader or "").startswith("Legacy Shaders/"):
         out["blend"] = "add" if dst == 1 else ("premul" if src == 1 and dst == 10 else "alpha")
     else:
         # (As the main material: the shader's own pass blend, else the legacy shader's name.)
         n = (shader or "").lower()
         out["blend"] = (shader_blend(so) if so is not None else None) or ("add" if "add" in n else ("premul" if "premultipl" in n else "alpha"))
-    urp = "_BaseColor" in cols
+    urp = "_BaseColor" in cols and shader != "Shader Graphs/LegacyAlphaBlendedParticles"
     tint = cols.get("_BaseColor") if urp else (cols.get("_TintColor") or cols.get("_Color"))
     if tint:
         k = 1.0 if urp or "_TintColor" not in cols else 2.0
@@ -1094,6 +1119,23 @@ def export_air(prefab):
         shutil.rmtree(os.path.join(OUT, f"air_{name}"), ignore_errors=True)
 
 
+def export_boss(prefab):
+    """`boss:<prefab>`: the particle systems inside a boss display (Lych's BodySmokeFX and censer smoke...)
+    as boss_<name>, played on the model's joints (models/bosses/<name> attach.bin); the meshes are left out."""
+    name = os.path.splitext(os.path.basename(prefab))[0]
+    b = INDEX[prefab]
+    if b not in _ENVS:
+        _ENVS.clear()
+        _ENVS[b] = load_bundle(bpath(b))
+    obj = find_prefab(_ENVS[b], prefab)
+    if obj is None:
+        print(prefab, "-> not in", b, flush=True)
+        return
+    if not export_root(_ENVS[b], obj.read(), f"boss_{name}", None, prefab, parts=False):
+        import shutil
+        shutil.rmtree(os.path.join(OUT, f"boss_{name}"), ignore_errors=True)
+
+
 def export_sub(prefab):
     """`sub:<prefab>`: the particle systems inside a sub-tower's display (the Sentry Paragon turret's
     lightning) as sub_<name>; its meshes are models/subtowers/<name>, so they're left out here."""
@@ -1106,7 +1148,18 @@ def export_sub(prefab):
     if obj is None:
         print(prefab, "-> not in", b, flush=True)
         return
-    if not export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=False):
+    # (A display whose model has no mesh at all (the Herald of Everfrost's snow whirl: SpriteRenderer rings) is drawn only by its
+    # effect: its sprites go here too.)
+    meshless = False
+    for kind in ("extra", "subtowers"):
+        mp = os.path.join(OUT, "..", "models", kind, name.strip(), "meta.json")
+        if os.path.exists(mp):
+            try:
+                meshless = not json.load(open(mp, encoding="utf-8")).get("vertex_count")
+            except (OSError, ValueError):
+                pass
+            break
+    if not export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=meshless):
         import shutil
         shutil.rmtree(os.path.join(OUT, f"sub_{name}"), ignore_errors=True)
 
@@ -1114,6 +1167,9 @@ def export_sub(prefab):
 def export(prefab):
     if prefab.startswith("sub:"):
         export_sub(prefab[4:])
+        return
+    if prefab.startswith("boss:"):
+        export_boss(prefab[5:])
         return
     if prefab.startswith("proj:"):
         export_one_projectile(prefab[5:])
@@ -1194,6 +1250,25 @@ def atlas_sprite_image(sp, st):
     return full
 
 
+# The sprite images this run wrote. One from an earlier run is made again: a new export used to keep the old, trimmed images
+# (Suction-500's cone, drawn 1.4 times too wide).
+_SAVED = set()
+
+
+def full_rect_image(sp, st):
+    """A sprite's image over its whole m_Rect: UnityPy gives only the textureRect (the trimmed part), which the game draws
+    at textureRectOffset (its mesh). Real vb_HeliPilot_050: the Downdraft's frames, 58 to 160 px of a 256 px rect."""
+    from PIL import Image
+    img = sp.image
+    w, h = round(st["m_Rect"]["width"]), round(st["m_Rect"]["height"])
+    if img.size[0] >= w and img.size[1] >= h:
+        return img
+    off = st["m_RD"]["textureRectOffset"]
+    full = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    full.paste(img, (round(off["x"]), round(h - off["y"] - img.size[1])))
+    return full
+
+
 def sprite_node(sr, out_tex):
     """A SpriteRenderer: its sprite's image, world size (rect / pixelsToUnits for a simple sprite,
     m_Size for sliced / tiled), pivot, colour, sorting order and material blend."""
@@ -1207,10 +1282,11 @@ def sprite_node(sr, out_tex):
     st = sp.object_reader.read_typetree()
     fn = f"sprite_{sp.m_Name}.png"
     fp = os.path.join(out_tex, fn)
-    if not os.path.exists(fp):
+    if fp not in _SAVED:
+        _SAVED.add(fp)
         os.makedirs(out_tex, exist_ok=True)
         try:
-            img = sp.image
+            img = full_rect_image(sp, st)
         except ValueError:
             img = atlas_sprite_image(sp, st)
         img.save(fp)
@@ -1223,9 +1299,15 @@ def sprite_node(sr, out_tex):
     c = t.get("m_Color", {"r": 1, "g": 1, "b": 1, "a": 1})
     return {"texture": "tex/" + fn, "size": size, "pivot": [st["m_Pivot"]["x"], st["m_Pivot"]["y"]],
             "color": [c["r"], c["g"], c["b"], c["a"]], "flip": [bool(t.get("m_FlipX")), bool(t.get("m_FlipY"))],
-            "order": t.get("m_SortingOrder", 0), "enabled": bool(t.get("m_Enabled", 1)),
+            "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0), "enabled": bool(t.get("m_Enabled", 1)),
             "material": mat.get("material"), "shader": mat.get("shader"), "blend": mat.get("blend", "alpha")}
 
+
+
+def file_name(name):
+    """A Unity object's name as a file name on every system. Diamondback's "SheriffGeo1:DynamiteStick" went to an
+    NTFS stream of an empty file on Windows, which copying or packing the folder drops."""
+    return re.sub(r'[<>:"/\\|?*]', "_", name)
 
 
 def mesh_node(mf, mr, out_dir):
@@ -1248,13 +1330,15 @@ def mesh_node(mf, mr, out_dir):
     tris = []
     for tri in (subs[0] if subs else []):
         tris.extend(tri if isinstance(tri, (list, tuple)) else [tri])
-    fn = f"mesh_{mesh.m_Name}.json"
+    fn = f"mesh_{file_name(mesh.m_Name)}.json"
     json.dump({"v": [a + b for a, b in zip(v, uv)], "i": [int(i) for i in tris]}, open(os.path.join(out_dir, fn), "w"))
     mat = renderer(mr.object_reader, os.path.join(out_dir, "tex"))
     t = mr.object_reader.read_typetree()
-    return {"file": fn, "enabled": bool(t.get("m_Enabled", 1)), "order": t.get("m_SortingOrder", 0),
+    return {"file": fn, "enabled": bool(t.get("m_Enabled", 1)), "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0),
             "material": mat.get("material"), "shader": mat.get("shader"),
-            "texture": mat.get("texture"), "tint": mat.get("tint"), "blend": mat.get("blend", "alpha")}
+            "texture": mat.get("texture"), "tint": mat.get("tint"), "blend": mat.get("blend", "alpha"),
+            # (A translated shader's material properties: the Sniper Paragon's laser beam, BeamLightMesh.)
+            **{k: mat[k] for k in ("shader_file", "props") if k in mat}}
 
 
 def text_node(t, tr):
@@ -1290,6 +1374,31 @@ def anim_node(t):
     return out
 
 
+def move_node(t):
+    """A CustomMoveAnimator (UpdateAnimation @0x18051c2a0): anim_node's fields, and its target's
+    localPosition runs from home + startOffset to home + endOffset (home: the component's own
+    localPosition at Start)."""
+    return dict(anim_node(t), kind="move", start=[t["startOffset"][k] for k in "xyz"], end=[t["endOffset"][k] for k in "xyz"])
+
+
+def spin_node(t):
+    """A CustomRotationSimple (Start @0x18051ca00, Update @0x18051cab0): its own transform's
+    rotation is AngleAxis(speed x 360 x seconds + Random.Range(min, max), rotationAxis)."""
+    return {"kind": "spin", "target": 0, "loop": True, "speed": t["speed"], "enabled": bool(t.get("m_Enabled", 1)) and bool(t["isEnabled"]),
+            "axis3": [t["rotationAxis"][k] for k in "xyz"], "local": bool(t["useLocalCoordinates"]),
+            "offset_range": [t["minStartingOffset"], t["maxStartingOffset"]]}
+
+
+def frames_node(t, objects, out_tex):
+    """A CustomSpriteFrameAnimator (Update @0x18186b0c0, Reset @0x18186afc0): its own
+    SpriteRenderer shows frames[i] for 1 / fps seconds (or its frameOverride's); without loop the
+    renderer goes off after the last one (endLoopBehaviour 0, the only one an effect has)."""
+    over = {o["frame"]: o["frameDuration"] for o in t.get("frameOverrides") or []}
+    frames = [_sprite_frame(objects[p["m_PathID"]], out_tex) if p["m_PathID"] in objects else None for p in t["frames"]]
+    return {"kind": "frames", "target": 0, "loop": True, "once": not t["loop"], "enabled": bool(t.get("m_Enabled", 1)), "playing": bool(t["resetOnEnable"] or t["isPlaying"]),
+            "frames": frames, "times": [over.get(i, 1.0 / t["fps"]) for i in range(len(frames))], "random_frame": bool(t["randomStartFrame"])}
+
+
 M_ISACTIVE = 2086281974  # crc32("m_IsActive"): a GameObject binding's attribute
 # crc32("m_Color.r" / ".g" / ".b" / ".a"): a SpriteRenderer colour channel's attribute.
 M_COLOR = {2526845255: 0, 4215373228: 1, 2334886179: 2, 304273561: 3}
@@ -1301,10 +1410,11 @@ def _sprite_frame(sp_obj, out_tex):
     st = sp.object_reader.read_typetree()
     fn = f"sprite_{sp.m_Name}.png"
     fp = os.path.join(out_tex, fn)
-    if not os.path.exists(fp):
+    if fp not in _SAVED:
+        _SAVED.add(fp)
         os.makedirs(out_tex, exist_ok=True)
         try:
-            img = sp.image
+            img = full_rect_image(sp, st)
         except ValueError:
             img = atlas_sprite_image(sp, st)
         img.save(fp)
@@ -1400,6 +1510,62 @@ def _clip_samples(cobj, out_tex, Clip):
     return dict(hit)
 
 
+def legacy_clip(comp):
+    """A legacy Animation component's own clip (played as it is enabled), in _sample_clip's layout: position, rotation,
+    euler and scale curves, m_IsActive, and the colour channels of a SpriteRenderer or a TextMeshPro text (attr 7)."""
+    import zlib
+    t = comp.object_reader.read_typetree()
+    if not t.get("m_Enabled", 1) or not t.get("m_PlayAutomatically", True) or not t["m_Animation"]["m_PathID"]:
+        return None
+    clip = comp.m_Animation.read().object_reader.read_typetree()
+    if not clip.get("m_Legacy"):
+        return None
+
+    def at(keys, x, k):
+        """The curve at time x (cubic Hermite between the keys, stepped on an infinite slope)."""
+        v = (lambda q: q) if k is None else (lambda q: q[k])
+        if x <= keys[0]["time"]:
+            return float(v(keys[0]["value"]))
+        for a, b in zip(keys, keys[1:]):
+            if x < b["time"]:
+                d = b["time"] - a["time"]
+                u, m0, m1 = (x - a["time"]) / d, v(a["outSlope"]) * d, v(b["inSlope"]) * d
+                p0, p1 = v(a["value"]), v(b["value"])
+                if not (math.isfinite(m0) and math.isfinite(m1)):
+                    return float(p0)
+                return float((2 * u**3 - 3 * u**2 + 1) * p0 + (u**3 - 2 * u**2 + u) * m0 + (3 * u**2 - 2 * u**3) * p1 + (u**3 - u**2) * m1)
+        return float(v(keys[-1]["value"]))
+
+    curves = []  # (path, attr, [(keys, component)], channels)
+    for field, attr, comps in (("m_PositionCurves", 1, "xyz"), ("m_RotationCurves", 2, "xyzw"), ("m_ScaleCurves", 3, "xyz"), ("m_EulerCurves", 4, "xyz")):
+        for c in clip.get(field) or []:
+            if c["curve"]["m_Curve"]:
+                curves.append((c["path"], attr, [(c["curve"]["m_Curve"], k) for k in comps], None))
+    colors = {}
+    for c in clip.get("m_FloatCurves") or []:
+        keys, name = c["curve"]["m_Curve"], c["attribute"]
+        if not keys:
+            continue
+        if c["classID"] == 1 and name == "m_IsActive":
+            curves.append((c["path"], 5, [(keys, None)], None))
+        elif name[:-1] in ("m_Color.", "m_fontColor.") and name[-1] in "rgba":
+            colors.setdefault(c["path"], []).append(("rgba".index(name[-1]), keys))
+    for path, chans in colors.items():
+        curves.append((path, 7, [(k, None) for _, k in chans], [ch for ch, _ in chans]))
+    if not curves:
+        return None
+    length = max(keys[-1]["time"] for _, _, cs, _ in curves for keys, _ in cs)
+    n = max(1, int(round(length * 60)))
+    tracks = []
+    for path, attr, cs, ch in curves:
+        tr = {"path": zlib.crc32(path.encode()), "attr": attr, "samples": [[at(keys, f / 60, k) for keys, k in cs] for f in range(n + 1)]}
+        if ch is not None:
+            tr["ch"] = ch
+        tracks.append(tr)
+    # (WrapMode 2 Loop, the component's own over the clip's; 0 Default and 1 Once play it once.)
+    return {"len": length, "loop": (t.get("m_WrapMode") or clip.get("m_WrapMode")) == 2, "speed": 1.0, "tracks": tracks}
+
+
 def animator_clip(an, out_tex=None):
     """The Animator's entry state's clip sampled every 1/60 s: {len, loop, speed, tracks [{path
     hash, attr (1 position, 2 rotation, 3 scale, 4 euler, 5 active, 6 sprite), samples}]}, and,
@@ -1469,12 +1635,37 @@ def animator_clip(an, out_tex=None):
     return out
 
 
+# (And the mesh projectiles that carry sprites, every one of the 58.2 display plans exported as a mesh: the traps' blinking light and beam (real
+# vb_EngineerMonkey_005) and the sentry's. The model exporter takes the meshes only.)
+SPRITE_PROJ_EFFECTS = {"proj_BallLightning", "proj_ChristmasBallLightning"} | {f"proj_{n}" for n in (
+    "BloonTrapTrap", "XXLBloonTrap", "BloonTrapTrapCoffin", "XXLBloonTrapTrapCoffin", "SentryParagonTurretExhaust")}
+
+
+def trail_line(o, out_tex):
+    """A TrailRenderer: how long its points last, their least distance, the width and colour from its head to its end, its
+    material (as a particle system's trail material). None: off, or nothing to draw."""
+    t = o.read_typetree()
+    if not t.get("m_Enabled", 1) or not t.get("m_Emitting", True) or t.get("m_Time", 0) <= 0 or not t.get("m_Materials"):
+        return None
+    mat = trail_material(o, t["m_Materials"][0], out_tex)
+    if not mat:
+        return None
+    q = t["m_Parameters"]
+    return {"time": t["m_Time"], "min_dist": t["m_MinVertexDistance"], "tex_mode": q.get("textureMode", 0), "align": q.get("alignment", 0),
+            "width": {"m": 1, "s": q["widthMultiplier"], "lo": 0.0, "c": keys(q["widthCurve"]), "c0": []},
+            "color": grad(q["colorGradient"]), "layer": t.get("m_SortingLayer", 0), "order": t.get("m_SortingOrder", 0), "material": mat}
+
+
 def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
     """Writes <OUT>/<name>/effect.json for the particle systems under GameObject `root`;
     `root_tr` overrides the root node's transform (scene objects: their world rotation / scale).
     `parts`: also its sprites and meshes, for a standalone effect prefab; a projectile's, tower
     tier's or map's own models are drawn by their renderers (here they would draw twice), so
     those keep only their particle systems and animators."""
+    # (Druid Ball Lightning: the projectile's glass ball is a SpriteRenderer (`Ball`, scaled up by its animator) of the effect
+    # prefab itself, which the projectile's model export doesn't carry.)
+    if parts is False and name in SPRITE_PROJ_EFFECTS:
+        parts = "sprites"
     out_dir = os.path.join(OUT, name)
     systems = []
 
@@ -1506,6 +1697,12 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
             by_ps[ps.object_reader.path_id] = idx
             node["system"] = system(ps.object_reader, os.path.join(out_dir, "tex"), env)
             node["renderer"] = renderer(pr.object_reader, os.path.join(out_dir, "tex")) if pr else None
+        # A TrailRenderer (the rockets', the Juggernaut's burning trail, the scrapper's jets): a ribbon behind the node.
+        lr = next((c for c in cs if c.object_reader.type.name == "TrailRenderer"), None)
+        if lr is not None:
+            ln = trail_line(lr.object_reader, os.path.join(out_dir, "tex"))
+            if ln:
+                node["line"] = ln
         # Sprites, meshes and their animation (NK animators, an Animator's clip): drawn by
         # particles.rs beside the particle systems.
         sr = next((c for c in cs if c.object_reader.type.name == "SpriteRenderer"), None)
@@ -1516,7 +1713,7 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                 sn = sprite_node(sr, os.path.join(out_dir, "tex"))
                 if sn:
                     node["sprite"] = sn
-            if mf is not None and mr is not None and parts:
+            if mf is not None and mr is not None and parts is True:
                 os.makedirs(out_dir, exist_ok=True)
                 mn = mesh_node(mf, mr, out_dir)
                 if mn:
@@ -1525,7 +1722,7 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                 tn = c.object_reader.type.name
                 if tn == "MonoBehaviour":
                     sc = c.m_Script.read().m_ClassName if c.m_Script and c.m_Script.path_id else ""
-                    if parts and sc in ("TextMeshPro", "NK_TextMeshPro"):
+                    if parts is True and sc in ("TextMeshPro", "NK_TextMeshPro"):
                         node["text"] = text_node(c.object_reader.read_typetree(), tr)
                     if sc == "OffsetTowardsCamera":
                         node["toward_camera"] = c.object_reader.read_typetree().get("offset", 0.0)
@@ -1541,7 +1738,22 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                         a = anim_node(c.object_reader.read_typetree())
                         a["kind"] = CUSTOM_ANIMS[sc]
                         node.setdefault("anims", []).append(a)
+                    # (Only a standalone effect's: a projectile's or tower's own model plays these itself.)
+                    if parts is True and sc in ("CustomMoveAnimator", "CustomRotationSimple", "CustomSpriteFrameAnimator"):
+                        t = c.object_reader.read_typetree()
+                        node.setdefault("anims", []).append(move_node(t) if sc == "CustomMoveAnimator" else spin_node(t) if sc == "CustomRotationSimple"
+                                                            else frames_node(t, c.object_reader.assets_file.objects, os.path.join(out_dir, "tex")))
+                    if parts is True and sc == "PlayableAnimatorSimple":
+                        t = c.object_reader.read_typetree()
+                        if t.get("m_Enabled", 1) and t["animationClip"]["m_PathID"] and not t.get("dontPlayOnInit"):
+                            simple.append((idx, t["animator"]["m_PathID"], c, t))
+                elif tn == "Animation":
+                    # (The legacy component: the rise and fade of the texts, CashUp's TextFloatUp.)
+                    cl = legacy_clip(c)
+                    if cl:
+                        node["clip"] = cl
                 elif tn == "Animator":
+                    by_an[c.object_reader.path_id] = idx
                     # A clip that can't be read mustn't lose the node's meshes and sprites.
                     try:
                         cl = animator_clip(c, os.path.join(out_dir, "tex"))
@@ -1561,7 +1773,20 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
     by_go = {}
     by_ps = {}
     by_tr = {}
+    by_an = {}
+    simple = []
     walk(root, None)
+    # PlayableAnimatorSimple.Init (@0x1818739a0): its Animator (unset: the one beside it) loses its
+    # controller and plays the component's one clip.
+    for i, an, c, t in simple:
+        i = by_an.get(an) if an else i if i in by_an.values() else None
+        if i is None:
+            continue
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from mecanim_clip import Clip
+        cl = _clip_samples(c.animationClip.read(), os.path.join(out_dir, "tex"), Clip)
+        cl["speed"] = t.get("playbackSpeed", 1.0)
+        systems[i]["clip"] = cl
     # FullScreenEffectLayout targets: Transform path ids -> node indices (outside: dropped).
     for n in systems:
         if "fs_layout" in n:
@@ -1603,7 +1828,8 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
     write_effect_json({"prefab": prefab or name, "sprite_display": sprite_root, "nodes": systems}, os.path.join(out_dir, "effect.json"))
     unsup = sorted({u for n in systems for u in n.get("system", {}).get("unsupported", [])})
     print(prefab or name, "->", len([n for n in systems if "system" in n]), "systems", "unsupported:", unsup)
-    return len([n for n in systems if "system" in n])
+    # (A display of sprites and no particle system, the Ice Monkey's ArcticWindSnow rings, is an effect too.)
+    return len([n for n in systems if "system" in n or "line" in n or (parts is True and "mesh_part" in n) or (parts and "sprite" in n)])
 
 
 _ENVS = {}

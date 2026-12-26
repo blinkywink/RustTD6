@@ -822,7 +822,7 @@ unsafe extern "system" fn win32_wndproc(
                 payload.event_handler.as_mut().unwrap().update();
                 payload.event_handler.as_mut().unwrap().draw();
 
-                SwapBuffers(payload.dc);
+                { let _grown = crate::gpu_mem::watch("frame shown"); SwapBuffers(payload.dc); }
             }
         }
         WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
@@ -1430,7 +1430,7 @@ where
                 display.event_handler.as_mut().unwrap().update();
                 display.event_handler.as_mut().unwrap().draw();
 
-                SwapBuffers(display.dc);
+                { let _grown = crate::gpu_mem::watch("frame shown"); SwapBuffers(display.dc); }
             }
             if crate::native_display().lock().unwrap().quit_requested {
                 PostMessageW(display.wnd, WM_CLOSE, 0, 0);

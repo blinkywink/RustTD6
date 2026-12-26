@@ -174,7 +174,7 @@ fn apply(g: &mut Game, acts: &[Act]) {
     g.sfx.clear();
     g.tracers.clear();
     g.bursts.clear();
-    g.cash_pops.clear();
+    g.cash_pops.clear();g.text_fx.clear();
 }
 
 /// The state compared each frame: the digest, then named fields in a fixed order.
@@ -436,6 +436,72 @@ fn a_difference_is_named_with_its_frame_and_field() {
     assert!(msg.contains("first difference at frame 601") && msg.contains(&format!("(id {id}).dist")), "{msg}");
 }
 
+/// Cross-platform co-op (Windows x86_64 with macOS / Linux, x86_64 or aarch64): the simulation's
+/// transcendental maths must not reach a platform libm (std's f32 / f64 sin, cos, atan2, hypot,
+/// asin, powf..., and powi with a run-time exponent, which MSVC lowers to powf and other targets to
+/// repeated multiplication): `game::DetMath` (dsin, datan2, dhypot, dpowi...) is the same bits
+/// everywhere. Scans the simulation's sources outside their test modules; the lines allowed are
+/// display only. (Found by the co-op soak, tools/coop_soak, 2026-12-21: Mutator speed powi(n),
+/// Blowback's hypot, a sub-tower overlap's hypot, f32 asin through std.)
+#[test]
+fn the_simulation_uses_no_platform_libm() {
+    const FILES: &[(&str, &str)] = &[
+        ("game.rs", include_str!("game.rs")),
+        ("map_logic.rs", include_str!("map_logic.rs")),
+        ("coop_game.rs", include_str!("coop_game.rs")),
+        ("game/bosses.rs", include_str!("game/bosses.rs")),
+        ("game/challenge.rs", include_str!("game/challenge.rs")),
+        ("game/continue_game.rs", include_str!("game/continue_game.rs")),
+        ("game/coop_areas.rs", include_str!("game/coop_areas.rs")),
+        ("game/coop_cash.rs", include_str!("game/coop_cash.rs")),
+        ("game/coop_state.rs", include_str!("game/coop_state.rs")),
+        ("game/double_cash.rs", include_str!("game/double_cash.rs")),
+        ("game/geraldo.rs", include_str!("game/geraldo.rs")),
+        ("game/mod_api.rs", include_str!("game/mod_api.rs")),
+        ("game/powers.rs", include_str!("game/powers.rs")),
+        ("game/projectile_list.rs", include_str!("game/projectile_list.rs")),
+    ];
+    // Display only: muzzle / grab effect rotations (Game::muzzle_fx is not simulation state).
+    const ALLOWED: &[&str] = &[
+        "Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }",
+    ];
+    const CALLS: &[&str] = &[
+        ".sin(", ".cos(", ".tan(", ".sin_cos(", ".asin(", ".acos(", ".atan(", ".atan2(", ".sinh(", ".cosh(", ".tanh(",
+        ".exp(", ".exp2(", ".exp_m1(", ".ln(", ".ln_1p(", ".log(", ".log2(", ".log10(", ".powf(", ".hypot(", ".cbrt(",
+    ];
+    let mut found = Vec::new();
+    for (name, text) in FILES {
+        let (mut test_mod, mut cfg_test) = (false, false);
+        for (n, line) in text.lines().enumerate() {
+            if test_mod {
+                test_mod = line != "}";
+                continue;
+            }
+            if cfg_test && line.starts_with("mod ") && line.ends_with('{') {
+                test_mod = true;
+                continue;
+            }
+            cfg_test = line.trim_start().starts_with("#[cfg(test)]");
+            if cfg_test && line.contains("mod ") && line.ends_with('{') {
+                // `#[cfg(test)]mod tests{` on one line (coop_game.rs): the rest of the file.
+                break;
+            }
+            let code = line.split("//").next().unwrap_or("");
+            if ALLOWED.contains(&line.trim()) {
+                continue;
+            }
+            let runtime_powi = code.match_indices(".powi(").any(|(i, _)| {
+                let arg = code[i + 6..].split(')').next().unwrap_or("");
+                arg.trim().parse::<i32>().is_err()
+            });
+            if runtime_powi || CALLS.iter().any(|c| code.contains(c)) {
+                found.push(format!("{name}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "platform libm calls in the simulation (use game::DetMath):\n{}", found.join("\n"));
+}
+
 /// Maths calls in the simulation that go to the system's maths library (sin, cos, atan2, hypot,
 /// powf...): Windows', macOS's and glibc's differ in the last bit often enough to split a co-op
 /// match between them, which is why the simulation has `DetMath` (dsin, datan2, dhypot, dpowf...).
@@ -444,14 +510,9 @@ fn a_difference_is_named_with_its_frame_and_field() {
 /// with recordings, since on macOS and Linux its result can change.
 #[test]
 fn simulation_maths_goes_through_detmath() {
-    const KNOWN: [(&str, &str); 3] = [
-        // A rotation for the release effect's heading (muzzle_fx): drawn only.
-        ("game.rs", "let rot = (pos[0] - from[0]).atan2(pos[1] - from[1]).to_degrees();"),
+    const KNOWN: [(&str, &str); 1] = [
         // The eject effect's rotation for a shot turned by a grid rotation: drawn only.
         ("game.rs", "Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }"),
-        // Blowback's range check (blowback_wind): simulation-facing, a distance right at the
-        // range could be in on one system and out on another.
-        ("game.rs", "((p[0] - at[0]).hypot(p[1] - at[1]) <= r).then_some(m)"),
     ];
     const CALLS: [&str; 18] = [".sin(", ".cos(", ".tan(", ".atan2(", ".atan(", ".asin(", ".acos(", ".powf(", ".exp(", ".exp2(", ".ln(", ".log10(", ".log2(", ".hypot(", ".cbrt(", ".sin_cos(", ".tanh(", ".sinh("];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -463,8 +524,8 @@ fn simulation_maths_goes_through_detmath() {
     let mut known_seen = [false; KNOWN.len()];
     for path in &files {
         let name = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-        // Whole test files, and the DetMath / CRT copies themselves.
-        if name.ends_with("_tests.rs") || name.starts_with("game/det_") || name == "game/crt_powf.rs" {
+        // Whole test files, the replay tool, and the DetMath / CRT copies themselves.
+        if name.ends_with("_tests.rs") || name == "game/rec_replay.rs" || name.starts_with("game/det_") || name == "game/crt_powf.rs" {
             continue;
         }
         let text = std::fs::read_to_string(path).unwrap();
@@ -508,4 +569,173 @@ fn simulation_maths_goes_through_detmath() {
     assert!(found.is_empty(), "maths that differs between Windows, macOS and Linux (use DetMath's d... form):\n{}", found.join("\n"));
     let gone: Vec<_> = KNOWN.iter().zip(known_seen).filter(|(_, seen)| !seen).map(|(k, _)| k.1).collect();
     assert!(gone.is_empty(), "no longer in the simulation, take them off KNOWN:\n{}", gone.join("\n"));
+}
+
+/// Every `DetMath` function's bits over a spread of inputs, one hash each: the same numbers must
+/// come out on Windows, macOS and Linux, x86_64 or aarch64 (co-op runs the match on each player's
+/// machine). NaNs count as one value (their payload isn't part of the simulation).
+fn detmath_hashes() -> Vec<(&'static str, u64)> {
+    use crate::game::DetMath;
+    fn run(f: impl Fn(f64, f64, i32) -> u64) -> u64 {
+        let (mut s, mut acc) = (0x2545f4914f6cdd1du64, 0u64);
+        for k in 0..100_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            // Unit range, map positions, degrees and large values in turn.
+            let scale = [1.0, 200.0, 720.0, 1.0e6][k % 4];
+            let x = ((s >> 32) as f64 / u32::MAX as f64 * 2.0 - 1.0) * scale;
+            let y = ((s & 0xffff_ffff) as f64 / u32::MAX as f64 * 2.0 - 1.0) * scale;
+            acc = acc.wrapping_mul(0x100_0000_01b3).wrapping_add(f(x, y, (s >> 20) as i32 % 40));
+        }
+        acc
+    }
+    let a = |v: f32| if v.is_nan() { 1 } else { v.to_bits() as u64 };
+    let b = |v: f64| if v.is_nan() { 1 } else { v.to_bits() };
+    let base = |x: f64| 0.5 + (x.abs() % 1.5);
+    vec![
+        ("f32 sin", run(|x, _, _| a((x as f32).dsin()))),
+        ("f32 cos", run(|x, _, _| a((x as f32).dcos()))),
+        ("f32 sin_cos", run(|x, _, _| { let (p, q) = (x as f32).dsin_cos(); a(p) ^ (a(q) << 32) })),
+        ("f32 atan2", run(|x, y, _| a((x as f32).datan2(y as f32)))),
+        ("f32 hypot", run(|x, y, _| a((x as f32).dhypot(y as f32)))),
+        ("f32 asin", run(|x, _, _| a((x as f32 % 1.0).dasin()))),
+        ("f32 powf", run(|x, y, _| a((base(x) as f32).dpowf(y as f32 % 8.0)))),
+        ("f32 powi", run(|x, _, n| a((base(x) as f32).dpowi(n)))),
+        ("f64 sin", run(|x, _, _| b(x.dsin()))),
+        ("f64 cos", run(|x, _, _| b(x.dcos()))),
+        ("f64 sin_cos", run(|x, _, _| { let (p, q) = x.dsin_cos(); b(p) ^ b(q).rotate_left(32) })),
+        ("f64 atan2", run(|x, y, _| b(x.datan2(y)))),
+        ("f64 hypot", run(|x, y, _| b(x.dhypot(y)))),
+        ("f64 asin", run(|x, _, _| b((x % 1.0).dasin()))),
+        ("f64 powf", run(|x, y, _| b(base(x).dpowf(y % 8.0)))),
+        ("f64 powi", run(|x, _, n| b(base(x).dpowi(n)))),
+    ]
+}
+
+/// The bits `detmath_hashes` gave on Windows x86_64, Linux x86_64 and macOS aarch64 (2026-12-21).
+#[test]
+fn detmath_is_the_same_bits_on_every_platform() {
+    let expected: Vec<(&str, u64)> = vec![
+        ("f32 sin", 0x6121fa06bdabe80c),
+        ("f32 cos", 0xe595683ac104cb22),
+        ("f32 sin_cos", 0x2226c528bdabe80c),
+        ("f32 atan2", 0xbfa4f24bb87b96ba),
+        ("f32 hypot", 0x4fe5f0d11e087c83),
+        ("f32 asin", 0xebe00380902f5f61),
+        ("f32 powf", 0xc811a0ab4c734907),
+        ("f32 powi", 0x8b5f08446f14b113),
+        ("f64 sin", 0x95a3105b7e675a52),
+        ("f64 cos", 0xb356dded8fbdcc90),
+        ("f64 sin_cos", 0x3e32cdc557a1b3bd),
+        ("f64 atan2", 0x09f54a4dc70d700b),
+        ("f64 hypot", 0xc44af8c94b261a6d),
+        ("f64 asin", 0x1b045fe349723859),
+        ("f64 powf", 0x689f6c394650defd),
+        ("f64 powi", 0x7cb66468931e1f5b),
+    ];
+    assert_eq!(detmath_hashes(), expected);
+}
+
+/// A co-op room carries the map's id; every system must load that map's data. Linux file names are
+/// case sensitive, so "Cubism" played the default map there (co-op soak, 2026-12-22), and "#ouch" did
+/// everywhere.
+#[test]
+fn a_rooms_map_id_opens_that_maps_data_on_every_system(){
+    let root=std::env::temp_dir().join(format!("rrbtd6-room-map-{}",std::process::id()));
+    for key in ["cubism","-ouch"]{let d=root.join("maps").join(key);std::fs::create_dir_all(&d).unwrap();std::fs::write(d.join("map.json"),"{}").unwrap();}
+    let key=|id:&str|crate::frontend::room_map_key(&root,id);
+    assert_eq!(key("Cubism"),"cubism");assert_eq!(key("#ouch"),"-ouch");assert_eq!(key("cubism"),"cubism");
+    // A mod's map and a custom map keep their own id.
+    assert_eq!(key("My.ModMap"),"My.ModMap");
+    let custom=format!("{}ABC123",crate::custom_maps::KEY_PREFIX);
+    assert_eq!(key(&custom),custom);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(test)]
+fn data_root()->std::path::PathBuf{std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted"))}
+
+/// Every map: its id opens its own folder, whose map loads. Those the lobby lists, and those only
+/// challenges and the like reach (Blons, ProtectTheYacht: isBrowserOnly in the game's map list).
+#[test]
+#[cfg_attr(not(rrbtd6_ui_data), ignore = "needs local_extracted/ui (run setup)")]
+fn every_listed_map_opens_from_its_room_id(){
+    let root=data_root();
+    let rows:Vec<serde_json::Value>=serde_json::from_slice(&std::fs::read(root.join("ui/mapset.json")).unwrap()).unwrap();
+    // The names as the disk has them (is_file ignores case on Windows and macOS).
+    let folders:std::collections::HashSet<String>=std::fs::read_dir(root.join("maps")).unwrap().map(|e|e.unwrap().file_name().into_string().unwrap()).collect();
+    assert!(rows.len()>80);
+    let mut ids:Vec<String>=rows.iter().map(|r|r["id"].as_str().unwrap().to_owned()).collect();
+    ids.extend(["Blons","ProtectTheYacht"].map(String::from));
+    // Every other map's folder too, so a new one is covered (custom maps' folders are only their pictures).
+    let known:std::collections::HashSet<String>=ids.iter().map(|id|crate::frontend::map_key(id)).collect();
+    ids.extend(folders.iter().filter(|f|!known.contains(*f)&&crate::custom_maps::code_of(f).is_none()&&root.join("maps").join(f).join("map.json").is_file()).cloned());
+    for id in &ids{
+        let key=crate::frontend::room_map_key(&root,id);
+        assert!(folders.contains(&key),"{id}: no folder {key}");
+        let text=std::fs::read_to_string(root.join("maps").join(&key).join("map.json")).unwrap();
+        serde_json::from_str::<crate::data::MapData>(&text).unwrap_or_else(|e|panic!("{id}: {e}"));
+    }
+}
+
+/// A co-op room on `map`, two players, no hero for the second.
+#[cfg(test)]
+fn room_setup(map:&str)->rrbtd6_coop::MatchStart{
+    use rrbtd6_coop::STEPS_PER_FRAME;
+    let player=|slot:u8,hero:&str|rrbtd6_coop::Player{slot,name:format!("P{slot}"),ready:true,connected:true,
+        profile:rrbtd6_coop::PlayerProfile{hero:hero.into(),level:1,..Default::default()},endpoint:String::new(),key_hash:String::new()};
+    let settings=rrbtd6_coop::Settings{map:map.into(),difficulty:1,knowledge:rrbtd6_coop::KNOWLEDGE_OFF,powers:rrbtd6_coop::POWERS_OFF,..Default::default()};
+    rrbtd6_coop::MatchStart{seed:7,steps_per_frame:STEPS_PER_FRAME as u8,room:rrbtd6_coop::Room{revision:1,settings,players:vec![player(0,"Quincy"),player(1,"")],mods:Vec::new()}}
+}
+
+/// The same towers on the same map earn the same XP in co-op as solo, with the map's bonus: a room's
+/// map had no difficulty, so towers earned none and heroes missed the bonus (2026-12-22).
+#[test]
+#[cfg_attr(not(rrbtd6_ui_data), ignore = "needs local_extracted/ui (run setup)")]
+fn coop_earns_the_same_xp_as_solo_on_the_same_map(){
+    use rrbtd6_coop::{Action,Frame,Input};
+    let root=data_root();
+    let json=std::fs::read_to_string(root.join("game/game.json")).unwrap();
+    // (A Custom match's own map too, with its difficulty in the list; data from before 2026-12 lists none.)
+    let rows:Vec<serde_json::Value>=serde_json::from_slice(&std::fs::read(root.join("ui/mapset.json")).unwrap()).unwrap();
+    let blons=rows.iter().find(|r|r["id"]=="Blons").map(|r|("Blons",r["difficulty"].as_u64().unwrap() as usize));
+    for (id,difficulty) in [("Cubism",0),("#ouch",3)].into_iter().chain(blons){
+        let mut data=crate::game_data_with(&root,&json,None,&crate::frontend::map_key(id),false,false);
+        data.mode="Medium".into();
+        let mut solo=crate::game::Game::new(data);solo.freeplay_seed=7;
+        let (mut coop,mut replica)=crate::coop_soak::build_game(&root,&room_setup(id),0).unwrap();
+        assert_eq!((solo.map_difficulty,coop.map_difficulty),(Some(difficulty),Some(difficulty)),"{id}");
+        for g in [&mut solo,&mut coop]{g.lives=1e6;}
+        solo.cash=1e5;coop.coop_wallets.as_mut().unwrap().balances=[1e5;4];
+        let mut actions=Vec::new();
+        for (n,kind) in ["Quincy","DartMonkey"].into_iter().enumerate(){
+            let def=solo.tower_defs.iter().position(|(k,_)|k==kind).unwrap();
+            let at=(0..4000).map(|i|[-140.0+(i%80) as f32*3.5,-110.0+(i/80) as f32*4.4]).find(|&p|solo.can_place_now(def,p,0.0,0,false)).expect("a free spot");
+            assert!(solo.place(def,at),"{id}: solo {kind}");
+            actions.push(Input{slot:0,sequence:n as u64+1,action:Action::Place{kind:kind.into(),at}});
+        }
+        actions.push(Input{slot:0,sequence:3,action:Action::StartRound});
+        let placed=replica.apply(&mut coop,&Frame{number:1,actions}).unwrap();
+        assert_eq!(placed,vec![true;3],"{id}: co-op");
+        solo.start_round();
+        let until=solo.round+3;
+        for _ in 0..60_000{if solo.round>=until{break;}solo.step();if !solo.round_active{solo.start_round();}}
+        for n in 2..10_000{if coop.round>=until{break;}replica.apply(&mut coop,&Frame{number:n,actions:Vec::new()}).unwrap();}
+        assert_eq!((solo.round,coop.round),(until,until),"{id}: three rounds");
+        let earned=|g:&crate::game::Game|(g.xp_towers.clone(),g.towers.iter().map(|t|(g.tower_defs[t.def].0.clone(),t.xp,t.tiers)).collect::<Vec<_>>());
+        let (s,c)=(earned(&solo),earned(&coop));
+        assert!(!s.0.is_empty()&&s.0.iter().all(|x|x.1>0.0),"{id}: solo towers earn {:?}",s.0);
+        assert_eq!(s,c,"{id}");
+    }
+}
+
+/// A room map this game doesn't have: an error naming it, never another map.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted (run setup)")]
+fn an_unknown_room_map_is_an_error_not_the_default_map(){
+    for id in ["NoSuchMap","custommap-NOSUCH1"]{
+        let e=crate::coop_soak::build_game(&data_root(),&room_setup(id),0).err().expect("an unknown map must not load");
+        assert!(e.contains(id),"{e}");
+    }
 }

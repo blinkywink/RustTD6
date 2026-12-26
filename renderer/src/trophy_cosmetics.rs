@@ -318,8 +318,8 @@ pub fn power_tower_models(root: &Path, name: &str, tiers: &Path) -> HashMap<Stri
         .map(|(f, t)| (f.clone(), t.clone())).collect()).unwrap_or_default()
 }
 
-/// A number that changes when the enabled Power skins or hero animation swaps do (the tower
-/// visuals reload then).
+/// A number that changes when the enabled Power skins, hero animation swaps or projectile skins do
+/// (the tower visuals reload then).
 pub fn power_skin_signature(root: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, u64)>> = std::sync::Mutex::new(None);
@@ -333,6 +333,9 @@ pub fn power_skin_signature(root: &Path) -> u64 {
     keys.sort();
     keys.hash(&mut h);
     animation_swap_ids(&cached_changes(root).0).hash(&mut h);
+    // (And the projectile skins, whose model swaps rename tower model folders.)
+    cached_changes(root).0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1))
+        .filter_map(|c| c["change"]["id"].as_str()).collect::<Vec<_>>().hash(&mut h);
     let sig = h.finish();
     *CACHE.lock().unwrap() = Some((enabled, sig));
     sig
@@ -356,6 +359,15 @@ pub fn hero_animation_models(root: &Path, name: &str, tiers: &Path) -> HashMap<S
         let to = format!("{dir}@{id}");
         (!dir.contains('@') && tiers.join(&to).join("meta.json").is_file()).then_some((dir, to))
     }).collect()
+}
+
+/// The model folders tower `name`'s projectile skin renames (Superstorm -> ChristmasSuperStorm,
+/// Buckshot -> EasterEggBuckshot): TowerAssetChange swaps prefab references in the tower's own
+/// models (ApplyCosmeticsToGameModel), here where the replacement was exported beside the original.
+pub fn tower_skin_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
+    let parsed = cached_changes(root);
+    let exported = |n: &str| tiers.join(n).join("meta.json").is_file();
+    slot_swaps(&parsed.0, &parsed.1, name, 0, &[1], exported).into_iter().filter(|(from, _)| exported(from)).collect()
 }
 
 /// The id of the change hero `name` keeps that swaps its clips (the last kept slot's, as
@@ -449,13 +461,17 @@ impl ProjectileSkins {
 pub fn tower_effects(root: &Path) -> Option<impl FnOnce(&str) -> Option<String> + '_> {
     let parsed = cached_changes(root);
     let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
+    let extra = |n: &str| root.join("models/extra").join(n).join("meta.json").is_file();
     let mut per_tower: Vec<(String, HashMap<String, String>)> = Vec::new();
     for c in parsed.0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1)) {
         let Some(id) = c["change"]["towerId"].as_str().filter(|t| !t.is_empty()) else { continue };
         if per_tower.iter().any(|(t, _)| t == id) {
             continue;
         }
-        let swaps: HashMap<String, String> = slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], effect).into_iter().filter(|(from, _)| effect(from)).collect();
+        let mut swaps: HashMap<String, String> = slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], effect).into_iter().filter(|(from, _)| effect(from)).collect();
+        // And its models/extra displays' (the Buccaneer's hooks, the Bloon Trap...), named in the
+        // tower's data as the effects are.
+        swaps.extend(slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], extra).into_iter().filter(|(from, _)| extra(from) && !effect(from)));
         if !swaps.is_empty() {
             per_tower.push((id.to_owned(), swaps));
         }

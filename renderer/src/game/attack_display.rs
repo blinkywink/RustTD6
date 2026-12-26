@@ -1,10 +1,11 @@
-//! Display-only animation state for independently animated mod attack models.
+//! Display-only animation state for attack models of their own (AttackModel's DisplayModel, or a mod's).
 //! Weapon.SetAnimation @0x180c51220 ignores nonpositive states and keeps the
 //! highest pending state on each display until the next simulation frame.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, rrbtd6_snap::Snap)]
 pub struct DisplayAnimations {
     tiers: [u8; 3],
-    slots: Vec<(u64, i32)>,
+    /// Per attack: (step, state) of its last throws, oldest first.
+    slots: Vec<Vec<(u64, i32)>>,
 }
 
 impl DisplayAnimations {
@@ -17,17 +18,28 @@ impl DisplayAnimations {
             self.tiers = tiers;
         }
         if self.slots.len() <= index {
-            self.slots.resize(index + 1, (0, 0));
+            self.slots.resize(index + 1, Vec::new());
         }
         let slot = &mut self.slots[index];
-        if slot.0 != frame || slot.1 <= state {
-            *slot = (frame, state);
+        match slot.last_mut() {
+            Some(e) if e.0 == frame => e.1 = e.1.max(state),
+            _ => {
+                if slot.len() >= 24 {
+                    slot.remove(0);
+                }
+                slot.push((frame, state));
+            }
         }
+    }
+
+    /// What `AnimModel::playing` reads.
+    pub fn log(&self, tiers: [u8; 3], index: usize) -> &[(u64, i32)] {
+        if tiers == self.tiers { self.slots.get(index).map_or(&[], |s| s) } else { &[] }
     }
 
     pub fn playback(&self, tiers: [u8; 3], index: usize, now: u64) -> (i32, f32) {
         if tiers == self.tiers
-            && let Some(&(frame, state)) = self.slots.get(index)
+            && let Some(&(frame, state)) = self.slots.get(index).and_then(|s| s.last())
             && state > 0
         {
             return (state, now.saturating_sub(frame) as f32 / super::FPS);

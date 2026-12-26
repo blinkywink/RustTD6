@@ -43,7 +43,7 @@ const RHAI_UNITS: u64 = 16;
 
 /// One script's state on an entity: its bytes and named timers (due step), timers sorted by name.
 /// A slot owned by a bare mod id (no `:`) holds that mod's statuses (`mod_status`), by key.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, rrbtd6_snap::Snap)]
 pub struct Slot { pub owner: String, pub data: Vec<u8>, pub timers: Vec<(String, u64)>, pub statuses: Vec<crate::mod_status::Status> }
 impl Slot {
     pub fn is_empty(&self) -> bool { self.data.is_empty() && self.timers.is_empty() && self.statuses.is_empty() }
@@ -78,7 +78,7 @@ pub fn hash_slots(slots: &ModSlots, h: &mut blake3::Hasher) {
 }
 
 /// A queued native write.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub enum Write {
     Set { r: i64, field: u32, value: f64, layer: u64 },
     Damage { id: u64, amount: i32, tag: String, credit: u64, layer: u64 },

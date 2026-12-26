@@ -194,6 +194,19 @@ pub fn from_catalog(mods_dir: &Path) -> Vec<(String, String)> {
     }).collect()
 }
 
+/// Removes the installed copy of a catalogue mod (Remove on its page in the Content Browser's RustTD6
+/// Mods tab, as the game's RemoveBtn for an added mod). Only a folder with the catalogue's marker for
+/// this id: a mod the player made or copied in is never deleted here.
+pub fn uninstall(mods_dir: &Path, id: &str) -> Result<(), String> {
+    let folder = crate::modding::Catalog::scan(mods_dir).entries.into_iter().find(|e| {
+        e.manifest.as_ref().is_ok_and(|m| m.id == id)
+            && std::fs::read(mods_dir.join(&e.folder).join(MARKER)).ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|marker| marker["id"].as_str() == Some(id))
+    }).map(|e| e.folder).ok_or_else(|| format!("{id} wasn't installed from the catalogue."))?;
+    std::fs::remove_dir_all(mods_dir.join(folder)).map_err(|e| format!("Couldn't remove {id}: {e}"))
+}
+
 /// A catalogue image in the verified cache (`<root>/cache/mod_catalog/<sha256>.png`): downloaded
 /// once, kept only if its size and hash match and it's a PNG within the gallery limits.
 pub fn cached_art(root: &Path, art: &Art) -> Result<PathBuf, String> {
@@ -391,6 +404,22 @@ mod tests {
         assert_eq!(from_catalog(&mods), vec![("demo".to_owned(), "1.1.0".to_owned())]);
         std::fs::remove_file(mods.join("my-demo").join(MARKER)).unwrap();
         assert!(from_catalog(&mods).is_empty());
+        let _ = std::fs::remove_dir_all(&mods);
+    }
+
+    #[test]
+    fn remove_takes_only_the_catalogues_copy() {
+        let mods = temp("uninstall");
+        let z = zip_of(&[("demo/mod.json", manifest("1.0.0").as_bytes())]);
+        install_bytes(&mods, &entry(&z, "1.0.0"), &z).unwrap();
+        // (A mod the player made, with no marker, stays whatever its id.)
+        std::fs::create_dir_all(mods.join("mine")).unwrap();
+        std::fs::write(mods.join("mine/mod.json"), manifest("1.0.0").replace("\"demo\"", "\"mine\"")).unwrap();
+        assert!(uninstall(&mods, "mine").is_err());
+        uninstall(&mods, "demo").unwrap();
+        assert!(!mods.join("demo").exists());
+        assert!(mods.join("mine/mod.json").is_file());
+        assert!(uninstall(&mods, "demo").is_err());
         let _ = std::fs::remove_dir_all(&mods);
     }
 }

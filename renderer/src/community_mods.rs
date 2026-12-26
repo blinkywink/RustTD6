@@ -586,40 +586,6 @@ pub fn count(n: u64) -> String {
     out
 }
 
-fn plural(n: u64, one: &str, many: &str) -> String {
-    format!("{} {}", count(n), if n == 1 { one } else { many })
-}
-
-/// A row's second line: "by X • 1,234 plays • 56 upvotes • 2026-11-30" (the last update's day).
-pub fn summary(m: &Listed) -> String {
-    let mut parts = Vec::new();
-    if !m.author.is_empty() { parts.push(format!("by {}", m.author)); }
-    parts.push(plural(m.plays, "play", "plays"));
-    parts.push(plural(m.upvotes, "upvote", "upvotes"));
-    if let Some(day) = m.last_update().get(..10) { parts.push(day.to_owned()); }
-    parts.join(" \u{2022} ")
-}
-
-/// The picked mod's counts: "1,234 plays by 800 players. 300 wins, 40 losses, 20 restarts. 55 upvotes."
-pub fn stats_line(m: &Listed) -> String {
-    let mut s = plural(m.plays, "play", "plays");
-    if m.players > 0 { s.push_str(&format!(" by {}", plural(m.players, "player", "players"))); }
-    s.push('.');
-    let mut games = Vec::new();
-    if m.wins > 0 || m.losses > 0 {
-        games.push(plural(m.wins, "win", "wins"));
-        games.push(plural(m.losses, "loss", "losses"));
-    }
-    if m.restarts > 0 { games.push(plural(m.restarts, "restart", "restarts")); }
-    if !games.is_empty() { s.push_str(&format!(" {}.", games.join(", "))); }
-    s.push_str(&format!(" {}.", plural(m.upvotes, "upvote", "upvotes")));
-    let mut acc = Vec::new();
-    if m.awesome > 0 { acc.push(format!("Awesome x{}", count(m.awesome))); }
-    if m.fun > 0 { acc.push(format!("Fun x{}", count(m.fun))); }
-    if !acc.is_empty() { s.push_str(&format!(" Accolades: {}.", acc.join(", "))); }
-    s
-}
-
 // ---- Package previews: each visible listed mod's package, fetched lazily from the CDN ----
 //
 // BTD6's browser shows a card's icon and description from the mod's package, which it downloads
@@ -660,32 +626,6 @@ pub struct Preview {
     #[serde(default)]
     pub icon: Option<serde_json::Value>,
 }
-impl Preview {
-    /// "Changes 16 towers, 21 bloons and 1 round set (189 edits, 44 rules)."
-    pub fn changes_line(&self) -> String {
-        let named: Vec<String> = self.changes.iter().filter(|(k, _)| !matches!(k.as_str(), "operations" | "rules")).map(|(k, n)| {
-            let one = match k.as_str() { "towers" => "tower", "bloons" => "bloon", "rounds" => "round set", "heroes" => "hero", "powers" => "power", "knowledge" => "knowledge", o => o };
-            let many = match k.as_str() { "rounds" => "round sets", "knowledge" => "Monkey Knowledge", o => o };
-            plural(*n, one, many)
-        }).collect();
-        let get = |k: &str| self.changes.iter().find(|(x, _)| x == k).map_or(0, |(_, n)| *n);
-        let mut extra = Vec::new();
-        if get("operations") > 0 { extra.push(plural(get("operations"), "edit", "edits")); }
-        if get("rules") > 0 { extra.push(plural(get("rules"), "rule", "rules")); }
-        if named.is_empty() && extra.is_empty() { return String::new(); }
-        let list = match named.len() {
-            0 => String::new(),
-            1 => named[0].clone(),
-            n => format!("{} and {}", named[..n - 1].join(", "), named[n - 1]),
-        };
-        match (list.is_empty(), extra.is_empty()) {
-            (false, false) => format!("Changes {list} ({}).", extra.join(", ")),
-            (false, true) => format!("Changes {list}."),
-            (true, _) => format!("{}.", extra.join(", ")),
-        }
-    }
-}
-
 /// Which kind of entity a root / target / entity type name is.
 fn kind_of(type_name: &str) -> Option<&'static str> {
     let t = type_name.to_lowercase();
@@ -914,8 +854,6 @@ mod tests {
         assert_eq!(ids(view(&l, "", Sort::Newest)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
         assert_eq!(ids(view(&l, "maker gameplay", Sort::Popular)), ["POPULAR"]);
         assert_eq!(ids(view(&l, "newestm", Sort::Popular)), ["NEWESTM"]);
-        assert_eq!(summary(&l.mods[0]), "by Maker \u{2022} 5,000 plays \u{2022} 900 upvotes \u{2022} 2026-11-01");
-        assert_eq!(summary(&l.mods[2]), "1 play \u{2022} 1 upvote \u{2022} 2026-12-01");
         assert_eq!(indexed_line(&l), "Indexed 3 of 5,000 BTD6 community mods (updated 2026-12-02)");
         assert_eq!(count(1_234_567), "1,234,567");
         assert!(parse_listing(br#"{"community_version":2,"mods":[]}"#).is_err());
@@ -990,9 +928,7 @@ mod tests {
         assert_eq!(p.tags, ["Towers", "Fun"]);
         assert_eq!(p.open_source, Some(true));
         assert_eq!(p.changes, [("bloons".to_owned(), 3), ("rounds".to_owned(), 1), ("towers".to_owned(), 2), ("operations".to_owned(), 7), ("rules".to_owned(), 3)]);
-        assert_eq!(p.changes_line(), "Changes 3 bloons, 1 round set and 2 towers (7 edits, 3 rules).");
         assert!(crate::mod_icon::Icon::parse(p.icon.as_ref().unwrap()).is_some());
-        assert_eq!(Preview::default().changes_line(), "");
     }
 
     #[test]

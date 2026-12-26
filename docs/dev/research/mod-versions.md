@@ -84,7 +84,7 @@ folders. Implemented in `renderer/src/mod_updates.rs` (see the end).
   mods/btd6-<id> from the new one (on / off and order kept).
 - Notes and "seen" in `<install>/mods/.mod_updates.json`; the Mod Manager button's pip shows unseen
   ones. Hand-made mods (mods_btd6_created, local folders without the marker) are never checked.
-- Auto-update Mods (ours, Advanced, on by default; DEVIATIONS.md 7): `auto_update` in
+- Auto-update Mods (ours, Advanced, on by default; DEVIATIONS.md "Mods"): `auto_update` in
   mod_updates.rs, started from the main loop's `set_state` 5 s after launch and on Mod Manager open
   (once a minute); NK candidates from the mods index's newest chunks (same name), fetched one at
   a time 1 s apart; stops between files when a match / co-op room starts.

@@ -21,6 +21,7 @@ using Il2CppAssets.Scripts.Simulation.Towers.Weapons;
 using Il2CppAssets.Scripts.Unity;
 using Il2CppAssets.Scripts.Unity.UI_New;
 using Il2CppAssets.Scripts.Unity.UI_New.InGame;
+using Il2CppInterop.Runtime;
 using MelonLoader;
 using UnityEngine;
 
@@ -94,6 +95,18 @@ public class UpgradeSpec
 /// .GetAllAbilities' order, this tower's only), or the first whose model name contains `name`
 /// when given. `force`: Ability.Activate(true), cooldown ignored (as Scenario.ability); false:
 /// only when IsReady and CanUseAbility, then Activate(false) (as ability_auto).
+/// Scenario.select: the tower menu opened for scenario tower `tower` (the tower standing nearest its x,y: a merged
+/// Paragon too) at recorded frame `frame`, as a click would (InputManager.SetSelected), and closed at `close`
+/// (InputManager.CancelSelection; default frame + 120). UI only. With shot_after >= 0 a screenshot
+/// <name>_select_<tower>_<frame>.png that many recorded frames after it opens (default 30).
+public class SelectSpec
+{
+    public int tower { get; set; }
+    public int frame { get; set; }
+    public int close { get; set; } = -1;
+    public int shot_after { get; set; } = 30;
+}
+
 public class AbilitySpec
 {
     public int frame { get; set; } = -1;
@@ -124,6 +137,15 @@ public class AbilitySpec
     /// <0/1/-> list <the valid towers' non-sub indices, comma-separated, or ->", and with `ui` and a
     /// refusal "# tabilityat_refused <non-sub index> <model> <frame>" instead of the input.
     public bool ui { get; set; } = false;
+    /// A multi-point input (the Ace Paragon's Carpet Bomb line, [[x1, y1], [x2, y2]] in game
+    /// coordinates), sent before the activation as ParagonCarpetBombSelectMultiPoint
+    /// .OnValidPositionCursorUp (@0x180e056b0) does: UnityToSimulation.ApplyTargetTypeData(tower's
+    /// TargetType, points) then SetAbilityCustomInputData(tower, ability, vector2ValueArr = points)
+    /// (_Impl @0x1807e4ce0: Ability.ApplyCustomInputData, no activation; CarpetBombAbility keeps them as
+    /// TargetLocations). The activation then runs as usual (`force`). Writes "# tabilitypoints
+    /// <non-sub index> <model> <frame> x1,y1;x2,y2;...". (The game UI needs as many points as the
+    /// model's count; not checked here.)
+    public List<List<float>> points { get; set; } = new();
 }
 
 /// A map interaction after recorded frame `frame` (Scenario.map_actions). The map's candidates are
@@ -194,6 +216,13 @@ public class GeraldoSpec
     public float y { get; set; } = 0;
 }
 
+public class SpawnSend
+{
+    public int frame { get; set; }
+    public string id { get; set; } = "";
+    public int count { get; set; } = 1;
+}
+
 public class Scenario
 {
     public string name { get; set; } = "scenario";
@@ -248,6 +277,11 @@ public class Scenario
     /// Blastapopoulos), empty for none. InGameData.gameType = BossBloon with a BossGameData whose
     /// spawnRounds are BossGameData.DefaultSpawnRounds (Spawner.Init makes the BossBloonManager).
     public string boss { get; set; } = "";
+    /// The spawner's end round (0-based; Simulation.GetEndRound), set before the header is written. Default for a
+    /// boss scenario: 139, as the real boss events (BossBloonManager.OnRoundEnd @0x18128a6b0 loses the game when a
+    /// round ends with the boss alive at or past it: on Medium, 59, every boss from tier 2 lost at its first round
+    /// end). -1: the mode's own.
+    public int end_round { get; set; } = -1;
     /// A Ninja Kiwi community map by its code (with "map": "CustomMap"), played as the Content
     /// Browser's Play does (MapEditorScreen.StartNewGame @0x180e9c070): the game's own download,
     /// PlayerContentManager.DownloadContentData(code, Map, false) (one CDN request for
@@ -304,6 +338,20 @@ public class Scenario
     /// Recorded frames [first, last] whose synced NextDouble draws (R d lines) also list their
     /// native callers (GameAssembly RVAs + 0x180000000).
     public int[] rstack { get; set; }
+    /// Every draw of Simulation.unsyncedRandom (sounds, pop marks, turned effects) after the first frame: "RU kind value @callers".
+    public bool unsynced_log { get; set; }
+    /// Recorded frames [first, last] the whole-run probes (rotprobe, canhitmoab, pmprobe, bloonscale)
+    /// write in; unset: every frame (tools/rec/make_detailed.py sets it with rstack and the other windows).
+    public int[] detail { get; set; }
+    /// >= 0: the round start waits until the first recorded frame's Simulation.time.elapsed (the F
+    /// line's absolute frame) is this mod 60, the phase of FactoryFactory.Flush (every 60 frames, at 59
+    /// mod 60): a re-record then plays the same game as the recording it repeats (open-issues "A
+    /// re-record isn't the same game"). Give the old recording's first absolute frame (any value; only
+    /// mod 60 counts). Writes "# start_elapsed <elapsed at the round start request> <wanted or -1>".
+    public int start_phase { get; set; } = -1;
+    /// Frames from the round start request to the first recorded frame (measured: start_elapsed to
+    /// the first F line).
+    public int start_gap { get; set; } = 1;
     public bool bloonfactory { get; set; }
     /// Effect capture (<name>.fx): every rendered frame while fx_from <= recorded frames <= fx_to,
     /// the camera and each active particle system (with its particles), sprite and TextMeshPro
@@ -312,8 +360,46 @@ public class Scenario
     public int fx_from { get; set; } = 0;
     public int fx_to { get; set; } = 600;
     public List<string> fx_filter { get; set; } = new();
+    /// > 0: everything random in the picture repeats (class Visual): UnityEngine.Random seeded each drawn frame, and each
+    /// particle system's own seed fixed by its prefab path, so two runs draw the same. With each shot the whole visual state
+    /// at that moment goes to the .fx file (VT / VP / VA / VN lines).
+    public int visual_seed { get; set; } = 0;
+    /// The Full bundles' textures at any window size (the game takes the Half ones up to 1920 px wide; chosen once per launch,
+    /// from the first scenario).
+    public bool full_textures { get; set; } = false;
+    /// At recorded frame lab_frame, every particle system whose path contains one of lab_filter (loaded prefabs) is copied,
+    /// seeded with each of lab_seeds and stepped lab_steps times by 1/60 s, its particles and generator states written after
+    /// each step (LB / LS lines): the truth for our own particles, no picture needed.
+    public int lab_frame { get; set; } = -1;
+    public List<string> lab_filter { get; set; } = new();
+    public List<uint> lab_seeds { get; set; } = new() { 1, 2, 12345 };
+    public int lab_steps { get; set; } = 30;
     /// Screenshots (<name>_<frame>.png) at these recorded frames.
     public List<int> shots { get; set; } = new();
+    /// Pictures where something happens instead of at listed frames (added to `shots` as it does): frames after the first projectile
+    /// made since recorded frame event_from (`event_fire`), and after the towers' first damage (`event_hit`: impact and pop).
+    /// '# event fire|hit f'. The recording ends event_tail frames after the last of them (at `frames` at the latest).
+    public List<int> event_fire { get; set; } = new();
+    public List<int> event_hit { get; set; } = new();
+    public int event_from { get; set; } = 5;
+    public int event_tail { get; set; } = 10;
+    /// Tower menus opened during the run (SelectSpec).
+    public List<SelectSpec> select { get; set; } = new();
+    /// The pause menu opened at this recorded frame (the game stops), a screenshot <name>_pause_<frame>.png
+    /// pause_shot_delay real seconds later, and closed again pause_seconds after it opened (the game goes on).
+    public int pause_frame { get; set; } = -1;
+    /// false (default): the real mouse never reaches the simulation while the scenario sets up or records
+    /// (SimCursorBlock); true lets it through, as before 2026-12-23.
+    public bool real_cursor { get; set; } = false;
+    /// Test of SimCursorBlock: from this frame on, the player's simulation InputManager.SetCursor(20, 20, active).
+    public int cursor_test_frame { get; set; } = -1;
+    /// A scripted pointer: [frame, x, y, active] entries (active 1 or 0), frame ascending; each holds from its
+    /// recorded frame (F's second field) until the next entry. Before the first entry: no cursor (0, 0, 0).
+    /// Set on the player's simulation InputManager before each frame and in place of every SetCursor
+    /// (SimCursorBlock); the IN lines show it. With real_cursor the real mouse goes through instead.
+    public List<List<double>> pointer { get; set; } = new();
+    public double pause_shot_delay { get; set; } = 1;
+    public double pause_seconds { get; set; } = 2.5;
     /// Screenshots (<name>_pre_<n>.png) while the map settles before the round starts, at these milliseconds after the simulation appeared.
     public List<int> pre_shots { get; set; } = new();
     /// Screenshot resolution multiple (ScreenCapture superSize): close detail without a camera zoom.
@@ -325,12 +411,33 @@ public class Scenario
     /// Also each particle (ParticleSystem.GetParticles; off by default: suspected of crashing the
     /// game when the interop's Particle layout differs from the engine's).
     public bool fx_particles { get; set; } = false;
+    /// [from, to] recorded frames: every active Renderer ("RD path type enabled visible material shader sortingLayer
+    /// order bounds min max"), Canvas ("CV path renderMode sortingOrder enabled scale") and UI Graphic ("UG path type
+    /// material color screen-rect") written to the .fx file each rendered frame in that range (2026-12-23: what
+    /// covers part of a shot).
+    public List<int> renderer_dump { get; set; } = new();
+    /// [{frame, id, count}]: at that recorded frame `count` of the bloon `id` (a BloonModel id) are sent at once,
+    /// all on the track start (UnityToSimulation.SpawnBloons, what the sandbox's send does), so they overlap
+    /// (2026-12-23: MOAB layering for the visuals). '# spawn f id count' in the .rec. A picture aid: the sends
+    /// change the game, so these recordings aren't for matching.
+    public List<SpawnSend> spawn { get; set; } = new();
+    /// The player's equipped cosmetics hidden from this game, in memory only (2026-12-23: pixel comparisons; the owner
+    /// wants no Trophy Store items): CosmeticHelper.InternalGatherCosmetics (called by GetPlayerCosmetics @0x1813a23d0 in 58.2) gives an empty
+    /// PlayerCosmeticInfo, which is what its own disablePlayerCosmetics=true path gives without a skin override (no
+    /// selected tower skins, no InternalGatherCosmetics over the enabled Trophy Store items: bloon/MOAB asset changes,
+    /// decals, pop FX, power asset changes, tower cosmetics). Nothing is unequipped and nothing is written; the
+    /// profile lock stays. Default (null): on when the scenario takes shots. '# no_trophy ...' lists what was hidden.
+    public bool? no_trophy { get; set; } = null;
     /// Log every Targetting.CanHitMoab call (CM lines).
     public bool canhitmoab { get; set; } = false;
     /// "# cg" lines: each BloonModel's collisionGroup array pointer.
     public bool cgprobe { get; set; } = false;
     // PathManager.targets each frame: "PMT key bloonId distanceTraveled PercThroughMap".
     public bool pmprobe { get; set; } = false;
+    /// DroneIdle each frame (after it ran), in the detail window: "DI tower framesSinceValidTarget
+    /// framesOutsideOfRange framesSinceIdleReposition currentIdleRepositionFrames inactiveFrames
+    /// ignoreTargetingFrames mainAttack.HasValidTarget targetBloonId" (DroneIdle.Process @0x180d1dfd0).
+    public bool droneidle { get; set; } = false;
     /// RotateToTarget.ApplyRotation probe (RP / RQ lines).
     public bool rotprobe { get; set; } = false;
     /// Read-only: log Attack.GetPathSegmentsInRangeFast's PathSegmentInRange flags between
@@ -449,6 +556,8 @@ public class Recorder : MelonMod
     }
 
     internal static Scenario Sc;
+    internal static bool NoTrophy => Sc != null && (Sc.no_trophy ?? Sc.shots.Count + Sc.event_fire.Count + Sc.event_hit.Count > 0);
+    internal static string CosmeticNote = "";
     /// Set at the blocked victory of a `freeplay` scenario: the next frame starts the next round.
     internal static bool FreeplayKick;
     /// Freeplay entered (once per game); frames left to press a VictoryScreen's Freeplay button.
@@ -637,7 +746,16 @@ public class Recorder : MelonMod
         }
         return string.Join(",", m.Select(x => x.ToString("x")));
     }
+    /// The masks `mk` plays with: Scenario.mk_masks, else the owner's whole acquired set.
+    internal static ulong[] ExpectedMasks()
+    {
+        if (!string.IsNullOrEmpty(Sc?.mk_masks))
+            return System.Array.ConvertAll(Sc.mk_masks.Split(','), x => System.Convert.ToUInt64(x.Trim(), 16));
+        return new ulong[] { 0xffffffff, 0x3fffffff, 0x3fffff, 0x1fffff, 0x1fff, 0x7fff };
+    }
     /// Set once the mode is picked: ActiveKnowledgePatch replaces only the in-game knowledge.
+    /// Scenario.detail: inside its window (or no window).
+    internal static bool InDetail => Sc?.detail == null || Sc.detail.Length < 2 || (Recorded >= Sc.detail[0] && Recorded <= Sc.detail[1]);
     internal static bool MkArmed;
     internal static StreamWriter Out;
     internal static System.Collections.Generic.List<string> PreLines = new();
@@ -646,6 +764,8 @@ public class Recorder : MelonMod
     /// `# herolevel` lines made while placing, written with the header.
     internal static readonly List<string> HeroLevelLines = new();
     static readonly HashSet<int> shotTaken = new();
+    static readonly HashSet<int> spawnDone = new();
+    static readonly HashSet<string> uiDone = new();
     internal static readonly HashSet<string> weaponNamed = new();
     internal static int Recorded;
     static int phase, wait;
@@ -660,6 +780,35 @@ public class Recorder : MelonMod
     static IntPtr defeatSim;
     /// Setting up or recording a scenario (phases 1 and 2): no pause menu then (NoPauseMenuPatch).
     internal static bool Running => Sc != null && (phase == 1 || phase == 2);
+    /// spec_index upgrades asked for, judged after the next frame: (tower id, model before, index, path, frame, check id).
+    internal static readonly List<(int id, string before, int mi, int path, int f, int cid)> UpgradeChecks = new();
+    /// The game's own answer per check id: the bridge callback's bool (UnityToSimulation.UpgradeTower_Impl,
+    /// decomp 58.2 @0x1807e7320: true only when TowerManager.CanUpgradeTower passed and UpgradeTower ran).
+    internal static readonly Dictionary<int, bool> UpgradeAnswers = new();
+    internal static int upgradeCid;
+    internal static void JudgeUpgrades(Simulation sim)
+    {
+        if (UpgradeChecks.Count == 0) return;
+        foreach (var c in UpgradeChecks)
+        {
+            // (By the game's answer: two upgrades of one tower in one frame both had the same model
+            // before, so the second, refused for cash, was judged done by the first's new model,
+            // 2026-12-24 cov_cash_01. The model is only the fallback when no answer came.)
+            bool done;
+            if (UpgradeAnswers.TryGetValue(c.cid, out var ans)) done = ans;
+            else
+            {
+                string now = null;
+                foreach (var tw in AllTowers(sim)) if (tw.Id.Id == c.id && !tw.IsDestroyed) now = tw.towerModel.name;
+                done = now != c.before;
+                Out?.WriteLine($"# upgrade_noanswer {c.mi} {c.path} {c.f}");
+            }
+            if (done) Out?.WriteLine($"# upgrade {c.mi} {c.path} {c.f}");
+            else Out?.WriteLine($"# upgrade_refused {c.mi} {c.path} {c.f} {c.before.Replace(' ', '_')}");
+        }
+        UpgradeChecks.Clear();
+        UpgradeAnswers.Clear();
+    }
     /// The simulation phase 1 is settling on, and since when (real seconds): a custom map's game
     /// replaces its first simulation after the scene loads, and with an unlimited frame rate the
     /// 180-frame settle took 0.4 s (custommap_zmywrov_bomb_040: towers placed into the first one,
@@ -685,6 +834,8 @@ public class Recorder : MelonMod
     /// played in name order in one launch. Each file is deleted once its recording is done; the next
     /// starts from the main menu (InGame.QuitToMainMenu) with the per-scenario state reset.
     static bool batch;
+    static float phaseWaitSince = -1f;
+    static bool phaseMissed;
     static string batchFile;
     /// UserData/SimRecorder/speed.txt (record.sh RECORD_SPEED): TimeManager.replayTimeScaleMultiplier
     /// while recording (TimeManager.Update @0x180c09810: Time.timeScale = replayTimeScaleMultiplier x
@@ -708,15 +859,43 @@ public class Recorder : MelonMod
         dir = Path.Combine(MelonLoader.Utils.MelonEnvironment.UserDataDirectory, "SimRecorder");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "scenario.json");
-        if (!File.Exists(path))
+        // A capture launch without a scenario (menus, screenshots): UserData/SimRecorder/profile_lock.txt.
+        var marker = Path.Combine(dir, "profile_lock.txt");
+        string src = File.Exists(path) ? path : NextBatchFile();
+        batch = !File.Exists(path) && src != null;
+        bool capture = src == null && File.Exists(marker);
+        if (src == null && !capture)
         {
-            batch = NextBatchFile() != null;
-            if (!batch)
-            {
-                LoggerInstance.Msg("no scenario.json; idle");
-                phase = -1;
-                return;
-            }
+            LoggerInstance.Msg("no scenario.json; idle");
+            phase = -1;
+            return;
+        }
+        if (capture) src = marker;
+        // Only a file made for this launch counts (record.sh / pc_game.sh write it right before): an older one is
+        // left behind by a crash, and the owner's next game must save as normal.
+        var age = ProfileLock.AgeMinutes(src);
+        if (age >= ProfileLock.MaxAgeMinutes)
+        {
+            LoggerInstance.Msg($"{Path.GetFileName(src)} is {age:F0} minutes old (left behind?): idle, the profile saves as normal");
+            batch = false;
+            phase = -1;
+            return;
+        }
+        // From here on the owner's profile is never written in this process (ProfileLock); quit when that can't be
+        // made sure of, before the menu and any match (the saves are already skipped by then).
+        if (!ProfileLock.Start(HarmonyInstance, dir))
+        {
+            LoggerInstance.Error("SimRecorder: profile lock not in place: no scenario, quitting before any match");
+            batch = false;
+            phase = -1;
+            Application.Quit();
+            return;
+        }
+        if (capture)
+        {
+            LoggerInstance.Msg($"profile_lock.txt ({age:F1} minutes old): a capture launch, the profile is not saved; no scenario");
+            phase = -1;
+            return;
         }
         try
         {
@@ -731,6 +910,13 @@ public class Recorder : MelonMod
         }
         else
             Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path));
+        if (Sc.full_textures)
+        {
+            var full = new Il2CppSystem.Nullable<Il2CppAssets.Scripts.Unity.Display.AssetScale>(Il2CppAssets.Scripts.Unity.Display.AssetScale.Full);
+            Il2CppAssets.Scripts.Unity.Display.DeviceScaleCheck.deviceScale = full;
+            Il2CppAssets.Scripts.Unity.Display.DeviceScaleCheck.desiredDeviceScale = full;
+            LoggerInstance.Msg($"full textures: {Il2CppAssets.Scripts.Unity.Display.DeviceScaleCheck.DeviceScale}");
+        }
         // Keep simulating while the window is in the background.
         Application.runInBackground = true;
         // Recording runs are silent (user's rule): AudioListener.volume is runtime only, the player's
@@ -752,6 +938,7 @@ public class Recorder : MelonMod
     // The next batch scenario: everything one recording leaves behind goes, as a fresh launch has it.
     void ResetForNext()
     {
+        if (Time.captureDeltaTime != 0f) Time.captureDeltaTime = 0f;
         FreeplayKick = false;
         FreeplayEntered = false;
         FreeplayWatch = 0;
@@ -778,6 +965,10 @@ public class Recorder : MelonMod
         LastAreas.Clear();
         HeroLevelLines.Clear();
         shotTaken.Clear();
+        spawnDone.Clear();
+        CosmeticNote = "";
+        UpgradeChecks.Clear(); UpgradeAnswers.Clear();
+        uiDone.Clear();
         weaponNamed.Clear();
         stageFailed.Clear();
         stageStarted.Clear();
@@ -852,6 +1043,19 @@ public class Recorder : MelonMod
     void Step()
     {
         if (phase >= 40) { BatchStep(); return; }
+        if (Sc != null && Sc.visual_seed > 0 && phase >= 1) Stage("visual seeds", () => Visual.Seed(Sc.visual_seed, phase == 2 ? Recorded : 0));
+        // A scene with shots: each drawn frame is 1/60 s of game time (Time.captureDeltaTime), as the simulation's own
+        // step, so particles and animations advance as at 60 fps however long a frame with a PNG save takes
+        // (2026-12-24: Super Monkey's 0.1 s hand blur lived one picture). Back to 0 when the scene ends.
+        if (phase == 2 && Sc.shots.Count + Sc.event_fire.Count + Sc.event_hit.Count > 0 && !Sc.perf && Time.captureDeltaTime != 1f / 60f)
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            LoggerInstance.Msg($"SimRecorder: captureDeltaTime 1/60 (shots) at recorded frame {Recorded}");
+            Out?.WriteLine($"# capture_dt 1/60 {Recorded}");
+        }
+        if (phase == 2 && Sc.visual_seed > 0 && !uiDone.Contains("visual_restart") && Visual.Hold()) return;
+        if (phase == 2 && Sc.visual_seed > 0) { if (uiDone.Add("visual_restart")) Stage("visual restart", () => Visual.Restart(HarmonyInstance, Out)); else Visual.Tick(); }
+        else Visual.Clock = -1f;
         if (phase == 2 && Speed > 1 && !Sc.fx && !Sc.perf)
         {
             Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier = Speed;
@@ -1038,6 +1242,11 @@ public class Recorder : MelonMod
                     }
                     catch (Exception e) { Done("error: " + e.Message); return; }
                 }
+                // CHIMPS ("Clicks") never asks the profile for knowledge: LoadGame's enumerator
+                // (_LoadGameEnumerator_d__7.MoveNext @0x18052c760) sets InGame's ActiveKnowledge to
+                // ActiveKnowledge.NoKnowledge for that mode, so ActiveKnowledgePatch can't apply.
+                if (Sc.mk && string.Equals(Sc.mode, "Clicks", StringComparison.OrdinalIgnoreCase))
+                { Done("error: knowledge: mode Clicks (CHIMPS) plays without Monkey Knowledge; use Standard"); return; }
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
@@ -1148,6 +1357,16 @@ public class Recorder : MelonMod
                     if (Time.realtimeSinceStartup - PropsCreatedAt < 1f) return;
                 }
                 var sim = InGame.instance.bridge.simulation;
+                // (Scenario.start_phase: wait for the flush phase; given up, and said so, after 10 s.)
+                if (Sc.start_phase >= 0 && (sim.time.elapsed + Sc.start_gap) % 60 != Sc.start_phase % 60)
+                {
+                    if (phaseWaitSince < 0) phaseWaitSince = Time.realtimeSinceStartup;
+                    if (Time.realtimeSinceStartup - phaseWaitSince < 10f) return;
+                    LoggerInstance.Msg($"start_phase {Sc.start_phase}: not reached in 10 s (elapsed {sim.time.elapsed}); starting anyway");
+                    phaseMissed = true;
+                }
+                else phaseMissed = false;
+                phaseWaitSince = -1f;
                 if (Sc.cash >= 0) sim.SetCash(Sc.cash, -1);
                 // Plenty of lives so a leak doesn't end the recording; fast forward (the
                 // simulation steps the same, just more per frame).
@@ -1280,6 +1499,15 @@ public class Recorder : MelonMod
                 }
                 for (int k = 0; k < Sc.towers.Count; k++)
                     if (specT[k] != null) Recorder.SetPoint(specT[k], Sc.towers[k], k);
+                // A scenario that asks for knowledge must play with exactly those masks, or no
+                // recording at all (CHIMPS games got ActiveKnowledge.NoKnowledge and empty headers).
+                if (Sc.mk)
+                {
+                    var want = string.Join(",", ExpectedMasks().Select(x => x.ToString("x")));
+                    var ak = InGame.instance.ActiveKnowledge;
+                    var got = ak == null || ak.masks == null ? "none" : string.Join(",", Enumerable.Range(0, ak.masks.Length).Select(i => ak.masks[i].ToString("x")));
+                    if (got != want) { Done($"error: knowledge: scenario asks for {want}, the game plays with {got}"); return; }
+                }
                 DumpMap(sim);
                 if (Sc.mkdump)
                 {
@@ -1331,10 +1559,18 @@ public class Recorder : MelonMod
                 }
                 catch (Exception e) { LoggerInstance.Msg("boss header: " + e.Message); }
                 SyncedRandomLog.Flush(sim);
+                try
+                {
+                    int er = Sc.end_round >= 0 ? Sc.end_round : (!string.IsNullOrEmpty(Sc.boss) ? 139 : -1);
+                    if (er >= 0) { LoggerInstance.Msg($"SimRecorder: endRound {sim.map.spawner.endRound} -> {er}"); sim.map.spawner.endRound = er; }
+                }
+                catch (Exception e) { LoggerInstance.Msg("end_round: " + e.Message); }
                 // Simulation.DistributeXp's inputs: the map difficulty's XP scale and the rating.
                 var xs = Simulation.trackDifficultyXpScale;
                 var xsl = new List<string>();
                 for (int k = 0; xs != null && k < xs.Length; k++) xsl.Add(F(xs[k]));
+                if (NoTrophy) Out.WriteLine("# no_trophy " + (CosmeticNote == "" ? "(GetPlayerCosmetics not called before the start)" : CosmeticNote));
+                try { Out.WriteLine("# seasonal_props " + (InGameData.CurrentGame != null && InGameData.CurrentGame.DisableMapSeasonalProps ? "off" : "on")); } catch (Exception e) { Out.WriteLine("# seasonal_props err " + e.Message); }
                 Out.WriteLine($"# xpscale {string.Join(",", xsl)} map {sim.model.map.mapDifficulty} rating {F(sim.model.selectedDifficultyRating)} endRound {sim.map.spawner.endRound}");
                 // With cgprobe: "# cg bloonId arrayPointer": which BloonModels share one
                 // collisionGroup array (CollisionGroupData.precalculatedOffset is per array).
@@ -1400,7 +1636,7 @@ public class Recorder : MelonMod
                     if (Sc.towers[k].place_frame >= 0) Out.WriteLine($"# place {k} {Sc.towers[k].place_frame}");
                     if (Sc.towers[k].sell_frame >= 0 && !Sc.spec_index) Out.WriteLine($"# sell {k} {Sc.towers[k].sell_frame}");
                 }
-                if (Sc.fx || Sc.shots.Count > 0)
+                if (Sc.fx || Sc.shots.Count + Sc.event_fire.Count + Sc.event_hit.Count > 0)
                 {
                     FxOut = new StreamWriter(Path.Combine(dir, Sc.name + ".fx"), false, new UTF8Encoding(false));
                     FxOut.WriteLine($"# SimRecorder effects {Sc.name}: U unityFrame recordedFrame time screenW screenH; C camera name depth cullingMask pos rot fov ortho orthoSize aspect; S path pos rot lossyScale count playing simSpace; q quad corners(4 x xyz) u0 v0 u1 v1 rgba (BakeMesh, world); m mesh-mode vertexCount triCount boundsMin boundsMax; R sprite path pos rot lossyScale sprite size color order; T text path pos rot lossyScale fontSize color text");
@@ -1429,9 +1665,10 @@ public class Recorder : MelonMod
                     sim.SetHealth((float)Sc.lives, true);
                     Out?.WriteLine("# lives " + Sc.lives.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                 }
+                Out?.WriteLine($"# start_elapsed {sim.time.elapsed} {(Sc.start_phase >= 0 ? (Sc.start_phase % 60).ToString() : "-1")}{(phaseMissed ? " missed" : "")}");
                 InGame.instance.bridge.SetRound(Sc.round - 1, false);
                 InGame.instance.bridge.StartRound();
-                LoggerInstance.Msg($"round set {Sc.round - 1}, start requested; current {sim.GetCurrentRound()}");
+                LoggerInstance.Msg($"round set {Sc.round - 1}, start requested at elapsed {sim.time.elapsed}; current {sim.GetCurrentRound()}");
                 phase = 2;
                 checkPlaced = true;
                 break;
@@ -1601,6 +1838,24 @@ public class Recorder : MelonMod
                     saveExitAt = Recorded + Math.Max(0, Sc.save_exit_delay);
                     Out?.WriteLine($"# save_round_ended {Sc.save_exit_round} {Recorded}");
                 }
+                for (int si = 0; si < Sc.spawn.Count; si++)
+                {
+                    var sp = Sc.spawn[si];
+                    if (string.IsNullOrEmpty(sp.id) || spawnDone.Contains(si) || Recorded < sp.frame) continue;
+                    spawnDone.Add(si);
+                    try
+                    {
+                        int cnt = Math.Max(1, sp.count);
+                        var sarr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppAssets.Scripts.Models.Rounds.BloonEmissionModel>(cnt);
+                        for (int i = 0; i < cnt; i++)
+                            sarr[i] = new Il2CppAssets.Scripts.Models.Rounds.BloonEmissionModel(sp.id, 0f, sp.id, false, (Il2CppAssets.Scripts.Models.TowerSets.TowerSet)0);
+                        InGame.instance.bridge.SpawnBloons(sarr, InGame.instance.bridge.simulation.GetCurrentRound(), 0);
+                        Out?.WriteLine($"# spawn {Recorded} {sp.id} {cnt}");
+                        LoggerInstance.Msg($"SimRecorder: sent {cnt} {sp.id} at recorded frame {Recorded}");
+                    }
+                    catch (Exception e) { LoggerInstance.Msg("spawn: " + e.Message); Out?.WriteLine("# spawn err " + e.Message); }
+                }
+                UiActions();
                 if (!saveExited && ((Sc.save_exit > 0 && Recorded >= Sc.save_exit) || (saveExitAt >= 0 && Recorded >= saveExitAt)))
                 {
                     SaveExit();
@@ -1674,8 +1929,41 @@ public class Recorder : MelonMod
     void RecordFx()
     {
         int f = Recorded;
-        if (Sc.shots.Contains(f) && shotTaken.Add(f))
-            MelonCoroutines.Start(Shot(Path.Combine(dir, Sc.name + "_" + f + ".png")));
+        // A scenario with shots: a pop-up the game opens over the board (CHIMPS' mode-info panel at the start,
+        // 2026-12-23: it covered ace_paragon_r40_carpet's frame-300 picture) is closed as soon as it shows, as its OK
+        // would close it (PopupScreen.HideAllPopups, hints too). UI only; the simulation never waits on it.
+        if (Sc.shots.Count > shotTaken.Count)
+        {
+            try
+            {
+                var pop = Il2CppAssets.Scripts.Unity.UI_New.Popups.PopupScreen.instance;
+                if (pop != null && pop.IsPopupActive())
+                {
+                    pop.DismissAllHints(); pop.HideAllPopups();
+                    LoggerInstance.Msg($"SimRecorder: pop-up closed at recorded frame {f} (shots pending)");
+                    FxOut?.WriteLine($"# popup_closed {f}");
+                }
+            }
+            catch (Exception e) { LoggerInstance.Msg("popup close: " + e.Message); }
+        }
+        // Each listed frame once, on the first rendered frame at or after it: at speed > 1 Recorded moves several
+        // frames per rendered frame, so an exact match was mostly never met (no shots saved). The file keeps the
+        // listed frame's name; the frame really shown is logged (and written to the .fx file).
+        if (Sc.event_fire.Count + Sc.event_hit.Count > 0) Stage("events", () => Events(f));
+        foreach (var s in Sc.shots)
+            if (s <= f && shotTaken.Add(s))
+            {
+                LoggerInstance.Msg($"SimRecorder: shot {s} taken at recorded frame {f}");
+                FxOut?.WriteLine($"# shot {s} {f}");
+                bool covered = false;
+                try { covered = Il2CppAssets.Scripts.Unity.UI_New.Popups.PopupScreen.instance?.IsPopupActive() ?? false; } catch (Exception) { }
+                if (covered) { LoggerInstance.Msg($"SimRecorder: shot {s}: a pop-up is still open"); FxOut?.WriteLine($"# shot_covered {s} {f}"); }
+                MelonCoroutines.Start(Shot(Path.Combine(dir, Sc.name + "_" + s + ".png"), Sc.visual_seed > 0 ? s : -1));
+            }
+        if (Sc.lab_frame >= 0 && f >= Sc.lab_frame && uiDone.Add("lab"))
+            Stage("particle lab", () => Visual.Lab(FxOut, Sc));
+        if (Sc.renderer_dump.Count == 2 && f >= Sc.renderer_dump[0] && f <= Sc.renderer_dump[1])
+            try { var rb = new StringBuilder(); RendererDump(rb, f); FxOut?.Write(rb.ToString()); } catch (Exception e) { FxOut?.WriteLine("# renderer_dump err " + e.Message); }
         if (!Sc.fx || f < Sc.fx_from || f > Sc.fx_to) return;
         var sb = new StringBuilder();
         sb.Append("U ").Append(Time.frameCount).Append(' ').Append(f).Append(' ').Append(F(Time.time)).Append(' ')
@@ -1692,6 +1980,31 @@ public class Recorder : MelonMod
         Stage("sprites", () => FxSprites(sb));
         Stage("texts", () => FxTexts(sb));
         FxOut.Write(sb.ToString());
+    }
+
+    // Scenario.event_fire / event_hit.
+    string eventsOf;
+    int eventProj, eventFire, eventHit;
+    long eventDamage;
+    void Events(int f)
+    {
+        var sim = InGame.instance.bridge.simulation;
+        int top = -1; long damage = 0;
+        var ps = sim.factory.GetFactory<Projectile>().up.list;
+        for (int k = 0; k < ps.Count; k++) { var p = ps[k]; if (p != null && !p.IsDestroyed) top = Math.Max(top, (int)p.Id.Id); }
+        var ts = sim.factory.GetFactory<Tower>().up.list;
+        for (int k = 0; k < ts.Count; k++) { var t = ts[k]; if (t != null && !t.IsDestroyed) damage += t.damageDealt; }
+        if (eventsOf != Sc.name) { eventsOf = Sc.name; eventProj = top; eventDamage = damage; eventFire = eventHit = -1; }
+        if (f < Sc.event_from) { eventProj = Math.Max(eventProj, top); eventDamage = damage; return; }
+        void At(string what, List<int> after)
+        {
+            Out?.WriteLine($"# event {what} {f}");
+            foreach (var a in after) if (!Sc.shots.Contains(f + a)) Sc.shots.Add(f + a);
+        }
+        if (eventFire < 0 && Sc.event_fire.Count > 0 && top > eventProj) { eventFire = f; At("fire", Sc.event_fire); }
+        if (eventHit < 0 && Sc.event_hit.Count > 0 && damage > eventDamage) { eventHit = f; At("hit", Sc.event_hit); }
+        bool all = (eventFire >= 0 || Sc.event_fire.Count == 0) && (eventHit >= 0 || Sc.event_hit.Count == 0);
+        if (all && Sc.shots.Count > 0) Sc.frames = Math.Min(Sc.frames, Sc.shots.Max() + Sc.event_tail);
     }
 
     // Each capture step in its own method: an interop member the runtime lacks fails when its
@@ -1806,6 +2119,36 @@ public class Recorder : MelonMod
         }
     }
 
+    static void RendererDump(StringBuilder sb, int f)
+    {
+        sb.Append("# renderer_dump ").Append(f).Append(' ').Append(Time.frameCount).Append('\n');
+        foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+        {
+            if (r == null || !r.gameObject.activeInHierarchy) continue;
+            var m = r.sharedMaterial;
+            var b = r.bounds;
+            sb.Append("RD ").Append(PathOf(r.transform)).Append(' ').Append(r.GetIl2CppType().Name).Append(' ').Append(r.enabled ? 1 : 0).Append(' ').Append(r.isVisible ? 1 : 0).Append(' ')
+              .Append(m == null ? "-" : m.name.Replace(' ', '_')).Append(' ').Append(m?.shader == null ? "-" : m.shader.name.Replace(' ', '_')).Append(' ')
+              .Append(r.sortingLayerName.Replace(' ', '_')).Append(' ').Append(r.sortingOrder).Append(' ').Append(V(b.min)).Append(' ').Append(V(b.max)).Append('\n');
+        }
+        foreach (var c in UnityEngine.Object.FindObjectsOfType<Canvas>())
+        {
+            if (c == null || !c.gameObject.activeInHierarchy) continue;
+            sb.Append("CV ").Append(PathOf(c.transform)).Append(' ').Append((int)c.renderMode).Append(' ').Append(c.sortingOrder).Append(' ').Append(c.enabled ? 1 : 0).Append(' ').Append(F(c.scaleFactor)).Append('\n');
+        }
+        foreach (var g in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Graphic>())
+        {
+            if (g == null || !g.enabled || !g.gameObject.activeInHierarchy || g.canvas == null) continue;
+            var rt = g.rectTransform; var cs = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4); rt.GetWorldCorners(cs);
+            var cam = g.canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : g.canvas.worldCamera;
+            var a = RectTransformUtility.WorldToScreenPoint(cam, cs[0]); var z = RectTransformUtility.WorldToScreenPoint(cam, cs[2]);
+            var col = g.color;
+            sb.Append("UG ").Append(PathOf(g.transform)).Append(' ').Append(g.GetIl2CppType().Name).Append(' ').Append(g.material == null ? "-" : g.material.name.Replace(' ', '_')).Append(' ')
+              .Append(F(col.r)).Append(' ').Append(F(col.g)).Append(' ').Append(F(col.b)).Append(' ').Append(F(col.a)).Append(' ')
+              .Append(F(a.x)).Append(' ').Append(F(a.y)).Append(' ').Append(F(z.x)).Append(' ').Append(F(z.y)).Append('\n');
+        }
+    }
+
     static void FxSprites(StringBuilder sb)
     {
         foreach (var sr in UnityEngine.Object.FindObjectsOfType<SpriteRenderer>())
@@ -1840,9 +2183,94 @@ public class Recorder : MelonMod
     // A screenshot once the frame is drawn (WaitForEndOfFrame): CaptureScreenshotAsTexture, its
     // pixels written as a PNG here (ScreenCapture.CaptureScreenshot's file name can't be passed:
     // the runtime lacks the span method that string marshalling needs).
-    static System.Collections.IEnumerator Shot(string path)
+    /// Scenario.select / pause_frame, once each, on the first rendered frame at or after their frame.
+    void UiActions()
+    {
+        int f = Recorded;
+        foreach (var s in Sc.select)
+        {
+            string key = $"sel {s.tower} {s.frame}", ckey = "close " + key;
+            if (f >= s.frame && uiDone.Add(key))
+            {
+                try
+                {
+                    var tw = s.tower >= 0 && s.tower < Sc.towers.Count ? Sc.towers[s.tower] : null;
+                    // The scenario tower's own simulation id (SpecIds, start and mid-run placements); a tower
+                    // that is gone (merged into a Paragon) is found as the one standing nearest its place.
+                    int want = SpecIds.TryGetValue(s.tower, out var sid) ? sid : -1;
+                    Il2CppAssets.Scripts.Unity.Bridge.TowerToSimulation best = null, byId = null; double bd = double.MaxValue;
+                    var e = InGame.instance.bridge.GetAllTowers().GetEnumerator().Cast<Il2CppSystem.Collections.IEnumerator>();
+                    while (e.MoveNext())
+                    {
+                        var tts = e.Current.Cast<Il2CppAssets.Scripts.Unity.Bridge.TowerToSimulation>();
+                        if (tts.tower == null) continue;
+                        if (tts.tower.Id.Id == want) byId = tts;
+                        if (tw == null) continue;
+                        var pos = tts.tower.Position;
+                        double d = (pos.X - tw.x) * (pos.X - tw.x) + (pos.Y - tw.y) * (pos.Y - tw.y);
+                        if (d < bd) { bd = d; best = tts; }
+                    }
+                    if (byId != null) best = byId;
+                    if (best == null) { LoggerInstance.Msg($"SimRecorder select {s.tower}: no tower"); Out?.WriteLine($"# select_missing {s.tower} {f}"); continue; }
+                    LocalInput()?.SetSelected(best);
+                    LoggerInstance.Msg($"SimRecorder select {s.tower}: id {want}, {(byId != null ? "found" : "gone, nearest")} #{best.tower.Id.Id}");
+                    LoggerInstance.Msg($"SimRecorder select {s.tower} ({best.tower.towerModel.name}) at frame {f}");
+                    Out?.WriteLine($"# selected {s.tower} {best.tower.towerModel.name.Replace(' ', '_')} {f}");
+
+                }
+                catch (Exception ex) { LoggerInstance.Msg($"select {s.tower}: {ex.Message}"); }
+            }
+            // The shot shot_after recorded frames after it opened (the run is faster than real time even at speed 1).
+            if (s.shot_after >= 0 && f >= s.frame + s.shot_after && uiDone.Contains(key) && uiDone.Add("shot " + key))
+            {
+                string now = "none";
+                try { var st = LocalInput()?.SelectedTower; if (st?.tower != null) now = st.tower.towerModel.name.Replace(' ', '_') + "#" + st.tower.Id.Id; } catch (Exception) { }
+                Out?.WriteLine($"# select_shot {s.tower} {s.frame} {f} {now}");
+                LoggerInstance.Msg($"SimRecorder select shot {s.tower}: selected now {now}");
+                MelonCoroutines.Start(Shot(Path.Combine(dir, $"{Sc.name}_select_{s.tower}_{s.frame}.png")));
+            }
+            if (f >= (s.close >= 0 ? s.close : s.frame + 120) && uiDone.Contains(key) && uiDone.Add(ckey))
+            {
+                try { LocalInput()?.CancelSelection(); Out?.WriteLine($"# deselected {s.tower} {f}"); }
+                catch (Exception ex) { LoggerInstance.Msg($"deselect {s.tower}: {ex.Message}"); }
+            }
+        }
+        if (Sc.cursor_test_frame >= 0 && f >= Sc.cursor_test_frame)
+            try { var sim = InGame.instance.bridge.simulation; var im = sim.GetInputManager(InGame.instance.bridge.GetInputId()); im?.SetCursor(20f, 20f, true, false); }
+            catch (Exception ex) { if (uiDone.Add("cursortest")) LoggerInstance.Msg("cursor test: " + ex.Message); }
+        if (Sc.pause_frame >= 0 && f >= Sc.pause_frame && uiDone.Add("pause"))
+            MelonCoroutines.Start(PauseFor(f));
+    }
+
+    /// The local player's InputManager (InGame.InputManagers: the local player's first).
+    static Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager LocalInput()
+    {
+        var en = InGame.instance.InputManagers.GetEnumerator().Cast<Il2CppSystem.Collections.IEnumerator>();
+        return en.MoveNext() ? en.Current.Cast<Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager>() : null;
+    }
+
+    System.Collections.IEnumerator PauseFor(int f)
+    {
+        AllowPause = true;
+        try { Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.OpenPauseMenu(); } catch (Exception ex) { LoggerInstance.Msg("pause: " + ex.Message); }
+        AllowPause = false;
+        LoggerInstance.Msg($"SimRecorder pause menu at frame {f}");
+        Out?.WriteLine($"# paused {f}");
+        float t0 = Time.realtimeSinceStartup; bool shot = Sc.pause_shot_delay < 0;
+        while (Time.realtimeSinceStartup - t0 < Sc.pause_seconds)
+        {
+            if (!shot && Time.realtimeSinceStartup - t0 >= Sc.pause_shot_delay) { shot = true; MelonCoroutines.Start(Shot(Path.Combine(dir, $"{Sc.name}_pause_{f}.png"))); }
+            yield return null;
+        }
+        try { Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.CloseCurrentMenu(); } catch (Exception ex) { LoggerInstance.Msg("unpause: " + ex.Message); }
+        Out?.WriteLine($"# unpaused {Recorded}");
+    }
+
+    static System.Collections.IEnumerator Shot(string path, int state = -1)
     {
         yield return new WaitForEndOfFrame();
+        if (state >= 0 && FxOut != null)
+            try { Visual.State(FxOut, state, Recorded); } catch (Exception e) { FxOut?.WriteLine("# visual state err " + e.Message); }
         Texture2D tex = null;
         try
         {
@@ -2292,7 +2720,11 @@ public class Recorder : MelonMod
         ownerProTiers = null;
         proLine = null;
     }
-    public override void OnApplicationQuit() => RestoreProfileExtras();
+    public override void OnApplicationQuit()
+    {
+        RestoreProfileExtras();
+        if (ProfileLock.On) ProfileLock.LogTotals("at exit");
+    }
 
     /// InGameData.CreateNewInstance + SetupBoss for the scenario's boss (see phase 0's boss game); the
     /// boss type.
@@ -2579,7 +3011,11 @@ public class Recorder : MelonMod
         if (!perfStarted)
         {
             perfStarted = true;
-            HarmonyInstance.UnpatchSelf();
+            // Everything of ours comes off except the profile lock's methods, which stay patched throughout (no
+            // gap in which a save, on any thread, could get through).
+            var lockMethods = new HashSet<System.Reflection.MethodBase>(ProfileLock.Required().Where(x => x.m != null).Select(x => x.m));
+            foreach (var m in HarmonyInstance.GetPatchedMethods().ToList())
+                if (!ProfileLock.On || !lockMethods.Contains(m)) HarmonyInstance.Unpatch(m, HarmonyPatchType.All, HarmonyInstance.Id);
             // Never the real end of a game: the victory / defeat blocks go back on (called once a
             // game, no per-frame cost).
             try
@@ -2743,10 +3179,13 @@ public class Recorder : MelonMod
     {
         // (The profile's Double Cash / Fast Track back as they were, whatever ended the run.)
         RestoreProfileExtras();
+        if (Time.captureDeltaTime != 0f) Time.captureDeltaTime = 0f;
         PerfClose(why);
         BakeSnapshotPatch.Flush();
         Out?.WriteLine("# end " + why);
         Out?.Flush();
+        LoggerInstance.Msg($"SimRecorder: real cursor kept out {SimCursorBlock.Blocked} times");
+        SimCursorBlock.Blocked = 0;
         Out?.Dispose();
         Out = null;
         FxOut?.WriteLine("# end " + why);
@@ -2944,6 +3383,27 @@ static class NoBossProfilePatch
 /// InGame.EndTrackAnalytics (@0x180dcdce0, from InGame.Quit) while a scenario is loaded (incl. the batch's
 /// QuitToMainMenu, phase 40): analytics only (bridge reads, AnalyticsManager posts). Its
 /// RetrieveTopScoreAndPostAnalytics (@0x180ddcdb0) reads the boss event record and threw on x_boss_*.
+/// (On InternalGatherCosmetics, not GetPlayerCosmetics: Il2CppInterop's trampoline for GetPlayerCosmetics fails on
+/// its Nullable<bool> argument (NullReferenceException in Buffer.Memmove, 2026-12-24: every map load timed out).
+/// GetPlayerCosmetics' normal path fills the selected tower skins into the info, then returns
+/// InternalGatherCosmetics(info, enabled Trophy Store items); an empty info from there is its
+/// disablePlayerCosmetics result.)
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Models.CosmeticHelper), "InternalGatherCosmetics")]
+static class NoTrophyCosmeticsPatch
+{
+    static int N(Il2CppSystem.Object d) { try { return d == null ? 0 : d.Cast<Il2CppSystem.Collections.ICollection>().Count; } catch (Exception) { return -1; } }
+    static void Postfix(ref Il2CppAssets.Scripts.Models.PlayerCosmeticInfo __result)
+    {
+        if (!Recorder.NoTrophy || __result == null) return;
+        var r = __result;
+        string skins = "";
+        try { if (r.towerCosmetics != null) foreach (var kv in r.towerCosmetics) skins += (skins == "" ? "" : ",") + kv.Key; } catch (Exception) { }
+        Recorder.CosmeticNote = $"towerCosmetics {N(r.towerCosmetics)} [{skins}] bloonAssetChanges {N(r.bloonAssetChanges)} bloonDecals {N(r.bloonDecals)} bloonPopFX {N(r.bloonPopFX)} globalBloonPopFX {(string.IsNullOrEmpty(r.globalBloonPopFX) ? "-" : r.globalBloonPopFX)} powerAssetChanges {N(r.powerAssetChanges)} frontier {N(r.frontierTowerCosmetics)}";
+        MelonLogger.Msg("SimRecorder: player cosmetics hidden (no_trophy): " + Recorder.CosmeticNote);
+        __result = new Il2CppAssets.Scripts.Models.PlayerCosmeticInfo();
+    }
+}
+
 [HarmonyPatch(typeof(InGame), "EndTrackAnalytics")]
 static class NoEndAnalyticsPatch
 {
@@ -2967,6 +3427,48 @@ static class NoBossTierQueryPatch
     }
 }
 
+/// The real mouse kept out of the game (2026-12-23: 179 of the differing recordings had cursor frames, which
+/// steer Heli Pilot / Dartling / Ace / Chinook through FollowTouchSetting): while a scenario sets up or records,
+/// Simulation.Input.InputManager.SetCursor gets an inactive cursor at 0,0 (the state of a run with the mouse off
+/// the window), unless the scenario sets real_cursor. Counted; a frame whose cursor is still active writes
+/// "# cursor_leak".
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.Input.InputManager), nameof(Il2CppAssets.Scripts.Simulation.Input.InputManager.SetCursor))]
+static class SimCursorBlock
+{
+    internal static int Blocked;
+    internal static bool Setting;
+    /// The scripted pointer for recorded frame n: (x, y, active).
+    internal static (float x, float y, bool on) At(int n)
+    {
+        var pts = Recorder.Sc?.pointer;
+        (float, float, bool) r = (0f, 0f, false);
+        if (pts == null) return r;
+        foreach (var e in pts)
+        {
+            if (e == null || e.Count < 4 || e[0] > n) break;
+            r = ((float)e[1], (float)e[2], e[3] != 0);
+        }
+        return r;
+    }
+    /// Before each simulated frame (SimFramePatch prefix): the pointer for the frame about to run.
+    internal static void Apply(Simulation sim, int next)
+    {
+        if (Recorder.Sc == null || Recorder.Sc.real_cursor || Recorder.Sc.pointer.Count == 0) return;
+        var (x, y, on) = At(next);
+        var im = sim.GetInputManager(InGame.instance.bridge.GetInputId());
+        if (im == null) return;
+        Setting = true;
+        try { im.SetCursor(x, y, on, false); } finally { Setting = false; }
+    }
+    static void Prefix(ref float __0, ref float __1, ref bool __2)
+    {
+        if (Recorder.Sc == null || Recorder.Sc.real_cursor) return;
+        var (x, y, on) = At(Recorder.Recorded + 1);
+        if (!Setting && (__2 != on || __0 != x || __1 != y)) Blocked++;
+        __0 = x; __1 = y; __2 = on;
+    }
+}
+
 /// MenuManager.OpenPauseMenu while a scenario sets up or records: skipped (the 6 custom maps stuck at
 /// frame 0 paused, PauseScreenUI loaded ~1 s after the bake PNG's frame hitch). The caller is logged.
 [HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.Menu.MenuManager), nameof(Il2CppAssets.Scripts.Unity.Menu.MenuManager.OpenPauseMenu))]
@@ -2979,6 +3481,269 @@ static class NoPauseMenuPatch
         MelonLogger.Msg("SimRecorder: blocked MenuManager.OpenPauseMenu while recording; from " + string.Join(" | ", st));
         return false;
     }
+}
+
+/// A recording or capture launch never writes the owner's profile (2026-12-22: tonight's runs overwrote the Tutorial
+/// save, removed the Logs / BB ones and added XP, tower XP, games played and unlock progress). Every change a run makes
+/// to ProfileModel stays in memory and is gone when the game exits. On (ProfileLock.On, never cleared in the process)
+/// from OnInitializeMelon, before login and the first save, when a scenario.json, a batch/ file or a profile_lock.txt
+/// marker younger than 15 minutes is there; an older one (left behind by a crash) leaves the game idle with saving on.
+///  1. The saves skipped: Btd6Player.SaveNow (@0x1817ae110); OnlineProfileManager.Upload / RunUpload (the server;
+///     a completed Task returned); LiNK FileKeyValueStorage.Save(key, bytes) (@0x1833b5200, where every LiNK file
+///     save ends: GetFilePath then File.WriteAllBytes) and PlayerPrefsKeyValueStorage.Save. (Player<T>.SaveAndGetBinary
+///     is not patched: its local write goes through the storage Save, and the string it returns stays the real one.)
+///  2. The disk under them, for a path inside a LiNK profile folder (...\local\link\...): File.WriteAll* /
+///     AppendAll* and File.Move / Copy / Replace / Delete do nothing. A FileStream constructor that writes (a FileAccess
+///     with Write, or no FileAccess and a FileMode other than Open / OpenOrCreate) is sent to
+///     UserData/SimRecorder/profile_sink/ through `ref string __0`, if the self-test shows that takes effect;
+///     otherwise such a FileStream logs an error and ends the process before the constructor runs. (Rewriting
+///     __args has no effect on these native calls: profile-lock-1, 2026-12-22.) Reads are never touched.
+///  3. A self-test before the menu, required for the start: every target found and patched; WriteAllBytes on a test
+///     path of the same shape does nothing, also over an existing file; that file still reads back with its own
+///     content (ReadAllBytes, OpenRead, FileStream Open/Read); Copy / Move / Delete leave it alone; a skipped Upload
+///     is a completed Task. (The FileStream redirect is tried and logged, not required.) Anything wrong: logged, no
+///     scenario, Application.Quit (with layer 1 already on).
+static class ProfileLock
+{
+    internal static bool On, Patching;
+    /// FileStream: 0 trying (the self-test), 1 the redirect takes effect, -1 it doesn't (a write ends the process).
+    internal static int FsRedirect;
+    internal static string Sink;
+    internal static readonly Type[] Classes = { typeof(ProfileLockSaves), typeof(ProfileLockUpload), typeof(ProfileLockFileStream), typeof(ProfileLockFileWrite), typeof(ProfileLockFileOps) };
+    /// Applies the lock's patches (the first time here, again after a perf run's UnpatchSelf).
+    internal static void Apply(HarmonyLib.Harmony h)
+    {
+        Patching = true;
+        foreach (var c in Classes) h.CreateClassProcessor(c, true).Patch();   // (allowUnannotatedType)
+    }
+    internal static int Redirected, Skipped, Saves;
+    internal const double MaxAgeMinutes = 15;
+    internal static double AgeMinutes(string p) => (DateTime.UtcNow - File.GetLastWriteTimeUtc(p)).TotalMinutes;
+    internal static bool InProfile(string p) => p != null && p.Replace('/', '\\').IndexOf("\\local\\link\\", StringComparison.OrdinalIgnoreCase) >= 0;
+    internal static string Redirect(string p, string how)
+    {
+        if (!On || !InProfile(p)) return p;
+        Redirected++;
+        MelonLogger.Msg($"SimRecorder: profile write sent to the sink ({how} {Path.GetFileName(p)})");
+        return Path.Combine(Sink, Path.GetFileName(p));
+    }
+    internal static bool Allow(string op, string a, string b = null)
+    {
+        if (!On || (!InProfile(a) && !InProfile(b))) return true;
+        Skipped++;
+        MelonLogger.Msg($"SimRecorder: profile file {op} skipped ({Path.GetFileName(a)}{(b != null ? " -> " + Path.GetFileName(b) : "")})");
+        return false;
+    }
+    internal static bool Skip(System.Reflection.MethodBase m)
+    {
+        if (!On) return true;
+        Saves++;
+        MelonLogger.Msg("SimRecorder: profile save skipped (" + m.DeclaringType?.Name + "." + m.Name + ")");
+        return false;
+    }
+    internal static void LogTotals(string when) =>
+        MelonLogger.Msg($"SimRecorder: profile lock {when}: saves skipped {Saves}, writes sent to the sink {Redirected}, file operations skipped {Skipped}");
+
+    static Type T(string n) => AccessTools.TypeByName(n);
+    /// Every method the lock must have patched (null entries = not found).
+    internal static List<(string name, System.Reflection.MethodBase m)> Required()
+    {
+        var r = new List<(string, System.Reflection.MethodBase)>();
+        void Add(string n, System.Reflection.MethodBase m) => r.Add((n, m));
+        Add("Btd6Player.SaveNow", AccessTools.Method(typeof(Il2CppAssets.Scripts.Unity.Player.Btd6Player), "SaveNow"));
+        Add("OnlineProfileManager.Upload", AccessTools.Method(typeof(Il2CppAssets.Scripts.Utils.OnlineProfileManager), "Upload"));
+        Add("OnlineProfileManager.RunUpload", AccessTools.Method(typeof(Il2CppAssets.Scripts.Utils.OnlineProfileManager), "RunUpload"));
+        var fk = T("Il2CppNinjaKiwi.LiNK.Client.LocalStorage.FileKeyValueStorage");
+        Add("FileKeyValueStorage.Save", fk == null ? null : AccessTools.Method(fk, "Save", new[] { typeof(string), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>) }));
+        var pp = T("Il2CppNinjaKiwi.LiNK.Client.LocalStorage.PlayerPrefsKeyValueStorage");
+        Add("PlayerPrefsKeyValueStorage.Save", pp == null ? null : AccessTools.Method(pp, "Save", new[] { typeof(string), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>) }));
+        Add("File.WriteAllBytes", AccessTools.Method(typeof(Il2CppSystem.IO.File), "WriteAllBytes", new[] { typeof(string), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>) }));
+        foreach (var m in ProfileLockFileOps.Targets()) Add("File." + m.Name + "/" + m.GetParameters().Length, m);
+        foreach (var c in ProfileLockFileStream.Targets()) Add("FileStream.ctor/" + c.GetParameters().Length, c);
+        return r;
+    }
+
+    /// Turns the lock on, then proves it; false = quit now.
+    internal static bool Start(HarmonyLib.Harmony h, string dir)
+    {
+        // Order: nothing hooked yet, patch, then On, then the checks and the self-test.
+        bool early = false;
+        try
+        {
+            foreach (var (name, m) in Required())
+            {
+                var info = m == null ? null : HarmonyLib.Harmony.GetPatchInfo(m);
+                if (info != null && info.Prefixes.Any(p => p.owner == h.Id)) { MelonLogger.Error("SimRecorder: profile lock: hooked before the start: " + name); early = true; }
+            }
+            if (!early) MelonLogger.Msg("SimRecorder: profile lock: nothing hooked before the start");
+        }
+        catch (Exception e) { MelonLogger.Error("SimRecorder: profile lock: the before-start check threw " + e.Message); }
+        try { Apply(h); }
+        catch (Exception e) { MelonLogger.Error("SimRecorder: profile lock: patching threw " + e.GetType().Name + ": " + e.Message); }
+        On = true;
+        Sink = Path.Combine(dir, "profile_sink");
+        try
+        {
+            if (Directory.Exists(Sink)) Directory.Delete(Sink, true);
+            Directory.CreateDirectory(Sink);
+            bool ok = true;
+            var req = Required();
+            int nFs = req.Count(x => x.name.StartsWith("FileStream")), nOps = req.Count(x => x.name.StartsWith("File.") && !x.name.StartsWith("File.WriteAllBytes"));
+            MelonLogger.Msg($"SimRecorder: profile lock: {nFs} FileStream constructors, {nOps} File operations");
+            if (nFs < 5 || nOps < 5) { MelonLogger.Error("SimRecorder: profile lock: fewer than 5 FileStream constructors or File operations found"); ok = false; }
+            foreach (var (name, m) in req)
+            {
+                var info = m == null ? null : HarmonyLib.Harmony.GetPatchInfo(m);
+                if (info == null || !info.Prefixes.Any(p => p.owner == h.Id)) { MelonLogger.Error("SimRecorder: profile lock: not patched: " + name + (m == null ? " (not found)" : "")); ok = false; }
+            }
+            MelonLogger.Msg($"SimRecorder: profile lock: {req.Count} methods checked");
+
+            // The test folder has the profile folder's shape; it is never the owner's. keep.Save is made again
+            // before each check, so one failure doesn't fail the others.
+            var pd = Path.Combine(dir, "profile_lock_selftest", "960090", "local", "link", "PRODUCTION", "current");
+            if (Directory.Exists(pd)) Directory.Delete(pd, true);
+            Directory.CreateDirectory(pd);
+            var keep = Path.Combine(pd, "keep.Save");
+            var content = new byte[] { 7, 8, 9, 10 };
+            string P(string n) => Path.Combine(pd, n);
+            void Fresh() { foreach (var f in Directory.GetFiles(pd)) File.Delete(f); File.WriteAllBytes(keep, content); }   // (System.IO: never patched)
+            bool Same(byte[] a) => a != null && a.SequenceEqual(content);
+            bool Check(string what, bool c) { MelonLogger.Msg($"SimRecorder: profile lock self-test {what}: {(c ? "ok" : "FAILED")}"); return c; }
+            var one = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>(1);
+            byte[] ReadStream(Il2CppSystem.IO.FileStream s) { var b = new List<byte>(); int x; while ((x = s.ReadByte()) >= 0) b.Add((byte)x); s.Close(); return b.ToArray(); }
+
+            Fresh(); Il2CppSystem.IO.File.WriteAllBytes(P("a.tmp"), one);
+            ok &= Check("WriteAllBytes skipped", !File.Exists(P("a.tmp")));
+            Fresh(); Il2CppSystem.IO.File.WriteAllBytes(keep, one);
+            ok &= Check("WriteAllBytes over a file", Same(File.ReadAllBytes(keep)));
+            Fresh(); ok &= Check("ReadAllBytes", Same(Il2CppSystem.IO.File.ReadAllBytes(keep)));
+            Fresh(); ok &= Check("OpenRead", Same(ReadStream(Il2CppSystem.IO.File.OpenRead(keep))));
+            Fresh(); ok &= Check("FileStream Open Read", Same(ReadStream(new Il2CppSystem.IO.FileStream(keep, Il2CppSystem.IO.FileMode.Open, Il2CppSystem.IO.FileAccess.Read, Il2CppSystem.IO.FileShare.Read))));
+            Fresh(); Il2CppSystem.IO.File.Copy(keep, P("d.tmp"), true);
+            ok &= Check("Copy", Same(File.ReadAllBytes(keep)) && !File.Exists(P("d.tmp")));
+            Fresh(); Il2CppSystem.IO.File.Move(keep, P("e.tmp"));
+            ok &= Check("Move", File.Exists(keep) && Same(File.ReadAllBytes(keep)) && !File.Exists(P("e.tmp")));
+            Fresh(); Il2CppSystem.IO.File.Delete(keep);
+            ok &= Check("Delete", File.Exists(keep) && Same(File.ReadAllBytes(keep)));
+            var t = Il2CppAssets.Scripts.Utils.OnlineProfileManager.Upload(null, null);
+            ok &= Check("Upload returns a completed Task", t != null && t.IsCompleted);
+
+            // Tried, not required: does `ref string __0` move a FileStream write to the sink? (FsRedirect 0 = trying.)
+            FsRedirect = 0;
+            Fresh();
+            var fs = new Il2CppSystem.IO.FileStream(P("b.tmp"), Il2CppSystem.IO.FileMode.Create); fs.WriteByte(1); fs.Close();
+            fs = new Il2CppSystem.IO.FileStream(P("c.tmp"), Il2CppSystem.IO.FileMode.OpenOrCreate, Il2CppSystem.IO.FileAccess.Write, Il2CppSystem.IO.FileShare.None); fs.WriteByte(1); fs.Close();
+            bool redirects = !File.Exists(P("b.tmp")) && !File.Exists(P("c.tmp")) && File.Exists(Path.Combine(Sink, "b.tmp")) && File.Exists(Path.Combine(Sink, "c.tmp"));
+            FsRedirect = redirects ? 1 : -1;
+            MelonLogger.Msg(redirects ? "SimRecorder: profile lock: FileStream writes to a profile path go to the sink"
+                                      : "SimRecorder: profile lock: the FileStream redirect doesn't take effect: a FileStream write to a profile path ends the game");
+            Fresh();
+            MelonLogger.Msg("SimRecorder: profile lock self-test " + (ok ? "ok" : "FAILED"));
+            Redirected = Skipped = Saves = 0;
+            if (Directory.Exists(Sink)) foreach (var f in Directory.GetFiles(Sink)) File.Delete(f);
+            return ok;
+        }
+        catch (Exception e) { MelonLogger.Error("SimRecorder: profile lock self-test threw " + e.GetType().Name + ": " + e.Message); return false; }
+    }
+}
+
+/// Saves that return nothing: skipped.
+// (No [HarmonyPatch]: MelonLoader's PatchAll never sees it; only ProfileLock.Apply patches it, so an idle game hooks nothing.)
+static class ProfileLockSaves
+{
+    static bool Prepare() => ProfileLock.Patching;
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        yield return AccessTools.Method(typeof(Il2CppAssets.Scripts.Unity.Player.Btd6Player), "SaveNow");
+        var arr = typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>);
+        foreach (var n in new[] { "Il2CppNinjaKiwi.LiNK.Client.LocalStorage.FileKeyValueStorage", "Il2CppNinjaKiwi.LiNK.Client.LocalStorage.PlayerPrefsKeyValueStorage" })
+        {
+            var t = AccessTools.TypeByName(n);
+            var m = t == null ? null : AccessTools.Method(t, "Save", new[] { typeof(string), arr });
+            if (m != null) yield return m;   // (a missing one fails the self-test)
+        }
+    }
+    static bool Prefix(System.Reflection.MethodBase __originalMethod) => ProfileLock.Skip(__originalMethod);
+}
+
+/// OnlineProfileManager.Upload / RunUpload (static, return Il2CppSystem.Threading.Tasks.Task; Upload's only caller
+/// is SaveNow, which awaits nothing but is skipped too, RunUpload's is Upload): skipped with a completed Task, so
+/// anything that waits on it goes on at once.
+// (No [HarmonyPatch]: MelonLoader's PatchAll never sees it; only ProfileLock.Apply patches it, so an idle game hooks nothing.)
+static class ProfileLockUpload
+{
+    static bool Prepare() => ProfileLock.Patching;
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        yield return AccessTools.Method(typeof(Il2CppAssets.Scripts.Utils.OnlineProfileManager), "Upload");
+        yield return AccessTools.Method(typeof(Il2CppAssets.Scripts.Utils.OnlineProfileManager), "RunUpload");
+    }
+    static bool Prefix(System.Reflection.MethodBase __originalMethod, ref Il2CppSystem.Threading.Tasks.Task __result)
+    {
+        if (ProfileLock.Skip(__originalMethod)) return true;
+        __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
+        return false;
+    }
+}
+
+/// FileStream(path, mode[, access, share, ...]): a write into a profile folder goes to the sink; reads stay.
+// (No [HarmonyPatch]: MelonLoader's PatchAll never sees it; only ProfileLock.Apply patches it, so an idle game hooks nothing.)
+static class ProfileLockFileStream
+{
+    static bool Prepare() => ProfileLock.Patching;
+    internal static IEnumerable<System.Reflection.MethodBase> Targets() =>
+        AccessTools.GetDeclaredConstructors(typeof(Il2CppSystem.IO.FileStream))
+            .Where(c => { var p = c.GetParameters(); return p.Length >= 2 && p[0].ParameterType == typeof(string) && p[1].ParameterType == typeof(Il2CppSystem.IO.FileMode); });
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods() => Targets();
+    static void Prefix(ref string __0, object[] __args)
+    {
+        if (!ProfileLock.On || __args.Length < 2 || !ProfileLock.InProfile(__0)) return;
+        try
+        {
+            int mode = Convert.ToInt32(__args[1]);
+            // FileMode: 1 CreateNew, 2 Create, 3 Open, 4 OpenOrCreate, 5 Truncate, 6 Append; FileAccess: 1 Read, 2 Write, 3 ReadWrite.
+            bool writes = __args.Length >= 3 ? (Convert.ToInt32(__args[2]) & 2) != 0 : mode != 3 && mode != 4;
+            if (!writes)
+            {
+                if (__args.Length == 2 && mode == 4) MelonLogger.Msg("SimRecorder: profile FileStream OpenOrCreate (read/write) left in place: " + Path.GetFileName(__0));
+                return;
+            }
+            if (ProfileLock.FsRedirect >= 0) { __0 = ProfileLock.Redirect(__0, "FileStream"); return; }
+            // The redirect doesn't take effect: the constructor would write the owner's file, so the game ends here,
+            // before it runs (Application.Quit would let it run and save on the way out).
+            MelonLogger.Error("SimRecorder: profile lock: a FileStream write to the profile (" + Path.GetFileName(__0) + "): ending the game now");
+            ProfileLock.LogTotals("at the forced end");
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+        }
+        catch (Exception e) { MelonLogger.Error("SimRecorder: profile lock FileStream prefix: " + e.Message); }
+    }
+}
+
+/// File.WriteAllBytes / WriteAllText / WriteAllLines / AppendAll* on a profile path: nothing happens.
+// (No [HarmonyPatch]: MelonLoader's PatchAll never sees it; only ProfileLock.Apply patches it, so an idle game hooks nothing.)
+static class ProfileLockFileWrite
+{
+    static bool Prepare() => ProfileLock.Patching;
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+        AccessTools.GetDeclaredMethods(typeof(Il2CppSystem.IO.File))
+            .Where(m => (m.Name.StartsWith("WriteAll") || m.Name.StartsWith("AppendAll")) && m.GetParameters().Length >= 2
+                        && m.GetParameters()[0].ParameterType == typeof(string) && m.ReturnType == typeof(void));
+    static bool Prefix(System.Reflection.MethodBase __originalMethod, object[] __args) =>
+        ProfileLock.Allow(__originalMethod.Name, __args.Length > 0 ? __args[0] as string : null);
+}
+
+/// File.Move / Copy / Replace / Delete on a profile path: nothing happens.
+// (No [HarmonyPatch]: MelonLoader's PatchAll never sees it; only ProfileLock.Apply patches it, so an idle game hooks nothing.)
+static class ProfileLockFileOps
+{
+    static bool Prepare() => ProfileLock.Patching;
+    internal static IEnumerable<System.Reflection.MethodBase> Targets() =>
+        AccessTools.GetDeclaredMethods(typeof(Il2CppSystem.IO.File))
+            .Where(m => (m.Name == "Move" || m.Name == "Copy" || m.Name == "Replace" || m.Name == "Delete") && m.ReturnType == typeof(void)
+                        && m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(string));
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods() => Targets();
+    static bool Prefix(System.Reflection.MethodBase __originalMethod, object[] __args) =>
+        ProfileLock.Allow(__originalMethod.Name, __args.Length > 0 ? __args[0] as string : null, __args.Length > 1 ? __args[1] as string : null);
 }
 
 [HarmonyPatch(typeof(InGame), nameof(InGame.OnVictory))]
@@ -3045,7 +3810,7 @@ static class RotProbePatch
     static void Prefix(Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Attack.Behaviors.RotateToTarget __instance)
     {
         var w = Recorder.Out;
-        if (Recorder.Sc == null || w == null || !Recorder.Sc.rotprobe) return;
+        if (Recorder.Sc == null || w == null || !Recorder.Sc.rotprobe || !Recorder.InDetail) return;
         try
         {
             var at = __instance.attack; var t = at.tower; var tp = at.target.Position;
@@ -3056,7 +3821,7 @@ static class RotProbePatch
     static void Postfix(Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Attack.Behaviors.RotateToTarget __instance)
     {
         var w = Recorder.Out;
-        if (Recorder.Sc == null || w == null || !Recorder.Sc.rotprobe) return;
+        if (Recorder.Sc == null || w == null || !Recorder.Sc.rotprobe || !Recorder.InDetail) return;
         try { var t = __instance.attack.tower; w.WriteLine($"RQ {Recorder.Recorded} {t.Id.Id} {Recorder.F(t.Rotation)}"); } catch { }
     }
 }
@@ -3068,7 +3833,7 @@ static class SetRotationPatch
     static void Postfix(Il2CppAssets.Scripts.Simulation.Bloons.Bloon __instance, float __0)
     {
         var w = Recorder.Out;
-        if (Recorder.Sc == null || w == null || !Recorder.Sc.canhitmoab) return;
+        if (Recorder.Sc == null || w == null || !Recorder.Sc.canhitmoab || !Recorder.InDetail) return;
         try { if (__instance.bloonModel.isMoab) w.WriteLine($"SR {Recorder.Recorded} {__instance.Id.Id} {Recorder.F(__0)} {Recorder.F(__instance.Rotation)}"); } catch { }
     }
 }
@@ -3240,7 +4005,7 @@ static class ApplyRotationPatch
     static void Postfix(Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Attack.Behaviors.RotateToTarget __instance)
     {
         var w = Recorder.Out;
-        if (Recorder.Sc == null || w == null || !Recorder.Sc.canhitmoab) return;
+        if (Recorder.Sc == null || w == null || !Recorder.Sc.canhitmoab || !Recorder.InDetail) return;
         try
         {
             var at = __instance.attack; var tw = at?.tower;
@@ -3334,7 +4099,8 @@ static class SimulatePatch
                     int mi = Recorder.MainIndex(sim, tw);
                     var bridge = InGame.instance.bridge;
                     var before = tw.towerModel.name;
-                    Il2CppSystem.Action<bool> cb = (Il2CppSystem.Action<bool>)(ok => MelonLogger.Msg($"SimRecorder upgrade callback {ok}"));
+                    int cid = ++Recorder.upgradeCid;
+                    Il2CppSystem.Action<bool> cb = (Il2CppSystem.Action<bool>)(ok => { Recorder.UpgradeAnswers[cid] = ok; MelonLogger.Msg($"SimRecorder upgrade callback {ok}"); });
                     if (u.path == 3)
                     {
                         float cost = 0;
@@ -3344,7 +4110,10 @@ static class SimulatePatch
                     }
                     else bridge.UpgradeTower(bridge.GetInputId(), tw.Id, u.path, 0, cb);
                     if (!tw.IsDestroyed) Recorder.SetPoint(tw, ts, kk);
-                    Recorder.Out?.WriteLine($"# upgrade {mi} {u.path} {f}");
+                    // (The replay forces every "# upgrade" line: one the game refused (no cash, path closed,
+                    // max tier) is written "# upgrade_refused mi path f model" instead, 2026-12-23. The
+                    // purchase lands with the next frame, so it is judged then: UpgradeChecks.)
+                    Recorder.UpgradeChecks.Add((tw.Id.Id, before, mi, u.path, f, cid));
                     MelonLogger.Msg($"SimRecorder upgrade spec {kk} (tower {mi}) path {u.path} at frame {f}: {before} -> {(tw.IsDestroyed ? "(gone)" : tw.towerModel.name)}");
                 });
             }
@@ -3432,6 +4201,22 @@ static class SimulatePatch
                             }));
                             return;
                         }
+                        if (a.points.Count > 0)
+                        {
+                            var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Il2CppAssets.Scripts.Simulation.SMath.Vector2>(a.points.Count);
+                            var txt = new List<string>();
+                            for (int q2 = 0; q2 < a.points.Count; q2++)
+                            {
+                                float x = a.points[q2].Count > 0 ? a.points[q2][0] : 0f, y = a.points[q2].Count > 1 ? a.points[q2][1] : 0f;
+                                arr[q2] = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(x, y);
+                                txt.Add($"{Recorder.F(x)},{Recorder.F(y)}");
+                            }
+                            bridge.ApplyTargetTypeData(bridge.GetInputId(), tw.Id, tw.TargetType, arr);
+                            var pd = new Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.CustomInputData();
+                            pd.vector2ValueArr = arr;
+                            bridge.SetAbilityCustomInputData(bridge.GetInputId(), tw.Id, ab.Id, pd);
+                            Recorder.Out?.WriteLine($"# tabilitypoints {mi} {mname.Replace(' ', '_')} {f} {string.Join(";", txt)}");
+                        }
                         bool ok = true;
                         if (a.force) ab.Activate(true);
                         else if (ab.IsReady(false) && ab.CanUseAbility()) ab.Activate(false);
@@ -3460,6 +4245,7 @@ static class SimulatePatch
     {
         var w = Recorder.Out;
         if (w == null || Recorder.Sc == null || Recorder.Recorded >= Recorder.Sc.frames) return;
+        try { SimCursorBlock.Apply(__instance, Recorder.Recorded + 1); } catch (Exception) { }
         try
         {
             int rf = Recorder.Recorded;
@@ -3490,6 +4276,7 @@ static class SimulatePatch
     {
         var w = Recorder.Out;
         if (w == null || Recorder.Recorded >= Recorder.Sc.frames) return;
+        try { Recorder.JudgeUpgrades(__instance); } catch (Exception e) { w.WriteLine("# upgrade_check err " + e.GetType().Name); }
         Recorder.Recorded++;
         // Powers too: after their frame, through the bridge.
         foreach (var pw in Recorder.Sc.powers)
@@ -3580,7 +4367,13 @@ static class SimulatePatch
                     var info = pt.investmentInfo;
                     info.totalInvestment = (float)Recorder.Sc.paragon_investment;
                     pt.investmentInfo = info;
+                    // (UpdateDegree @0x181087860 works with the degree and displayDegree it already has:
+                    // unset, they come from the investment again. Until 2026-12-22 every _inv / _auto_hi
+                    // recording stayed at degree 1, its sub-towers made again.)
+                    pt.degree = -1;
+                    pt.displayDegree = -1;
                     pt.UpdateDegree();
+                    Recorder.Out.WriteLine($"# degree {tw.Id.Id} {pt.GetCurrentDegree()}");
                     MelonLogger.Msg($"SimRecorder paragon investment {info.totalInvestment} degree {pt.GetCurrentDegree()} at frame {Recorder.Recorded}");
                 }
             });
@@ -3740,7 +4533,7 @@ static class SimulatePatch
                 var p = b.Position;
                 w.WriteLine($"B {b.Id.Id} {b.bloonModel.id} {Recorder.F(b.distanceTraveled)} {Recorder.F(p.X)} {Recorder.F(p.Y)} {b.health}");
                 // Read-only: "BS id trackScale baseScale globalBloonScale Radius" (scenario "bloonscale").
-                if (Recorder.Sc.bloonscale) w.WriteLine($"BS {b.Id.Id} {Recorder.F(b.trackScale)} {Recorder.F(b.baseScale)} {Recorder.F(b.globalBloonScale)} {Recorder.F(b.Radius)}");
+                if (Recorder.Sc.bloonscale && Recorder.InDetail) w.WriteLine($"BS {b.Id.Id} {Recorder.F(b.trackScale)} {Recorder.F(b.baseScale)} {Recorder.F(b.globalBloonScale)} {Recorder.F(b.Radius)}");
                 // Off its track (MoveWithWind / WindlashBehavior carries): "OT bloon offTrackCount".
                 try { if (b.offTrackCount != 0) w.WriteLine($"OT {b.Id.Id} {b.offTrackCount}"); } catch (Exception) { }
                 // Its offTrackCount when carried: "BO id count".
@@ -3796,7 +4589,7 @@ static class SimulatePatch
                 if (m.Count > 0) w.WriteLine("BM" + line.Substring(1));
             }
         });
-        if (Recorder.Sc.pmprobe) Part("pmtargets", () =>
+        if (Recorder.Sc.pmprobe && Recorder.InDetail) Part("pmtargets", () =>
         {
             foreach (var kv in sim.map.pathManager.targets)
             {
@@ -3846,7 +4639,14 @@ static class SimulatePatch
                 {
                     var im = sim.GetInputManager(t0.owner);
                     if (im != null)
+                    {
                         w.WriteLine($"IN {Recorder.F(im.cursorLocation.x)} {Recorder.F(im.cursorLocation.y)} {(im.cursorActive ? 1 : 0)} {(im.ignoreCursor ? 1 : 0)} {t0.owner}");
+                        if (!Recorder.Sc.real_cursor)
+                        {
+                            var want = SimCursorBlock.At(Recorder.Recorded);
+                            if (im.cursorActive != want.on || (want.on && (im.cursorLocation.x != want.x || im.cursorLocation.y != want.y))) w.WriteLine("# cursor_leak");
+                        }
+                    }
                 }
                 break;
             }
@@ -3964,6 +4764,30 @@ static class SimulatePatch
                     if (hm == null || tr == null) continue;
                     var p = tr.position;
                     w.WriteLine($"HM {t.Id.Id} {Recorder.F(p.X)} {Recorder.F(p.Y)} {Recorder.F(p.Z)} {Recorder.F(tr.rotation.value)} {Recorder.F(hm.currentVelocity.x)} {Recorder.F(hm.currentVelocity.y)} {Recorder.F(hm.lastGroupOffset.x)} {Recorder.F(hm.lastGroupOffset.y)} {hm.pathIndex}");
+                    break;
+                }
+                // Etienne's drones: DroneIdle's counters each frame ("DI ...", the droneidle field).
+                for (int k = 0; Recorder.Sc.droneidle && Recorder.InDetail && ftb != null && k < ftb.Count; k++)
+                {
+                    var di = ftb[k]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.DroneIdle>();
+                    if (di == null) continue;
+                    try
+                    {
+                        string valid = "-", target = "-";
+                        try
+                        {
+                            var ma = di.MainAttack;
+                            if (ma != null)
+                            {
+                                valid = ma.HasValidTarget() ? "1" : "0";
+                                var tbl = ma.target.bloon;
+                                target = tbl == null ? "-1" : tbl.Id.Id.ToString();
+                            }
+                        }
+                        catch (Exception) { }
+                        w.WriteLine($"DI {t.Id.Id} {di.framesSinceValidTarget} {di.framesOutsideOfRange} {di.framesSinceIdleReposition} {di.currentIdleRepositionFrames} {di.inactiveFrames} {di.ignoreTargetingFrames} {valid} {target}");
+                    }
+                    catch (Exception) { }
                     break;
                 }
                 // Rosalia's RosaliaMovement each frame (after it ran): "RM tower x y z rotation velX velY
@@ -4191,6 +5015,12 @@ static class SyncedRandomLog
     {
         try
         {
+            if (Recorder.Sc != null && Recorder.Sc.unsynced_log && Recorder.Recorded > 0 && Recorder.Out != null && Recorder.Recorded < Recorder.Sc.frames)
+            {
+                var u = InGame.instance?.bridge?.Simulation?.unsyncedRandom;
+                if (u != null && u.Pointer == r.Pointer) Recorder.Out.WriteLine($"RU {what} @{HitStack.Callers()}");
+                return;
+            }
             if (Recorder.Sc == null || Recorder.Recorded > 0 || IsSynced(r)) return;
             // Before the .rec opens (towers placed): kept, with the generator, until Flush.
             if (Recorder.Out == null)
@@ -4906,9 +5736,7 @@ static class ActiveKnowledgePatch
         var value = __result;
         if (Recorder.Sc == null || !Recorder.Sc.mk || !Recorder.MkArmed || value == null) return;
         var ak = new Il2CppAssets.Scripts.Data.Knowledge.ActiveKnowledge();
-        var m = new ulong[] { 0xffffffff, 0x3fffffff, 0x3fffff, 0x1fffff, 0x1fff, 0x7fff };
-        if (!string.IsNullOrEmpty(Recorder.Sc.mk_masks))
-            m = System.Array.ConvertAll(Recorder.Sc.mk_masks.Split(','), x => System.Convert.ToUInt64(x.Trim(), 16));
+        var m = Recorder.ExpectedMasks();
         ak.masks = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<ulong>(m);
         if (value != null) ak.version = value.version;
         __result = ak;
@@ -5334,5 +6162,288 @@ static class MapClickedLogPatch
         if (Recorder.Sc == null || Recorder.Out == null) return;
         Recorder.Out.WriteLine($"# mapclicked {(string.IsNullOrEmpty(interactableName) ? "-" : interactableName.Replace(' ', '_'))} {Recorder.Recorded}");
         MelonLogger.Msg($"SimRecorder: Map.InteractableClicked {interactableName} frame {Recorder.Recorded}");
+    }
+}
+
+/// The picture's own state (Scenario.visual_seed, lab_frame): seeds, clocks, particles, animators, display places.
+static unsafe class Visual
+{
+    static readonly HashSet<int> seeded = new();
+    static string F(float v) => v.ToString("R", CultureInfo.InvariantCulture);
+    static string V(Vector3 v) => F(v.x) + "," + F(v.y) + "," + F(v.z);
+    static string Q(Quaternion q) => F(q.x) + "," + F(q.y) + "," + F(q.z) + "," + F(q.w);
+
+    static string PathOf(Transform t)
+    {
+        var s = t.gameObject.name;
+        for (var p = t.parent; p != null; p = p.parent) s = p.gameObject.name + "/" + s;
+        return s.Replace(' ', '_');
+    }
+
+    // FNV-1a of the system's path below its prefab root ("Name(Clone)"): the same for every copy of a prefab.
+    public static uint SeedOf(string path, int salt)
+    {
+        int cut = 0;
+        for (int i = path.IndexOf("(Clone)", StringComparison.Ordinal); i >= 0; i = path.IndexOf("(Clone)", i + 1, StringComparison.Ordinal))
+            cut = path.LastIndexOf('/', i) + 1;
+        uint h = 2166136261;
+        foreach (char ch in path.Substring(cut).Replace("(Clone)", "")) h = (h ^ (byte)ch) * 16777619;
+        h = (h ^ (uint)salt) * 16777619;
+        return h == 0 ? 1 : h;
+    }
+
+    // Each drawn frame: UnityEngine.Random starts from the recorded frame; each particle system not seen before gets its
+    // seed once it isn't playing (a pooled copy or a prototype: Unity refuses a new seed while one plays; a map's own system,
+    // which plays from the start, is stopped, seeded and started again).
+    public static void Seed(int salt, int frame)
+    {
+        UnityEngine.Random.InitState(salt * 7919 + frame);
+        foreach (var ps in Resources.FindObjectsOfTypeAll<ParticleSystem>())
+        {
+            if (ps == null || !seeded.Add(ps.GetInstanceID())) continue;
+            bool on = ps.gameObject.activeInHierarchy && ps.isPlaying;
+            if (on) ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            ps.useAutoRandomSeed = false;
+            ps.randomSeed = SeedOf(PathOf(ps.transform), salt);
+            if (on) ps.Play(false);
+        }
+    }
+
+    /// The shaders' clock (_Time) while a seeded scene records: RestartClock at its first drawn frame, 1/60 s more each; -1: the game's own.
+    public static float Clock = -1f;
+    const float RestartClock = 100f;
+    static int ticks;
+    static bool timePatched;
+    public static void Tick() { Clock = RestartClock + ++ticks / 60f; InGame.instance.stepTarget = 0; }
+
+    static float holdSince = -1f;
+    static int holdFrames;
+    /// Before the restart the simulation stands still until the towers' models are loaded (their number of frames differs per launch).
+    /// Then InGame.stepTarget, the time left over between two steps (InGame.UpdateSimulation @0x180de4d00), is 0 and stays it: every
+    /// display is drawn at its place + speed x that time (UnityDisplayNode.SetPosition @0x18187eec0), a fixed part of a step off otherwise.
+    public static bool Hold()
+    {
+        if (holdSince < 0f) { holdSince = Time.realtimeSinceStartup; holdFrames = 0; }
+        bool wait = ++holdFrames < 60 || Time.realtimeSinceStartup - holdSince < 2f || (Time.deltaTime > 0f && holdFrames < 900); // (the restart's own frame takes no step)
+        Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused = wait;
+        InGame.instance.stepTarget = wait ? -1000 : 0;
+        if (!wait) holdSince = -1f;
+        return wait;
+    }
+    static void ShaderTime(ref float time) { if (Clock >= 0f) time = Clock; }
+
+    // The first drawn frame of a seeded scene: everything that runs since the map loaded (for a time no two launches share)
+    // starts again: particle systems, animators (state time 0), PlayableAnimatorSimple (time 0; a random speed becomes 1).
+    public static void Restart(HarmonyLib.Harmony h, TextWriter o)
+    {
+        ticks = 0; Clock = RestartClock;
+        // (The hand pointer is a sprite in the scene: it would be in the pictures.)
+        foreach (var c in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Cursor>()) c.gameObject.SetActive(false);
+        if (!timePatched)
+        {
+            timePatched = true;
+            var m = AccessTools.Method(typeof(UnityEngine.Rendering.Universal.ScriptableRenderer), "SetShaderTimeValues");
+            h.Patch(m, new HarmonyMethod(AccessTools.Method(typeof(Visual), nameof(ShaderTime))));
+        }
+        int np = 0, na = 0, ns = 0;
+        foreach (var ps in UnityEngine.Object.FindObjectsOfType<ParticleSystem>())
+        {
+            if (ps == null || !ps.isPlaying) continue;
+            ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            ps.Play(false); np++;
+        }
+        foreach (var an in UnityEngine.Object.FindObjectsOfType<Animator>())
+        {
+            if (an == null || !an.isActiveAndEnabled || an.runtimeAnimatorController == null) continue;
+            for (int l = 0; l < an.layerCount; l++) an.Play(an.GetCurrentAnimatorStateInfo(l).fullPathHash, l, 0f);
+            na++;
+        }
+        foreach (var pa in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.PlayableAnimatorSimple>())
+        {
+            if (pa == null || !pa.IsInitialized) continue;
+            if (pa.randomizeSpeed) pa.PlaybackSpeed = 1f;
+            pa.Time = 0; ns++;
+        }
+        // The towers' own player (no Unity controller): its state from the start; the idle variants, chosen at random, stay out
+        // (MonkeyAnimationController.SelectIdleHighQuality: only the attack-ready idle or the plain one).
+        int nm = 0;
+        foreach (var pa in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.PlayableAnimator>())
+        {
+            if (pa == null || !pa.isActiveAndEnabled || pa.currentAnimation == null) continue;
+            pa.SetAnimationTime(0f); nm++;
+        }
+        // (Eyes blink every 300 to 699 frames at random: open and off.)
+        foreach (var eb in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.EyesBlink>())
+            if (eb != null) { eb.EndBlink(); eb.enabled = false; }
+        if (!idlePatched)
+        {
+            idlePatched = true;
+            h.Patch(AccessTools.Method(typeof(Il2CppAssets.Scripts.Unity.Display.Animation.MonkeyAnimationController), "SelectIdleHighQuality"),
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(Visual), nameof(PlainIdle))));
+        }
+        o?.WriteLine($"# visual_restart particles {np} animators {na} simple {ns} monkeys {nm}");
+    }
+
+    static bool idlePatched;
+    static void PlainIdle(Il2CppAssets.Scripts.Unity.Display.Animation.MonkeyAnimationController __instance, ref int __result)
+    {
+        if (Clock >= 0f && __result != 0 && __result != __instance.AttackIdleIndex) __result = 0;
+    }
+
+    static IntPtr getParticles, getState, particleClass;
+    static int particleSize;
+
+    static string S(IntPtr p) => System.Runtime.InteropServices.Marshal.PtrToStringAnsi(p);
+
+    static void Layout(TextWriter o, IntPtr cls, string name, int depth)
+    {
+        IntPtr it = IntPtr.Zero, f;
+        while ((f = IL2CPP.il2cpp_class_get_fields(cls, ref it)) != IntPtr.Zero)
+        {
+            if ((IL2CPP.il2cpp_field_get_flags(f) & 0x10) != 0) continue; // static
+            var ty = IL2CPP.il2cpp_field_get_type(f);
+            // (Offsets count the object header, 16 bytes.)
+            o.WriteLine($"LF {name}.{S(IL2CPP.il2cpp_field_get_name(f))} {IL2CPP.il2cpp_field_get_offset(f) - 16} {S(IL2CPP.il2cpp_type_get_name(ty))}");
+            var fc = IL2CPP.il2cpp_class_from_type(ty);
+            if (depth < 4 && IL2CPP.il2cpp_class_is_valuetype(fc) && S(IL2CPP.il2cpp_class_get_namespace(fc)) != "System")
+                Layout(o, fc, name + "." + S(IL2CPP.il2cpp_field_get_name(f)), depth + 1);
+        }
+    }
+
+    static void Find(TextWriter o)
+    {
+        if (particleClass != IntPtr.Zero) return;
+        var pc = Il2CppInterop.Runtime.Il2CppClassPointerStore<ParticleSystem>.NativeClassPtr;
+        IntPtr it = IntPtr.Zero, m;
+        while ((m = IL2CPP.il2cpp_class_get_methods(pc, ref it)) != IntPtr.Zero)
+        {
+            var n = S(IL2CPP.il2cpp_method_get_name(m));
+            uint k = IL2CPP.il2cpp_method_get_param_count(m);
+            if (n == "GetParticles" && k == 1)
+            {
+                var pt = IL2CPP.il2cpp_method_get_param(m, 0);
+                var tn = S(IL2CPP.il2cpp_type_get_name(pt));
+                if (!tn.Contains("[]")) continue;
+                getParticles = m;
+                particleClass = IL2CPP.il2cpp_class_get_element_class(IL2CPP.il2cpp_class_from_type(pt));
+                uint al = 0;
+                particleSize = IL2CPP.il2cpp_class_value_size(particleClass, ref al);
+            }
+            if (n == "GetPlaybackState" && k == 0) getState = m;
+        }
+        o.WriteLine($"# particle size {particleSize} state {(getState != IntPtr.Zero ? 1 : 0)}");
+        if (particleClass != IntPtr.Zero) Layout(o, particleClass, "P", 0);
+        if (getState != IntPtr.Zero) Layout(o, IL2CPP.il2cpp_class_from_type(IL2CPP.il2cpp_method_get_return_type(getState)), "S", 0);
+    }
+
+    // The living particles as the engine keeps them, base64 (the LF lines name the fields).
+    static string Particles(ParticleSystem ps)
+    {
+        int n = ps.particleCount;
+        if (n <= 0 || getParticles == IntPtr.Zero) return "-";
+        var arr = IL2CPP.il2cpp_array_new(particleClass, (ulong)n);
+        void* a = (void*)arr;
+        IntPtr ex = IntPtr.Zero;
+        var h = IL2CPP.il2cpp_gchandle_new(arr, true);
+        IL2CPP.il2cpp_runtime_invoke(getParticles, IL2CPP.Il2CppObjectBaseToPtrNotNull(ps), &a, ref ex);
+        string r = ex != IntPtr.Zero ? "!" : Convert.ToBase64String(new ReadOnlySpan<byte>((byte*)arr + 32, n * particleSize));
+        IL2CPP.il2cpp_gchandle_free(h);
+        return r;
+    }
+
+    static string Playback(ParticleSystem ps)
+    {
+        if (getState == IntPtr.Zero) return "-";
+        IntPtr ex = IntPtr.Zero;
+        var b = IL2CPP.il2cpp_runtime_invoke(getState, IL2CPP.Il2CppObjectBaseToPtrNotNull(ps), (void**)null, ref ex);
+        if (ex != IntPtr.Zero || b == IntPtr.Zero) return "!";
+        uint al = 0;
+        int n = IL2CPP.il2cpp_class_value_size(IL2CPP.il2cpp_object_get_class(b), ref al);
+        return Convert.ToBase64String(new ReadOnlySpan<byte>((byte*)b + 16, n));
+    }
+
+    static void System1(TextWriter o, string tag, ParticleSystem ps, string path)
+    {
+        var t = ps.transform;
+        o.WriteLine($"{tag} {path} {ps.randomSeed} {(ps.useAutoRandomSeed ? 1 : 0)} {F(ps.time)} {ps.particleCount} {(ps.isPlaying ? 1 : 0)} {(ps.isEmitting ? 1 : 0)} "
+            + $"{V(t.position)} {Q(t.rotation)} {V(t.lossyScale)} {Playback(ps)} {Particles(ps)}");
+    }
+
+    public static void State(TextWriter o, int shot, int frame)
+    {
+        Find(o);
+        o.WriteLine($"VT {shot} {frame} {Time.frameCount} {F(Time.time)} {F(Time.deltaTime)} {F(Time.unscaledTime)} {F(Time.timeScale)} {InGame.instance.bridge.simulation.time.elapsed}");
+        o.WriteLine($"VC {shot} {F(Clock)} {ticks}");
+        foreach (var ps in UnityEngine.Object.FindObjectsOfType<ParticleSystem>())
+            if (ps != null && ps.gameObject.activeInHierarchy) System1(o, "VP", ps, PathOf(ps.transform));
+        foreach (var an in UnityEngine.Object.FindObjectsOfType<Animator>())
+        {
+            if (an == null || !an.isActiveAndEnabled || an.runtimeAnimatorController == null) continue;
+            for (int l = 0; l < an.layerCount; l++)
+            {
+                var st = an.GetCurrentAnimatorStateInfo(l);
+                var ci = an.GetCurrentAnimatorClipInfo(l);
+                string clip = ci.Length > 0 && ci[0].clip != null ? ci[0].clip.name.Replace(' ', '_') : "-";
+                o.WriteLine($"VA {PathOf(an.transform)} {l} {st.shortNameHash} {F(st.normalizedTime)} {F(st.length)} {F(st.speed * st.speedMultiplier)} {F(an.speed)} {clip} {(an.IsInTransition(l) ? 1 : 0)}");
+            }
+        }
+        // VL: PlayableAnimator (path, state, name, seconds, speed); VS: PlayableAnimatorSimple (path, seconds, speed).
+        foreach (var pa in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.PlayableAnimator>())
+            if (pa != null && pa.isActiveAndEnabled && pa.currentAnimation != null)
+                o.WriteLine($"VL {PathOf(pa.transform)} {pa.currentAnimationState} {(pa.currentAnimation.Name ?? "-").Replace(' ', '_')} {F((float)pa.GetCurrentAnimationTime())} {F(pa.playbackSpeed)}");
+        foreach (var pa in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.PlayableAnimatorSimple>())
+            if (pa != null && pa.isActiveAndEnabled && pa.IsInitialized)
+                o.WriteLine($"VS {PathOf(pa.transform)} {F((float)pa.Time)} {F(pa.PlaybackSpeed)}");
+        foreach (var n in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.UnityDisplayNode>())
+        {
+            if (n == null || !n.gameObject.activeInHierarchy) continue;
+            var t = n.transform;
+            // (Last: its first renderer's sorting layer, sortingOrder and material queue.)
+            var r = n.GetComponentInChildren<Renderer>();
+            string so = r == null ? "- 0 0" : $"{(r.sortingLayerName ?? "-").Replace(' ', '_')} {r.sortingOrder} {(r.sharedMaterial != null ? r.sharedMaterial.renderQueue : 0)}";
+            o.WriteLine($"VN {PathOf(t)} {V(t.position)} {Q(t.rotation)} {V(t.lossyScale)} {so}");
+        }
+        o.Flush();
+    }
+
+    public static void Lab(TextWriter o, Scenario sc)
+    {
+        Find(o);
+        o.Flush();
+        var done = new HashSet<string>();
+        foreach (var src in Resources.FindObjectsOfTypeAll<ParticleSystem>())
+        {
+            if (src == null) continue;
+            var path = PathOf(src.transform);
+            if (sc.lab_filter.Count > 0 && !sc.lab_filter.Any(f => path.Contains(f))) continue;
+            // (One copy of each: the path below its prefab root.)
+            uint key = SeedOf(path, 0);
+            if (!done.Add(key.ToString() + src.gameObject.name)) continue;
+            // Only this system's own object: its children are systems of their own here.
+            var go = UnityEngine.Object.Instantiate(src.gameObject);
+            try
+            {
+                for (int i = go.transform.childCount - 1; i >= 0; i--) UnityEngine.Object.DestroyImmediate(go.transform.GetChild(i).gameObject);
+                go.transform.position = Vector3.zero; go.transform.rotation = Quaternion.identity; go.transform.localScale = Vector3.one;
+                go.SetActive(true);
+                var ps = go.GetComponent<ParticleSystem>();
+                foreach (var seed in sc.lab_seeds)
+                {
+                    ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    ps.useAutoRandomSeed = false;
+                    ps.randomSeed = seed;
+                    o.WriteLine($"LB {path} {seed} {sc.lab_steps}");
+                    for (int k = 0; k <= sc.lab_steps; k++)
+                    {
+                        ps.Simulate(k == 0 ? 0f : 1f / 60f, false, k == 0, false);
+                        o.WriteLine($"LS {k} {F(ps.time)} {ps.particleCount} {Playback(ps)} {Particles(ps)}");
+                    }
+                }
+            }
+            catch (Exception e) { o.WriteLine($"# lab {path}: {e.Message.Split('\n')[0]}"); }
+            UnityEngine.Object.DestroyImmediate(go);
+            o.Flush();
+        }
+        o.WriteLine("# lab end");
     }
 }

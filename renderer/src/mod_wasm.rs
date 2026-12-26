@@ -959,7 +959,8 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
         assert!(check_cost(&locals_module(101, 10_000)).is_err());
     }
-    #[test] fn the_example_mods_are_far_under_the_load_caps() {
+    #[test]
+    #[cfg_attr(not(rrbtd6_mod_modules), ignore = "needs the built example mods: sh tools/mod_examples/build_all.sh")] fn the_example_mods_are_far_under_the_load_caps() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mod_examples");
         let mut seen = 0;
         for mod_dir in std::fs::read_dir(&examples).unwrap().flatten() {

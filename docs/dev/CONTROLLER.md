@@ -25,7 +25,8 @@
 | **View** | Powers (in sandbox: the bloon menu) |
 
 **In any menu:** push the left stick or the D-pad and the hand glides to the next button that way. A presses, B goes back, LB and RB
-turn the page, the right stick scrolls. LT held lets the hand go anywhere.
+turn the page, and so does the hand past the page's edge; the right stick scrolls. X goes to the small buttons on a card, where the
+hand shows an X. LT held lets the hand go anywhere.
 
 That's all of it. No holding two buttons together, no button that does something else when tapped, and nothing new on the
 screen: what a player sees is the hand, the shop, the tower panel and the ability bar the game already has. On a PlayStation
@@ -183,6 +184,12 @@ This is reasoning, not a test. The first thing to do with a real controller is t
     hand where it was, unless the player moves it first.
   - Whatever takes a click is somewhere to go. A test reads every click in the source, so a new screen's buttons are found or the test fails, and
     another goes from every button to every other on 600 made-up pages.
+  - **A card or a row is one stop** (the owner, 2026-12-24). Its picture, ribbon, medals and badges are none, and neither are the dots that
+    say which page it is. **X** goes on to the small buttons on it, one after another and then back to the card: a heart, Play, a mod's switch and
+    arrows. A presses, and the stick goes on from the card. The game's own X picture stands on the first one as the hint. A card is whatever is
+    a button with others on it in the game's files (`Target::card`, told by uitree.rs), so a new screen has it by itself.
+  - Past the edge of a page of cards the page turns, where there's an arrow for it, and the hand is on the other end of the same row. LB and RB
+    turn it on every screen with such arrows, also Monkey Knowledge, Insta Monkeys and the Content Browser (`controller::page_turned`).
   - An open dropdown and a popup have the hand to themselves: what lies under them takes no click, so the hand doesn't go there. (Each popup
     says so with `controller::curtain`; a test finds popups that don't.)
   - A new screen with nothing under the hand: it goes to the nearest button by itself, a third of a second after A at the soonest, so that a
@@ -231,7 +238,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   ready, so RT A A A uses three. On the bar D-pad left and right go along it as in a menu, and round its ends, so the last of eight is
   two presses away. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
   back at once, and the next A aims it. When the bar changes because a tower came or went, the hand goes with its ability. If that one
-  is gone, A does nothing for 0.4 s, as it was meant for what's gone. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
+  is gone, A does nothing for 0.4 s, as it was meant for what's gone. The same with none ready while the hand is on an upgrade: it goes back to the map, so RT A never buys a tier. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
   and the hand goes back, also when the game stutters just then.
 - **An open menu or popup in a match** (Powers, Geraldo's shop, the bloon menu, temple, names, sandbox numbers) is a menu like any other:

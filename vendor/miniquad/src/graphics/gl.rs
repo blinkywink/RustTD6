@@ -78,7 +78,11 @@ impl TextureFormat {
             TextureFormat::RGB8 => GL_RGB8,
             TextureFormat::RGBA8 => GL_RGBA8,
             TextureFormat::RGBA16F => GL_RGBA16F,
+            // (RustTD6: 24 bits; 16 over the game's view of 12000 units made near surfaces flicker through each other.)
+            #[cfg(target_arch = "wasm32")]
             TextureFormat::Depth => GL_DEPTH_COMPONENT16,
+            #[cfg(not(target_arch = "wasm32"))]
+            TextureFormat::Depth => GL_DEPTH_COMPONENT24,
             TextureFormat::Depth32 => GL_DEPTH_COMPONENT32,
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => GL_ALPHA,
@@ -95,7 +99,10 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
             TextureFormat::RGB8 => (GL_RGB, GL_RGB, GL_UNSIGNED_BYTE),
             TextureFormat::RGBA8 => (GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE),
             TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_FLOAT),
+            #[cfg(target_arch = "wasm32")]
             TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
+            #[cfg(not(target_arch = "wasm32"))]
+            TextureFormat::Depth => (GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => (GL_ALPHA, GL_ALPHA, GL_UNSIGNED_BYTE),
@@ -171,6 +178,35 @@ impl From<CompareFunc> for GLenum {
     }
 }
 
+/// RRBTD6_OLD_UPLOADS=1: pictures go up as before (to compare).
+fn lean_uploads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| cfg!(not(target_arch = "wasm32")) && std::env::var_os("RRBTD6_OLD_UPLOADS").is_none())
+}
+
+/// Upload copies go back to the driver (RRBTD6_UP_FINISH=1: wait until it is done with them, to compare).
+unsafe fn send_uploads() {
+    static WAIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *WAIT.get_or_init(|| std::env::var_os("RRBTD6_UP_FINISH").is_some()) { glFinish() } else { glFlush() }
+}
+
+/// (rrbtd6) The bound texture's picture in strips of about 1 MB, each flushed. In one piece the driver (Intel, 32.0.101.9150)
+/// makes an upload copy as large as the picture and keeps it for good, and without a last level it also makes room for mipmaps
+/// nobody asked for: 2.5 times the picture's size (`texture_generate_mipmaps` lets the levels in again).
+unsafe fn upload_strips((internal_format, format, pixel_type): (GLenum, GLenum, GLenum), width: u32, height: u32, data: &[u8]) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    // (A new texture's filter reads mipmaps: with it the driver keeps their room whatever the last level is.)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR as _);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal_format as i32, width as i32, height as i32, 0, format, pixel_type, std::ptr::null() as _);
+    let row = data.len() / height.max(1) as usize;
+    let rows = ((1 << 20) / row.max(1)).max(1);
+    for y in (0..height as usize).step_by(rows) {
+        let n = rows.min(height as usize - y);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y as _, width as _, n as _, format, pixel_type, data[y * row..(y + n) * row].as_ptr() as *const _);
+        send_uploads();
+    }
+}
+
 impl Texture {
     pub fn new(
         ctx: &mut GlContext,
@@ -235,6 +271,10 @@ impl Texture {
 
             match source {
                 TextureSource::Empty => {
+                    if lean_uploads() && params.kind == TextureKind::Texture2D {
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR as _);
+                    }
                     // not quite sure if glTexImage2D(null) is really a requirement
                     // but it was like this for quite a while and apparantly it works?
                     glTexImage2D(
@@ -251,6 +291,9 @@ impl Texture {
                 }
                 TextureSource::Bytes(source) => {
                     assert!(params.kind == TextureKind::Texture2D, "incompatible TextureKind and TextureSource. Cubemaps require TextureSource::Array of 6 textures.");
+                    if lean_uploads() {
+                        upload_strips((internal_format, format, pixel_type), params.width, params.height, source);
+                    } else {
                     glTexImage2D(
                         GL_TEXTURE_2D,
                         0,
@@ -262,6 +305,7 @@ impl Texture {
                         pixel_type,
                         source.as_ptr() as *const _,
                     );
+                    }
                 }
                 TextureSource::Array(array) => {
                     if params.kind == TextureKind::CubeMap {
@@ -403,6 +447,10 @@ impl Texture {
                 pixel_type,
                 source.as_ptr() as *const _,
             );
+            // (A big part's upload copy goes back to the driver, as in `upload_strips`.)
+            if source.len() >= 1 << 18 && lean_uploads() {
+                send_uploads();
+            }
         }
 
         ctx.cache.restore_texture_binding(0);
@@ -963,6 +1011,7 @@ impl RenderingBackend for GlContext {
         shader: ShaderSource,
         meta: ShaderMeta,
     ) -> Result<ShaderId, ShaderError> {
+        let _grown = crate::gpu_mem::watch("shaders");
         let (fragment, vertex) = match shader {
             ShaderSource::Glsl { fragment, vertex } => (fragment, vertex),
             _ => panic!("Metal source on OpenGl context"),
@@ -977,9 +1026,11 @@ impl RenderingBackend for GlContext {
         source: TextureSource,
         params: TextureParams,
     ) -> TextureId {
+        let _grown = crate::gpu_mem::watch("textures");
         let texture = Texture::new(self, access, source, params);
         if let TextureOrRenderbuffer::Texture(raw) = &texture.raw {
             crate::gpu_mem::texture(*raw, params.format.size(params.width, params.height) as usize, params.width, params.height);
+            crate::gpu_mem::trace("plain", params.width, params.height, params.format.size(params.width, params.height) as usize);
         } else if let TextureOrRenderbuffer::Renderbuffer(raw) = &texture.raw {
             crate::gpu_mem::texture(0x8000_0000 | *raw, params.format.size(params.width, params.height) as usize * params.sample_count.max(1) as usize, params.width, params.height);
         }
@@ -988,6 +1039,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn new_texture_compressed(&mut self, format: u32, levels: &[(u32, u32, &[u8])]) -> Option<TextureId> {
+        let _grown = crate::gpu_mem::watch("compressed textures");
         let &(w, h, _) = levels.first()?;
         let mut raw: GLuint = 0;
         unsafe {
@@ -996,6 +1048,7 @@ impl RenderingBackend for GlContext {
             self.cache.bind_texture(0, GL_TEXTURE_2D, raw);
             for (k, (lw, lh, data)) in levels.iter().enumerate() {
                 glCompressedTexImage2D(GL_TEXTURE_2D, k as _, format, *lw as _, *lh as _, 0, data.len() as _, data.as_ptr() as _);
+                if lean_uploads() { send_uploads(); }
             }
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels.len().saturating_sub(1) as _);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as _);
@@ -1006,11 +1059,13 @@ impl RenderingBackend for GlContext {
         }
         let params = TextureParams { width: w, height: h, ..Default::default() };
         crate::gpu_mem::texture(raw, levels.iter().map(|l| l.2.len()).sum(), w, h);
+        crate::gpu_mem::trace("compressed", w, h, levels.iter().map(|l| l.2.len()).sum());
         self.textures.0.push(Texture { raw: TextureOrRenderbuffer::Texture(raw), params });
         Some(TextureId(TextureIdInner::Managed(self.textures.0.len() - 1)))
     }
 
     fn delete_texture(&mut self, texture: TextureId) {
+        let _grown = crate::gpu_mem::watch("textures deleted");
         //self.cache.clear_texture_bindings();
 
         let t = self.textures.get(texture);
@@ -1116,6 +1171,7 @@ impl RenderingBackend for GlContext {
         height: u32,
         source: Option<&[u8]>,
     ) {
+        let _grown = crate::gpu_mem::watch("texture resize");
         let mut t = self.textures.get(texture);
         t.resize(self, width, height, source);
         if let TextureIdInner::Managed(tex_id) = texture.0 {
@@ -1123,6 +1179,7 @@ impl RenderingBackend for GlContext {
         };
         if let TextureOrRenderbuffer::Texture(raw) = &t.raw {
             crate::gpu_mem::texture(*raw, t.params.format.size(width, height) as usize, width, height);
+            crate::gpu_mem::trace("resized", width, height, t.params.format.size(width, height) as usize);
         }
     }
     fn texture_read_pixels(&mut self, texture: TextureId, source: &mut [u8]) {
@@ -1130,6 +1187,7 @@ impl RenderingBackend for GlContext {
         t.read_pixels(source);
     }
     fn texture_generate_mipmaps(&mut self, texture: TextureId) {
+        let _grown = crate::gpu_mem::watch("mipmaps");
         let t = self.textures.get(texture);
         let raw = t.raw.texture().expect(
             "texture_generate_mipmaps not yet implemented for RenderBuffer(multisampled) textures",
@@ -1138,9 +1196,13 @@ impl RenderingBackend for GlContext {
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
         unsafe {
+            if lean_uploads() {
+                glTexParameteri(t.params.kind.into(), GL_TEXTURE_MAX_LEVEL, 1000);
+            }
             glGenerateMipmap(t.params.kind.into());
         }
         crate::gpu_mem::mipmapped(raw);
+        crate::gpu_mem::trace("mipmaps", t.params.width, t.params.height, 0);
         self.cache.restore_texture_binding(0);
     }
     fn texture_update_part(
@@ -1152,6 +1214,7 @@ impl RenderingBackend for GlContext {
         height: i32,
         source: &[u8],
     ) {
+        let _grown = crate::gpu_mem::watch("texture updates");
         let t = self.textures.get(texture);
         t.update_texture_part(self, x_offset, y_offset, width, height, source);
     }
@@ -1175,6 +1238,7 @@ impl RenderingBackend for GlContext {
         resolve_img: Option<&[TextureId]>,
         depth_img: Option<TextureId>,
     ) -> RenderPass {
+        let _grown = crate::gpu_mem::watch("render targets");
         if color_img.is_empty() && depth_img.is_none() {
             panic!("Render pass should have at least one non-none target");
         }
@@ -1300,6 +1364,7 @@ impl RenderingBackend for GlContext {
         shader: ShaderId,
         params: PipelineParams,
     ) -> Pipeline {
+        let _grown = crate::gpu_mem::watch("pipelines");
         #[derive(Clone, Copy, Default)]
         struct BufferCacheData {
             stride: i32,
@@ -1459,6 +1524,7 @@ impl RenderingBackend for GlContext {
         usage: BufferUsage,
         data: BufferSource,
     ) -> BufferId {
+        let _grown = crate::gpu_mem::watch("new buffers");
         let gl_target = gl_buffer_target(&type_);
         let gl_usage = gl_usage(&usage);
         let (size, element_size) = match &data {
@@ -1501,6 +1567,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn buffer_update(&mut self, buffer: BufferId, data: BufferSource) {
+        let _grown = crate::gpu_mem::watch("buffer updates");
         let data = match data {
             BufferSource::Slice(data) => data,
             _ => panic!("buffer_update expects BufferSource::slice"),
@@ -1525,6 +1592,23 @@ impl RenderingBackend for GlContext {
         self.cache.restore_buffer_binding(gl_target);
     }
 
+    fn buffer_replace(&mut self, buffer: BufferId, data: BufferSource) {
+        let _grown = crate::gpu_mem::watch("buffers replaced");
+        let BufferSource::Slice(data) = data else { panic!("buffer_replace expects BufferSource::slice") };
+        let b = self.buffers[buffer.0];
+        if matches!(b.buffer_type, BufferType::IndexBuffer) {
+            assert!(b.index_type == Some(data.element_size as u32));
+        }
+        let gl_target = gl_buffer_target(&b.buffer_type);
+        self.cache.store_buffer_binding(gl_target);
+        self.cache.bind_buffer(gl_target, b.gl_buf, b.index_type);
+        unsafe { glBufferData(gl_target, data.size as _, data.ptr as _, GL_STREAM_DRAW) };
+        self.cache.restore_buffer_binding(gl_target);
+        crate::gpu_mem::BUFFERS.fetch_add(data.size, std::sync::atomic::Ordering::Relaxed);
+        crate::gpu_mem::BUFFERS.fetch_sub(b.size, std::sync::atomic::Ordering::Relaxed);
+        self.buffers[buffer.0].size = data.size;
+    }
+
     /// Size of buffer in bytes
     fn buffer_size(&mut self, buffer: BufferId) -> usize {
         self.buffers[buffer.0].size
@@ -1538,6 +1622,7 @@ impl RenderingBackend for GlContext {
     /// There is no protection against using deleted textures later. However its not an UB in OpenGl and thats why
     /// this function is not marked as unsafe
     fn delete_buffer(&mut self, buffer: BufferId) {
+        let _grown = crate::gpu_mem::watch("buffers deleted");
         // (rrbtd6) A buffer already gone is a no-op (was a panic).
         let Some(b) = self.buffers.take(buffer.0) else { return };
         crate::gpu_mem::BUFFERS.fetch_sub(b.size, std::sync::atomic::Ordering::Relaxed);
@@ -1735,6 +1820,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn begin_pass(&mut self, pass: Option<RenderPass>, action: PassAction) {
+        let _grown = crate::gpu_mem::watch("pass start");
         self.cache.cur_pass = pass;
         let (framebuffer, w, h) = match pass {
             None => {
@@ -1781,6 +1867,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn end_render_pass(&mut self) {
+        let _grown = crate::gpu_mem::watch("pass end");
         unsafe {
             if let Some(pass) = self.cache.cur_pass.take() {
                 let pass = &self.passes[pass.0];
@@ -1824,6 +1911,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32) {
+        let _grown = crate::gpu_mem::watch("draws");
         assert!(
             self.cache.cur_pipeline.is_some(),
             "Drawing without any binded pipeline"
@@ -1890,6 +1978,7 @@ pub mod compressed {
         glBindTexture(GL_TEXTURE_2D, raw);
         for (k, (w, h, data)) in levels.iter().enumerate() {
             glCompressedTexImage2D(GL_TEXTURE_2D, k as _, format, *w as _, *h as _, 0, data.len() as _, data.as_ptr() as _);
+                if lean_uploads() { send_uploads(); }
         }
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels.len().saturating_sub(1) as _);
         glBindTexture(GL_TEXTURE_2D, prev as GLuint);

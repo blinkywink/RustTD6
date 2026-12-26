@@ -24,7 +24,7 @@
   map hit, map hit vsBlockerRadius x 3 back, the bonus's baseScale = min(parent scale a Process back,
   max); ArcEmission.useProjectileRotation). RotateToTarget every frame (P-ROTALWAYS, target a frame
   back). A freeze doesn't hold a bloon its damageModel is immune to (P-FREEZEIMMUNE). processOnActivate
-  attacks act lifespan + 1 frames (P-ACTIVATEFRAME). AddHeatToBloon only acts on OverheatTrigger bloons.
+  attacks act lifespan + 1 frames (P-ACTIVATEFRAME). AddHeatToBloon only acts on OverheatTrigger bloons (P-PROJHEAT).
 - DONE (050/052/250): a DamageModifierForBloonState counts the shot's own pre-damage effects
   (Snowstorm slow 'Freeze:...' makes its hit +70); MapBorderRebound.clearCollidedWith; useProjectileRotation
   follows a turned Direction (dir_rot); a TravelStrait-expired bonus starts where its parent was.

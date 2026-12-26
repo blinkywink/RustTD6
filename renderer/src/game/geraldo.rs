@@ -7,7 +7,7 @@ use super::*;
 use crate::data::GeraldoItem;
 
 /// One item's shop state (GeraldoStockItem).
-#[derive(Clone)]
+#[derive(Clone, rrbtd6_snap::Snap)]
 pub struct ItemStock {
     /// quantity (+0x24).
     pub qty: u32,
@@ -17,7 +17,134 @@ pub struct ItemStock {
     start: i32,
 }
 
+/// One player's shop as a save keeps it: each item's (stock, countdown round, unlock round), and
+/// whether level 20 has restocked it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct ShopSave {
+    pub stock: Vec<(u32, i32, i32)>,
+    pub restocked: bool,
+}
+
+/// The Pet Rabbit's place, by Assets.Scripts.Simulation.Towers.Pets.Wander (pets.rs has the drawn pets'), in the
+/// sim's frame (game x, -game y), as `Game::areas`.
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct Wander {
+    pub pos: [f32; 2],
+    target: [f32; 2],
+    /// 1 Idle, 2 FindTarget, 3 Movement.
+    state: u8,
+    /// leaveIdleIn, elapsedMovementTime, totalMovementTime.
+    left: i32,
+    elapsed: i32,
+    total: i32,
+    /// WanderModel: Speed, InnerRadius, OuterRadius, IdleTimeMin / Max in frames.
+    speed: f32,
+    inner: f32,
+    outer: f32,
+    idle: (i32, i32),
+    /// The step it was last processed in.
+    at: Option<u64>,
+}
+
 impl Game {
+    /// VERIFIED-DECOMP P-RABBITWANDER: the Pet Rabbit's PetModelSynced has a WanderModel with useSyncedRandom, so Wander.get_Rng
+    /// (@0x180c34d90) gives it the simulation's synced random: Next(240, 600) as it is placed and at the end of each walk, two
+    /// NextDoubles per try for a spot. Recordings cov_shop/cov_geraldo_3 rt 120, _4 and _5 rt 520: later draws of every tower
+    /// were one off. RRBTD6_NO_RABBITWANDER.
+    fn wander_start(&mut self, i: usize) {
+        if env_flag!("RRBTD6_NO_RABBITWANDER") {
+            return;
+        }
+        let or = |v: f32, d: f32| if v > 0.0 { v } else { d };
+        // (The 58.2 values where game.json hasn't got them.)
+        let (speed, inner, outer) = (or(self.param(i, "wanderSpeed"), 90.0), or(self.param(i, "wanderInner"), 15.0), or(self.param(i, "wanderOuter"), 70.0));
+        let idle = ((or(self.param(i, "wanderIdleMin"), 4.0) * 60.0) as i32, (or(self.param(i, "wanderIdleMax"), 10.0) * 60.0) as i32);
+        let left = self.synced_range(idle.0, idle.1);
+        let Some(tw) = self.towers.last_mut() else { return };
+        let pos = tw.pos;
+        tw.wander = Some(Box::new(Wander { pos, target: pos, state: 1, left, elapsed: 0, total: 0, speed, inner, outer, idle, at: None }));
+    }
+
+    /// Wander.Process (@0x180c34210), once a frame in the tower's turn.
+    pub(super) fn wander_step(&mut self, t: usize) {
+        if self.towers[t].wander.as_ref().is_none_or(|w| w.at == Some(self.sim_elapsed)) {
+            return;
+        }
+        let Some(mut w) = self.towers[t].wander.take() else { return };
+        w.at = Some(self.sim_elapsed);
+        match w.state {
+            1 => {
+                if w.left >= 0 {
+                    w.left -= 1;
+                    if w.left < 1 {
+                        w.state = 2;
+                    }
+                }
+            }
+            2 => {
+                let home = self.towers[t].pos;
+                if let Some(target) = self.wander_target(&w, home) {
+                    w.target = target;
+                    w.elapsed = 0;
+                    w.total = ((target[0] - w.pos[0]).dhypot(target[1] - w.pos[1]) / w.speed * 60.0) as i32;
+                    w.state = 3;
+                }
+            }
+            _ => {
+                let old = w.elapsed;
+                w.elapsed += 1;
+                if old > w.total {
+                    // (motionCurve ends at 1: it stands on the target.)
+                    w.pos = w.target;
+                    w.left = self.synced_range(w.idle.0, w.idle.1);
+                    w.state = 1;
+                }
+            }
+        }
+        self.towers[t].wander = Some(w);
+    }
+
+    /// Wander.FindTargetPosition (@0x180c33730), StayInArea on.
+    fn wander_target(&mut self, w: &Wander, home: [f32; 2]) -> Option<[f32; 2]> {
+        let r = (self.synced_double() as f32).sqrt();
+        let a = self.synced_double() as f32;
+        let a = (a + a) * std::f32::consts::PI;
+        let mut target = [a.dcos() * r * w.outer + home[0], home[1] - a.dsin() * r * w.outer];
+        if target[0].abs() > 150.0 || target[1].abs() > 116.0 {
+            return None;
+        }
+        // P-RABBITHOME (VERIFIED-RECORDING): FindTargetPosition (58.2 @0x180e2b710) starts from the tower itself where the area under the
+        // pet isn't the one of the tower's areaPlacedOn (+0x1e8), and an item's rabbit never has a match (INFERRED: the item's
+        // CreateTower gives it no area). Recording cov_shop/cov_geraldo_3: all 8 tries and 6 walks of the rabbit fit, none past the
+        // first with its own spot. RRBTD6_NO_RABBITHOME.
+        let by_home = !env_flag!("RRBTD6_NO_RABBITHOME");
+        let mut start = w.pos;
+        if w.inner > 0.0 {
+            let (code, hit) = crate::pets::line_circle(start, target, home, w.inner);
+            if code == 1 || code == 2 {
+                target = hit;
+            }
+        }
+        let areas: Vec<(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)> = self.areas.iter().filter(|a| !a.is_disabled).map(|a| (a.points.clone(), a.holes.clone())).collect();
+        // Map.GetAreaAtPoint: a scene area first, else the base.
+        let at = |p: [f32; 2]| (1..areas.len()).find(|&i| crate::pets::in_area(p, &areas[i]));
+        if by_home || at(w.pos) != at(home) {
+            start = home;
+        }
+        for area in &areas {
+            if let Some(h) = crate::pets::area_intersects_closest(area, start, target) {
+                target = h;
+            }
+        }
+        let back = [start[0] - target[0], start[1] - target[1]];
+        let len = back[0].dhypot(back[1]);
+        if len > 0.0 {
+            target = [target[0] + back[0] / len * 5.0, target[1] + back[1] / len * 5.0];
+        }
+        let d = [target[0] - start[0], target[1] - start[1]];
+        (d[0] * d[0] + d[1] * d[1] >= 100.0).then_some(target)
+    }
+
     /// Co-op: the acting player (GeraldoPurchaseManager's inputId), or between actions the local
     /// player the HUD shows; None in single player.
     fn item_player(&self) -> Option<u8> {
@@ -61,6 +188,34 @@ impl Game {
     /// Stock of item `i` (each player's shop starts with every item's startingQuantity).
     pub fn item_stock(&self, i: usize) -> u32 {
         self.geraldo_stock.get(self.stock_slot()).and_then(|v| v.get(i)).map_or(self.geraldo_items[i].start, |s| s.qty)
+    }
+
+    pub(crate) fn geraldo_save(&self) -> Vec<ShopSave> {
+        self.geraldo_stock
+            .iter()
+            .enumerate()
+            .map(|(slot, v)| ShopSave { stock: v.iter().map(|s| (s.qty, s.last, s.start)).collect(), restocked: self.geraldo_restocked.get(slot).copied().unwrap_or(false) })
+            .collect()
+    }
+
+    /// After the towers (loading Geraldo levels him, which stocks the shop afresh).
+    pub(crate) fn geraldo_load(&mut self, saved: &[ShopSave]) {
+        if saved.is_empty() {
+            return;
+        }
+        let n = self.geraldo_items.len();
+        self.geraldo_stock = saved
+            .iter()
+            .map(|s| {
+                let mut v: Vec<ItemStock> = s.stock.iter().take(n).map(|&(qty, last, start)| ItemStock { qty, last, start }).collect();
+                // (An item the data has gained since starts unused.)
+                if !v.is_empty() {
+                    v.extend(self.geraldo_items.iter().skip(v.len()).map(|it| ItemStock { qty: it.start, last: -1, start: -1 }));
+                }
+                v
+            })
+            .collect();
+        self.geraldo_restocked = saved.iter().map(|s| s.restocked).collect();
     }
 
     /// GeraldoShopInventory.ResetStock (@0x180f7f870, from Init): each item at its
@@ -261,18 +416,27 @@ impl Game {
 
     /// Buys item `i` and uses it at `p` (a spot for towers and track items, the tower there
     /// for boosts). False (nothing spent) when it can't be used there.
+    /// CreateSoundOnGeraldoItemModel.
+    fn item_sound(&mut self, i: usize) {
+        if let Some(name) = self.geraldo_items[i].sound.clone() {
+            self.sound(&[name], None);
+        }
+    }
+
     pub fn use_item(&mut self, i: usize, p: [f32; 2]) -> bool {
         if !self.item_ready(i) {
             return false;
         }
         // (The shop only sends a cape aimed where its CheckLocation allows: IsPositionValid.)
-        if self.geraldo_items[i].kind == "cape" && !self.item_spot_ok(i, p) {
+        // (The Pet Rabbit's too, P-RABBITANYWHERE.)
+        if matches!(self.geraldo_items[i].kind.as_str(), "cape" | "rabbit") && !self.item_spot_ok(i, p) {
             return false;
         }
         self.ensure_stock();
         let ok = self.item_effect(i, p);
         if ok {
             self.pay_item(i);
+            self.item_sound(i);
         }
         ok
     }
@@ -292,6 +456,7 @@ impl Game {
         }
         self.ensure_stock();
         self.pay_item(i);
+        self.item_sound(i);
         if self.geraldo_items[i].kind != "tower" {
             self.item_effect(i, p);
         }
@@ -351,7 +516,7 @@ impl Game {
                         0.0
                     };
                     let dir = 0.0;
-                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
                     let tiers = self.towers[g].tiers;
                     let saved = self.emit_rot;
                     self.emit_rot = Some(rot);
@@ -387,12 +552,15 @@ impl Game {
             // PetRabbitBehavior.CheckLocation (@0x180fa5330): within Geraldo's range (his
             // towerModel.range, squared distance) as well as Map.CanPlace.
             "rabbit" => match self.for_level(&it.towers) {
-                Some(spec) if (self.land_clear(p, 0.0) || self.track_within(p, 10.0)) && {
+                // P-RABBITANYWHERE (VERIFIED-RECORDING): that is the shop's check (`item_spot_ok`); Activate itself places it
+                // anywhere. Recordings cov_shop/cov_geraldo_4 and _5 rt 520: 82 and 65 from him. RRBTD6_NO_RABBITANYWHERE.
+                Some(spec) if !env_flag!("RRBTD6_NO_RABBITANYWHERE") || (self.land_clear(p, 0.0) || self.track_within(p, 10.0)) && {
                     let (gp, r) = (self.towers[g].pos, self.tier(g).map_or(0.0, |t| t.range));
                     (gp[0] - p[0]).powi(2) + (gp[1] - p[1]).powi(2) <= r * r
                 } => {
                     let name = spec.name.clone();
                     self.spawn_sub(spec, p, gid, false);
+                    self.wander_start(i);
                     if let Some((n, were)) = it.merge.clone() {
                         let rabbits: Vec<usize> = (0..self.towers.len())
                             .filter(|&t| self.towers[t].sub.as_ref().is_some_and(|s| s.parent == gid && s.spec.name == name))
@@ -516,6 +684,14 @@ impl Game {
 
     /// The boosts of Geraldo items on tower `t`, into its buffs.
     pub(super) fn item_buffs(&self, t: usize, b: &mut Buff) {
+        // P-ITEMSUBS: the item behaviours' Activate goes through Tower.AddMutatorIncludeSubTowers (VERIFIED-DECOMP: pickles 58.2
+        // @0x1812e3af0, stone @0x1812e7b10, potion @0x1812e70f0, fertilizer @0x1812e1380), so the tower's sub-towers have them too, a
+        // Beast Handler's pets as with P-STUNPET. Recording cov_shop/cov_geraldo_0: a Jar of Pickles at rt 1320, the Microraptor
+        // bites every 68 frames from its bite of 1295, not 51. RRBTD6_NO_ITEMSUBS.
+        let t = match self.towers[t].sub.as_ref() {
+            Some(s) if (s.pet || !s.spec.no_parent_mutators) && !env_flag!("RRBTD6_NO_ITEMSUBS") => self.towers.iter().position(|o| o.id == s.parent).unwrap_or(t),
+            _ => t,
+        };
         // Co-op: the level of the buyer's Geraldo (GeraldoItemBehavior.GetGeraldo(inputId)).
         let coop = self.coop_wallets.is_some();
         let level = |i: usize| -> f32 {
@@ -541,6 +717,9 @@ impl Game {
                 "pickles" => {
                     b.rate_mult *= 1.0 / self.param(i, "attackSpeedScale").dmax(0.01);
                     b.damage_add += self.param(i, "damageIncrease");
+                    if !env_flag!("RRBTD6_NO_PICKLESDESC") {
+                        b.damage_desc += self.param(i, "damageIncrease"); // (P-PICKLESDESC: every DamageModel.)
+                    }
                     let lv = level(i);
                     let add = if lv >= self.param(i, "bonusFortDamageAtV2") {
                         Some(self.param(i, "bonusFortDamageV2"))
@@ -550,7 +729,7 @@ impl Game {
                         None
                     };
                     if let Some(add) = add {
-                        b.tag_mods.push(crate::data::TagMod { tag: "Fortified".into(), mult: 1.0, add, all: false, moab_add: None, sauda: None });
+                        b.tag_mods.push(crate::data::TagMod { tag: "Fortified".into(), mult: 1.0, add, all: false, moab_add: None, sauda: None, over: false, custom: false, bounced: false });
                     }
                 }
                 // SharpeningStoneBehaviorModel: +pierceIncrease (+bonusPierce from bonusPierceAtLevel).
@@ -578,7 +757,7 @@ impl Game {
                         b.range_life_mult += scale - 1.0;
                     }
                     if lv >= self.param(i, "upgradeV3At") && self.param(i, "upgradeV3At") > 0.0 {
-                        b.tag_mods.push(crate::data::TagMod { tag: "Camo".into(), mult: 1.0, add: self.param(i, "bonusCamoDamage"), all: false, moab_add: None, sauda: None });
+                        b.tag_mods.push(crate::data::TagMod { tag: "Camo".into(), mult: 1.0, add: self.param(i, "bonusCamoDamage"), all: false, moab_add: None, sauda: None, over: false, custom: false, bounced: false });
                     }
                 }
                 // FertilizerBehaviorModel: income x cashScale.

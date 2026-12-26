@@ -11,7 +11,7 @@ use super::*;
 use crate::data::{Area, MapPath};
 use serde::Deserialize;
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct LogicDef {
     #[serde(default)]
     pub removeables: Vec<RemoveableDef>,
@@ -40,7 +40,7 @@ pub struct LogicDef {
     pub tower_freeze: Option<TowerFreezeDef>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct TowerFreezeDef {
     pub every: i32,
     pub rounds: u32,
@@ -50,7 +50,7 @@ pub struct TowerFreezeDef {
 
 /// An OnClickHandler the player taps: its component id, GameObject, ground point (clone frame) and
 /// clicksBeforeActivate / activationsTillDestroy / activationLockTime / clickInterval.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct ClickHandlerDef {
     pub id: i64,
     #[allow(dead_code)]
@@ -66,7 +66,7 @@ pub struct ClickHandlerDef {
     pub anim: Option<ClickAnimDef>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct ClickAnimDef {
     pub trigger: String,
     /// The Animators' scene paths (map_motion.rs rigs by path).
@@ -75,7 +75,7 @@ pub struct ClickAnimDef {
 
 /// A name Map.InteractableClicked gets: an InteractableClick's (its wired handler flattened in), or
 /// an InteractableClickSequence's (its steps, timeToBreakSequence).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct ClickDef {
     pub name: String,
     #[serde(default)]
@@ -93,7 +93,7 @@ pub struct ClickDef {
 /// A MovingPlatformAction: its areas, triggerNumToStateNum, stateTimes, the x / z position and y
 /// rotation AnimationCurves ([time, value, inSlope, outSlope] keys) and the areas' authored
 /// outlines.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct PlatformDef {
     pub id: i64,
     pub areas: Vec<i64>,
@@ -116,7 +116,7 @@ pub struct PlatformDef {
 }
 
 /// An Area's outline as the scene has it: local (x, z) points and its Transform's world position.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct AuthoredArea {
     pub id: i64,
     pub pos: [f32; 3],
@@ -131,7 +131,7 @@ pub struct AuthoredArea {
 
 /// One MovingPlatformAction's state: currentTime, destinationTime (doubles), triggerCount,
 /// processMovement, needToUpdateThrowCache.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, rrbtd6_snap::Snap)]
 struct PlatformState {
     current: f64,
     dest: f64,
@@ -169,9 +169,14 @@ pub(crate) fn curve_eval(keys: &[[f32; 4]], t: f32) -> f32 {
     }
     let dx = (rhs[0] - lhs[0]).max(0.0001);
     let dy = rhs[1] - lhs[1];
-    let length = 1.0 / (dx * dx);
+    // P-CURVEINV (VERIFIED-RECORDING, more_combo/cmb2681: the 59 frames Sanctuary's PlatformLH1 carries a Spike Factory,
+    // every position exact; 1 / (dx x dx) and the division by dx gave 44): 1 / dx once, squared. RRBTD6_NO_CURVEINV.
+    let inv = 1.0 / dx;
+    let old = env_flag!("RRBTD6_NO_CURVEINV");
+    let length = if old { 1.0 / (dx * dx) } else { inv * inv };
     let (d1, d2) = (lhs[3] * dx, rhs[2] * dx);
-    let c0 = (d1 + d2 - dy - dy) * length / dx;
+    let c0 = (d1 + d2 - dy - dy) * length;
+    let c0 = if old { c0 / dx } else { c0 * inv };
     let c1 = (dy + dy + dy - d1 - d1 - d2) * length;
     let tt = t - lhs[0];
     if env_flag!("RRBTD6_CURVE_FMA") {
@@ -180,7 +185,7 @@ pub(crate) fn curve_eval(keys: &[[f32; 4]], t: f32) -> f32 {
     (tt * (tt * (tt * c0 + c1) + lhs[3])) + lhs[1]
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct RegenDef {
     pub id: i64,
     /// Its GameObject's name (the RegenRemovableModel's name).
@@ -201,7 +206,7 @@ pub struct RegenDef {
 }
 
 /// LinearRoundBasedCostModel: defaultCost, costIncrease, firstRoundForIncrease, roundsBetweenIncreases.
-#[derive(Deserialize, Clone, Copy, Debug, Default)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, rrbtd6_snap::Snap)]
 pub struct RegenCost {
     pub base: f32,
     pub inc: f32,
@@ -209,7 +214,7 @@ pub struct RegenCost {
     pub between: i32,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct RemoveableDef {
     pub id: i64,
     #[allow(dead_code)]
@@ -247,17 +252,17 @@ pub struct RemoveableDef {
 /// the scene's inactive object at `path` is activated at world `pos` / rotation `rot` (Unity space,
 /// quaternion x y z w), its PlayableAnimatorSimple clip played from 0, and deactivated once
 /// `length` seconds have passed.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct SoldAnim { pub path: String, pub pos: [f32; 3], pub rot: [f32; 4], pub length: f32 }
 
 /// PlayEffectOnRemoveableSold: the effect (effects/<effect>) at world `pos` / rotation `rot` (Unity
 /// quaternion x y z w; PerformAction @0x181829e60 keeps both) after `delay` seconds. Peninsula's
 /// splash sits offset in its prefab, so only the rotation puts it on the kelp (recording
 /// obstacle_buy_peninsula).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct SoldFx { pub effect: String, pub pos: [f32; 3], #[serde(default)] pub rot: Option<[f32; 4]>, pub delay: f32 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct EventDef {
     pub id: i64,
     pub once: bool,
@@ -267,7 +272,7 @@ pub struct EventDef {
     pub actions: Vec<Action>,
 }
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 #[serde(tag = "kind")]
 pub enum Trigger {
     /// missed: triggerOnceIfRoundMissed (TriggerCond: a round index past `round` fires it once).
@@ -298,18 +303,25 @@ pub enum Trigger {
     /// path >= tiers[i], and mutated by one of `mutators` (all of them with `all_mutators`).
     /// (Mutators aren't modelled: a trigger that lists any never fires; none of the maps lists one.)
     TowerPlaced { tower: String, tiers: Vec<i32>, #[serde(default)] mutators: Vec<String>, #[serde(default)] all_mutators: bool },
+    /// OnProjectileHitTrigger (VERIFIED-DECOMP 58.2 Init @0x1812c8490, OnHit @0x1812c8700): a
+    /// MapItemVsProjectileBehavior circle at `at`; each projectile with the chip tag that enters it
+    /// adds 1 to hitCount, and min <= hitCount <= max triggers.
+    ProjHit { at: [f32; 2], radius: f32, min: i32, max: i32, tag: String },
+    /// EncryptedTrigger (`encrypted_sacrificed` / `encrypted_temple`): areas and graves in the order
+    /// primary, military, magic, support.
+    Encrypted { areas: [i64; 4], water: i64, middle: i64, graves: [i64; 4] },
     /// A newer export's kind: never fires, and the map still loads.
     #[serde(other)]
     Other,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct ShipCaptureDef {
     pub left: Vec<i64>,
     pub right: Vec<i64>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct TargetZoneDef {
     pub id: i64,
     pub pos: [f32; 2],
@@ -318,7 +330,7 @@ pub struct TargetZoneDef {
     pub init: bool,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 #[serde(tag = "kind")]
 pub enum Action {
     /// EnableGameObjectAction (delay 0) over a tappable prop's GameObject: SetActive(turnOn) at once
@@ -388,19 +400,41 @@ pub enum Action {
         #[serde(default)]
         range: f32,
     },
+    /// CreateTowerAction (`logic_create_tower`): `tower` at the marker `at`, or with `force` off at a
+    /// random placeable spot `min`..`max` from it, `delay` frames later.
+    CreateTower {
+        id: i64,
+        tower: String,
+        at: [f32; 2],
+        at_rev: Option<[f32; 2]>,
+        force: bool,
+        min: f32,
+        max: f32,
+        step: f32,
+        ideal: f32,
+        delay: i64,
+        rot: f32,
+    },
     /// A newer export's kind: does nothing, and the map still loads.
     #[serde(other)]
     Other,
 }
 
 /// One removeable's state in `LogicState::removeables`.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, rrbtd6_snap::Snap)]
 struct RemoveableState {
     active: bool,
     sold: bool,
 }
 
-#[derive(Clone, Default)]
+/// VERIFIED-DECOMP P-TURNRAD2DEG: Tower.RotateTower (58.2 @0x180d13750) adds the angle x SMath.Math.get_Rad2Deg (57.29578), one
+/// float step above 180 / pi. Recording cov_pairs/cov_pair_165 rt 386: a Mermonkey on Sanctuary's platform is at -146.63889,
+/// not -146.6389. RRBTD6_NO_TURNRAD2DEG.
+fn turn_rad2deg() -> f32 {
+    if env_flag!("RRBTD6_NO_TURNRAD2DEG") { 180.0 / std::f32::consts::PI } else { 57.29578 }
+}
+
+#[derive(Clone, Default, rrbtd6_snap::Snap)]
 pub struct LogicState {
     pub def: crate::game::Shared<LogicDef>,
     removeables: Vec<RemoveableState>,
@@ -413,12 +447,18 @@ pub struct LogicState {
     /// Every Area of the map: DestroyArea and CreateArea move them out of and into `Game::areas`.
     pub(super) pool: crate::game::Shared<Vec<Area>>,
     /// The active paths' data (parallel to `Game::tracks`), and paths not yet on the map.
-    paths: crate::game::Shared<Vec<MapPath>>,
+    pub(crate) paths: crate::game::Shared<Vec<MapPath>>,
     pub(crate) dormant: crate::game::Shared<Vec<MapPath>>,
+    /// Path.MaxDistUntilSpawn per track (P-UNTILSPAWNALL).
+    pub(super) spawn_until: crate::game::Shared<Vec<f32>>,
     /// Every path's id in the map's order (Splitter.paths: UpdateActivePaths keeps that order).
-    path_order: Vec<i64>,
+    pub(super) path_order: Vec<i64>,
     splitter_ids: Vec<i64>,
     spawner: Option<crate::map_routes::SpawnerDef>,
+    /// The spawn splitter's overrideBossPath (P-BOSSPATHDATA).
+    boss_path: Option<i64>,
+    /// P-BOSSPATHOFF: the paths that are tracks only for a boss or a bird's drop (P-BIRDIDLEPATH), still off on the map.
+    boss_only: Vec<i64>,
     pub(super) reversed: bool,
     /// Model parts newly hidden; the renderer takes them.
     pub hide_parts: Vec<usize>,
@@ -432,6 +472,15 @@ pub struct LogicState {
     /// RotateAreaAction per action id: (area, pivot, rotationPerFrame (radians), durationFrames,
     /// spinList (start frames), currRotation).
     spins: Vec<(i64, i64, [f32; 2], f32, i64, Vec<i64>, f32)>,
+    /// Each RotateAreaAction's first turn (action id, Simulation.time): its Process joins the list then
+    /// (P-SPINORDER).
+    spin_born: std::collections::HashMap<i64, u64>,
+    /// This frame's turns the helis older than the action take after their own move: tower id, pivot, angle.
+    air_turns: Vec<(u64, [f32; 2], f32, u64)>,
+    /// The sub-towers this frame's spin has turned already (P-SUBSPINORDER).
+    turned_new: Vec<u64>,
+    /// Those whose air unit was turned with them (P-SPINNEWSHOT).
+    turned_air: Vec<u64>,
     /// While logic_start runs: each caught-up event's trigger count.
     catch_up: Option<Vec<(i64, i32)>>,
     /// Areas a caught-up RotateAreaAction turned (GotoPostAction: Map.RotateArea with
@@ -479,6 +528,16 @@ pub struct LogicState {
     /// EmitProjectileAction.emitProjectileAt (Simulation.time, `sim_elapsed`) per action (by its
     /// `proj` key), with the action: a delayed emit waiting for `logic_emit_process`.
     emit_at: Vec<(u64, Action)>,
+    /// OnProjectileHitTrigger.hitCount per (event, trigger).
+    proj_hits: Vec<((usize, usize), i32)>,
+    /// (event, trigger, projectile uid) already in a trigger's circle.
+    proj_in: Vec<(usize, usize, u64)>,
+    /// CreateTowerActionSimBehavior per action id: releaseAt (none: released), destination, rotation, tower.
+    pub(super) releases: Vec<(i64, Option<u64>, [f32; 2], f32, String)>,
+    /// EncryptedTrigger.areasWithValidTower.
+    egg_areas: [bool; 4],
+    /// MonkeyTemple: (tower id, Simulation.time its TempleCreated is due).
+    pub(super) temples_due: Vec<(u64, u64)>,
 }
 
 impl LogicState {
@@ -495,6 +554,10 @@ impl LogicState {
             triggered: def.events.iter().map(|e| vec![false; e.triggers.len()]).collect(),
             round_skip: Vec::new(),
             spins: Vec::new(),
+            spin_born: Default::default(),
+            air_turns: Vec::new(),
+            turned_new: Vec::new(),
+            turned_air: Vec::new(),
             catch_up: None,
             caught_areas: Vec::new(),
             ship_states: (0, 0),
@@ -514,12 +577,20 @@ impl LogicState {
             platforms: vec![PlatformState::default(); def.platforms.len()],
             platforms_placed: false,
             emit_at: Vec::new(),
+            proj_hits: Vec::new(),
+            proj_in: Vec::new(),
+            releases: Vec::new(),
+            egg_areas: [false; 4],
+            temples_due: Vec::new(),
             pool: map.areas.clone().into(),
             paths: paths.into(),
+            spawn_until: Vec::new().into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
             path_order: map.paths.iter().map(|p| p.id).collect(),
             splitter_ids,
             spawner: map.spawner_for(reversed).cloned(),
+            boss_path: if reversed { map.reverse_boss_path } else { map.boss_path },
+            boss_only: Vec::new(),
             reversed,
             hide_parts: Vec::new(),
             music: None,
@@ -712,6 +783,7 @@ impl Game {
 
     /// StartMapTrigger and the catch-up of AfterRoundTrigger.CheckIfTriggered at a later start round.
     pub(super) fn logic_start(&mut self) {
+        self.rebuild_spawn_until();
         let round = self.round as i32;
         // MapLoader.SetStartRound(GameModel.startRound) / UpdateRound(the round loaded at: startRound,
         // a save's round; 1-based) at load.
@@ -826,6 +898,62 @@ impl Game {
             }
         }
         self.logic.ship_states = (l, rt);
+        // (Its Map.UpdateActivePaths runs whether or not a side changed.)
+        self.logic_throw_caches();
+    }
+
+    /// VERIFIED-DECOMP P-PATHTHROWCACHE: Map.UpdateActivePaths (58.2 @0x1812a0580, from PathActiveAction
+    /// @0x1812c8860 and ShipCaptureController) and Map.BlockersChanged (@0x18128fb80, an area with
+    /// blockers coming or going) call Tower.UpdateThrowCache on every tower: each Attack's
+    /// TrackTargetSupplier.ThrowCacheUpdated (@0x181134800) sets generatePoints, so its next Process
+    /// makes and shuffles its points again. Recordings fullgame_hard/fg_hard_shipcapture rt 1004,
+    /// fg_hard_onetwotree 1007, fg_hard_midnightmansion 2134: the Ninja's 67 / 28 / 57 Caltrops points
+    /// shuffled as each round starts; fg_hard_quarry from round 40, whose path opens;
+    /// more_combo7/cmb3916 rt 189, Quarry's MOAB path: the Spike Factory's 24 points become 48.
+    /// RRBTD6_NO_PATHTHROWCACHE.
+    /// P-ROUNDTHROWCACHE: a list the round's own event makes (onlyTargetPathsWithBloons) is flagged too and made a second
+    /// time in its Process: recording rt_0297 (ShipCapture) rt 1473, 3602, 4355: Spike Storm's four lists and Silas's Ice Wall's
+    /// at the round set, then the main list, its throw, and the five again; SkullTweak's rt_0092 rt 1744 only the first time.
+    /// RRBTD6_NO_ROUNDTHROWCACHE.
+    /// VERIFIED-DECOMP P-ABILTHROWCACHE: Tower.UpdateThrowCache (58.2 @0x180d17790) walks the getter ActivateAttack.Activate
+    /// uses to reach the weapons under its attacks, so the abilities' attacks too, used or not. Recordings hr_gwendolin_cargo_l15
+    /// and hr_ezili_cargo_l15 rt 29 (no list but the ability's: 4 -> 12 and 8 -> 18 points), more_combo3/cmb1767 rt 2422 and
+    /// cmb1281 rt 1034 (Spike Storm's four after the tower's own). RRBTD6_NO_ABILTHROWCACHE.
+    fn logic_throw_caches(&mut self) {
+        if env_flag!("RRBTD6_NO_PATHTHROWCACHE") {
+            return;
+        }
+        self.acid_throw_caches();
+        for t in 0..self.towers.len() {
+            let Some(keys) = self.tier(t).map(|tr| {
+                let abil = tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter()).filter(|_| !env_flag!("RRBTD6_NO_ABILTHROWCACHE"));
+                tr.attacks.iter().chain(abil).filter(|a| !a.track_only_bloons).map(|a| a.model_name.clone()).collect::<Vec<_>>()
+            }) else { continue };
+            let round_lists = !env_flag!("RRBTD6_NO_ROUNDTHROWCACHE");
+            for set in self.towers[t].track_sets.iter_mut() {
+                if !keys.contains(&set.key) {
+                    set.cache_pending |= round_lists;
+                    continue;
+                }
+                set.sig = 0;
+                if let Some(sp) = set.supply.as_mut() {
+                    sp.2 = [9; 3];
+                }
+            }
+        }
+    }
+
+    /// P-ACIDTHROWCACHE: the Alchemist's TargetTrackOrDefaultAcidPool too makes and shuffles its points again on
+    /// Tower.UpdateThrowCache (its ThrowCacheUpdated is TrackTargetSupplier's, as P-ACIDMODEL): combo cmb3521 rt 2147,
+    /// OneTwoTree, a blocker plot goes as the round starts and the 0-1-4's 12 points are drawn anew.
+    /// RRBTD6_NO_ACIDTHROWCACHE.
+    pub(crate) fn acid_throw_caches(&mut self) {
+        if env_flag!("RRBTD6_NO_ACIDTHROWCACHE") {
+            return;
+        }
+        for a in self.towers.iter_mut().filter_map(|t| t.acid_pts.as_mut()) {
+            a.2.1 = u32::MAX;
+        }
     }
 
     pub(crate) fn logic_round_set(&mut self) {
@@ -833,6 +961,16 @@ impl Game {
         let ar = round + ar_spawner_offset(1);
         if !env_flag!("RRBTD6_NO_PLATFORMS") {
             self.logic_platforms_goto(round, true);
+            // P-PHOENIXNOAREA: TowerCreateTower.Process makes the Phoenix in its tower's first turn, so where the round set has
+            // just put that tower: _toplevel/rt_0099 rt 1, both at (90.81, 92.55), the Wizard placed at (76, 86).
+            if !env_flag!("RRBTD6_NO_PHOENIXNOAREA") {
+                for t in 0..self.towers.len() {
+                    let Some(par) = self.towers[t].sub.as_ref().filter(|s| s.spec.circle.is_some() && s.age < 0.0).map(|s| s.parent) else { continue };
+                    if let Some(at) = self.towers.iter().find(|x| x.id == par).map(|x| x.pos) {
+                        self.towers[t].pos = at;
+                    }
+                }
+            }
         }
         // ShipCaptureController.OnRoundSet (@0x180f8eef0): the ships for the round now.
         self.logic_ship_capture(round);
@@ -890,6 +1028,7 @@ impl Game {
             self.logic_lives_lost(lost, self.start_lives);
         }
         self.gizmos_process();
+        self.logic_releases_process();
         // SimTimeElapsedTrigger.Process (VERIFIED-DECOMP @0x1812cf210): clock - startedCountingAt >= timeFrames.
         let starts = std::mem::take(&mut self.logic.sim_start);
         let since = |e: usize, i: usize| starts.iter().find(|s| s.0 == (e, i)).map_or((0, 0), |s| s.1);
@@ -989,7 +1128,16 @@ impl Game {
         }
         let now = self.steps as i64;
         for k in 0..self.logic.spins.len() {
-            let (_, area, pivot, per, dur, _, _) = self.logic.spins[k];
+            let (action, area, pivot, per, dur, _, _) = self.logic.spins[k];
+            // VERIFIED-DECOMP P-SPINDROP: Process (@0x180f8d720) takes the first spin that has run out off its list and
+            // returns: nothing turns that frame, a second spin still running included. Recording
+            // fullgame_hard/fg_hard_geared rt 48103 (round 40, two spins at once). RRBTD6_NO_SPINDROP.
+            if !env_flag!("RRBTD6_NO_SPINDROP") {
+                if let Some(i) = self.logic.spins[k].5.iter().position(|&s| dur <= now - s) {
+                    self.logic.spins[k].5.remove(i);
+                    continue;
+                }
+            }
             // (updateThrowCache on the latest spin's last frame: (frame - its start) + 1 ==
             // durationFrames.)
             let last = self.logic.spins[k].5.last().is_some_and(|&s| now - s + 1 == dur);
@@ -1000,9 +1148,70 @@ impl Game {
             }
             let a = n as f32 * per;
             self.logic.spins[k].6 += a;
-            self.logic_turn_area(area, pivot, a, true);
+            let born = self.logic.spin_born.get(&action).copied().unwrap_or(0);
+            // P-PLANESPINORDER (as P-SPINORDER): a plane made before the action's first turn has its PathMovement (@0x1810a57a0) before
+            // the gear turns it and, in the last frame, takes it off its path. Recording _toplevel/rt_0168 rt 1489: the Ace at its path's
+            // point and 0.48 on about the gear's pivot, each frame of the turn, heading 50.7, then 27.6; rt 1728.
+            // RRBTD6_NO_PLANESPINORDER.
+            for t in 0..self.towers.len() {
+                let now = self.sim_elapsed;
+                if env_flag!("RRBTD6_NO_PLANESPINORDER") || !self.towers[t].air.as_ref().is_some_and(|x| x.pm_moved != u64::MAX && x.pm_moved != now && x.hm_born < born) || !self.on_area(t, area) {
+                    continue;
+                }
+                let spec = self.tier(t).filter(|tr| tr.grapple.is_none()).and_then(|tr| tr.air.clone()).filter(|x| !x.patterns.is_empty());
+                if let Some(spec) = spec {
+                    self.fly_pattern(t, &spec);
+                }
+            }
+            self.logic_turn_area(area, pivot, a, Some(born));
             if last {
                 self.logic_throw_cache(area);
+            }
+        }
+        self.logic.turned_new.clear();
+        self.logic.turned_air.clear();
+    }
+
+    /// Whether a spin is on whose action first turned after `made`.
+    pub(crate) fn logic_spin_newer(&self, made: u64) -> bool {
+        self.logic.spins.iter().any(|s| !s.5.is_empty() && self.logic.spin_born.get(&s.0).is_some_and(|&b| b > made))
+    }
+
+    /// P-SPINBETWEEN (the process list's order, as P-SPINORDER): the action's turn is due before a heli made since its first one moves,
+    /// so that one is pushed off the older helis where the gear has left them. Recording more_combo4/cmb2368 rt 2422: the Comanche of
+    /// 2306 comes within 30 of the Heli of rt 1; its velocity has the Heli's place after the turn. RRBTD6_NO_SPINBETWEEN.
+    pub(crate) fn logic_air_turns_before(&mut self, t: usize) {
+        if self.logic.air_turns.is_empty() || env_flag!("RRBTD6_NO_SPINBETWEEN") {
+            return;
+        }
+        let made = self.towers[t].air.as_ref().map_or(0, |a| a.hm_born);
+        if self.logic.air_turns.iter().all(|x| x.3 <= made) {
+            self.logic_air_turns();
+        }
+    }
+
+    /// VERIFIED-DECOMP P-COMANCHESPIN (as P-SPINORDER; RootObject.add_process 58.2 @0x181281750 lists a RotateAreaAction with its first
+    /// turn, ComancheDefence.Process @0x181039080 comes in its tower's place): a mini made in the frame of a turn is on the gear by
+    /// then when its Heli is older than the action's first turn, and turns with it. Recording retake/cmb2368 rt 1291 (Geared): the mini
+    /// is first at (200.208, -44.515), heading -77.461, not at its spot of (200, -45.169). RRBTD6_NO_COMANCHESPIN.
+    pub(crate) fn logic_spin_older_than_due(&self) -> bool {
+        !self.comanche_due.is_empty() && !self.logic.spins.is_empty() && !env_flag!("RRBTD6_NO_COMANCHESPIN")
+            && self.comanche_due.iter().all(|x| self.towers.get(x.0).is_some_and(|tw| self.logic.spins.iter()
+                .all(|sp| self.logic.spin_born.get(&sp.0).is_some_and(|&b| tw.placed_elapsed < b))))
+    }
+
+    /// The turns P-SPINORDER left for after the helis' own move.
+    pub(crate) fn logic_air_turns(&mut self) {
+        for (id, pivot, a, _) in std::mem::take(&mut self.logic.air_turns) {
+            let (sn, cs) = crt_sin_cos(-a);
+            let pv = [pivot[0], -pivot[1]];
+            let Some(u) = self.towers.iter_mut().find(|x| x.id == id).and_then(|x| x.air.as_mut()) else { continue };
+            let (dx, dy) = (u.pos[0] - pv[0], -u.pos[1] - pv[1]);
+            u.pos = [dx * cs - dy * sn + pv[0], -(dy * cs + dx * sn + pv[1])];
+            u.hm_rot += a * turn_rad2deg();
+            u.pm_rot += a * turn_rad2deg();
+            if env_flag!("DBGR") {
+                eprintln!("DBGAIRTURN rt {} tower {id} by {} pos {:?} rot {}", self.round_clock, a * turn_rad2deg(), u.pos, u.hm_rot);
             }
         }
     }
@@ -1036,6 +1245,9 @@ impl Game {
         let now = self.sim_elapsed;
         let (pos, rot) = (self.towers[t].pos, self.towers[t].game_rot.unwrap_or(0.0));
         let patterns = self.tier(t).and_then(|x| x.air.as_ref()).is_some_and(|a| !a.patterns.is_empty());
+        if patterns && self.areas.iter().any(|ar| self.air_grounded(t, ar.id)) {
+            return;
+        }
         if let Some(a) = self.towers[t].air.as_mut().filter(|a| a.hm_born == now || (patterns && a.pm_moved == u64::MAX)) {
             a.pos = pos;
             if patterns {
@@ -1067,8 +1279,46 @@ impl Game {
         }
     }
 
+    /// P-HELIGROUNDED (VERIFIED-DECOMP 58.2): AirUnit.LateSetSaveMetaData (@0x18100d200) grounds every air unit of
+    /// a loaded save on the area under it (Map.TryToGroundAirUnit @0x1812a02b0, groundedAirUnits), and Map.MoveArea /
+    /// RotateArea then move it too (AirUnit.GroundedMoveBy @0x18100cd10 / GroundedRotateAroundPivot @0x18100cdd0).
+    /// Recording lg_29, a Heli on Sanctuary's platform: each of its 8998 frames' steps is the tower's + velocity / 60;
+    /// rt_0044 on Geared turns about the gear's pivot.
+    /// P-PLANEGROUNDED: planes too: the shots leave from the moved spot and PathMovement.Process then takes its heading
+    /// from there to the path's (lg_29 rt 2: Ace-005's darts 0.3293, 0.1455 off its spot of rt 1, heading -114.18), so
+    /// a plane with no Process yet doesn't copy its tower's spot (P-AIRATTACH). RRBTD6_NO_PLANEGROUNDED: helis only.
+    /// P-HOVERGROUNDED: a Bloonscrapper's too, an AirUnit as well (the same LateSetSaveMetaData, Map.MoveArea and RotateArea):
+    /// lg_29 rt 7, the 0-0-4's first shot leaves from a spot 0.6636, 0.1418 on, what its platform has moved. Also cmb3374 rt 7-61 (Sanctuary). RRBTD6_NO_HOVERGROUNDED.
+    /// `grounded_air`: those there at the start of a recording. RRBTD6_NO_HELIGROUNDED.
+    fn air_grounded(&self, t: usize, area: i64) -> bool {
+        if self.towers[t].hover.is_some() && !env_flag!("RRBTD6_NO_HOVERGROUNDED") {
+            return self.grounded_air.contains(&self.towers[t].id) && self.on_area(t, area);
+        }
+        // VERIFIED-DECOMP P-BIRDGROUNDED (P-HELIGROUNDED's): a Beast Handler's bird of that save is an AirUnit too, grounded where its
+        // handler stands. Recording cmb3953 (Sanctuary) rt 2..60 and 1237..: the 0-0-4's bird goes the platform's steps while it
+        // rests, its resting place with it. RRBTD6_NO_BIRDGROUNDED.
+        if self.grounded_air.contains(&self.towers[t].id) && self.towers[t].sub.as_ref().is_some_and(|s| s.spec.id == "Gyrfalcon") {
+            return self.on_area(t, area) && !env_flag!("RRBTD6_NO_BIRDGROUNDED");
+        }
+        self.grounded_air.contains(&self.towers[t].id) && self.tier(t).and_then(|x| x.air.as_ref()).is_some_and(|x| x.heli.is_some() || (!x.patterns.is_empty() && !env_flag!("RRBTD6_NO_PLANEGROUNDED"))) && self.on_area(t, area) && !env_flag!("RRBTD6_NO_HELIGROUNDED")
+    }
+
     /// The tower is in Map.areaTowers of `area`: the area it was made on (`Game::area_of`), else the
     /// first holding its centre now.
+    /// Whether tower `t` stands on an area a MovingPlatformAction moves.
+    pub(crate) fn on_platform(&self, t: usize) -> bool {
+        self.logic.def.platforms.iter().any(|p| p.areas.iter().any(|&a| self.on_area(t, a)))
+    }
+
+    /// P-FORCEDSTILL (harness): a start tower the recorder forced stands on no area (`# placedarea k id -1`), so the
+    /// start's GotoPostAction (@0x180f8d190 -> Map.RotateArea) never puts it on the move, though its spot is on the gear.
+    pub(crate) fn logic_forced_still(&mut self, t: usize) {
+        if self.towers[t].on_the_move && !env_flag!("RRBTD6_NO_FORCEDSTILL") {
+            self.towers[t].on_the_move = false;
+            self.pm_tower_repositioned(t);
+        }
+    }
+
     fn on_area(&self, t: usize, area: i64) -> bool {
         match self.area_of.get(&self.towers[t].id) {
             Some(&a) => a == area,
@@ -1085,6 +1335,19 @@ impl Game {
             .filter(|&t| self.on_area(t, area))
             .collect();
         for t in on {
+            self.throw_cache_tower(t);
+            // VERIFIED-DECOMP P-TURNSPOTS: the last frame of the turn (updateThrowCache) positions the tower with Tower.UpdateThrowLocation
+            // (Tower.PositionTower @0x180c15230, 58.2 @0x180d17960), so its random spots are worked out again, as after a platform's
+            // ride. Recordings _toplevel/rt_0168 rt 1801 (turn 1489 to 1728), cmb2942 rt 1201, cmb2994 rt 1501. RRBTD6_NO_TURNSPOTS.
+            if !env_flag!("RRBTD6_NO_TURNSPOTS") {
+                self.random_pos_moved(t);
+            }
+        }
+    }
+
+    /// `logic_throw_cache` for one tower.
+    pub(crate) fn throw_cache_tower(&mut self, t: usize) {
+        {
             self.towers[t].on_the_move = false;
             self.pm_tower_repositioned(t);
             // HYPOTHESIS P-THROWCACHEPOS: GeneratePoints measures from where the tower is now; the
@@ -1119,9 +1382,135 @@ impl Game {
         }
     }
 
+    /// P-PLANETURNSPOT (harness; VERIFIED-DECOMP AirUnit.GroundedRotateAroundPivot 58.2 @0x18100cdd0 sets the turned point,
+    /// Tower.PositionTower adds a delta): where the opening turn (count x rotation at once) left an air unit placed at `from`,
+    /// when the same turn puts its tower exactly at `tower`.
+    pub(crate) fn opening_turn_spot(&self, from: [f32; 2], tower: [f32; 2]) -> Option<[f32; 2]> {
+        for act in self.logic.def.events.iter().flat_map(|e| e.actions.iter()) {
+            let Action::RotateArea { rotation, pivot, .. } = act else { continue };
+            for n in 1..400 {
+                let (sn, cs) = crt_sin_cos(n as f32 * (rotation * (std::f32::consts::PI / 180.0)));
+                let pv = [pivot[0], -pivot[1]];
+                let (dx, dy) = (from[0] - pv[0], -from[1] - pv[1]);
+                let new = [dx * cs - dy * sn + pv[0], dy * cs + dx * sn + pv[1]];
+                let at = [(new[0] - from[0]) + from[0], -((new[1] + from[1]) - from[1])];
+                if at == tower {
+                    return Some([new[0], -new[1]]);
+                }
+            }
+        }
+        None
+    }
+
+    /// Tower.RotateAroundPivot for one tower of a turning area.
+    fn logic_turn_tower(&mut self, t: usize, pivot: [f32; 2], a: f32) {
+        // (Tower.PositionTower with updateThrowCache off: on the move.)
+        self.towers[t].on_the_move = true;
+        // Tower.PositionTower (VERIFIED-DECOMP @0x180c15230): delta = new - Position, then
+        // MoveTower's Position += delta, in the game's frame (recording
+        // map_features_new/map_sanctuary_platforms_r40: the riding Dart's y). RRBTD6_NO_POSDELTA.
+        let old = self.towers[t].pos;
+        let turn = |old: [f32; 2]| {
+            let (sn, cs) = crt_sin_cos(-a);
+            let pv = [pivot[0], -pivot[1]];
+            let (dx, dy) = (old[0] - pv[0], -old[1] - pv[1]);
+            [dx * cs - dy * sn + pv[0], -(dy * cs + dx * sn + pv[1])]
+        };
+        let new = turn(old);
+        // VERIFIED-DECOMP P-ROSAPIVOT: Rosalia, on the ground from her placement (Map.TryToGroundAirUnit), is turned by herself:
+        // AirUnit.GroundedRotateAroundPivot (58.2 @0x18100cdd0) sets the turned point, without PositionTower's delta. Recording
+        // cov_pairs/cov_pair_056 rt 1 (Geared): she is at y 24.75176, her tower at 24.751762. RRBTD6_NO_ROSAPIVOT.
+        let now = self.sim_elapsed;
+        let own = (self.tower_defs[self.towers[t].def].0 == "Rosalia" && !env_flag!("RRBTD6_NO_ROSAPIVOT"))
+            .then(|| self.towers[t].air.as_ref().filter(|x| x.hm_born == now).map(|x| turn(x.pos)))
+            .flatten();
+        self.towers[t].pos = if env_flag!("RRBTD6_NO_POSDELTA") {
+            new
+        } else {
+            let (gx, gy) = (old[0], -old[1]);
+            let (dx, dy) = (new[0] - gx, -new[1] - gy);
+            [dx + gx, -(dy + gy)]
+        };
+        self.pm_tower_repositioned(t);
+        self.air_follow_unattached(t);
+        // Tower.RotateTower (VERIFIED-DECOMP 58.2 @0x180d13750): TowerModel.doesntRotate
+        // skips the turn unless forced, and RotateAroundPivot (@0x180d135f0) doesn't force
+        // it (r9b 0; every other caller passes 1). RRBTD6_NO_DOESNTROTATE.
+        if !self.tier(t).is_some_and(|x| x.doesnt_rotate) || env_flag!("RRBTD6_NO_DOESNTROTATE") {
+            // VERIFIED-DECOMP P-SUBBASETURN: a sentry's Rotation starts as its projectile's (P-SENTRYPARAGON's useProjectileRotation) and
+            // turns with the area, and its turret aims relative to it as it is (RotateToTarget.ApplyRotation 58.2 @0x18110ce60: aim less
+            // Tower.Rotation, read back on top). Recording more_combo5/cmb2994 rt 2766: from -27.331978 it has turned to -72.33198,
+            // the shot goes along -156.04643, not -156.04642. RRBTD6_NO_SUBBASETURN.
+            let tw = &mut self.towers[t];
+            let turned = a * turn_rad2deg();
+            match tw.sub_base.filter(|_| !env_flag!("RRBTD6_NO_SUBBASETURN")) {
+                Some(b) => {
+                    tw.sub_base = Some(b + turned);
+                    tw.base_rot = b + turned;
+                    tw.game_rot = tw.game_rot.map(|r| r + turned);
+                }
+                None => tw.game_rot = Some(tw.game_rot.unwrap_or(0.0) + turned),
+            }
+            self.air_follow_unattached(t);
+        }
+        if let (Some(q), Some(x)) = (own, self.towers[t].air.as_mut()) {
+            x.pos = q;
+        }
+        // VERIFIED-RECORDING P-MINIHELITURN (HM lines): a mini Comanche made this frame has its facing turned with the area too, as its place
+        // is. Recording retake/cmb2368 rt 1291: made facing -77.273445 (the way out to it), it stands at -77.460945, and its first
+        // missile leaves along -77.648445 a frame later. Off by default (seen only in recordings): RRBTD6_MINIHELITURN=1.
+        if self.comanche_home.contains_key(&self.towers[t].id) && env_flag!("RRBTD6_MINIHELITURN") {
+            if let Some(x) = self.towers[t].air.as_mut().filter(|x| x.hm_born == now) {
+                x.hm_rot += a * turn_rad2deg();
+            }
+        }
+    }
+
+    /// P-SUBSPINORDER (as P-SPINORDER, the process list's order): RotateAreaAction.Process joins the list with the action's first turn,
+    /// so a sub-tower made since is turned before its own turn and shoots from its new spot; an older one shoots first. Recordings
+    /// more_combo5/cmb2994 rt 1224 (a Sentry of 1210, first turn 1126), cmb2942 rt 2669 (of 2414; 486). RRBTD6_NO_SUBSPINORDER.
+    pub(crate) fn logic_spin_new(&mut self) {
+        if self.logic.spins.is_empty() || env_flag!("RRBTD6_NO_SUBSPINORDER") {
+            return;
+        }
+        let now = self.steps as i64;
+        for k in 0..self.logic.spins.len() {
+            let (action, area, pivot, per, dur, _, _) = self.logic.spins[k];
+            let list = &self.logic.spins[k].5;
+            // (logic_spin: nothing turns in the frame a spin that has run out is dropped, P-SPINDROP.)
+            if !env_flag!("RRBTD6_NO_SPINDROP") && list.iter().any(|&s| dur <= now - s) {
+                continue;
+            }
+            let n = list.iter().filter(|&&s| s <= now && dur > now - s).count();
+            if n == 0 {
+                continue;
+            }
+            let ahead = std::mem::take(&mut self.logic.air_turns);
+            let age = self.sim_elapsed as i64 - self.logic.spin_born.get(&action).copied().unwrap_or(0) as i64;
+            for t in 0..self.towers.len() {
+                if self.towers[t].sub.as_ref().is_some_and(|s| self.round_clock - s.born < age) && self.on_area(t, area) {
+                    self.logic_turn_tower(t, pivot, n as f32 * per);
+                    let id = self.towers[t].id;
+                    self.logic.turned_new.push(id);
+                    // VERIFIED-RECORDING P-SPINNEWSHOT (as P-SUBSPINORDER): a mini Comanche made since is turned in the air too before it
+                    // shoots, not only before it moves. Recording retake/cmb2368 rt 1292: made at 1291, its missile leaves
+                    // (200.41408, -43.859005), where the gear has it by then, and it stands at (150, -43.96). Off by default: RRBTD6_SPINNEWSHOT=1.
+                    let heli = self.tier(t).and_then(|x| x.air.as_ref()).is_some_and(|x| x.heli.is_some());
+                    if heli && self.air_grounded(t, area) && env_flag!("RRBTD6_SPINNEWSHOT") {
+                        self.logic.air_turns.push((id, pivot, n as f32 * per, 0));
+                        self.logic.turned_air.push(id);
+                    }
+                }
+            }
+            self.logic_air_turns();
+            self.logic.air_turns = ahead;
+        }
+    }
+
     /// Map.RotateArea (@0x180f5e130): area `area`'s outline and holes, then (with `towers`) the
     /// towers on it, turned by `a` radians about `pivot`.
-    fn logic_turn_area(&mut self, area: i64, pivot: [f32; 2], a: f32, towers: bool) {
+    /// `towers`: the action's first turn (`spin_born`); None: the outline only.
+    fn logic_turn_area(&mut self, area: i64, pivot: [f32; 2], a: f32, towers: Option<u64>) {
         {
             // In the game's frame (y up): x' = dx cos(-a) - dy sin(-a) + px, y' = dx sin(-a) + dy cos(-a) + py.
             let (sn, cs) = crt_sin_cos(-a);
@@ -1133,7 +1522,7 @@ impl Game {
             let on: Vec<usize> = (0..self.towers.len())
                 // (Map.areaTowers holds sub-towers too: recording map_geared_engineer_204_r40, the
                 // Sentries on the gear turn with it.)
-                .filter(|_| towers)
+                .filter(|_| towers.is_some())
                 // (The clone's base land, id 0, is first in its list; the game's BaseArea is last.)
                 .filter(|&t| self.on_area(t, area))
                 // (No hero rule: a tower the recorder forced in is on area -1, `area_of`; recordings
@@ -1143,32 +1532,56 @@ impl Game {
                 ar.points = ar.points.iter().map(|&p| turn(p)).collect();
                 ar.holes = ar.holes.iter().map(|h| h.iter().map(|&p| turn(p)).collect()).collect();
             }
-            let deg = a * (180.0 / std::f32::consts::PI);
+            let deg = a * turn_rad2deg();
+            let on_ids: Vec<u64> = if self.comanche_home.is_empty() { Vec::new() } else { on.iter().map(|&t| self.towers[t].id).collect() };
             for t in on {
-                // (Tower.PositionTower with updateThrowCache off: on the move.)
-                self.towers[t].on_the_move = true;
-                // Tower.PositionTower (VERIFIED-DECOMP @0x180c15230): delta = new - Position, then
-                // MoveTower's Position += delta, in the game's frame (recording
-                // map_features_new/map_sanctuary_platforms_r40: the riding Dart's y). RRBTD6_NO_POSDELTA.
-                let old = self.towers[t].pos;
-                let new = turn(old);
-                self.towers[t].pos = if env_flag!("RRBTD6_NO_POSDELTA") {
-                    new
-                } else {
-                    let (gx, gy) = (old[0], -old[1]);
-                    let (dx, dy) = (new[0] - gx, -new[1] - gy);
-                    [dx + gx, -(dy + gy)]
-                };
-                self.pm_tower_repositioned(t);
-                self.air_follow_unattached(t);
-                // Tower.RotateTower (VERIFIED-DECOMP 58.2 @0x180d13750): TowerModel.doesntRotate
-                // skips the turn unless forced, and RotateAroundPivot (@0x180d135f0) doesn't force
-                // it (r9b 0; every other caller passes 1). RRBTD6_NO_DOESNTROTATE.
-                if self.tier(t).is_some_and(|x| x.doesnt_rotate) && !env_flag!("RRBTD6_NO_DOESNTROTATE") {
-                    continue;
+                if !self.logic.turned_new.contains(&self.towers[t].id) {
+                    self.logic_turn_tower(t, pivot, a);
                 }
-                self.towers[t].game_rot = Some(self.towers[t].game_rot.unwrap_or(0.0) + deg);
-                self.air_follow_unattached(t);
+                // VERIFIED-DECOMP P-SHREDSPIN (as P-SPINORDER; RootObject.add_process 58.2 @0x181281750 lists an object once, as its first
+                // process comes, and TransformBehavior.SetParent @0x18137ef90 adds UpdatePositionFromParent to the projectile's own): a shred
+                // projectile made since the action's first turn is behind it in the list and stands where the scrapper is, an older one
+                // where it was. Recording _toplevel/rt_0450 (Geared, first turn 1992): 10147 of 1786 a frame behind, 13256 of 2172
+                // level from 2174 on, in the turn of 3057 too. RRBTD6_NO_SHREDSPIN.
+                if let Some(u) = self.scrappers.get(&self.towers[t].id).and_then(|s| s.proj).filter(|_| !env_flag!("RRBTD6_NO_SHREDSPIN")) {
+                    let (pos, now) = (self.towers[t].pos, self.sim_elapsed);
+                    if let Some(p) = self.projectiles.iter_mut().find(|p| p.uid == u && p.born / 4 < now && towers.is_some_and(|b| p.born / 4 >= b)) {
+                        p.pos = pos;
+                        p.prev = pos;
+                    }
+                }
+            }
+            for t in 0..self.towers.len() {
+                if towers.is_some() && self.air_grounded(t, area) && !self.logic.turned_air.contains(&self.towers[t].id) {
+                    // HYPOTHESIS P-SPINORDER (the process list's order; from a recording): RotateAreaAction.Process
+                    // joins the list with the action's first turn, so a heli made before it moves first and is turned
+                    // after, one made later is turned first (more_combo4/cmb2368: at rt 561 and 1072 the helis
+                    // of rt 1, 136 and 508 only turn; at 3351 the one of rt 2306 already steers back).
+                    // RRBTD6_NO_SPINORDER.
+                    let (now, id) = (self.sim_elapsed, self.towers[t].id);
+                    let heli = self.tier(t).and_then(|x| x.air.as_ref()).is_some_and(|x| x.heli.is_some());
+                    let air = self.towers[t].air.as_ref();
+                    if heli && air.is_some_and(|x| x.hm_step != now && Some(x.hm_born) < towers) && !env_flag!("RRBTD6_NO_SPINORDER") {
+                        self.logic.air_turns.push((id, pivot, a, towers.unwrap_or(0)));
+                        continue;
+                    }
+                    if let Some(h) = self.towers[t].hover.as_mut() {
+                        h.pos = turn(h.pos);
+                        h.heading += deg;
+                    }
+                    // (P-COMANCHESPIN: a mini made this frame has its tower's turned spot already, `air_follow_unattached`.)
+                    let fresh = !env_flag!("RRBTD6_NO_COMANCHESPIN") && self.comanche_home.contains_key(&id) && on_ids.contains(&id);
+                    let Some(a) = self.towers[t].air.as_mut() else { continue };
+                    if !(fresh && a.hm_born == now) {
+                        a.pos = turn(a.pos);
+                    }
+                    // (P-BIRDGROUNDED.)
+                    if let Some(q) = a.gy.idle.as_mut().filter(|_| a.gy.hover && matches!(a.gy.target, GyrTarget::None)) {
+                        *q = turn(*q);
+                    }
+                    a.hm_rot += deg;
+                    a.pm_rot += deg;
+                }
             }
         }
     }
@@ -1200,6 +1613,26 @@ impl Game {
                 ar.points = pts.clone();
                 ar.holes = holes.clone();
             }
+        }
+    }
+
+    /// P-PLATFORMSCENE (replays): the platforms back in the scene's own pose, as before `logic_platforms_goto` at the game's
+    /// making, when `at` (the first corner of each of a recording's areas) has every platform that had moved there. The round set then carries
+    /// the start towers from there.
+    pub(crate) fn logic_platforms_scene(&mut self, at: &[[f32; 2]]) {
+        let moved: Vec<usize> = (0..self.logic.def.platforms.len()).filter(|&k| {
+            let def = &self.logic.def.platforms[k];
+            (curve_eval(&def.x, self.logic.platforms[k].current as f32) - curve_eval(&def.x, 0.0)).abs() > 1.0
+        }).collect();
+        let there = |k: &usize| self.logic.def.platforms[*k].authored.iter().any(|a| a.points.first().is_some_and(|c| at.iter().any(|q| (q[0] - a.pos[0] - c[0]).abs() < 0.01)));
+        if moved.is_empty() || !moved.iter().all(there) {
+            return;
+        }
+        // (It sets them out once a map.)
+        self.logic.platforms_placed = false;
+        self.logic_platforms_authored();
+        for st in &mut self.logic.platforms {
+            *st = PlatformState::default();
         }
     }
 
@@ -1289,6 +1722,16 @@ impl Game {
                         if self.on_area(t, a) {
                             self.towers[t].on_the_move = false;
                             self.pm_tower_repositioned(t);
+                            self.random_pos_moved(t);
+                            // P-PLATTHROWCACHE (VERIFIED-DECOMP 58.2): the ride's last step (MovingPlatformAction.Process @0x1812c7ca0,
+                            // updateThrowCache) goes through Tower.UpdateThrowLocation (@0x180d17960, UpdateThrowCache first) for its
+                            // turn and again for its move (Tower.PositionTower / MoveTower @0x180d0f700), and the frame after through
+                            // Map.EndTowerMovementOnArea (@0x181296600): each remakes the track lists at once, as the tower's own turn
+                            // then does (recording more_combo*/cmb2681, a Spike Factory on PlatformLH1, which turns: 3 shuffles at
+                            // rt 59, 2 at 60; cmb3953, a Ninja on one that only moves: 2 and 2). RRBTD6_NO_PLATTHROWCACHE.
+                            if !env_flag!("RRBTD6_NO_PLATTHROWCACHE") {
+                                self.throw_cache_tower(t);
+                            }
                         }
                     }
                 }
@@ -1315,7 +1758,7 @@ impl Game {
                 // (Pivot (x0, -z0) in the game's frame: (x0, z0) in the clone's.)
                 let holes: Vec<(usize, Vec<Vec<[f32; 2]>>)> = self.areas.iter().enumerate().filter(|(_, ar)| ar.id == a).map(|(i, ar)| (i, ar.holes.clone())).collect();
                 let pool_holes: Vec<(usize, Vec<Vec<[f32; 2]>>)> = self.logic.pool.iter().enumerate().filter(|(_, ar)| ar.id == a).map(|(i, ar)| (i, ar.holes.clone())).collect();
-                self.logic_turn_area(a, [x0, z0], rot, towers);
+                self.logic_turn_area(a, [x0, z0], rot, towers.then_some(0));
                 // (Polygon.Rotate turns the outline only.)
                 for (i, h) in holes {
                     self.areas[i].holes = h;
@@ -1328,6 +1771,9 @@ impl Game {
                         if self.on_area(t, a) {
                             self.towers[t].on_the_move = !update;
                             self.pm_tower_repositioned(t);
+                            if update && !env_flag!("RRBTD6_NO_PLATTHROWCACHE") {
+                                self.throw_cache_tower(t);
+                            }
                         }
                     }
                 }
@@ -1347,9 +1793,42 @@ impl Game {
                         if self.on_area(t, a) {
                             let p = self.towers[t].pos;
                             self.towers[t].pos = [dx + p[0], -(dy + -p[1])];
+                            // HYPOTHESIS P-RANDPOSPLATFORM: a tower a platform moved works its
+                            // RandomPosition spots out again (no decompiled path found for it yet;
+                            // Geared's turning wheels don't, P-RANDPOSDIRTY): recordings
+                            // more_combo1/cmb0940 rt 601 and more_combo2/cmb1031 rt 301 (Sanctuary), an
+                            // Engineer's second Sentry goes round where he is now.
+                            // RRBTD6_NO_RANDPOSPLATFORM.
+                            if !env_flag!("RRBTD6_NO_RANDPOSPLATFORM") {
+                                for (_, rp) in &mut self.towers[t].randpos {
+                                    rp.dirty = true;
+                                }
+                            }
                             self.towers[t].on_the_move = !update;
                             self.pm_tower_repositioned(t);
-                            self.air_follow_unattached(t);
+                            if update {
+                                self.random_pos_moved(t);
+                                if !env_flag!("RRBTD6_NO_PLATTHROWCACHE") {
+                                    self.throw_cache_tower(t);
+                                }
+                            }
+                            // P-PLATHELIONCE: a grounded Heli moves with its area (below), once, not with its tower as well.
+                            // Recording _toplevel/rt_0613: the Heli of (20, 106) starts at -9.5756 as its tower, not at -39.18.
+                            // VERIFIED-DECOMP Map.MoveArea 58.2 @0x18129c780. RRBTD6_NO_PLATHELIONCE.
+                            if env_flag!("RRBTD6_NO_PLATHELIONCE") || !self.air_grounded(t, a) {
+                                self.air_follow_unattached(t);
+                            }
+                        }
+                        if self.air_grounded(t, a) {
+                            if let Some(h) = self.towers[t].hover.as_mut() {
+                                h.pos = [dx + h.pos[0], -(dy + -h.pos[1])];
+                            }
+                            let Some(h) = self.towers[t].air.as_mut() else { continue };
+                            h.pos = [dx + h.pos[0], -(dy + -h.pos[1])];
+                            // (P-BIRDGROUNDED.)
+                            if let Some(q) = h.gy.idle.as_mut().filter(|_| h.gy.hover && matches!(h.gy.target, GyrTarget::None)) {
+                                *q = [dx + q[0], -(dy + -q[1])];
+                            }
                         }
                     }
                 }
@@ -1521,7 +2000,7 @@ impl Game {
                 }
                 best.map(|x| x.2)
             }
-            "First" | "Last" => self.drone_global_lead(priority == "Last", &ok).map(|i| self.bloons[i].id),
+            "First" | "Last" => self.drone_global_lead(priority == "Last", false, &ok).map(|i| self.bloons[i].id),
             _ => None,
         }?;
         let b = &self.bloons[bloon_idx(&self.bloons, &self.bidx, id)?];
@@ -1551,9 +2030,35 @@ impl Game {
         }
     }
 
+    /// AdoraSunGodTransformation.CheckTransformation (VERIFIED-DECOMP 58.2 @0x18100bb30), on each tower made or
+    /// upgraded: a SuperMonkey at path 1 tier 5 within Adora's range, or she within its, transforms her for good.
+    fn adora_sun_god(&mut self, t: usize) {
+        let is = |g: &Self, i: usize, n: &str| g.tower_defs[g.towers[i].def].0 == n;
+        let reach = |g: &Self, i: usize| {
+            let base = g.tier(i).map_or(0.0, |tr| tr.range);
+            g.buffs.get(i).map_or(base, |b| b.range(base))
+        };
+        for a in 0..self.towers.len() {
+            if self.towers[a].sun_god || !is(self, a, "Adora") {
+                continue;
+            }
+            let near = (0..self.towers.len()).any(|s| {
+                (s == t || a == t) && is(self, s, "SuperMonkey") && self.towers[s].tiers[0] >= 5 && {
+                    let (p, q) = (self.towers[a].pos, self.towers[s].pos);
+                    let d = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+                    d <= reach(self, a).powi(2) || d <= reach(self, s).powi(2)
+                }
+            });
+            if near {
+                self.towers[a].sun_god = true;
+            }
+        }
+    }
+
     /// TowerPlacedTrigger (Trigger::TowerPlaced): OnTowerCreated / OnTowerUpgraded / OnTowerMutated
     /// for tower `t`. RRBTD6_NO_TOWERPLACEDTRIG: none.
     pub(crate) fn logic_tower_placed(&mut self, t: usize) {
+        self.adora_sun_god(t);
         if env_flag!("RRBTD6_NO_TOWERPLACEDTRIG") || !self.logic.def.events.iter().any(|e| e.triggers.iter().any(|x| matches!(x, Trigger::TowerPlaced { .. }))) {
             return;
         }
@@ -1566,6 +2071,229 @@ impl Game {
             active[e] && (tower.is_empty() || *tower == base) && mutators.is_empty()
                 && need.iter().zip(tiers.iter()).all(|(n, &h)| h as i32 >= *n)
         });
+    }
+
+    /// The map has an OnProjectileHitTrigger.
+    pub(crate) fn logic_has_proj_hit(&self) -> bool {
+        self.logic.def.events.iter().any(|e| e.triggers.iter().any(|t| matches!(t, Trigger::ProjHit { .. })))
+            && !env_flag!("RRBTD6_NO_MAPPROJHIT")
+    }
+
+    /// P-MAPPROJHIT: projectile `uid` with chip tag `tag`, a circle of radius `r` at `p`, in this
+    /// collision pass (MapItemVsProjectileBehavior, FilterProjectile @0x181252370: its first
+    /// ChipMapBasedObjectModel's chipTag equals the trigger's; OnProjectileEnterZone once per stay).
+    pub(crate) fn logic_proj_hit(&mut self, uid: u64, tag: &str, p: [f32; 2], r: f32) {
+        let mut hits = Vec::new();
+        for (e, ev) in self.logic.def.events.iter().enumerate() {
+            if !self.logic.events_active[e] {
+                continue;
+            }
+            for (i, t) in ev.triggers.iter().enumerate() {
+                let Trigger::ProjHit { at, radius, tag: want, .. } = t else { continue };
+                let (dx, dy, rr) = (p[0] - at[0], p[1] - at[1], r + radius);
+                if want == tag && dx * dx + dy * dy < rr * rr {
+                    hits.push((e, i));
+                }
+            }
+        }
+        for (e, i) in hits {
+            if self.logic.proj_in.contains(&(e, i, uid)) {
+                continue;
+            }
+            // (Only live shots matter: a uid never comes back.)
+            if self.logic.proj_in.len() > 256 {
+                self.logic.proj_in.drain(..128);
+            }
+            self.logic.proj_in.push((e, i, uid));
+            let n = match self.logic.proj_hits.iter_mut().find(|h| h.0 == (e, i)) {
+                Some(h) => {
+                    h.1 += 1;
+                    h.1
+                }
+                None => {
+                    self.logic.proj_hits.push(((e, i), 1));
+                    1
+                }
+            };
+            self.logic_trigger_at(|a, b, t| (a, b) == (e, i) && matches!(t, Trigger::ProjHit { min, max, .. } if *min <= n && n <= *max));
+        }
+    }
+
+    /// CreateTowerActionSimBehavior.PerformAction (VERIFIED-DECOMP 58.2 @0x18124ac50), P-CREATETOWER:
+    /// nothing once released or waiting. Without forceReleaseMarker: CalculatePossibleOffsets
+    /// (@0x181249950, RandomPosition's rings: `rand_pos_offsets`), CheckPositions (@0x181249cd0):
+    /// marker + offset on the map, a path segment within idealDistanceWithinTrack, then
+    /// Map.CanPlace for the tower (inRangeUnblocked) or for its model that ignores blocking
+    /// (inRangeBlocked), the marker alone when both are empty; each list shuffled (Next(n) for n =
+    /// count..2, swapped with n - 1), and the first of the first non-empty one taken. INFERRED: the
+    /// second model skips Map.CanPlace's areas and towers and keeps the map border by its radius
+    /// (recordings mapmech_frozenover_mortar_*: 54 unblocked and 144 blocked of the 230 offsets, the
+    /// spot exact in all five). delayFrames < 1 makes the tower at once.
+    fn logic_create_tower(&mut self, a: Action) {
+        let Action::CreateTower { id, tower, at, at_rev, force, min, max, step, ideal, delay, rot } = a else { return };
+        if env_flag!("RRBTD6_NO_CREATETOWER") || self.logic.releases.iter().any(|r| r.0 == id) {
+            return;
+        }
+        let Some(def) = self.tower_defs.iter().position(|(n, _)| *n == tower) else { return };
+        let mark = if self.logic.reversed { at_rev.unwrap_or(at) } else { at };
+        let mut dest = mark;
+        if !force {
+            let radius = self.tower_defs[def].1.radius;
+            let (mut open, mut blocked) = (Vec::new(), Vec::new());
+            for o in crate::game::ring_offsets(min, max, step) {
+                let p = [mark[0] + o[0], -(-mark[1] + o[1])];
+                if !on_map(p, 0.0) || (ideal != 0.0 && !self.path_seg_near(p, ideal)) {
+                    continue;
+                }
+                if self.can_place(def, p) {
+                    open.push(p);
+                } else if on_map(p, -radius) {
+                    blocked.push(p);
+                }
+            }
+            if open.is_empty() && blocked.is_empty() {
+                open.push(mark);
+            }
+            for l in [&mut open, &mut blocked] {
+                for n in (2..=l.len()).rev() {
+                    let j = self.synced_range(0, n as i32) as usize;
+                    l.swap(j, n - 1);
+                }
+            }
+            dest = open.first().or(blocked.first()).copied().unwrap_or(mark);
+        }
+        let now = self.sim_elapsed;
+        self.logic.releases.push((id, (delay >= 1).then_some(now + delay as u64), dest, rot, tower));
+        if delay < 1 {
+            self.logic_release_tower(dest, rot, def);
+        }
+    }
+
+    /// CreateTowerActionSimBehavior.Process (VERIFIED-DECOMP 58.2 @0x18124b230): SpawnTower once
+    /// releaseAt <= Simulation.time.
+    pub(super) fn logic_releases_process(&mut self) {
+        let now = self.sim_elapsed;
+        for k in 0..self.logic.releases.len() {
+            if self.logic.releases[k].1.is_some_and(|at| at <= now) {
+                self.logic.releases[k].1 = None;
+                let (_, _, p, rot, tower) = self.logic.releases[k].clone();
+                if let Some(def) = self.tower_defs.iter().position(|(n, _)| *n == tower) {
+                    self.logic_release_tower(p, rot, def);
+                }
+            }
+        }
+    }
+
+    /// SpawnTower: TowerManager.CreateTower at the destination with rotationY (as map_gizmos.rs's statue).
+    fn logic_release_tower(&mut self, p: [f32; 2], rot: f32, def: usize) {
+        if self.place_at(def, p, false) {
+            let t = self.towers.len() - 1;
+            self.towers[t].game_rot = Some(rot);
+            if !env_flag!("RRBTD6_NO_CREATETOWERLATE") {
+                let id = self.towers[t].id;
+                self.late_made.push(id);
+            }
+        }
+    }
+
+    fn logic_encrypted(&self) -> Option<(usize, usize, Trigger)> {
+        if env_flag!("RRBTD6_NO_ENCRYPTEDEGG") {
+            return None;
+        }
+        self.logic.def.events.iter().enumerate().find_map(|(e, ev)| {
+            let i = ev.triggers.iter().position(|t| matches!(t, Trigger::Encrypted { .. }))?;
+            self.logic.events_active[e].then(|| (e, i, ev.triggers[i].clone()))
+        })
+    }
+
+    /// The map area `id` holds `p` (AreaModel.IsPointInside: made or not).
+    fn logic_area_holds(&self, id: i64, p: [f32; 2]) -> bool {
+        id != 0 && self.logic.pool.iter().any(|a| a.id == id && Self::in_area(p, a))
+    }
+
+    /// P-ENCRYPTEDEGG: EncryptedTrigger.OnTowerSacrificed (VERIFIED-DECOMP 58.2 @0x1812bd1c0) for a
+    /// tower of `tier` at `p`: with CheckStep1 (@0x1812bc5f0: each grave holds a tower of its
+    /// set, `on_map` = every tower's set and spot, the sacrificed ones still there) and tier >= 5, the
+    /// areas it stands in are marked.
+    pub(super) fn encrypted_sacrificed(&mut self, tier: i32, p: [f32; 2], on_map: &[(u32, [f32; 2])]) {
+        let Some((_, _, Trigger::Encrypted { areas, water, graves, .. })) = self.logic_encrypted() else { return };
+        let step1 = (0..4).all(|k| on_map.iter().any(|(set, q)| *set == 1 << k && self.logic_area_holds(graves[k], *q)));
+        if !step1 || tier < 5 {
+            return;
+        }
+        for k in 0..4 {
+            if self.logic_area_holds(areas[k], p) || (k == 1 && self.logic_area_holds(water, p)) {
+                self.logic.egg_areas[k] = true;
+            }
+        }
+    }
+
+    /// MonkeyTemple.Process (VERIFIED-DECOMP 58.2 @0x181071df0): lastSacrificed + weaponDelayFrames <=
+    /// Simulation.time invokes TowerManager.TempleCreated once; EncryptedTrigger.OnTempleCreated
+    /// (@0x1812bcfc0): a Super Monkey of path 1 tier 4 in the middle area with every area marked
+    /// triggers, then TowerManager.SellTower sells the temple.
+    pub(crate) fn logic_temples_process(&mut self) {
+        if self.logic.temples_due.is_empty() {
+            return;
+        }
+        let now = self.sim_elapsed;
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.logic.temples_due).into_iter().partition(|x| x.1 <= now);
+        self.logic.temples_due = wait;
+        for (id, _) in due {
+            let Some((e, i, Trigger::Encrypted { middle, .. })) = self.logic_encrypted() else { return };
+            let Some(t) = self.towers.iter().position(|x| x.id == id) else { continue };
+            let tw = &self.towers[t];
+            if self.tower_defs[tw.def].0 != "SuperMonkey" || tw.tiers[0] != 4 || !self.logic_area_holds(middle, tw.pos) || self.logic.egg_areas.contains(&false) {
+                continue;
+            }
+            self.logic_trigger_at(|a, b, _| (a, b) == (e, i));
+            if let Some(t) = self.towers.iter().position(|x| x.id == id) {
+                self.sell_forced(t);
+            }
+        }
+    }
+
+    /// P-SHAREDTHROWCACHE (VERIFIED-DECOMP 58.2): Tower.UpdateThrowCache (@0x180d17790) -> Attack.UpdateThrowCache
+    /// (@0x1810d9f10) -> InitTargetPathSegments (@0x1810d8100): the attack's segments and line of sight are found
+    /// again and its shared grid entries replaced, though nothing on the tower changed. `id`: that tower's only.
+    /// Recording mapmech_polyphemus_suspend_lid_late_r45 rt 10781 (not fixed by it). RRBTD6_NO_SHAREDTHROWCACHE.
+    fn shared_lists_stale(&mut self, id: Option<u64>) {
+        self.shared_seen = None;
+        if env_flag!("RRBTD6_NO_SHAREDTHROWCACHE") {
+            return;
+        }
+        for l in self.shared_lists.iter_mut().filter(|l| id.is_none_or(|i| l.tower == i)) {
+            l.sig = 0;
+        }
+    }
+
+    /// Tower.UpdateThrowCache for every tower: TrackTargetSupplier.ThrowCacheUpdated (58.2 @0x181134800) sets
+    /// generatePoints, so each track point list is made again at its attack's next Process.
+    fn throw_cache_updated(&mut self) {
+        self.acid_throw_caches();
+        self.shared_lists_stale(None);
+        for t in 0..self.towers.len() {
+            // (P-ABILTHROWCACHE: its abilities' lists too; off, P-ABILOLDPATHS kept them.)
+            // HYPOTHESIS P-ABILLISTCACHE: but a TargetTrackOrDefault ability list of a tower that has a list of its own for
+            // the round's paths is remade (the towers of P-AREATRACK: Obyn). Recording update58/hr_obyngreenfoot_cargo_l15
+            // rt 30, Cargo's PathSpecial opening: two 13-point shuffles, the Totem's second; DanD's Net Trap there (no
+            // such ability) one. RRBTD6_NO_ABILLISTCACHE.
+            let own = !env_flag!("RRBTD6_NO_ABILLISTCACHE") && self.tier(t).is_some_and(|tr| tr.attacks.iter().any(|a| a.track_only_bloons && a.track_target.is_some()));
+            let remade = |key: &str| own && self.tier(t).is_some_and(|tr| tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter()).any(|a| a.track_fallback && !a.track_closest && a.model_name == key));
+            let keep: Vec<bool> = self.towers[t].track_sets.iter().map(|s| env_flag!("RRBTD6_NO_ABILTHROWCACHE") && !env_flag!("RRBTD6_NO_ABILOLDPATHS") && self.ability_attack(t, &s.key) && !remade(&s.key)).collect();
+            for (set, _) in self.towers[t].track_sets.iter_mut().zip(keep).filter(|x| !x.1) {
+                set.sig = 0;
+                if let Some(sp) = set.supply.as_mut() {
+                    sp.2 = [9; 3];
+                }
+            }
+            // P-ACIDTHROWCACHE: the Alchemist's TargetTrackOrDefaultAcidPool has the same ThrowCacheUpdated (VERIFIED-DECOMP
+            // 58.2 @0x181134800, see P-ACIDMODEL). Recording _tice/cmb1081 rt 3326, Sunset Gulch's MOAB path opening: the
+            // Alchemist's 35 points shuffled again, then the Spike Factory's 17. RRBTD6_NO_ACIDTHROWCACHE.
+            if let Some(a) = self.towers[t].acid_pts.as_mut().filter(|_| !env_flag!("RRBTD6_NO_ACIDTHROWCACHE")) {
+                a.2.0 = [9; 3];
+            }
+        }
     }
 
     pub(super) fn logic_action(&mut self, action: Action) {
@@ -1609,6 +2337,7 @@ impl Game {
                     self.logic.anims.push((path, labels[l].clone()));
                 }
             }
+            a @ Action::CreateTower { .. } => self.logic_create_tower(a),
             Action::Emit { .. } if env_flag!("RRBTD6_NO_MAPEMIT") => {}
             a @ Action::Emit { .. } => self.logic_emit_perform(a),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
@@ -1637,16 +2366,7 @@ impl Game {
                     r.1 = active;
                 }
             }
-            Action::ThrowCache => {
-                for t in 0..self.towers.len() {
-                    for set in self.towers[t].track_sets.iter_mut() {
-                        set.sig = 0;
-                        if let Some(sp) = set.supply.as_mut() {
-                            sp.2 = [9; 3];
-                        }
-                    }
-                }
-            }
+            Action::ThrowCache => self.throw_cache_updated(),
             Action::EnableTargetZone { id } => {
                 if let Some(z) = self.logic.def.target_zones.iter().find(|z| z.id == id).cloned() {
                     self.logic_enable_zone(&z);
@@ -1677,23 +2397,24 @@ impl Game {
                     let rad = -rotation * (std::f32::consts::PI / 180.0);
                     let a = n as f32 * rad - self.logic.spins[k].6;
                     self.logic.spins[k].6 += a;
-                    self.logic_turn_area(area, pivot, a, false);
+                    self.logic_turn_area(area, pivot, a, None);
                     let step = self.steps as u64;
                     self.logic.caught_areas.push((area, step));
                     return;
                 }
                 let at = self.steps as i64 + 1;
+                self.logic.spin_born.entry(id).or_insert(self.sim_elapsed);
                 self.logic.spins[k].5.push(at);
             }
             Action::CycleAreas { ids, invert, from_start, per } => {
                 // PerformAction (VERIFIED-DECOMP @0x180f7b680): index = GetCurrentRound (+ 1 -
                 // startRound with fromStartingRound) / roundsPerRotate; unchanged, nothing; else
                 // area (k + index) % n for k = 0.. : k = 0 destroyed with invert (else made if
-                // missing), the rest made if missing (else destroyed). INFERRED: the areas run the
-                // other way round from the scene's list, (k - index) % n (recording
-                // map_coveredgarden_dart_205_r40: round 40 starts without WindowUpperLeft, list
-                // index 1, and round 41 drops WindowLowerLeft, index 0, under the tower: its z 200
-                // -> 0 in the probe's RT lines).
+                // missing), the rest made if missing (else destroyed).
+                // P-CYCLEFORWARD: (k + index) % n as decompiled: the AA lines of 209 Covered Garden recordings all
+                // miss window number GetCurrentRound % 4 of the list (LowerLeft, UpperLeft, UpperRight, LowerRight).
+                // RRBTD6_NO_CYCLEFORWARD: (k - index) % n, read off round 40's areas before the round was set.
+                let forward = !env_flag!("RRBTD6_NO_CYCLEFORWARD");
                 if ids.is_empty() {
                     return;
                 }
@@ -1709,7 +2430,7 @@ impl Game {
                 }
                 let n = ids.len() as i32;
                 for k in 0..n {
-                    let id = ids[(k - idx).rem_euclid(n) as usize];
+                    let id = ids[(if forward { k + idx } else { k - idx }).rem_euclid(n) as usize];
                     if (k == 0) == invert {
                         self.logic_destroy_area(id);
                     } else {
@@ -1732,6 +2453,12 @@ impl Game {
                     self.logic.inactive.push(id);
                     self.logic_rebuild_routes();
                     self.logic_rebuild_spawn_route();
+                }
+                // VERIFIED-DECOMP P-PATHTHROWCACHE: PathActiveAction.PerformAction (58.2 @0x1812c8860) ends with
+                // Tower.UpdateThrowCache for every tower. Recording update58/hr_dandmonke_cargo_l15 rt 31: the
+                // MOAB sent at 30 opens Cargo's PathSpecial and the Net Trap goes there. RRBTD6_NO_PATHTHROWCACHE.
+                if !env_flag!("RRBTD6_NO_PATHTHROWCACHE") {
+                    self.throw_cache_updated();
                 }
             }
             Action::Area { ids, create } => {
@@ -1944,14 +2671,16 @@ impl Game {
         self.logic_trigger(|t| matches!(t, Trigger::RemoveableSold { id } if *id == def.id));
     }
 
-    fn logic_destroy_area(&mut self, id: i64) {
+    pub(crate) fn logic_destroy_area(&mut self, id: i64) {
         if let Some(i) = self.areas.iter().position(|a| a.id == id && id != 0) {
             // P-THROWCACHEZ: the z the towers on it had (their cached lines of sight keep it unless
             // blockers go with the area: Map.BlockersChanged then rebuilds every tower's).
             let pre: Vec<(u64, f32)> = self.towers.iter().filter(|tw| self.area_of.get(&tw.id) == Some(&id) && tw.sub.is_none()).map(|tw| (tw.id, self.stand_z(tw.pos))).collect();
             let gone = self.areas.remove(i);
+            self.random_pos_areas_changed();
             if !env_flag!("RRBTD6_NO_THROWCACHEZ") {
                 if !gone.blockers.is_empty() {
+                    self.logic_throw_caches();
                     for tw in self.towers.iter_mut() {
                         tw.los_z = None;
                     }
@@ -1970,6 +2699,8 @@ impl Game {
             // swaps their area buffs' mutators.)
             let moved: Vec<(u64, [f32; 2])> = self.towers.iter().filter(|tw| self.area_of.get(&tw.id) == Some(&id)).map(|tw| (tw.id, tw.pos)).collect();
             let on_gone: Vec<u64> = moved.iter().map(|m| m.0).collect();
+            // P-WINDOWUNDER: those with a height of their own below this area's stand under it, not on it (it came after them).
+            let under: Vec<u64> = self.towers.iter().filter(|tw| tw.z_area.is_some_and(|z| z < gone.height) && !env_flag!("RRBTD6_NO_WINDOWUNDER")).map(|tw| tw.id).collect();
             for (tid, pos) in moved {
                 match self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(pos, ar)).map(|ar| ar.id) {
                     Some(a) => {
@@ -1996,18 +2727,31 @@ impl Game {
             // Totem on Covered Garden's window: recording map_coveredgarden_ezili_l10_r40, totem 823 gone at the
             // round-40 CycleAreas of rt 539; Ezili herself stays), the land test as their placement.
             // RRBTD6_NO_AREASELL.
+            // P-AREASELLAIR: which towers stand on it is Tower.AreaPlacedOn (VERIFIED-DECOMP Map.DestroyArea 58.2
+            // @0x181295230 compares its id, tower +0x1e8), not where they are, so a Sun Temple's planes flying over
+            // it stay (recording fullgame_hard/fg_hard_coveredgarden rt 2044: round 4's CycleAreas; planes 4227 and
+            // 4253 fly on). RRBTD6_NO_AREASELLAIR.
+            let air_too = env_flag!("RRBTD6_NO_AREASELLAIR");
             if !env_flag!("RRBTD6_NO_AREASELL") {
                 let mut k = 0;
                 while k < self.towers.len() {
                     let drop = {
                         let tw = &self.towers[k];
-                        tw.sub.as_ref().is_some_and(|s| {
+                        (air_too || tw.air.is_none()) && tw.sub.as_ref().is_some_and(|s| {
                             let r = s.spec.place_radius.dmax(s.spec.radius);
                             // (Map.CanPlace's Map.OverlapsOtherEntity: another tower's radius + this one's;
                             // the totem 13.9 from Ezili, 6 + 8.)
                             let overlaps = self.towers.iter().enumerate().any(|(j, o)| j != k && {
                                 let orad = o.sub.as_ref().map_or(self.tower_defs[o.def].1.radius, |os| os.spec.place_radius.dmax(os.spec.radius));
-                                (o.pos[0] - tw.pos[0]).hypot(o.pos[1] - tw.pos[1]) < r + orad
+                                crate::game::DetMath::dhypot(o.pos[0] - tw.pos[0], o.pos[1] - tw.pos[1]) < r + orad
+                            });
+                            // P-AREASELLSENTRY: that test is Map.OverlapsOtherEntity as for a placement, so towers whose footprint
+                            // doesn't block (an Engineer's Sentries, one on another's spot) don't count (recording
+                            // _toplevel/rt_0201 rt 1578, the Sentries on Covered Garden's window stay as it goes, two on
+                            // each spot). RRBTD6_NO_AREASELLSENTRY.
+                            let overlaps = overlaps && (env_flag!("RRBTD6_NO_AREASELLSENTRY") || {
+                                let foot = s.spec.foot.clone().unwrap_or_default();
+                                !foot.ignore_overlap && self.overlaps_towers(tw.pos, r, &foot, Some(k))
                             });
                             // (A land-only tower on a Track area can't be placed: Map.GetAreaAtPoint finds the
                             // Track before the base land; the clone's id-0 land area sits ahead of it in `areas`.)
@@ -2035,12 +2779,32 @@ impl Game {
                         continue;
                     }
                     let (def, pos) = (self.towers[k].def, self.towers[k].pos);
-                    // (Tower.AreaPlacedOn is the placeable area it stood on; the clone's area_of is the
-                    // first area holding it, which can be an unplaceable overlay: recording
-                    // mp_coveredgarden_mortar keeps its Mortar when a kind-3 flower bed goes.)
+                    // VERIFIED-DECOMP P-IGNOREAREA: TowerModel.ignoreAreaChanges (+0x131; DestroyArea 58.2 @0x181295230,
+                    // RemoveTowersOnArea @0x18129d210) keeps it unsold. Of the 58.2 model's towers only the Super
+                    // Monkey's 4-x-x and 5-x-x have it. Recording fullgame_hard/fg_hard_erosion rt 71467: round 53's
+                    // erosion sells six towers and leaves the Sun Temple beside them. RRBTD6_NO_IGNOREAREA.
+                    if self.tower_defs[def].0 == "SuperMonkey" && self.towers[k].tiers[0] >= 4 && !env_flag!("RRBTD6_NO_IGNOREAREA") {
+                        continue;
+                    }
+                    // (area_of is Tower.AreaPlacedOn: a window made over a standing tower isn't it. Recording
+                    // mp_coveredgarden_mortar keeps its Mortar, on the Bench, when the window goes; its start
+                    // area comes from `# placedarea`, P-PLACEDAREAOF.)
                     let areas = &self.tower_defs[def].1.areas;
                     let stood = gone.kind == AREA_LAND && (areas.is_empty() || areas.contains(&AREA_LAND)) || areas.contains(&gone.kind);
+                    // P-WINDOWSELL: or an overlay above what is left there, which it stood on (its z the overlay's
+                    // height). Recording fullgame_hard/fg_hard_coveredgarden, `# placedarea` WindowLowerLeft 200 for
+                    // seven towers: round 4's CycleAreas at rt 2044 sells the Village and the Mortar (radius 11, across
+                    // the Track's and the hedge's edges) and leaves those of 6 and 7. RRBTD6_NO_WINDOWSELL.
+                    // (Not one it came over: update58/mp_coveredgarden_mortar's Mortar on the Bench, z 20, stays.)
+                    let stood = stood || !env_flag!("RRBTD6_NO_WINDOWSELL") && gone.height > self.terrain_z(pos) && !under.contains(&tid);
                     if stood && !self.area_allows(def, pos) {
+                        // VERIFIED-DECOMP P-ROUNDENDSTAGED: Simulation.Simulate (58.2 @0x180c0c130) runs UpdateStagedCash
+                        // before Spawner.CheckForRoundEnd, so what a tower popped in the round's last frame is paid
+                        // before the round end sells it. Recording fullgame_hard/fg_hard_erosion rt 71467: the
+                        // Sniper's 2.5 for the last PinkCamo. RRBTD6_NO_ROUNDENDSTAGED.
+                        if self.logic.in_round_end && !env_flag!("RRBTD6_NO_ROUNDENDSTAGED") {
+                            self.pay_staged_cash();
+                        }
                         self.sell_forced(k);
                     }
                 }
@@ -2120,6 +2884,7 @@ impl Game {
                 }
             }
         }
+        self.shared_lists_stale(Some(id));
         let decked: Vec<u64> = self.towers.iter().filter(|x| x.area_on.is_some_and(|(s, _)| s == id)).map(|x| x.id).collect();
         for d in decked {
             if on {
@@ -2179,6 +2944,30 @@ impl Game {
         self.logic_rebuild_blockers();
     }
 
+    /// Map.InsertArea for an area made in play (a prop's: PropBase.OnAddAreas). The towers under it
+    /// stay (dontRemoveExistingTowers) and keep their Position.z.
+    pub(crate) fn logic_insert_area(&mut self, area: Area) {
+        let under: Vec<(u64, f32)> = self.towers.iter().filter(|tw| tw.z_area.is_none() && Self::in_area(tw.pos, &area)).map(|tw| (tw.id, self.stand_z(tw.pos))).collect();
+        for (id, z) in under {
+            if let Some(tw) = self.towers.iter_mut().find(|tw| tw.id == id) {
+                tw.z_area = Some(z);
+            }
+        }
+        if !area.blockers.is_empty() {
+            for tw in self.towers.iter_mut() {
+                tw.los_z = None;
+            }
+        }
+        // VERIFIED-DECOMP P-ROCKBASEFIRST (Map.InsertArea 58.2 @0x18129b340, as P-AREABASEFIRST): a boss's rock goes after the base land
+        // too, which is index 0 here and last in the game; before it, the whole map was open land from the first rock on. Recording
+        // cov_bosses/cov_boss_blastapopoulos_elite_t4 rt 828: Darkshift to (0, 0), under Ravine's bridge, is refused every time;
+        // ours went there once the rocks were down. RRBTD6_NO_ROCKBASEFIRST.
+        let base = usize::from(!env_flag!("RRBTD6_NO_ROCKBASEFIRST") && self.areas.first().is_some_and(|a| a.id == 0));
+        let at = base + area_insert_index(&self.areas[base..], area.height);
+        self.areas.insert(at, area);
+        self.logic_rebuild_blockers();
+    }
+
     /// Map.CreateArea -> InsertArea.
     fn logic_create_area(&mut self, id: i64) {
         if self.areas.iter().any(|a| a.id == id) {
@@ -2191,9 +2980,33 @@ impl Game {
             for tw in self.towers.iter_mut() {
                 tw.los_z = None;
             }
+            self.logic_throw_caches();
         }
-        let at = area_insert_index(&self.areas, area.height);
+        // P-AREABASEFIRST: Map.areas keeps the BaseArea (height 0) last; the clone keeps it at index 0 and
+        // searches it last, so a created area of height 0 or more goes after it, not in front of it
+        // (recording more_combo4/cmb2829, OneTwoTree: with a LandPlot in front, the base area,
+        // unplaceable, came before "Land - Bottom" (2) and refused every Sentry spot there; the
+        // game's first lands at (-105.98, 98.54)). RRBTD6_NO_AREABASEFIRST.
+        let base = usize::from(!env_flag!("RRBTD6_NO_AREABASEFIRST") && self.areas.first().is_some_and(|a| a.id == 0));
+        let at = base + area_insert_index(&self.areas[base..], area.height);
+        // P-CREATEKEEPZ (the other half of P-BASESKIPID): Map.CreateArea moves no towers, so one that
+        // stood there before the area came keeps its Position.z (recording more_combo7/cmb3687 rt 513,
+        // Covered Garden: the Alchemist on the bench at 20 throws from 27, not from the window's 200
+        // over it). RRBTD6_NO_CREATEKEEPZ.
+        if !env_flag!("RRBTD6_NO_CREATEKEEPZ") {
+            let keep: Vec<(usize, f32)> = (0..self.towers.len())
+                .filter(|&i| {
+                    let tw = &self.towers[i];
+                    (tw.sub.is_none() || tw.stands_sub() && !env_flag!("RRBTD6_NO_SUBKEEPZ")) && tw.z_fixed.is_none() && tw.z_area.is_none() && Self::in_area(tw.pos, &area)
+                })
+                .map(|i| (i, self.stand_z(self.towers[i].pos)))
+                .collect();
+            for (i, z) in keep {
+                self.towers[i].z_area = Some(z);
+            }
+        }
         self.areas.insert(at, area);
+        self.random_pos_areas_changed();
         self.logic_rebuild_blockers();
     }
 
@@ -2214,19 +3027,46 @@ impl Game {
     /// Map.ChangePathActiveness: the path joins the tracks (existing indices stay) and every
     /// splitter's active paths are worked out again (Splitter.UpdateActivePaths).
     fn logic_activate_path(&mut self, id: i64) {
-        let Some(i) = self.logic.dormant.iter().position(|p| p.id == id) else { return };
+        let at = self.logic.dormant.iter().position(|p| p.id == id);
+        // (P-BOSSPATHOFF: a boss's path is a track already.)
+        if at.is_none() && !self.logic.boss_only.contains(&id) {
+            return;
+        }
+        self.logic.boss_only.retain(|b| *b != id);
         // (Map.UpdateActivePaths -> Tower.UpdateThrowCache on every tower. P-THROWCACHEZ.)
         for tw in self.towers.iter_mut() {
             tw.los_z = None;
+            // (P-ABILOLDPATHS: its abilities' attacks keep the lists they have.)
+            let (tiers, para) = (tw.tiers, tw.paragon.as_ref().map(|q| q.0));
+            match tw.new_paths.as_mut().filter(|n| n.1 == tiers && n.2 == para) {
+                Some(n) => n.0.push(id),
+                None => tw.new_paths = Some((vec![id], tiers, para)),
+            }
         }
+        self.logic_throw_caches();
+        if let Some(i) = at {
+            self.logic_add_path(i);
+        }
+    }
+
+    /// `logic.dormant`'s path `i` joins the tracks.
+    fn logic_add_path(&mut self, i: usize) {
         let mut p = self.logic.dormant.remove(i);
-        if self.logic.reversed {
+        // VERIFIED-DECOMP P-REVACTIVATE: Reverse mode turned every map path round at load
+        // (Map.Path.ReverseAllPoints @0x181817400, inactive ones too), so a path the map turns on
+        // later is the reversed path with its own pointInfos and spawnDist, as the ones on from the
+        // start (recording more_combo4/cmb2279 (Bloonarius Prime Reverse, prime round 61): the
+        // ZebraRegrow spawns at 207.05 on reversed PathPrime2; the clone kept the forward tables with
+        // the points turned round and spawned it at 0). RRBTD6_NO_REVACTIVATE: the old flip.
+        if self.logic.reversed && !env_flag!("RRBTD6_NO_REVACTIVATE") {
+            reverse_map_path(&mut p);
+        } else if self.logic.reversed {
             (p.spawn, p.leak, p.until_leak) = (None, None, None);
             p.points.reverse();
             std::mem::swap(&mut p.entry, &mut p.exit);
             std::mem::swap(&mut p.entry_splitter, &mut p.exit_splitter);
         }
-        let track = Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick);
+        let track = Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick).with_ids(&p);
         // (Its spawn / leak distances and segment tables too: recording map_cargo_dart_205_r40, the
         // round-40 MOAB on the path turned on at the start is held at PathSpecial's spawnDistance
         // 132.49 - radius x 1.25, 106.24, like any path's.)
@@ -2238,6 +3078,12 @@ impl Game {
         self.track_qz.push(p.quick_z.clone());
         self.track_seg_ok.push(Game::path_seg_ok(&p));
         self.track_seg_inv.push(Game::path_seg_invs(&p));
+        // P-ROUTNEWPATH: MoabOnlySplitter.Rout knows a path turned on later too (`rout_pick` looks its id up). Recording
+        // more_combo/cmb0368 rt 241 (Workshop in Reverse, round 75): the MOAB leaves PathMiddle3 by MoabRamp, which the first
+        // MOAB sent turned on. RRBTD6_NO_ROUTNEWPATH.
+        if !env_flag!("RRBTD6_NO_ROUTNEWPATH") {
+            self.track_ids.push(p.id);
+        }
         self.tracks.push(track);
         self.logic.paths.push(p);
         self.logic_rebuild_routes();
@@ -2258,7 +3104,44 @@ impl Game {
             until.truncate(self.logic.paths.len());
             self.track_until = until.into();
         }
+        self.rebuild_spawn_until();
         self.logic_rebuild_spawn_route();
+    }
+
+    /// VERIFIED-DECOMP P-UNTILSPAWNALL (as P-UNTILLEAKALL): Path.get_MaxDistUntilSpawn (58.2 @0x1812b0270) and
+    /// Splitter.get_MaxDistUntilSpawn (@0x1812a26b0) take the longest way in over all a splitter's paths, inactive
+    /// ones too. Recording fullgame_hard/fg_hard_workshop rt 56883 (`W 991`, missedRate): a Zebra 8.7 along
+    /// PathMiddle2 is 0.465 through the map, past the closed belts P1-Extra and P2-Extra; the ways that are
+    /// open gave 0.193, and no extra bullet at rt 56888. RRBTD6_NO_UNTILSPAWNALL.
+    fn rebuild_spawn_until(&mut self) {
+        let reversed = self.logic.reversed;
+        let all: Vec<MapPath> = self.logic.paths.iter().cloned()
+            .chain(self.logic.dormant.iter().cloned().map(|mut p| {
+                if reversed {
+                    crate::game::reverse_map_path(&mut p);
+                }
+                p
+            }))
+            .collect();
+        // MaxDistUntilSpawnFromPathEnd (@0x1812b01e0).
+        fn from_end(i: usize, all: &[MapPath], memo: &mut [Option<f32>], depth: u32) -> f32 {
+            if let Some(v) = memo[i] {
+                return v;
+            }
+            let total = all[i].dists.last().copied().unwrap_or(0.0);
+            let into: Vec<usize> = all[i].entry.iter().filter_map(|id| all.iter().position(|q| q.id == *id)).collect();
+            let v = if into.is_empty() || depth > 64 {
+                total - Game::path_ends(&all[i]).0.unwrap_or(0.0)
+            } else {
+                into.iter().map(|&k| from_end(k, all, memo, depth + 1)).fold(f32::MIN, f32::max) + total
+            };
+            memo[i] = Some(v);
+            v
+        }
+        let mut memo = vec![None; all.len()];
+        let n = self.logic.paths.len();
+        let out: Vec<f32> = (0..n).map(|i| from_end(i, &all, &mut memo, 0) - all[i].dists.last().copied().unwrap_or(0.0)).collect();
+        self.logic.spawn_until = out.into();
     }
 
     /// Splitter.UpdateActivePaths (VERIFIED-DECOMP @0x180f62ed0): each splitter's activePaths are its
@@ -2280,7 +3163,58 @@ impl Game {
         };
         self.track_exit = paths.iter().map(|q| route(&q.exit, q.exit_splitter)).collect();
         self.track_entry = paths.iter().map(|q| route(&q.entry, q.entry_splitter)).collect();
+        // P-ROUTEIDS: P-MOABROUT goes by the tracks' ids, a path that turned on since the start too: recording
+        // update58/lg_90 rt 1819 (Workshop), two Ceramics put back past PathMiddle3's start both go to PathMiddle2,
+        // neither to the open MoabRamp. RRBTD6_NO_ROUTEIDS.
+        if !env_flag!("RRBTD6_NO_ROUTEIDS") {
+            self.track_ids = paths.iter().map(|q| q.id).collect::<Vec<_>>().into();
+        }
         self.routs.resize(ids.len().dmax(self.routs.len()), 0);
+    }
+
+    /// The track the spawn splitter keeps for a boss (SplitterModel.overriddenBossPath), if it is one of the tracks.
+    /// VERIFIED-DECOMP P-BOSSPATHDATA: Spawner.Emit (58.2 @0x1812b2220) looks an isBoss bloon's up in PathManager.paths by that id;
+    /// with none, it goes by the splitter as any bloon does. RRBTD6_NO_BOSSPATHDATA.
+    pub(super) fn boss_track(&self) -> Option<u8> {
+        let id = self.logic.boss_path.filter(|_| !env_flag!("RRBTD6_NO_BOSSPATHDATA"))?;
+        self.logic.paths.iter().position(|p| p.id == id).map(|k| k as u8)
+    }
+
+    /// P-BOSSPATHOFF: `boss_track` for a boss the splitter places now: PathManager.paths holds the inactive paths too, so
+    /// one that is off joins the tracks here, still off for every splitter (recordings cov_bosses/{lych_t3,phayze_t4,
+    /// dreadbloon_t4}: Ancient Portal's PathBoss, Cargo's PathSpecial, Bloonarius Prime's PathBoss). RRBTD6_NO_BOSSPATHOFF.
+    pub(super) fn boss_track_placed(&mut self) -> Option<u8> {
+        if let Some(id) = self.logic.boss_path {
+            let off = self.logic.dormant.iter().position(|p| p.id == id);
+            if let Some(i) = off.filter(|_| !env_flag!("RRBTD6_NO_BOSSPATHDATA") && !env_flag!("RRBTD6_NO_BOSSPATHOFF")) {
+                self.logic.inactive.push(id);
+                self.logic.boss_only.push(id);
+                self.logic_add_path(i);
+            }
+        }
+        self.boss_track()
+    }
+
+    /// Track `k`'s path is off on the map (Path.isActive false): a track for the bloons on it only (P-BOSSPATHOFF, P-BIRDIDLEPATH).
+    pub(super) fn track_is_off(&self, k: usize) -> bool {
+        self.track_ids.get(k).is_some_and(|id| self.logic.inactive.contains(id))
+    }
+
+    /// VERIFIED-DECOMP P-BIRDIDLEPATH: GyrfalconPattern.GetDestinationPathSegment (@0x1810f51c0) asks PathManager.GetPathSegmentsInRange
+    /// (58.2 @0x1812ab0a0), which leaves out only paths that are hidden and inactive: a bird carries its bloons to an inactive path's
+    /// segment too, and they go on along that path. Such a path within the handler's reach joins the tracks as P-BOSSPATHOFF's does.
+    /// Recording cmb1226 rt 1236 (Ancient Portal): Zebra 1842 goes to 94.5 of PathBoss. RRBTD6_NO_BIRDIDLEPATH.
+    pub(super) fn open_idle_paths(&mut self, c: [f32; 2], range: f32) {
+        while let Some(i) = self.logic.dormant.iter().position(|p| {
+            !p.hidden && self.idle_segs.iter().find(|s| s.0 == p.id).is_some_and(|(_, sg, ok)| {
+                sg.iter().zip(ok).any(|(q, ok)| *ok && (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) < range * range)
+            })
+        }) {
+            let id = self.logic.dormant[i].id;
+            self.logic.inactive.push(id);
+            self.logic.boss_only.push(id);
+            self.logic_add_path(i);
+        }
     }
 
     /// The spawn tracks and the spawner's route over the active paths.
@@ -2310,7 +3244,7 @@ mod tests {
     use super::*;
 
     fn area(id: i64, height: f32) -> Area {
-        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, buffs: Vec::new() }
+        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, buffs: Vec::new(), takes: None }
     }
 
     fn game_with(logic: LogicDef, areas: Vec<Area>) -> Game {
@@ -2440,6 +3374,82 @@ mod tests {
         }
         if loaded > 0 {
             eprintln!("{loaded} maps loaded, {with_logic} with logic or a spawner");
+        }
+    }
+
+    /// The shared path grid is kept from one waiting attack to the next while every attack it goes by is as it was
+    /// (`shared_seen`). Here towers are placed, sold, moved and upgraded, removeables bought, areas taken away and paths
+    /// opened between the steps of a busy round, and `shared_grid_update` goes by everything again each time it would
+    /// have kept its lists: it panics if one of them comes out different.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn the_kept_path_grid_is_what_a_fresh_look_gives() {
+        use super::tests_support::{SHARED_AGAIN, SHARED_SAME};
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted");
+        let text = std::fs::read_to_string(format!("{root}/game/game.json")).unwrap();
+        SHARED_AGAIN.set(true);
+        let (mut maps, mut done, mut calls) = (0, [0usize; 7], 0);
+        for name in ["quarry", "cargo", "sunsetgulch", "sanctuary", "onetwotree", "spillway"] {
+            let Ok(map) = std::fs::read_to_string(format!("{root}/maps/{name}/map.json")) else { continue };
+            maps += 1;
+            let mut d: crate::data::GameData = serde_json::from_str(&text).unwrap();
+            d.map = serde_json::from_str(&map).unwrap();
+            let mut g = Game::new(d);
+            (g.cash, g.lives, g.freeplay_seed) = (1e12, 1e9, 7);
+            let shares = |g: &Game, d: usize, k: &str| g.tower_tiers[d].as_ref().and_then(|t| t.tiers.get(k)).is_some_and(|t| t.attacks.iter().any(|a| a.adds_shared));
+            let mut defs: Vec<usize> = (0..g.tower_defs.len()).filter(|&d| ["000", "204", "402"].iter().any(|k| shares(&g, d, k))).collect();
+            defs.sort_by(|a, b| g.tower_defs[*a].0.cmp(&g.tower_defs[*b].0));
+            assert!(!defs.is_empty(), "no tower adds to the shared grid");
+            // The next free spot of a walk over the map.
+            let mut spot = 0usize;
+            let mut place = |g: &mut Game| (0..400).any(|_| {
+                spot += 1;
+                g.place(defs[spot % defs.len()], [-140.0 + (spot * 37 % 281) as f32, -105.0 + (spot * 53 % 211) as f32])
+            });
+            for _ in 0..24 {
+                place(&mut g);
+            }
+            assert!(g.towers.len() >= 8, "{name}: {} towers", g.towers.len());
+            g.round = 40;
+            g.start_round();
+            SHARED_SAME.set(0);
+            for n in 0..280usize {
+                if n % 5 == 0 {
+                    g.debug_spawn("Ceramic", 1, 0.0);
+                }
+                let own: Vec<usize> = (0..g.towers.len()).filter(|&t| g.towers[t].sub.is_none()).collect();
+                let t = own.get(n * 7 % own.len().max(1)).copied();
+                // (Two changes before one step now and then: a sale and a new tower keep the number of towers.)
+                for kind in [Some(n % 7), (n % 3 == 0).then_some((n / 3) % 7)].into_iter().flatten() {
+                    let t = t.filter(|&t| t < g.towers.len());
+                    done[kind] += match (kind, t) {
+                        (0, _) => place(&mut g),
+                        (1, Some(t)) if own.len() > 6 && g.towers[t].sub.is_none() => { g.sell(t); true }
+                        (2, Some(t)) => { let p = g.towers[t].pos; g.towers[t].pos = [p[0] + 2.5, p[1] - 1.5]; true }
+                        (3, Some(t)) if g.towers[t].sub.is_none() => {
+                            g.towers[t].tiers = if g.towers[t].tiers == [2, 0, 4] { [4, 0, 2] } else { [2, 0, 4] };
+                            g.shover_seen = None;
+                            true
+                        }
+                        (4, _) => (0..g.logic.def.removeables.len()).any(|i| g.sell_removeable(i)),
+                        (5, _) => match g.logic.dormant.first().map(|p| p.id) { Some(id) if n > 60 => { g.logic_activate_path(id); true } _ => false },
+                        (6, _) if n > 90 => match g.areas.iter().find(|a| a.id != 0 && !a.blockers.is_empty()).map(|a| a.id) { Some(id) => { g.logic_destroy_area(id); true } None => false },
+                        _ => false,
+                    } as usize;
+                }
+                g.step();
+                // (In a game only an attack that shoots by the grid asks for it.)
+                g.shared_grid_update();
+            }
+            assert!(!g.shared_lists.is_empty(), "{name}: no lists");
+            eprintln!("{name}: {} towers, {} lists, kept {} times in 280 steps", g.towers.len(), g.shared_lists.len(), SHARED_SAME.get());
+            calls += SHARED_SAME.get();
+        }
+        SHARED_AGAIN.set(false);
+        eprintln!("placed, sold, moved, upgraded, bought, path opened, area gone: {done:?} on {maps} maps");
+        if maps == 6 {
+            assert!(done.iter().all(|&n| n > 0), "{done:?}");
+            assert!(calls > 280, "the lists were kept only {calls} times");
         }
     }
 

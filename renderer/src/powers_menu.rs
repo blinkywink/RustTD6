@@ -229,9 +229,9 @@ impl Hud {
         n.set_active(&format!("{UI}/Toggles/ProOnlyToggle/On"), menu.filter == 2);
         let held = crate::local_profile::get(&menu.root).powers;
         // PowerButton.ModeDisabled (@0x180ae0130): ReadonlyInGameData.ArePowersAllowed is false in
-        // CHIMPS ("Clicks"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
+        // CHIMPS (mode_name "CHIMPS"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
         // no round runs.
-        let mode_off = game.mode_name == "Clicks";
+        let mode_off = game.chimps();
         // A co-op match: every Power the room allows, infinite (apart from the profile).
         let infinite = game.sandbox || game.coop_wallets.is_some();
         let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into());

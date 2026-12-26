@@ -352,9 +352,9 @@ impl Collection {
         order_indices.sort_by_key(|&i| !has_any(insta.get(&base[i].0).map(Vec::as_slice).unwrap_or(&[])));
         self.order = order_indices.iter().map(|&i| base[i].0.clone()).collect();
         if self.tower.is_some() && !self.order.is_empty() {
-            let step = if hit(n, &format!("{subtitle}/PageLeftBtn/Button")) {
+            let step = if hit(n, &format!("{subtitle}/PageLeftBtn/Button")) || crate::controller::page_turned() < 0 {
                 Some(self.order.len() - 1)
-            } else if hit(n, &format!("{subtitle}/PageRightBtn/Button")) {
+            } else if hit(n, &format!("{subtitle}/PageRightBtn/Button")) || crate::controller::page_turned() > 0 {
                 Some(1)
             } else {
                 None

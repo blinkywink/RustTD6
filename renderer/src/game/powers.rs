@@ -7,6 +7,77 @@
 
 use super::*;
 
+/// Tech Bot tower ids whose linked ability just fired (see `take_tech_pulses`).
+static TECH_PULSES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// Monkey Knowledge's additions to the Powers' behaviours: seconds, cash scale, damage.
+#[derive(Clone, Copy, Default, Debug, rrbtd6_snap::Snap)]
+pub(super) struct MkPowerAdd {
+    boost: f32,
+    dart_time: f32,
+    storm: f32,
+    thrive: f32,
+}
+
+/// VERIFIED-DECOMP P-MKPOWERS (58.2, each on its PowerModel's descendants): CamoTrapModModel.Mutate @0x181445f10 and
+/// RoadSpikesPierceModModel @0x181457d60 (ProjectileModel.pierce +), MoabMineModModel @0x18144e870 (DamageModel.damage +
+/// damageIncrease, a DamageModifierForTag "Boss" x 1 + damageBossIncrease), GlueTrapModModel @0x181449f00 (FilterOutTagModel.tag =
+/// "Bad"), MonkeyBoostModModel @0x18144ef80, DartTimeModModel @0x181448f20 (duration +), SuperMonkeyStormModModel @0x18145b3a0
+/// (amount +), ThriveModModel @0x18145cb80 (ThriveModel.cashScale +: ThriveMutator's,
+/// @0x181281d20, P-THRIVETOWERS; the bloons' worth has its own model and stays x 1.25: cov_mkcash_07 rt 28008).
+/// Recordings cov_knowledge/cov_mkcash_06 rt 3999: Bigger Camo Trap's trap has 600 pierce, not 500; cov_mkcash_07 rt 10597: Longer
+/// Dart Time runs 15 s. RRBTD6_NO_MKPOWERS.
+pub(super) fn mk_powers(mk: &[serde_json::Value], projs: &mut HashMap<String, Proj>) -> MkPowerAdd {
+    let mut add = MkPowerAdd::default();
+    if env_flag!("RRBTD6_NO_MKPOWERS") {
+        return add;
+    }
+    for x in mk {
+        let f = |k: &str| x[k].as_f64().unwrap_or(0.0) as f32;
+        match x["type"].as_str() {
+            Some("CamoTrapModModel") => {
+                if let Some(p) = projs.get_mut("CamoTrap") {
+                    p.pierce += f("pierceIncrease");
+                }
+            }
+            Some("RoadSpikesPierceModModel") => {
+                if let Some(p) = projs.get_mut("RoadSpikes") {
+                    p.pierce += f("addition");
+                }
+            }
+            Some("MoabMineModModel") => {
+                if let Some(p) = projs.get_mut("MoabMine") {
+                    p.damage += f("damageIncrease");
+                    if f("damageBossIncrease") != 0.0 {
+                        p.tag_mods.push(crate::data::TagMod { tag: "Boss".into(), mult: 1.0, add: f("damageBossIncrease"), all: false, moab_add: None, sauda: None, over: false, custom: false, bounced: false });
+                    }
+                }
+            }
+            Some("GlueTrapModModel") => {
+                if let Some(p) = projs.get_mut("GlueTrap") {
+                    for t in &mut p.exclude_tags {
+                        *t = "Bad".into();
+                    }
+                    p.cant_moab = false;
+                }
+            }
+            Some("MonkeyBoostModModel") => add.boost += f("durationIncrease"),
+            Some("DartTimeModModel") => add.dart_time += f("durationIncrease"),
+            Some("SuperMonkeyStormModModel") => add.storm += f("damageIncrease"),
+            Some("ThriveModModel") => add.thrive += f("cashMultiplierIncrease"),
+            _ => {}
+        }
+    }
+    add
+}
+
+/// VERIFIED-DECOMP P-POSITIONTOWER: Tower.PositionTower (58.0 @0x180c15230) moves the tower by the difference, old + (new - old), which
+/// need not be `to` to the last bit. Recordings chinook/ch_sub_dartling_aim rt 1023, ch_sub_mortar_point rt 1026: a tower
+/// redeployed to 40 stands at 40.000004. RRBTD6_NO_POSITIONTOWER.
+fn position_tower(old: [f32; 2], to: [f32; 2]) -> [f32; 2] {
+    if env_flag!("RRBTD6_NO_POSITIONTOWER") { to } else { [(to[0] - old[0]) + old[0], (to[1] - old[1]) + old[1]] }
+}
+
 impl Game {
     /// The MakeshiftArea*Support models of kind `kind` on tower `t` (Portable Lake Pro, RRBTD6_NO_LAKEPRO):
     /// for each tower with them (tower order), MakeshiftAreaSupport.IsTowerValid (VERIFIED-DECOMP
@@ -236,7 +307,7 @@ impl Game {
             tw.rd_paused = true;
             tw.area_on = None;
             tw.deck = None;
-            tw.pos = heli;
+            tw.pos = position_tower(tw.pos, heli);
             // (Map.CanPlace at the placeholder, the placeholder itself and the carried tower out of it.)
             let def = self.towers[o].def;
             self.towers[h].rd_ph = None;
@@ -297,9 +368,17 @@ impl Game {
         let deck = hit.map(|(sh, hh, _, _)| (self.towers[sh].id, hh));
         let area_on = hit.map(|(sh, _, k, _)| (self.towers[sh].id, k));
         let tw = &mut self.towers[c];
-        tw.pos = p;
+        tw.pos = position_tower(tw.pos, p);
         tw.deck = deck;
         tw.area_on = area_on;
+        // VERIFIED-DECOMP P-DROPTHROWCACHE: DeployTower's PositionTower (updateThrowCache true) calls Tower.UpdateThrowLocation (58.2
+        // @0x180d17960): the track points are listed from the new spot, a RandomPosition's spots worked out again. Recordings
+        // chinook/ch_sub_spikes rt 1074 (no track in range there: a Spike Factory throws no more), ch_sub_sentries rt 1201.
+        // RRBTD6_NO_DROPTHROWCACHE.
+        if !env_flag!("RRBTD6_NO_DROPTHROWCACHE") {
+            self.random_pos_moved(c);
+            self.throw_cache_tower(c);
+        }
         self.redeploy_enable(c);
         self.redeploy_unpause_heli(h);
         let tw = &mut self.towers[h];
@@ -361,7 +440,7 @@ impl Game {
                     tw.redeploying = true;
                     tw.area_on = None;
                     tw.deck = None;
-                    tw.pos = heli;
+                    tw.pos = position_tower(tw.pos, heli);
                 } else if let Some(a) = self.towers[h].air.as_mut() {
                     if let Some(c) = a.hm_custom.as_mut() {
                         c.pos = p;
@@ -379,7 +458,7 @@ impl Game {
             }
             return;
         };
-        self.towers[c].pos = heli;
+        self.towers[c].pos = position_tower(self.towers[c].pos, heli);
         let Some(p) = self.towers[h].hover_deploy else { return };
         if let Some(a) = self.towers[h].air.as_mut() {
             if a.hm_custom.is_none() {
@@ -405,7 +484,7 @@ impl Game {
         let deck = hit.map(|(sh, hh, _, _)| (self.towers[sh].id, hh));
         let area_on = hit.map(|(sh, _, k, _)| (self.towers[sh].id, k));
         let tw = &mut self.towers[c];
-        tw.pos = p;
+        tw.pos = position_tower(tw.pos, p);
         tw.deck = deck;
         tw.area_on = area_on;
         tw.redeploying = false;
@@ -421,7 +500,7 @@ impl Game {
     /// clone's acid brew (kind "acid", no tag mods, no lifespan). The tower's sub-towers'
     /// emissions (parentTowerId) are not counted: NOT MODELLED.
     pub(super) fn area_acid_round_start(&mut self) {
-        let now = self.sim_elapsed;
+        let (now, added_step) = (self.sim_elapsed, self.steps as u64);
         for t in 0..self.towers.len() {
             for s in self.area_supports_on(t, "acid") {
                 let id = if s.check_id.is_empty() { s.id.clone() } else { s.check_id.clone() };
@@ -439,6 +518,7 @@ impl Game {
                             replaces: Vec::new(),
                             shots: cap,
                             max_count: s.count,
+                            block: None,
                             target_ignore: Vec::new(),
                             lifespan: 0.0,
                             damage: 0.0,
@@ -451,6 +531,7 @@ impl Game {
                         shots_left: s.count.min(cap),
                         frames_left: f32::INFINITY,
                         added: now,
+                        added_step,
                     });
                 }
             }
@@ -520,8 +601,7 @@ impl Game {
     }
 
     /// Activates Power `id` (its game/powers.json behaviours) at `at` (game frame); false when it
-    /// can't be used. Not modelled: CreateEffectOnPower (the full-screen effects) and
-    /// CreateSoundOnPower.
+    /// can't be used. Not modelled: CreateEffectOnPower (the full-screen effects).
     /// Whether `use_power` would take Power `id` at `at` (its checks, nothing done).
     pub fn power_ok(&self, id: &str, behaviors: &serde_json::Value, at: [f32; 2]) -> bool {
         if let Some(&def) = self.power_tower_defs.get(id) {
@@ -533,6 +613,15 @@ impl Game {
         let track = behaviors.as_array().into_iter().flatten()
             .any(|b| matches!(b["type"].as_str(), Some("RoadSpikesModel" | "GlueTrapModel" | "MoabMineModel" | "CamoTrapModel")));
         !track || self.track_power_spot(at)
+    }
+
+    /// CreateSoundOnPowerModel: each one's sound as the Power is used.
+    fn power_sound(&mut self, behaviors: &serde_json::Value) {
+        for b in behaviors.as_array().into_iter().flatten().filter(|b| b["type"] == "CreateSoundOnPowerModel") {
+            if let Some(name) = b["sound"]["assetId"].as_str().filter(|s| !s.is_empty()) {
+                self.sound(&[name.to_string()], None);
+            }
+        }
     }
 
     /// UnityToSimulation.ActivatePower: the Power waits for the next step and acts at its start
@@ -554,6 +643,7 @@ impl Game {
             let placed = self.place(def, at);
             if placed {
                 self.power_fx(behaviors, at);
+                self.power_sound(behaviors);
                 self.power_tower_placed(def);
             }
             return placed;
@@ -567,27 +657,28 @@ impl Game {
             return false;
         }
         self.power_fx(behaviors, at);
+        self.power_sound(behaviors);
         for b in behaviors.as_array().into_iter().flatten() {
             match b["type"].as_str() {
-                Some("DamageAllModel") => self.damage_all(b["amount"].as_f64().unwrap_or(0.0) as f32),
+                Some("DamageAllModel") => self.damage_all(b["amount"].as_f64().unwrap_or(0.0) as f32 + self.mk_power_add.storm),
                 Some("MonkeyBoostModel") => {
                     // MonkeyBoostModel.ctor (@0x181105d30): durationFrames = (int)(duration x 60).
-                    let frames = (b["duration"].as_f64().unwrap_or(0.0) as f32 * 60.0) as i64;
+                    let frames = ((b["duration"].as_f64().unwrap_or(0.0) as f32 + self.mk_power_add.boost) * 60.0) as i64;
                     self.monkey_boost(b["rateScale"].as_f64().unwrap_or(1.0) as f32, frames);
                 }
                 // Thrive.Activate (@0x180f42a60): roundsLeft 2 and an IncreaseBloonWorthSimBehavior
-                // on the simulation. Not modelled: its ThriveModel mutator on the towers (no
-                // Mutate of its own).
+                // on the simulation, and its ThriveMutator on every tower (`thrive_tower`).
                 Some("ThriveModel") => {
                     let scale = b["increaseBloonWorthSimBehaviorModel"]["cashScale"].as_f64().or(b["cashScale"].as_f64()).unwrap_or(1.0);
-                    self.thrives.push((2, scale as f32));
+                    let towers = b["cashScale"].as_f64().unwrap_or(1.0) as f32 + self.mk_power_add.thrive;
+                    self.thrives.push((2, scale as f32, towers, self.sim_elapsed));
                 }
                 // CashDrop.Activate (@0x180f312d0): its projectileModel (a collectable crate, CashModel
                 // 2500) made at the spot (terrain height), owned by the player, rotation 0. Picked up
                 // like bananas (collect_cash). Not modelled: PickupModel.delay.
                 // DartTime.Activate (@0x180f32170): for (int)(duration x 60) frames, endFrame = now + that.
                 Some("DartTimeModel") => {
-                    let frames = (b["duration"].as_f64().unwrap_or(0.0) as f32 * 60.0) as i64;
+                    let frames = ((b["duration"].as_f64().unwrap_or(0.0) as f32 + self.mk_power_add.dart_time) * 60.0) as i64;
                     let (bloon, tower) = (b["bloonSpeed"].as_f64().unwrap_or(1.0) as f32, b["towerAttackSpeed"].as_f64().unwrap_or(1.0) as f32);
                     self.dart_time = Some((self.round_clock + frames, bloon, tower));
                     for i in 0..self.bloons.len() {
@@ -630,7 +721,7 @@ impl Game {
 
     /// One projectile where it is made (TrackPower.CreateProjectile's; also `mod_spawn`'s).
     pub(crate) fn single_emission() -> Emission {
-        Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()}
+        Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()}
     }
 
     /// DamageAll.Activate (@0x180f31f00): Bloon.Damage(amount) on every bloon in the factory
@@ -691,11 +782,20 @@ impl Game {
 
     /// TowerTimeSlowMutatorClass.Mutate (@0x1811138a0) on every tower (and, DartTime.TowerCreated,
     /// any placed while it runs): each WeaponModel's rate x 1 / towerAttackSpeed. Not modelled:
-    /// animationSpeed x towerAttackSpeed (display) and the Heli / Path / Fighter movement speeds x
-    /// towerAttackSpeed. HYPOTHESIS P-DARTTIMESUB: the TowerCreated exceptions (Paragon children)
+    /// animationSpeed x towerAttackSpeed (display) (the movement speeds: `dart_time_move`). HYPOTHESIS P-DARTTIMESUB: the TowerCreated exceptions (Paragon children)
     /// don't apply.
     pub(super) fn dart_time_rate(&self) -> f32 {
         self.dart_time_left().map_or(1.0, |(_, _, t)| 1.0 / t)
+    }
+
+    /// VERIFIED-DECOMP P-DARTTIMEMOVE: TowerTimeSlowMutatorClass.Mutate (58.2 @0x18145d260) also multiplies HeliMovementModel's
+    /// and FighterMovementModel's maxSpeed and PathMovementModel's speed (+0x30 of each) by towerAttackSpeed. Recording cov_shop/cov_powers_1 rt 1101: the
+    /// Ace flies 0.84 (its catch-up step), 0.56, then 0.7 a frame, not 1. RRBTD6_NO_DARTTIMEMOVE.
+    pub(super) fn dart_time_move(&self, t: usize) -> f32 {
+        if self.dart_time.is_none() || self.refuses_mutators(t) || env_flag!("RRBTD6_NO_DARTTIMEMOVE") {
+            return 1.0;
+        }
+        self.dart_time_left().map_or(1.0, |(_, _, k)| k)
     }
 
     /// BloonTimeSlowMutatorClass.Mutate (@0x1810fd010) on bloon `i`: BloonModel.speed x bloonSpeed, a
@@ -703,7 +803,7 @@ impl Game {
     /// bloonSpeed (regrow) and the DartTimeBloonBehaviorModel it adds.
     fn dart_time_slow(&mut self, i: usize, frames: f32, speed: f32) {
         let added = self.sim_elapsed;
-        self.bloons[i].effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: speed, glue: 0, bonus: 0.0, tm: None }, id: "DartTime".into(), frames_left: frames, total: frames,
+        self.bloons[i].effects.push(Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: speed, glue: 0, bonus: 0.0, tm: None }, id: "DartTime".into(), frames_left: frames, total: frames,
             added, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
     }
 
@@ -721,6 +821,18 @@ impl Game {
             t.0 -= 1;
         }
         self.thrives.retain(|t| t.0 > 0);
+    }
+
+    /// VERIFIED-DECOMP P-THRIVETOWERS: Thrive.Activate (@0x180f42a60) puts one ThriveMutator on every tower and its sub-towers, and on
+    /// those made or upgraded meanwhile; Mutate (58.2 @0x181281d20) goes over the model's descendants: CashModel.minimum and maximum
+    /// x ThriveModel.cashScale, GiveCashOnPopModel.flatCashAmount and cashMultiplier x it, EatBloonModel.rbeCashMultiplier
+    /// (m - 1) x it + 1, PerRoundCashBonusTowerModel.cashPerRound x it. No recording has a tower that earns under Thrive.
+    /// RRBTD6_NO_THRIVETOWERS.
+    pub(super) fn thrive_tower(&self, owner: u64) -> f32 {
+        match self.thrives.first() {
+            Some(x) if !env_flag!("RRBTD6_NO_THRIVETOWERS") && self.towers.iter().any(|t| t.id == owner) => x.2,
+            _ => 1.0,
+        }
     }
 
     /// Simulation.GetCashModifierFromSimBehaviors (@0x180b46ae0): 1 + each sim behaviour's
@@ -770,6 +882,18 @@ impl Game {
             return true;
         }
         !self.tech_valid_abilities(t)
+    }
+
+    /// Tech Bots that activated a linked ability since the last call (tower ids): a display-only queue for the
+    /// renderer, like Game.bolts; not part of the saved or synced state.
+    pub fn take_tech_pulses(&mut self) -> Vec<u64> {
+        TECH_PULSES.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+    }
+
+    /// Test scene only (RRBTD6_TECHLINK): Tech Bot `tb` links tower `target` through its own Link ability.
+    pub fn test_tech_link(&mut self, tb: usize, target: usize) -> bool {
+        let _ = tb;
+        self.activate_ability_on("Link", target)
     }
 
     /// The Tech Bot's Link / Unlink on tower `target` (TechBotLink.Activate @0x181194b80 ->
@@ -975,6 +1099,12 @@ impl Game {
     /// mutator unless already activated this frame (its lifespanFrames 0: one frame; HYPOTHESIS
     /// P-TECHX2: on what the tower makes in that frame); lastActive = now.
     fn tech_activated(&mut self, tb: usize, lt: usize, _name: &str) {
+        // (Display only, outside saves and the digest: the Tech Bot's top plays Activate, TechBotLink.SetAnimation.)
+        if let Ok(mut q) = TECH_PULSES.lock() {
+            if q.len() < 256 {
+                q.push(self.towers[tb].id);
+            }
+        }
         let Some(la) = self.tech_link_of(tb) else { return };
         let lt_id = self.towers[lt].id;
         if la.tech_trigger_unlinked {
@@ -1491,7 +1621,18 @@ impl Game {
         let ts = ((l * FPS + 0.5) as i32) as f32;
         let af = |a: f32| ((a * FPS) as f64).round_ties_even() as f32;
         sp.frames_left = match a { Some(a) if l > 0.0 => ts.dmin(af(a)), Some(a) => af(a), None => ts };
-        if let (Some(target), Some(ar)) = (orig.point_target, sp.spec.arrive.clone()) {
+        // VERIFIED-DECOMP P-REGROWSPOT: Expired hands on the skin's Target, which isn't valid, and
+        // ArriveAtTarget.SetTarget (58.2 @0x180fad7e0) then starts at perc 1: the banana has landed at
+        // once, where the skin lay (recording powers_pro/bfp_pro_bureau: copies 2056, 2679 and 4633 don't
+        // move from their spot, z 44.65 a frame later). RRBTD6_NO_REGROWSPOT: it flies to the first
+        // banana's landing point.
+        let at_once = !env_flag!("RRBTD6_NO_REGROWSPOT");
+        if at_once && sp.spec.arrive.is_some() {
+            sp.z = orig.arrive_tz;
+            sp.arrive_z0 = sp.z;
+            sp.arrive_tz = sp.z;
+        }
+        if let (Some(target), Some(ar), false) = (orig.point_target, sp.spec.arrive.clone(), at_once) {
             let now = self.sim_elapsed;
             // (As Weapon.Emit's ArriveAtTarget set-up for a point Target.)
             let t_take = if ar.time > 0.0 {
@@ -1703,8 +1844,11 @@ mod tests {
             g.step();
         }
         assert!(!g.bloons.is_empty());
-        let storm = serde_json::json!([{"type": "DamageAllModel", "amount": 4000.0}]);
+        let storm = serde_json::json!([{"type": "DamageAllModel", "amount": 4000.0},
+            {"type": "CreateSoundOnPowerModel", "sound": {"assetId": "PowerUsed"}}]);
+        g.sfx.clear();
         assert!(g.use_power("SuperMonkeyStorm", &storm, [0.0, 0.0]));
+        assert!(g.sfx.iter().any(|s| s.name == "PowerUsed"), "CreateSoundOnPower");
         assert!(g.bloons.iter().all(|b| b.hp <= 0) || g.bloons.is_empty(), "{} left", g.bloons.len());
         let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();
         let t = place_near(&mut g, dart, 300.0);
@@ -2490,6 +2634,7 @@ mod tests {
         let thrive = serde_json::json!([{"type": "ThriveModel", "cashScale": 1.25,
             "increaseBloonWorthSimBehaviorModel": {"cashScale": 1.25, "isUnique": true}}]);
         assert!(g.use_power("Thrive", &thrive, [0.0, 0.0]));
+        assert_eq!(g.thrives[0].2, 1.25);
         assert!(g.use_power("Thrive", &thrive, [0.0, 0.0]));
         assert_eq!(g.sim_cash_modifier(), 1.25);
         g.thrive_round_start();
@@ -2525,7 +2670,7 @@ pub(super) fn tech_proj_mod(p: &mut crate::data::Proj, m: f32) {
     if m == 1.0 {
         return;
     }
-    p.tag_mods.push(crate::data::TagMod { tag: String::new(), mult: m, add: 0.0, all: false, moab_add: None, sauda: None });
+    p.tag_mods.push(crate::data::TagMod { tag: String::new(), mult: m, add: 0.0, all: false, moab_add: None, sauda: None, over: false, custom: false, bounced: false });
     for c in &mut p.on_contact {
         tech_proj_mod(&mut c.projectile, m);
     }
@@ -2594,13 +2739,23 @@ pub(super) fn zone_model_mutate(tier: &mut crate::data::Tier, walls: bool, sprea
         }
         for w in &mut a.weapons {
             if spread != 1.0 {
+                // VERIFIED-DECOMP P-RARCEQUAL: a mutated tower's weapon emission takes the new model only
+                // when it differs (Entity.AddBehaviorsOrUpdateModels @0x1812735f0, Model.IsEqual), and
+                // RandomArcEmissionModel has only ArcEmissionModel.IsEqualAfterReferenceCheck (58.2
+                // @0x18159f980): count, offset, angle, useAirUnitRotation, no randomAngle. One with
+                // angle 0 so keeps its random angle (overclock/takeaim_030_super rt 2777).
+                // RRBTD6_NO_RARCEQUAL.
+                let (angle, random) = (w.emission.angle, w.emission.random_angle);
                 em(&mut w.emission, spread);
+                if w.emission.kind == "RandomArc" && w.emission.angle == angle && !env_flag!("RRBTD6_NO_RARCEQUAL") {
+                    w.emission.random_angle = random;
+                }
                 if let Some(o) = &mut w.offset_model {
                     o[0] *= spread;
                 }
             }
             proj(&mut w.projectile, walls, spread);
-            for alt in w.alternate.iter_mut().chain(w.alternates.iter_mut()) {
+            for alt in w.alternate.as_deref_mut().into_iter().chain(w.alternates.iter_mut()) {
                 if spread != 1.0 {
                     em(&mut alt.emission, spread);
                 }

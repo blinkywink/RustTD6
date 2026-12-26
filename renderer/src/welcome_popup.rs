@@ -401,6 +401,8 @@ impl WelcomePopup {
     pub fn show(&mut self, title: &str, body: &str) {
         if let Some(n) = self.node.as_mut() {
             Self::set_mode(n, false);
+            // (Popup.SetTitle @0x180f15ac0: a popup with no title has no title bar.)
+            n.set_active(&format!("{LAYOUT}/Banner"), !title.is_empty());
             n.set_text(&format!("{LAYOUT}/Banner/Title"), &crate::lang::ours(title));
             n.set_text(&format!("{LAYOUT}/Body"), body);
             n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), "OK");
@@ -526,7 +528,7 @@ impl WelcomePopup {
 
 /// Marks the welcome seen in settings.json.
 pub fn save_seen(root: &Path) {
-    let path = root.join("settings.json");
+    let path = crate::settings_path(&root);
     let mut v: serde_json::Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     if !v.is_object() {
         v = serde_json::json!({});

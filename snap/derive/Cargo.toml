@@ -1,0 +1,15 @@
+[package]
+name = "rrbtd6-snap-derive"
+description = "#[derive(Snap)]: every field of a type, or a compile error"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
+quote = "1"
+proc-macro2 = "1"

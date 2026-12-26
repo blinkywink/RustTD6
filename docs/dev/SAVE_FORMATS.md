@@ -7,7 +7,7 @@ back the same. A format change adds a fixture there; older fixtures are never re
 
 | File | Version mark | Versions read | Fixtures |
 |---|---|---|---|
-| In-game save, `saves/<map>.json` and the Custom match save (`saved_games.rs`) | `format` | 1 (two shapes: the earliest without mods or bloons, and with them), 2 | `game-format-1-early.json`, `game-format-1.json`, `game-format-2.json` |
+| In-game save, `saves/<map>.json` and the Custom match save (`saved_games.rs`) | `format` | 1 (two shapes: the earliest without mods or bloons, and with them), 2, 3 | `game-format-1-early.json`, `game-format-1.json`, `game-format-2.json`, `game-format-3.json` |
 | Profile, `local-profile.json` (`local_profile.rs`) | a flag per migration: `money_migrated`, `starter_money`, `ranks_migrated` | trophy era (no flags), before ranks, current | `profile-trophies.json`, `profile-before-ranks.json`, with `profile-ranks.json` as stand-in rank data |
 | Custom match presets, `custom_presets.json` (`presets.rs`) | the shape | 0 (a bare list), 1 (`list`, no mods), 2 (`mods`, `selected`), 3 (`map`) | `presets-0.json` to `presets-3.json` |
 | Co-op rejoin ticket, `coop-rejoin.json` (`coop/src/lib.rs` `Ticket`) | the fields | 1 (`invite`, `slot`, `key`), 2 (`secret`), 3 (`hosts`) | `coop-rejoin-1.json` to `coop-rejoin-3.json` |
@@ -17,9 +17,9 @@ back the same. A format change adds a fixture there; older fixtures are never re
 
 What each upgrade does:
 
-- In-game save, format 1 to 2: the fingerprint and version are cleared (format 1 hashed the
-  build's version into the fingerprint, so it can't be compared); the save counts as made with
-  this game data, and restoring still refuses towers or bloons the data doesn't have. A save
+- In-game save, format 1 to 2: the version is cleared. 2 to 3: the fingerprint is cleared (it hashed
+  the game data, format 1's the build's version too, and updates change both); format 3's holds the
+  Monkey Knowledge only. Restoring still refuses towers or bloons the data doesn't have. A save
   from a newer format is refused with a message, never read half-way.
 - Profile: trophies become Monkey Money at 7.5 each (once); the starting gift is given once;
   rank, veteran rank and knowledge points are set from the XP once, when rank data is present.

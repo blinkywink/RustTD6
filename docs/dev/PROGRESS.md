@@ -81,7 +81,7 @@ Environment, metadata dump, `sim_model` located, Rust workspace, first benchmark
 - [x] Monkey shading from the disassembled DXBC shaders (`d3dcompiler_47` `D3DDisassemble` via ctypes):
   - `GrayscaleShader` and `LitMonkey` are unlit.
   - `SimpleUnlitOutline` pushes vertices out by 0.7 × `_Outline` in the view plane and is stencil-masked to the silhouette (URP renderer "Tower Outlines" RenderObjects feature).
-  - Model textures are mipmapped.
+  - Model textures are drawn without mip levels, as in the game (its textures have none).
 - [x] Second playable tower, the Tack Shooter, with a tower-generic pipeline:
   - `build_display_plan.py` replaces `build_dart_display_plan.py`, and `export_tower_tiers.py` replaces `export_dart_tiers.py`.
   - `export_projectiles.py` now keys projectile displays by their `DisplayModel` GUID.

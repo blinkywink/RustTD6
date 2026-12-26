@@ -22,6 +22,10 @@ pub(crate) mod account_preview;
 mod event_details;
 #[path = "home_events.rs"]
 pub(crate) mod home_events;
+#[path = "home_buttons.rs"]
+mod home_buttons;
+#[path = "boss_challenge.rs"]
+mod boss_challenge;
 #[path = "profile_browser.rs"]
 mod profile_browser;
 #[path = "jukebox.rs"]
@@ -52,8 +56,8 @@ const MODES: &str = "ModeSelectCanvas/ModeSelectScreen";
 const FORE: &str = "Canvas/ForegroundScreen";
 /// The CommonForeground controls each screen's CommonPanel turns on; off until a screen asks.
 /// 58.0 stacks Mod Manager, Perks and Change Hero in ButtonsLayoutGroup (a VerticalLayoutGroup).
-/// Social Season Perks are removed (DEVIATIONS.md 10). 58.0's all-mods switch (ExtraSettings/Mods)
-/// stays, shown only with Show Mods Button (CanSeeMods; DEVIATIONS.md 7).
+/// Social Season Perks are removed (DEVIATIONS.md "Removed from BTD6"). 58.0's all-mods switch (ExtraSettings/Mods)
+/// stays, shown only with Show Mods Button (CanSeeMods; DEVIATIONS.md "Mods").
 pub(crate) const FORE_HIDDEN: [&str; 8] = ["Heading", "CashInfo", "Knowledge", "ButtonsLayoutGroup/ChangeHeroButton",
     "ButtonsLayoutGroup/Perks", "ButtonsLayoutGroup/ModManager", "ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",
     "ExtraSettings"];
@@ -71,6 +75,9 @@ const ACC_TOGGLES: [(&str, &str); 4] = [("AmbientMapFx", "Ambient"), ("TowerSnap
     ("NumericalAbilityTimers", "NumericalAbilityTimers"), ("CashSpent", "ToggleGroup")];
 /// Map select tabs, by MapDetails.difficulty.
 const TIERS: [&str; 4] = ["BeginnerBtn", "IntermediateBtn", "AdvancedBtn", "ExpertBtn"];
+/// The RRBTD6_BOSS_PLAY autotest presses Play once.
+static BOSS_PLAY_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const DIFFICULTIES: [&str; 3] = ["Easy", "Medium", "Hard"];
 /// Each difficulty's mode buttons (ModeSelectScreen) -> game.json mode name.
 pub(crate) const MODE_BUTTONS: [&[(&str, &str)]; 3] = [
@@ -113,6 +120,8 @@ pub struct SoloCustom {
 }
 /// The overwrite popup's map for a Custom match (a token, not a map: save_warning's Play outcome).
 const CUSTOM_OVERWRITE: &str = "\u{1}custom-match";
+/// The same for a boss event's game.
+const BOSS_OVERWRITE: &str = "\u{1}boss-event";
 /// What Start does on the Custom Match screen: a saved Custom match is replaced only after the
 /// game's overwrite popup is confirmed.
 enum CustomStart { Play(crate::community_index::Planned), Confirm(crate::community_index::Planned) }
@@ -159,11 +168,13 @@ pub enum FrontAction {
     /// Start a community challenge (the Content Browser's Challenges tab): map directory key,
     /// game.json mode name and its rules (community_index.rs).
     PlayChallenge(crate::community_index::Planned),
+    /// A boss event's game (boss_event::plan: its rules and the boss).
+    PlayBoss(crate::boss_event::BossStart),
     /// The single-player Custom match (the maps screen's button): its map, mode, rules and mods;
     /// it has its own save slot (saved_games::CUSTOM_KEY).
     PlayCustom(crate::community_index::Planned),
     /// Continue the Custom match's save: its setup comes back with it.
-    ContinueCustom,
+    ContinueCustom(String),
     Coop(rrbtd6_coop::MatchStart),
     Quit,
     Jukebox(jukebox::Change),
@@ -175,7 +186,8 @@ pub enum FrontAction {
     /// Settings sliders: (music, sound effects, hero voice), each 0..=1.
     Volume([f32; 3]),
     /// Cursor size slider: the cursor's scale (0.5 ..= 1.5).
-    CursorScale(f32),
+    /// The hand cursor's size in logical pixels (a Hotkeys cursor preset or our size slider).
+    CursorPx(f32),
     /// Settings > Language picked another language (its NinjaKiwi.Localization.Language value).
     Language(i64),
     /// The Advanced page changed a setting.
@@ -186,7 +198,7 @@ pub enum FrontAction {
 
 /// Settings slider rows, in `FrontEnd::sliders` order (cursor speed only moves a gamepad's
 /// cursor, so it's hidden).
-const SLIDER_ROWS: [&str; 4] = ["MusicBG", "FXBG", "VOICEBG", "CursorScale"];
+const SLIDER_ROWS: [&str; 3] = ["MusicBG", "FXBG", "VOICEBG"];
 
 #[derive(serde::Deserialize, Clone)]
 pub struct MapEntry {
@@ -194,6 +206,9 @@ pub struct MapEntry {
     pub difficulty: usize,
     #[serde(default)]
     pub sprite: Option<String>,
+    /// MapDetails.isBrowserOnly (ProtectTheYacht, Blons): only in a Custom match's map picker.
+    #[serde(default)]
+    pub browser: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -250,6 +265,15 @@ fn scroll_limit(tree: &Node, viewport: &str, content: &str, scale: f32) -> f32 {
     let Some(view) = tree.rect(viewport) else { return 0.0 };
     let Some(content) = tree.find(content) else { return 0.0 };
     ((content.unclipped_screen.h - view.h) / scale).max(0.0)
+}
+
+/// ScrollRect.UpdateScrollbars / Scrollbar.UpdateVisuals (BottomToTop): the handle's anchors in its
+/// Sliding Area, as long as the view's share of the content (all of it when everything fits).
+fn scroll_bar(tree:&mut Node,bar:&str,offset:f32,limit:f32,view:f32){
+    let Some(h)=tree.find_mut(&format!("{bar}/Sliding Area/Handle")) else{return};
+    let size=(view/(view+limit).max(1.0)).clamp(0.0,1.0);
+    let top=1.0-if limit>0.0{(offset/limit).clamp(0.0,1.0)}else{0.0}*(1.0-size);
+    h.rt.amin=vec2(0.0,top-size);h.rt.amax=vec2(1.0,top);
 }
 
 /// Where the list box ends and the rows' view starts, of the panel's width.
@@ -465,8 +489,8 @@ const ADV_RIGHT:f32=75.0;
 const ADV_ROW_W:f32=2898.0;
 const ADV_LINE:f32=220.0;
 /// The slider's and its value's widths, and the gaps between title, slider and value.
-const ADV_SLIDER_W:f32=1000.0;
-const ADV_VALUE_W:f32=220.0;
+const ADV_SLIDER_W:f32=860.0;
+const ADV_VALUE_W:f32=360.0;
 const ADV_GAP:f32=40.0;
 /// The Window Size dropdown's width.
 const ADV_DROPDOWN_W:f32=760.0;
@@ -497,7 +521,8 @@ fn advanced_uniform_rows(content:&mut Node){
             if let Some(p)=g.find_mut("PercentText"){
                 p.rt.amin=vec2(1.0,0.5);p.rt.amax=vec2(1.0,0.5);p.rt.pivot=vec2(1.0,0.5);
                 p.rt.pos=vec2(-ADV_RIGHT,0.0);p.rt.size=vec2(ADV_VALUE_W,200.0);
-                if let Some(x)=p.txt.as_mut(){x.h=4;}
+                // ("Unlimited", and its longer translations, on one line: smaller where it has to be.)
+                if let Some(x)=p.txt.as_mut(){x.h=4;x.wrap=false;x.auto=true;x.min=x.min.min(28.0);}
             }
             // The description as a toggle row's (CashSpent): 200 high under the line.
             for d in row.children.iter_mut().filter(|c|c.name.ends_with("Description")){
@@ -585,7 +610,6 @@ pub struct FrontEnd {
     diff: Option<Node>,
     save_warning:save_warning::Warning,
     modes: Option<Node>,
-    mods_room:bool,
     /// The Content Browser's custom map being chosen for: its entry (last in `list`) while Difficulty / Modes show.
     custom_map:Option<usize>,
     /// The Custom rules lobby's Custom Map button opened the Content Browser to choose the match's map.
@@ -596,6 +620,8 @@ pub struct FrontEnd {
     solo_custom:Option<SoloCustom>,
     solo_open:bool,
     solo_pending:Option<crate::community_index::Planned>,
+    /// A boss event's new game waiting for "Overwrite save?".
+    boss_pending:Option<crate::boss_event::BossStart>,
     /// A custom map document being fetched for the lobby's map (its code), and one that failed.
     custom_dl:Option<(String,std::sync::mpsc::Receiver<Result<serde_json::Value,String>>)>,custom_dl_failed:Option<String>,
     /// How the Mods page opens: 0 the Mod Manager, 1 the Content Browser, 2 the Creator Hub.
@@ -610,6 +636,20 @@ pub struct FrontEnd {
     /// A profile opened from the co-op lobby (None: this player's own): shown on the next frame,
     /// and Back returns to the lobby.
     lobby_profile:Option<Option<serde_json::Value>>,from_lobby:bool,drop_profile:bool,
+    /// BossEventScreen.IsEliteSelected (the Normal / Elite tabs).
+    boss_elite:bool,
+    /// The boss event the play panel shows (its key and home_events::detail).
+    boss_detail:Option<(&'static str,serde_json::Value)>,
+    /// The boss screen in Boss Challenge mode (BossEventScreen ChallengeBtn), not the event's.
+    boss_challenge:bool,
+    /// Its boss, map and panels; the bosses the install has (read once).
+    challenge:boss_challenge::BossChallenge,
+    boss_available:Option<Vec<&'static str>>,
+    /// BossEventScreen's door (DoorTransition/Animation, BossDoor): when it started opening and
+    /// the animator data (ui/runtime/BossEventUI.json). None away from the boss screens.
+    boss_door:Option<(f64,serde_json::Value)>,
+    /// A boss room to host as the co-op lobby opens: (map, game.json mode, rules with the boss).
+    boss_room:Option<(String,String,rrbtd6_coop::Challenge)>,
     /// The lobby's Rewards (GetVictoryLoot: the Monkey Money a co-op win pays) for its map,
     /// difficulty and mode.
     lobby_reward:Option<((String,u8,u8),Option<u64>)>,
@@ -620,6 +660,8 @@ pub struct FrontEnd {
     game_options_root: Option<Screen>,
     back_requested: bool,
     fore: Option<Node>,
+    /// CommonForegroundUI's animators (ui/runtime): ForegroundAnimations places the Heading.
+    fore_runtime: Option<serde_json::Value>,
     /// Maps that are exported (local_extracted/maps/<key>), in the game's order.
     list: Vec<(MapEntry, String)>,
     tier: usize,
@@ -661,8 +703,8 @@ pub struct FrontEnd {
     hk_scroll: f32,
     /// Advanced Hotkeys expanded.
     hk_advanced: bool,
-    /// The cursor slider's slide area, to mark the default size on.
-    cursor_tick: Option<Rect>,
+    /// The hand cursor's size in logical pixels (CURSOR_RANGE).
+    pub cursor_px: f32,
 }
 
 /// Scene dumps wrap the Canvas, whose RectTransform the Canvas component sizes to the screen.
@@ -895,18 +937,6 @@ pub(crate) fn apply_animation(root: &mut Node, data: &serde_json::Value, control
     complete
 }
 
-/// Settings' slider row (icon, slider, percent text), for reuse on other screens (icon hidden).
-fn slider_row(dir: &Path) -> Option<Node> {
-    let st = scene(&dir.join("SettingsUI.json"))?;
-    let mut row = st.find(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/CursorScale"))?.clone();
-    row.rt = Rt::default();
-    row.le_min = Vec2::splat(-1.0);
-    row.img = None;
-    row.set_active("Icon", false);
-    row.set_active("JewelBar", false);
-    Some(row)
-}
-
 /// A UnityEngine.UI.Slider at `path` being dragged: pressing on it claims `slot`; while held the
 /// value follows the cursor across the handle slide area. Returns the new value while dragging.
 fn drag_slider(m: &Node, path: &str, slot: usize, drag: &mut Option<usize>) -> Option<f32> {
@@ -920,9 +950,27 @@ fn drag_slider(m: &Node, path: &str, slot: usize, drag: &mut Option<usize>) -> O
     Some(((mouse_position().0 - r.x) / r.w.max(1.0)).clamp(0.0, 1.0))
 }
 
-/// Cursor size slider: 0..=1 -> 32..=128 px; the game's Normal cursor is 64 px (Assets.Cursor
-/// hardware HandCursor 64x64; Large 96, X-Large 128).
-pub const CURSOR_PX: (f32, f32, f32) = (32.0, 128.0, 64.0);
+
+/// The game's cursor configs as sizes in logical pixels (HotkeysScreen.SetCursorConfig ->
+/// Assets.Cursor: Normal `hardware`, HandCursor 64x64, an OS cursor whose shown size isn't measured
+/// yet, taken as the 32 px of Windows' standard cursor at 100 %; Large `softwareLarge` 48 px;
+/// X-Large `softwareXLarge` 76 px, drawn at their own size).
+pub const CURSOR_PRESETS: [f32; 3] = [32.0, 48.0, 76.0];
+/// Our cursor size slider (DEVIATIONS "Controller, hotkeys and cursor"): 32..=128 px, the range
+/// it always had.
+pub const CURSOR_RANGE: (f32, f32) = (32.0, 128.0);
+
+/// Settings' slider row (icon, slider, percent text), for reuse on other screens (icon hidden).
+fn slider_row(dir: &Path) -> Option<Node> {
+    let st = scene(&dir.join("SettingsUI.json"))?;
+    let mut row = st.find(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/CursorScale"))?.clone();
+    row.rt = Rt::default();
+    row.le_min = Vec2::splat(-1.0);
+    row.img = None;
+    row.set_active("Icon", false);
+    row.set_active("JewelBar", false);
+    Some(row)
+}
 
 fn m_click(n: Option<&Node>, path: &str) -> bool {
     n.is_some_and(|n| n.clicked(path))
@@ -933,6 +981,21 @@ pub fn map_key(id: &str) -> String {
     id.to_lowercase().replace('#', "-")
 }
 
+/// The map key of a co-op room's map. The room carries the map's id ("Cubism", "#ouch"); its data is
+/// under the key ("cubism", "-ouch"), and the id itself opens it only where file names ignore case.
+/// Custom maps and mods' maps go by their id.
+pub fn room_map_key(root: &Path, id: &str) -> String {
+    let key = map_key(id);
+    if crate::custom_maps::code_of(id).is_none() && root.join("maps").join(&key).join("map.json").is_file() { key } else { id.to_owned() }
+}
+
+/// A playtest's environment value: itself, or for `@<file>` what the file holds (none while it isn't
+/// there or is empty).
+fn playtest_value(name:&str)->Option<String>{
+    let v=std::env::var(name).ok()?;
+    let Some(path)=v.strip_prefix('@') else{return Some(v)};
+    std::fs::read_to_string(path).ok().map(|s|s.trim().to_owned()).filter(|s|!s.is_empty())
+}
 impl FrontEnd {
     /// RRBTD6_FRONT=modes_hard: the mode screen for Hard (screenshots).
     pub fn preview_hard_modes(&mut self) {
@@ -940,6 +1003,11 @@ impl FrontEnd {
     }
 
     /// RRBTD6_FRONT=custommatch: the Custom Match screen with a default setup (screenshots).
+    /// The map select's difficulty tab (autotest RRBTD6_MAP_TIER).
+    pub fn set_map_tier(&mut self, tier: usize, page: usize) {
+        self.tier = tier.min(TIERS.len() - 1);
+        self.page = page;
+    }
     pub fn preview_custom_match(&mut self) {
         let map = self.list.first().map(|(_, k)| k.clone()).unwrap_or_default();
         self.solo_custom = Some(SoloCustom { rules: rrbtd6_coop::Challenge::default(), mods: Vec::new(), map });
@@ -952,7 +1020,7 @@ impl FrontEnd {
     pub fn saved_game_mod_choice(&mut self,map:String,body:&str,saved_available:bool){let root=self.root.clone();self.save_warning.open_mod_choice(&root,map,body,saved_available);}
     /// A saved game that can't be read (`key`: its slot): the player can start fresh there.
     pub fn saved_game_unreadable(&mut self,key:String,body:&str){let root=self.root.clone();self.save_warning.open_unreadable(&root,key,body);}
-    pub fn saved_game_note(&mut self,body:&str){let root=self.root.clone();self.save_warning.open_note(&root,"Saved Game",body);}
+    pub fn saved_game_note(&mut self,body:&str){let root=self.root.clone();self.save_warning.open_note(&root,&crate::lang::ours("Saved Game"),body);}
     pub fn coop_poll(&mut self){self.net.poll();}
     pub fn coop_send(&mut self,command:rrbtd6_coop::Command){self.net.send(command);}
     pub fn coop_input(&mut self,action:rrbtd6_coop::Action){self.net.input(action);}
@@ -981,12 +1049,22 @@ impl FrontEnd {
         let skins=if self.net.slot==Some(slot){&self.hero_skins}else{&none};
         selected_skin(&self.hero_data,skins,hero)["icon"].as_str().map(|s|s.strip_suffix(".png").unwrap_or(s).to_owned())
     }
-    pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
+    pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref().and_then(|r|r.players.iter().find(|p|p.slot==slot)).map(|p|p.name.clone()).or_else(||self.net.names.get(&slot).cloned())}
+    /// Players out of the match for good since last asked (slot, removed rather than left).
+    pub fn coop_departures(&mut self)->Vec<(u8,bool)>{std::mem::take(&mut self.net.departures)}
     /// Frames received and not yet simulated (a rejoin's catch-up).
     pub fn coop_backlog(&self)->usize{self.net.frames.len()}
     /// Out of sync with the host: the frame it was found at, once (the game is then rebuilt as the
     /// match began and every frame so far, already queued, replayed).
     pub fn coop_take_resync(&mut self)->Option<u64>{self.net.take_resync()}
+    /// Players asking for this game's state (coop_game::States).
+    pub fn coop_states_wanted(&mut self)->Vec<(u8,[u8;32])>{std::mem::take(&mut self.net.states_wanted)}
+    /// The host's state, once, with the frame it was made after.
+    pub fn coop_take_state(&mut self)->Option<(u64,Vec<u8>)>{self.net.state.take()}
+    /// The queued frames up to `frame` aren't played: the state loaded has them.
+    pub fn coop_drop_frames(&mut self,frame:u64){self.net.frames.retain(|f|f.number>frame);}
+    /// The running match's ticket saved again (it went as the match ended, and the match goes on).
+    pub fn coop_keep_rejoin(&self){self.net.keep_ticket()}
     /// The saved co-op rejoin ticket exists; forget it (its match is over).
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.
@@ -1025,6 +1103,12 @@ impl FrontEnd {
     }
     /// Out of the co-op match, keeping it rejoinable (coop_session::Session::suspend).
     pub fn coop_suspend(&mut self){self.net.suspend();}
+    /// The in-match Disconnected popup: a saved ticket to rejoin with, the rejoin straight from
+    /// it, its match ready to load, and why it failed.
+    pub fn coop_ticket_saved(&self)->bool{coop_session::Session::saved_ticket(&self.root).is_some()}
+    pub fn coop_rejoin_now(&mut self)->bool{let root=self.root.clone();self.net.rejoin_now(&root)}
+    pub fn coop_prepared(&self)->bool{self.net.prepared.is_some()}
+    pub fn coop_failure(&self)->Option<String>{(self.net.error||(!self.net.active()&&self.net.rejoining)).then(||if self.net.status.is_empty(){"Connection closed".to_owned()}else{self.net.status.clone()})}
     pub fn coop_rejoin(&mut self)->bool{let root=self.root.clone();self.net.rejoin(&root)}
     pub fn coop_failed(&self)->bool{self.net.error||!self.net.active()}
     pub fn coop_stop(&mut self){self.net.leave();}
@@ -1042,7 +1126,7 @@ impl FrontEnd {
             })
             .filter(|(_, k)| root.join("maps").join(k).join("map.json").exists())
             .collect();
-        list.extend(crate::mod_maps::catalog(root).into_iter().map(|(id, d)| (MapEntry { id: id.clone(), difficulty: d.difficulty, sprite: None }, id)));
+        list.extend(crate::mod_maps::catalog(root).into_iter().map(|(id, d)| (MapEntry { id: id.clone(), difficulty: d.difficulty, sprite: None, browser: false }, id)));
         list
     }
     /// Mods were enabled or disabled: their maps join or leave the list.
@@ -1088,7 +1172,7 @@ impl FrontEnd {
             hero_swap_animation: None,
             hero_select_fx: None,
             hero_bg: None,
-            hero_skins: std::fs::read_to_string(root.join("settings.json")).ok()
+            hero_skins: std::fs::read_to_string(crate::settings_path(&root)).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .and_then(|v| serde_json::from_value(v["hero_skins"].clone()).ok()).unwrap_or_default(),
             skin_template: None,
@@ -1103,7 +1187,7 @@ impl FrontEnd {
                 .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default(),
             hero_data: std::fs::read_to_string(root.join("ui/runtime/hero_data.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
-            selected_hero: std::fs::read_to_string(root.join("settings.json")).ok()
+            selected_hero: std::fs::read_to_string(crate::settings_path(&root)).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .and_then(|v| v["hero"].as_str().map(str::to_owned)),
             maps: None,
@@ -1116,12 +1200,13 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,custom_map:None,coop_custom_pick:false,solo_custom:None,solo_open:false,solo_pending:None,custom_dl:None,custom_dl_failed:None,mods_entry:0,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            boss_door:None,boss_challenge:true,challenge:boss_challenge::BossChallenge::new(),boss_available:None,boss_room:None,custom_map:None,coop_custom_pick:false,solo_custom:None,solo_open:false,solo_pending:None,boss_pending:None,custom_dl:None,custom_dl_failed:None,mods_entry:0,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,boss_elite:std::env::var("RRBTD6_BOSS_ELITE").is_ok_and(|v|v=="1"),boss_detail:None,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
             back_requested: false,
             fore: None,
+            fore_runtime: None,
             list,
             tier: 0,
             page: 0,
@@ -1153,7 +1238,7 @@ impl FrontEnd {
             rebinding: None,
             hk_scroll: 0.0,
             hk_advanced: false,
-            cursor_tick: None,
+            cursor_px: CURSOR_PRESETS[0],
         }
     }
 
@@ -1166,7 +1251,9 @@ impl FrontEnd {
                 self.main_open_animation = Some(get_time());
                 if let Some(m) = self.main.as_mut() {
                     apply_pose(m, &self.root.join("ui/runtime/MainMenuUi.json"), "HomeScreen", "Open");
-                    mod_browser::add_home_button(m,&mut self.main_runtime);
+                    // Mods (Show Mods Button) in the bottom-right corner; the bosses are in the game's
+                    // event slot on the right (home_events).
+                    home_buttons::add(m,&mut self.main_runtime,"Mods",home_buttons::MODS_SPRITE,"Mods",0);
                     m.set_active(&format!("{MAIN}/Mods"),self.adv.show_mods);
                     for n in ["EventButtonGroup", "LoadGame", "TopGroup/SocialSeasonsGoalPanel",
                         "BottomButtonGroup/CoOp/CoopAnim/Button/SocialBtnPip"] {
@@ -1368,32 +1455,55 @@ impl FrontEnd {
             }
             Screen::Hotkeys if self.hotkeys.is_none() => {
                 self.hotkeys = scene(&d.join("HotkeysUI.json"));
-                // The cursor slider (Settings' CursorScale row) replaces the three cursor boxes.
+                // Our size slider (Settings' CursorScale row) under the game's three cursor
+                // toggles: the Cursor box grows by the row's height.
                 let slider = slider_row(&d);
                 if let Some(m) = self.hotkeys.as_mut() {
+                    const GROW: f32 = 190.0;
+                    let cbox = format!("{HK_CONTENT}/TopGroup/SandboxContent/Cursor");
+                    // No "*May Affect Performance" line nor its two asterisks (owner, DEVIATIONS):
+                    // the box ends at its background (the 48 units under it held the line).
+                    const SUBTEXT: f32 = 48.0;
+                    if let Some(c) = m.find_mut(&cbox) {
+                        c.rt.size.y += GROW - SUBTEXT;
+                        c.le_min.y += GROW - SUBTEXT;
+                        c.le_pref.y += GROW - SUBTEXT;
+                    }
+                    m.set_active(&format!("{cbox}/Subtext"), false);
+                    for t in ["LargeSoftwareCursorToggle", "XLargeSoftwareCursorToggle"] {
+                        m.set_active(&format!("{cbox}/Bg /{t}/Background/Asterix"), false);
+                    }
+                    if let Some(bg) = m.find_mut(&format!("{cbox}/Bg ")) {
+                        bg.rt.size.y += GROW;
+                        bg.rt.pos.y -= GROW / 2.0;
+                        if let Some(mut row) = slider {
+                            row.name = "CursorSlider".into();
+                            row.rt = Rt::default();
+                            row.rt.amin = vec2(0.5, 1.0);
+                            row.rt.amax = vec2(0.5, 1.0);
+                            row.rt.pivot = vec2(0.5, 0.5);
+                            // Across the toggles' labels (x -568..566 of the box, owner's layout):
+                            // the bar from the Normal label's left edge, the percent (210 wide,
+                            // "400%" is about 185) ending at the X-Large label's right edge.
+                            row.rt.pos = vec2(-1.0, -420.0);
+                            row.rt.size = vec2(1134.0, 222.0);
+                            if let Some(bar) = row.find_mut("Slider") {
+                                // (The knob reaches about 85 past either end of the bar: 60 in from
+                                // the row's left keeps it, white border too, inside the box at 100 %,
+                                // and 310 short of the right leaves the number clear at 400 %.)
+                                bar.rt.pos.x = 60.0;
+                                bar.rt.size.x = -370.0;
+                            }
+                            if let Some(pct) = row.find_mut("PercentText") {
+                                pct.rt.pos.x = -105.0;
+                                pct.rt.size.x = 210.0;
+                            }
+                            bg.children.push(row);
+                        }
+                    }
                     m.set_active(&format!("{HOTKEYS}/RestoreBtn/AnimatedObject"), false);
                     if let Some(v) = m.find_mut(&format!("{HOTKEYS}/Scroll/Viewport")) {
                         v.clip = true;
-                    }
-                    let cursor = format!("{HK_CONTENT}/TopGroup/SandboxContent/Cursor/Bg ");
-                    for n in ["NormalCursorToggle", "LargeSoftwareCursorToggle", "XLargeSoftwareCursorToggle"] {
-                        m.set_active(&format!("{cursor}/{n}"), false);
-                    }
-                    m.set_active(&format!("{HK_CONTENT}/TopGroup/SandboxContent/Cursor/Subtext"), false);
-                    if let (Some(bg), Some(mut row)) = (m.find_mut(&cursor), slider) {
-                        // The row (icon, slider, percent) centred under the "Cursor" title.
-                        row.name = "CursorSlider".into();
-                        row.rt = Rt::default();
-                        row.rt.amin = vec2(0.5, 1.0);
-                        row.rt.amax = vec2(0.5, 1.0);
-                        row.rt.pivot = vec2(0.5, 0.5);
-                        row.rt.pos = vec2(0.0, -200.0);
-                        row.rt.size = vec2(1150.0, 222.0);
-                        row.le_min = Vec2::splat(-1.0);
-                        row.img = None;
-                        row.set_active("Icon", false);
-                        row.set_active("JewelBar", false);
-                        bg.children.push(row);
                     }
                     // One HotkeyItem per action, named by its action id.
                     let towers: Vec<String> = crate::keybinds::TOWER_DEFAULTS.iter().map(|(t, _)| format!("tower:{t}")).collect();
@@ -1413,7 +1523,8 @@ impl FrontEnd {
                             let Some(tpl) = c.children.iter().find(|r| r.name == "HotkeyItem").cloned() else { continue };
                             // Keep the column's other children (the sandbox Cursor box) first.
                             c.children.retain(|r| r.name != "HotkeyItem");
-                            for a in acts {
+                            // Copy is the map editor's prop copy (PropSelectionMenu.OnUpdate): no editor here.
+                            for a in acts.into_iter().filter(|a| a != "copy") {
                                 let mut r = tpl.clone();
                                 r.name = a;
                                 r.set_active("BgSelected", false);
@@ -1427,6 +1538,7 @@ impl FrontEnd {
         }
         if self.fore.is_none() {
             self.fore = scene(&d.join("CommonForeground.json"));
+            self.fore_runtime = std::fs::read_to_string(self.root.join("ui/runtime/CommonForegroundUI.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
             if let Some(f) = self.fore.as_mut() {
                 for n in FORE_HIDDEN {
                     f.set_active(&format!("{FORE}/{n}"), false);
@@ -1459,6 +1571,10 @@ impl FrontEnd {
     pub fn request_back(&mut self) {self.back_requested=true;}
     pub fn return_home(&mut self) {
         self.net.leave();
+        self.home_screen();
+    }
+    /// The main menu, the co-op connection kept (a rejoined match loads from there: FrontAction::Coop).
+    pub fn home_screen(&mut self) {
         self.game_options_root=None;self.backdrop=None;
 
         self.screen = Screen::Main;
@@ -1467,7 +1583,14 @@ impl FrontEnd {
     }
 
     fn tier_maps(&self) -> Vec<usize> {
-        (0..self.list.len()).filter(|&i| self.list[i].0.difficulty == self.tier).collect()
+        self.tier_maps_of(self.tier)
+    }
+    /// A tier's maps in the map select. Browser-only maps (Blons) only while choosing a Custom
+    /// match's map, as the game's Challenge Editor picker lists them (DailyChallenge.MapSelectPanel:
+    /// MapSet.GetStandardAndCompletedBrowserMaps; everything counts as completed here).
+    fn tier_maps_of(&self, tier: usize) -> Vec<usize> {
+        let custom = self.solo_custom.is_some() || (self.coop_setup && self.net.room.as_ref().is_some_and(|r| r.settings.challenge.is_some()));
+        (0..self.list.len()).filter(|&i| self.list[i].0.difficulty == tier && (custom || !self.list[i].0.browser)).collect()
     }
 
     pub(crate) async fn prepare_home(&mut self) {
@@ -1660,19 +1783,26 @@ impl Hud {
             if std::mem::take(&mut fe.coop_create){fe.create_coop_room();}
             if let Some(room)=&fe.net.room&& let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}
             if !fe.net.active()&&!fe.net.error&&std::env::var_os("RRBTD6_COOP_HOST").is_some(){
-                // (Local playtesting: RRBTD6_COOP_MAP=<map id> opens the room on that map.)
-                let map=std::env::var("RRBTD6_COOP_MAP").ok().filter(|m|fe.list.iter().any(|(e,_)|&e.id==m))
+                // (Local playtesting: RRBTD6_COOP_MAP=<map id> opens the room on that map; it and
+                // RRBTD6_COOP_JOIN may be @<file>, read each time: a second match in one run. NoSuchMap
+                // goes to the room as it is: a map nobody can load.)
+                let map=playtest_value("RRBTD6_COOP_MAP").filter(|m|m=="NoSuchMap"||fe.list.iter().any(|(e,_)|&e.id==m))
                     .or_else(||fe.list.get(fe.map).map(|(m,_)|m.id.clone())).unwrap_or_else(||"Tutorial".into());
-                fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,..Default::default()});
+                // (RRBTD6_COOP_CUSTOM: Custom rules, as the lobby shows them: coop_menu::autotest_challenge.)
+                let challenge=coop_menu::autotest_challenge();
+                fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,challenge,..Default::default()});
             }
-            if !fe.net.active()&&!fe.net.error&& let Ok(code)=std::env::var("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}
+            if !fe.net.active()&&!fe.net.error&& let Some(code)=playtest_value("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}
         }
         let ui_phase=std::time::Instant::now();
         fe.ensure();
         if std::env::var_os("RRBTD6_TIMING").is_some()&&ui_phase.elapsed().as_millis()>5 {eprintln!("ui-phase: ensure {:.3} ms",ui_phase.elapsed().as_secs_f64()*1000.0);}
         let ui_background=std::time::Instant::now();
         fe.prepare_screen_motion();
-        if fe.game_options_root.is_some() {
+        // (CommonBackgroundScreen.GetMenuBackgroundNameOrTextureId @0x180550c10: a screen with a picture of
+        // its own, as HotkeysUI, has it during a match too; the others lie over the game.)
+        let own_picture = fe.screen == Screen::Hotkeys && fe.menu_backgrounds["HotkeysUI"]["image"].is_string();
+        if fe.game_options_root.is_some() && !own_picture {
             clear_background(BLACK);
             if let Some((_,_,bg))=&fe.backdrop {bg.draw();}
         } else if fe.screen == Screen::Heroes {
@@ -1682,16 +1812,22 @@ impl Hud {
             let tint = fe.heroes.get(fe.hero_index).map(|h| selected_skin(&fe.hero_data, &fe.hero_skins, &h.id))
                 .and_then(|skin| crate::ui::color(&skin["color"])).unwrap_or(WHITE);
             if let Some(pattern) = &fe.hero_pattern { pattern.draw(tint); }
-        } else if let Screen::Menu(page) = fe.screen {
+        } else if let Some(key) = match fe.screen {
+            Screen::Menu(page) => Some(page.background_key()),
+            // CommonBackgroundScreen's MenuBackgrounds entry for HotkeysUI (PowersPatternBg).
+            Screen::Hotkeys => Some("HotkeysUI"),
+            _ => None,
+        } {
             clear_background(BLACK);
-            let config = &fe.menu_backgrounds[page.background_key()];
+            let page = if let Screen::Menu(page) = fe.screen { Some(page) } else { None };
+            let config = &fe.menu_backgrounds[key];
             if let Some(name) = config["image"].as_str() {
                 if !fe.menu_patterns.contains_key(name)
                     && let Some(pattern) = HeroPattern::load_image(&fe.root, name).await {
                         fe.menu_patterns.insert(name.to_owned(),pattern);
                     }
                 if let Some(pattern) = fe.menu_patterns.get(name) {
-                    let tint = fe.pages.get(&page).and_then(|p| p.background_tint())
+                    let tint = page.and_then(|page| fe.pages.get(&page)).and_then(|p| p.background_tint())
                         .or_else(|| crate::ui::color(&config["color"])).unwrap_or(WHITE);
                     pattern.draw_config(tint,
                         config["tiles"].as_f64().unwrap_or(-1.0) as f32,
@@ -1792,15 +1928,29 @@ impl Hud {
                     // Our main menu toggles (Advanced settings, see DEVIATIONS.md).
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
                     m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton"),!fe.adv.hide_mailbox);
-                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;fe.mods_entry=3;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
+                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_entry=0;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
                     // The Mailbox stays, empty for now: no new-mail glow or pip.
                     for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
                         "TopGroup/SocialSeasonsGoalPanel","BottomButtonGroup/CoOp/CoopAnim/Button/SocialBtnPip"] {m.set_active(&format!("{MAIN}/{path}"),false);}
                     let trophy_y = m.find(&format!("{MAIN}/Achievements")).map(|n| n.rt.pos.y);
                     if let (Some(trophy_y), Some(trophy)) = (trophy_y, m.find_mut(&format!("{MAIN}/TrophyStore"))) {trophy.rt.pos.y = trophy_y;}
-                    if let Some(page)=home_events::update(&fe.root,m,s,&fe.adv.hidden_events()){next=Some(Screen::Menu(page));}
-                    if let Some(hero)=fe.selected_hero.as_deref().or_else(||fe.heroes.first().map(|h|h.id.as_str())) {
+                    // The event slot on the right: the live boss event's button, else Boss Challenge's
+                    // (the first boss this install has); BossEventScreen.Open: the event's mode when
+                    // there is one, else Boss Challenge.
+                    let root=fe.root.clone();
+                    let first=fe.boss_available.get_or_insert_with(||crate::boss_event::available(&root)).first().copied().or(Some("Bloonarius"));
+                    if let Some(page)=home_events::update(&fe.root,m,s,&fe.adv.hidden_events(),first.filter(|_|!fe.adv.hide_boss)){
+                        if page==MenuPage::BossEvent{
+                            let event=home_events::detail(&fe.root,"bossBloon");
+                            let event_boss=event.as_ref().and_then(|d|d["body"]["bossType"].as_str().and_then(crate::boss_event::family));
+                            fe.challenge.open(fe.boss_available.get_or_insert_with(||crate::boss_event::available(&root)),event_boss);
+                            fe.boss_challenge=event.is_none();fe.boss_door=None;
+                        }
+                        next=Some(Screen::Menu(page));
+                    }
+                    // (A saved hero that's gone, such as a mod's, shows as the first: it is also who the match gets.)
+                    if let Some(hero)=fe.selected_hero.as_deref().filter(|id|fe.heroes.iter().any(|h|h.id==*id)).or_else(||fe.heroes.first().map(|h|h.id.as_str())) {
                         let skin=selected_skin(&fe.hero_data,&fe.hero_skins,hero);
                         m.set_sprite(&format!("{MAIN}/BottomButtonGroup/Heroes/HeroesAnim/Button"),skin["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
                     }
@@ -1840,23 +1990,18 @@ impl Hud {
             }
             Screen::Menu(page) => {
                 let mut back=back;
+                if !matches!(page,MenuPage::BossEvent|MenuPage::BossPlay|MenuPage::BossRules|MenuPage::BossEliteRules){fe.boss_door=None;}
                 let (lobby_map,map_ready)=if page==MenuPage::CoopLobby{(fe.coop_map_id(),fe.coop_custom_ready())}else{(String::new(),true)};
                 if let Some(menu) = fe.pages.get_mut(&page) {
                     if let Some(browser)=&mut menu.mods {
-                        let room=if fe.mods_room{fe.net.room.as_ref().map(|r|(r.mods.as_slice(),fe.net.host))}else{None};
-                        browser.bind_room(&mut menu.node,room);
-                        if fe.mods_room&&fe.net.error{browser.report_error(&mut menu.node,fe.net.status.clone());}
                         // (The Mod Manager popup's OK and its dimmed background close it as Back does.)
                         if browser.take_close(){back=true;}
                         browser.sync_all_off(fe.adv.all_mods_off);
                         if let Some(off)=browser.take_all_mods(){fe.adv.all_mods_off=off;out=Some(FrontAction::Advanced(fe.adv.clone()));}
                     }
                     if let Some(ids)=menu.mods.as_mut().and_then(|m|m.pending.take()){
-                        if fe.mods_room{fe.net.select_mods(&fe.root,ids);}
-                        else{
-                            out=Some(FrontAction::Mods(ids));
-                            fe.main=None;fe.maps=None;fe.modes=None;fe.diff=None;fe.settings=None;fe.mod_ui_dirty=true;
-                        }
+                        out=Some(FrontAction::Mods(ids));
+                        fe.main=None;fe.maps=None;fe.modes=None;fe.diff=None;fe.settings=None;fe.mod_ui_dirty=true;
                     }
                     else if let Some(settings)=menu.mods.as_mut().and_then(|m|m.pending_settings.take()){out=Some(FrontAction::ModSettings(settings));}
                     if let Some(change)=menu.jukebox.as_mut().and_then(|j|j.pending.take()){out=Some(FrontAction::Jukebox(change));}
@@ -1873,6 +2018,14 @@ impl Hud {
             if self.insta_collection.take_scroll_reset() { menu.reset_scroll("Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/"); }
                     }
                     if page==MenuPage::CoopLobby{
+                        // The boss button's "with friends": a room on the event's map with its mode and
+                        // rules and the boss (Challenge::boss), hosted here.
+                        if let Some((map,mode,rules))=fe.boss_room.take(){
+                            if menu.coop_set_match(&mode,rules){
+                                let settings=menu.coop_settings(map);
+                                fe.coop_setup=true;fe.net.host_or_update(&fe.root,settings);
+                            }
+                        }
                         // A guest is asked about the room's mods first; Leave goes back to Co-op.
                         // (Mods on the reviewed list download without the question.)
                         if !fe.net.host&& let Some(room)=&fe.net.room{self.coop_mods.offer(&room.mods);}
@@ -1917,7 +2070,7 @@ impl Hud {
                         // the Map pane's click does, or in the Content Browser's Maps tab (coop_custom_pick).
                         match self.coop_map_request.take(){
                             Some(false)=>{fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}
-                            Some(true)=>{fe.coop_custom_pick=true;fe.mods_room=false;fe.mods_entry=1;fe.mods_from=Some(Screen::Menu(MenuPage::CoopLobby));next=Some(Screen::Menu(MenuPage::Mods));}
+                            Some(true)=>{fe.coop_custom_pick=true;fe.mods_entry=1;fe.mods_from=Some(Screen::Menu(MenuPage::CoopLobby));next=Some(Screen::Menu(MenuPage::Mods));}
                             None=>{}
                         }
                         if menu.coop_changed(){fe.net.send(rrbtd6_coop::Command::Settings(menu.coop_settings(lobby_map.clone())));}
@@ -1961,6 +2114,14 @@ impl Hud {
                             if let Some(other)=other{fe.lobby_profile=Some(other);next=Some(Screen::Menu(MenuPage::Profile));}
                         }
                         if m.clicked("Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Button"){fe.net.leave();next=Some(Screen::Menu(MenuPage::Social));}
+                        // A room that couldn't be joined (a room link, a refused join) or that closed:
+                        // why, in a popup, and back to Co-op, as on the Join screen (JoinLobbyAsync's
+                        // popup). A version mismatch stays: its text is the update button. So does a
+                        // host's own room still open (a room mod that didn't validate: the host fixes it).
+                        if fe.net.error&&!fe.net.running&&!fe.net.status.is_empty()&&!fe.net.status.contains(rrbtd6_coop::identity::UPDATE_HINT)&&!(fe.net.host&&fe.net.active()){
+                            let reason=std::mem::take(&mut fe.net.status);fe.net.error=false;fe.net.leave();
+                            self.welcome.show("",&crate::coop_lost::plain_reason(&reason));next=Some(Screen::Menu(MenuPage::Social));
+                        }
                         fe.net.load_code_hidden(&fe.root);
                         if m.clicked("Canvas/CoopLobbyScreen/BgPanel/Code/SocialShareBtn"){
                             // The room's link when it has a short code (it opens the game into the room), else its invite;
@@ -1998,7 +2159,171 @@ impl Hud {
                         // A room that couldn't be joined says why (JoinLobbyAsync's popup).
                         if fe.net.error&&!fe.net.status.is_empty(){
                             let reason=std::mem::take(&mut fe.net.status);fe.net.error=false;fe.net.leave();
-                            self.welcome.show("",&reason);
+                            self.welcome.show("",&crate::coop_lost::plain_reason(&reason));
+                        }
+                    } else if page==MenuPage::BossEvent {
+                        // BossEventScreen in event mode: Normal / Elite (SetEliteMode; the toggle's
+                        // graphic is BgSelected), Start Boss Event opens the play panel (OpenPlayPanel).
+                        // (The Boss Challenge mode, leaderboards and ranked mode have no service here.)
+                        let base="Canvas/BossEventScreen";
+                        if let Some(d)=home_events::detail(&fe.root,"bossBloon"){fe.boss_detail=Some(("bossBloon",d));}
+                        let event_boss=home_events::detail(&fe.root,"bossBloon").and_then(|d|d["body"]["bossType"].as_str().and_then(crate::boss_event::family));
+                        if event_boss.is_none(){fe.boss_challenge=true;}
+                        let root=fe.root.clone();
+                        let available=fe.boss_available.get_or_insert_with(||crate::boss_event::available(&root)).clone();
+                        if fe.boss_challenge {
+                            match fe.challenge.update(m,&fe.root,loc,&fe.list,&available,event_boss,fe.boss_elite,s) {
+                                // BossEventClicked: the door closes and opens on the event.
+                                Some(boss_challenge::Out::Event)=>{fe.boss_challenge=false;fe.boss_door=None;}
+                                Some(boss_challenge::Out::Continue)=>{out=Some(FrontAction::ContinueCustom(crate::saved_games::boss_key(fe.challenge.boss)));}
+                                Some(action@(boss_challenge::Out::Start|boss_challenge::Out::Coop))=>{
+                                    let maps:Vec<String>=fe.list.iter().map(|(e,_)|e.id.clone()).collect();
+                                    let body=crate::boss_event::challenge_body(fe.challenge.boss,&fe.challenge.map);
+                                    match crate::boss_event::plan(&body,fe.boss_elite,&maps,&crate::boss_event::Have::read(&fe.root)) {
+                                        Ok(start) if matches!(action,boss_challenge::Out::Coop)=>{
+                                            let mut rules=start.planned.challenge.clone();
+                                            rules.boss=Some(rrbtd6_coop::ChallengeBoss{family:start.family.to_owned(),elite:start.elite,rounds:start.spawn_rounds.clone()});
+                                            fe.boss_room=Some((fe.challenge.map.clone(),start.planned.mode.clone(),rules));
+                                            next=Some(Screen::Menu(MenuPage::CoopLobby));
+                                        }
+                                        // (StartChallengeClicked: this boss's save asks first.)
+                                        Ok(start) if crate::saved_games::summary(&fe.root,&crate::saved_games::boss_key(fe.challenge.boss)).is_some()=>{
+                                            let t=|k:&str,d:&str|loc.get(k).cloned().unwrap_or_else(||d.to_owned());
+                                            if fe.save_warning.open_overwrite(&fe.root,BOSS_OVERWRITE.into(),String::new(),&t("Overwrite save heading","Overwrite save?"),
+                                                &t("BossChallengeSaveOverwriteCheck","Starting a new Boss Challenge will override your saved game for that Boss. Are you sure?"),&t("Ok","Ok"),&t("Cancel","Cancel")){fe.boss_pending=Some(start);}
+                                        }
+                                        Ok(start)=>out=Some(FrontAction::PlayBoss(start)),
+                                        Err(e)=>self.welcome.show("",&e),
+                                    }
+                                }
+                                None=>{}
+                            }
+                        } else {
+                            m.set_active(&format!("{base}/BossChallengeMode"),false);
+                            for path in ["BossSelectPanel","BossChallengeMapSelect","BossModeButtons/EventButton"]{m.set_active(&format!("{base}/{path}"),false);}
+                            m.set_active(&format!("{base}/BossModeButtons/ChallengeBtn"),true);
+                            // BossChallengeClicked: the door closes and opens on Boss Challenge.
+                            if m.clicked(&format!("{base}/BossModeButtons/ChallengeBtn")){fe.challenge.open(&available,event_boss);fe.boss_challenge=true;fe.boss_door=None;}
+                        }
+                        if m.clicked(&format!("{base}/BottomBar/DifficultyTabs/Normal")){fe.boss_elite=false;}
+                        if m.clicked(&format!("{base}/BottomBar/DifficultyTabs/Elite")){fe.boss_elite=true;}
+                        for (tab,on) in [("Normal",!fe.boss_elite),("Elite",fe.boss_elite)] {
+                            m.set_active(&format!("{base}/BottomBar/DifficultyTabs/{tab}/BgSelected"),on);
+                        }
+                        // LoadBossBackground (@0x180d1ea50): normalTogImg / eliteTogImg <- BossData.normalBtn /
+                        // eliteBtn, bossInfoIconImg <- elitePortrait, of the event's boss.
+                        let boss=if fe.boss_challenge{fe.challenge.boss.to_owned()}else{fe.boss_detail.as_ref().and_then(|(_,d)|d["body"]["bossType"].as_str().map(String::from)).unwrap_or_default()};
+                        for (tab,field) in [("Normal","normalBtn"),("Elite","eliteBtn")] {
+                            m.set_sprite(&format!("{base}/BottomBar/DifficultyTabs/{tab}/Image"),crate::boss_event::sprite(&fe.root,&boss,field).as_deref());
+                        }
+                        if !fe.boss_challenge&&m.clicked(&format!("{base}/BottomBar/StartBossEventBtn")){next=Some(Screen::Menu(MenuPage::BossPlay));}
+                        // BossEventScreen.Update (@0x180d23ee0): timeRemainingTxt =
+                        // ToEventTimeRemainingDisplay(TimeRemainingOnline(bossEvent end), true). (It also takes
+                        // off a span read at bossEvent+0x28 +0x20 when positive; that field isn't mapped:
+                        // the main menu's boss row shows the same end.)
+                        if let Some(d)=home_events::detail(&fe.root,"bossBloon"){fe.boss_detail=Some(("bossBloon",d));}
+                        // The door opens (BossDoor "Door Open": AnimationIndex 0, DoorOpenMiddle) once the
+                        // screen is set up; BossModeTransitionStart closes it (2) for a mode change only.
+                        if fe.boss_door.is_none() {
+                            let data=std::fs::read(fe.root.join("ui/runtime/BossEventUI.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
+                                .map(|mut d|{if let Some(a)=d["animators"].as_array_mut(){a.retain(|a|a["controller"]=="BossDoor");}d}).unwrap_or_default();
+                            fe.boss_door=Some((get_time(),data));
+                        }
+                        if let Some((t,data))=&fe.boss_door {apply_animation(m,data,"BossDoor","DoorOpenMiddle",Some((get_time()-t) as f32));}
+                        if let Some(end)=fe.boss_detail.as_ref().and_then(|(_,d)|d["event"]["end"].as_u64()) {
+                            let left=end.saturating_sub(home_events::now_ms())/1000;
+                            let (day,days)=(loc.get("day").cloned().unwrap_or_else(||"day".into()),loc.get("days").cloned().unwrap_or_else(||"days".into()));
+                            m.set_text(&format!("{base}/EventTimer/CountdownTxt"),&home_events::event_time_remaining(left,&day,&days));
+                        }
+                    } else if page==MenuPage::BossPlay {
+                        // BossEventScreenPlayPanel: the event's map, mode, lives and cash for the
+                        // difficulty picked; Play starts it (StartNewSinglePlayerGame), the rules
+                        // button opens its rules (MoreRulesClicked).
+                        let base="Canvas/BossEventPlayScreen/Panel";
+                        let key=if fe.boss_elite{"bossElite"}else{"bossBloon"};
+                        // (The last event read stays while the events' lock is busy.)
+                        if let Some(d)=home_events::detail(&fe.root,key){fe.boss_detail=Some((key,d));}
+                        let detail=fe.boss_detail.as_ref().filter(|(k,_)|*k==key).map(|(_,d)|d.clone());
+                        m.set_active(&format!("{base}/BossLevelElite"),fe.boss_elite);
+                        m.set_active(&format!("{base}/BossLevelNormal"),!fe.boss_elite);
+                        for path in ["VictoryConditions","Buttons/CouchCoopBtn"] {m.set_active(&format!("{base}/{path}"),false);}
+                        // tierRewardPanels[i].Setup(i + 1, elite) (BossEventScreenTierRewardPanel.Setup
+                        // @0x180d1bf70): tierTitleTxt = Format("TierX", tier); defaultBg off and
+                        // completedBg (its tick) on for a tier HasDefeatedBossTier (our save's
+                        // Profile::boss_tiers). The loot panels stay empty: nothing to win
+                        // (DEVIATIONS.md).
+                        let family=fe.boss_detail.as_ref().and_then(|(_,d)|d["body"]["bossType"].as_str().and_then(crate::boss_event::family));
+                        let beaten=family.map_or(0,|f|crate::local_profile::get(&fe.root).boss_tiers.get(&crate::local_profile::boss_key(f,fe.boss_elite)).copied().unwrap_or(0));
+                        // ContinueBtn (SetSavedGameButtons @0x180d21a50): this boss's save, on the event's map
+                        // and of the difficulty picked; another one only gets overwritten.
+                        let boss_slot=family.map(crate::saved_games::boss_key);
+                        let saved=boss_slot.as_ref().and_then(|k|crate::saved_games::summary(&fe.root,k));
+                        let event_map=detail.as_ref().and_then(|d|d["challenge"]["map"].as_str()).and_then(|id|fe.list.iter().find(|(e,_)|e.id.eq_ignore_ascii_case(id))).map(|(_,k)|k.clone());
+                        let ours=saved.as_ref().is_some_and(|s|s["unreadable"]==true||(s["bossElite"]==fe.boss_elite&&event_map.as_deref()==s["map"].as_str()));
+                        m.set_active(&format!("{base}/Buttons/ContinueBtn"),ours);
+                        if ours&&m.clicked(&format!("{base}/Buttons/ContinueBtn"))&&let Some(k)=boss_slot{out=Some(FrontAction::ContinueCustom(k));}
+                        for i in 1..=5 {
+                            let title=loc.get("TierX").cloned().unwrap_or_else(||"Tier {0}".into()).replace("{0}",&i.to_string());
+                            let tier=format!("{base}/Rewards/Group/TierRewards{i}");
+                            m.set_text(&format!("{tier}/TierTitle"),&title);
+                            let done=beaten&(1<<(i-1))!=0;
+                            m.set_active(&format!("{tier}/Bg"),!done);
+                            m.set_active(&format!("{tier}/CompletedBg"),done);
+                        }
+                        // (No pictures until the event's details are here: an Image without a sprite is white.)
+                        for path in ["MapDetails/Map/MapMask/MapImage","BossLevelNormal/BossImage","BossLevelElite/BossImage"] {m.set_active(&format!("{base}/{path}"),detail.is_some());}
+                        if let Some(d)=&detail {
+                            let dcm=&d["challenge"];
+                            let map=dcm["map"].as_str().unwrap_or("");
+                            let entry=fe.list.iter().map(|(e,_)|e).find(|e|e.id.eq_ignore_ascii_case(map));
+                            m.set_text(&format!("{base}/MapDetails/MapName"),&loc.get(map).cloned().unwrap_or_else(||crate::spaced(map)));
+                            m.set_sprite(&format!("{base}/MapDetails/Map/MapMask/MapImage"),entry.and_then(|e|e.sprite.as_deref()));
+                            let mode=|k:&str|{let v=dcm[k].as_str().unwrap_or("");loc.get(v).cloned().unwrap_or_else(||v.to_owned())};
+                            m.set_text(&format!("{base}/MapDetails/DifficultyModes"),&format!("{}/{}",mode("difficulty"),mode("mode")));
+                            m.set_text(&format!("{base}/MapDetails/LivesCashGroup/StartingLives/Value"),&dcm["startRules"]["lives"].as_i64().unwrap_or(0).to_string());
+                            m.set_text(&format!("{base}/MapDetails/LivesCashGroup/StartingCash/Value"),&dcm["startRules"]["cash"].as_i64().unwrap_or(0).to_string());
+                            // (<Open>d__30.MoveNext @0x180d2ecd0: bossModeNormalImg / bossModeEliteImg <-
+                            // Bosses.GetBossData(bossType).normalPortrait / elitePortrait.)
+                            let boss=d["body"]["bossType"].as_str().unwrap_or("");
+                            for (lvl,field) in [("BossLevelNormal","normalPortrait"),("BossLevelElite","elitePortrait")] {
+                                m.set_sprite(&format!("{base}/{lvl}/BossImage"),crate::boss_event::sprite(&fe.root,boss,field).as_deref());
+                            }
+                        }
+                        if m.clicked(&format!("{base}/ChallengeRules/RulesButton"))||m.clicked("Canvas/BossEventPlayScreen/JewelBar/RulesButton"){
+                            next=Some(Screen::Menu(if fe.boss_elite{MenuPage::BossEliteRules}else{MenuPage::BossRules}));
+                        }
+                        if m.clicked("Canvas/BossEventPlayScreen/InvisibleBackBtn"){next=Some(Screen::Menu(MenuPage::BossEvent));}
+                        if m.clicked(&format!("{base}/Buttons/PlayBtn"))||(detail.is_some()&&std::env::var_os("RRBTD6_BOSS_PLAY").is_some()&&!BOSS_PLAY_DONE.swap(true,std::sync::atomic::Ordering::Relaxed)){
+                            let maps:Vec<String>=fe.list.iter().map(|(e,_)|e.id.clone()).collect();
+                            match detail.as_ref().ok_or_else(||crate::lang::ours("This boss event has ended."))
+                                .and_then(|d|crate::boss_event::plan(&d["body"],fe.boss_elite,&maps,&crate::boss_event::Have::read(&fe.root))) {
+                                // (StartChallengeClicked @0x180d229f0: a saved game of this boss, of either
+                                // difficulty, asks first.)
+                                Ok(start) if saved.is_some()=>{
+                                    let t=|k:&str,d:&str|loc.get(k).cloned().unwrap_or_else(||d.to_owned());
+                                    if fe.save_warning.open_overwrite(&fe.root,BOSS_OVERWRITE.into(),String::new(),&t("Overwrite save heading","Overwrite save?"),
+                                        "Starting will erase your saved game of this boss event. Are you sure?",&t("Ok","Ok"),&t("Cancel","Cancel")){fe.boss_pending=Some(start);}
+                                }
+                                Ok(start)=>out=Some(FrontAction::PlayBoss(start)),
+                                Err(e)=>self.welcome.show("",&e),
+                            }
+                        }
+                        // Co-op (BossEventScreenPlayPanel.coopBtn): the same event with friends, in a
+                        // co-op room with its rules and the boss (Challenge::boss).
+                        if m.clicked(&format!("{base}/Buttons/CoopBtn")){
+                            let maps:Vec<String>=fe.list.iter().map(|(e,_)|e.id.clone()).collect();
+                            match detail.as_ref().ok_or_else(||crate::lang::ours("This boss event has ended."))
+                                .and_then(|d|crate::boss_event::plan(&d["body"],fe.boss_elite,&maps,&crate::boss_event::Have::read(&fe.root))) {
+                                Ok(start)=>{
+                                    let mut rules=start.planned.challenge.clone();
+                                    rules.boss=Some(rrbtd6_coop::ChallengeBoss{family:start.family.to_owned(),elite:start.elite,rounds:start.spawn_rounds.clone()});
+                                    // (The room carries the map's id; the plan has its key.)
+                                    let map=fe.list.iter().find(|(_,k)|*k==start.planned.map).map(|(e,_)|e.id.clone()).unwrap_or(start.planned.map.clone());
+                                    fe.boss_room=Some((map,start.planned.mode.clone(),rules));
+                                    next=Some(Screen::Menu(MenuPage::CoopLobby));
+                                }
+                                Err(e)=>self.welcome.show("",&e),
+                            }
                         }
                     } else if page == MenuPage::QuickMatch {
                         let base="CoopQuickMatchCanvas/CoopQuickMatchScreen/BgPanel";
@@ -2007,16 +2332,23 @@ impl Hud {
                         }
                     } else if page == MenuPage::Social {
                         let base=menu_pages::SOCIAL_BUTTONS;
+                        menu_pages::social_fit(m,canvas.x);
                         m.set_active(menu_pages::SOCIAL_REJOIN,can_rejoin);
                         if can_rejoin&&m.clicked(menu_pages::SOCIAL_REJOIN){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
+                        // Boss (Quick Match's card): the Boss Challenge screen; its Co-op button makes the room.
+                        if m.clicked(&format!("{base}/BossMatch")){
+                            let root=fe.root.clone();
+                            fe.challenge.open(fe.boss_available.get_or_insert_with(||crate::boss_event::available(&root)),None);
+                            fe.boss_challenge=true;fe.boss_door=None;next=Some(Screen::Menu(MenuPage::BossEvent));
+                        }
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
                         // Custom Content: Play opens the Content Browser, Create the Creator Hub
                         // (PlaySocialScreen.ViewBrowserBtnDown / MapEditorBtnDown). Quick Match,
                         // Team Events and the accolade / Featured controls have no service here: inert.
                         let panel="PlaySocialCanvas/PlaySocialScreen/Content/ContentBrowserPanel/Content/TopButtons";
                         for (name,entry) in [("Play",1u8),("Create",2u8)] {
-                            if m.clicked(&format!("{panel}/{name}")){fe.mods_room=false;fe.mods_entry=entry;fe.mods_from=Some(Screen::Menu(MenuPage::Social));next=Some(Screen::Menu(MenuPage::Mods));}
+                            if m.clicked(&format!("{panel}/{name}")){fe.mods_entry=entry;fe.mods_from=Some(Screen::Menu(MenuPage::Social));next=Some(Screen::Menu(MenuPage::Mods));}
                         }
                     } else if page == MenuPage::Knowledge {
                         if m.clicked("Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/OnOffHitBox")
@@ -2035,11 +2367,11 @@ impl Hud {
                         let base = "Canvas/KnowledgeSkillTree";
                         // PageLeft / PageRight: start from the current position, wrapping past either end.
                         let (pos,_,_) = fe.knowledge_page;
-                        if m.clicked(&format!("{base}/TitleBox/PageLeftBtn")) {
+                        if m.clicked(&format!("{base}/TitleBox/PageLeftBtn")) || crate::controller::page_turned() < 0 {
                             fe.knowledge_page = if fe.knowledge_category == 0 {(pos,6.0+pos,0.0)} else {(pos,pos,0.0)};
                             fe.knowledge_category = (fe.knowledge_category+5)%6;
                         }
-                        if m.clicked(&format!("{base}/TitleBox/PageRightBtn")) {
+                        if m.clicked(&format!("{base}/TitleBox/PageRightBtn")) || crate::controller::page_turned() > 0 {
                             fe.knowledge_page = if fe.knowledge_category == 5 {(pos,pos-6.0,0.0)} else {(pos,pos,0.0)};
                             fe.knowledge_category = (fe.knowledge_category+1)%6;
                         }
@@ -2074,7 +2406,8 @@ impl Hud {
                     MenuPage::KnowledgeTree=>Screen::Menu(MenuPage::Knowledge),
                     MenuPage::CoopLobby|MenuPage::QuickMatch|MenuPage::JoinMatch=>Screen::Menu(MenuPage::Social),
                     MenuPage::Jukebox=>Screen::Settings,
-                    MenuPage::Mods if fe.mods_room=>Screen::Menu(MenuPage::CoopLobby),
+                    MenuPage::BossPlay=>Screen::Menu(MenuPage::BossEvent),
+                    MenuPage::BossRules|MenuPage::BossEliteRules=>Screen::Menu(MenuPage::BossPlay),
                     MenuPage::Mods=>fe.mods_from.take().unwrap_or(Screen::Main),
                     _=>Screen::Main,
                 }); }
@@ -2251,6 +2584,8 @@ impl Hud {
                         let level_click = fe.hero_scrolls[1].update(&mut fe.hero_drag, 1,
                             m.rect(&level_view).unwrap_or_default(), limit, input);
                         if let Some(levels) = m.find_mut(HERO_LEVELS) { levels.rt.pos.y = fe.hero_scrolls[1].offset; }
+                        let view_h = m.rect(&level_view).map_or(1.0, |r| r.h / s);
+                        scroll_bar(m, &format!("{panel}/Scrollbar"), fe.hero_scrolls[1].offset, limit, view_h);
                         for level in 1..=20 {
                             let suffix = if level == 1 { String::new() } else { format!(" ({})", level - 1) };
                             let card = format!("{HERO_LEVELS}/UpgradePanel{suffix}");
@@ -2300,6 +2635,7 @@ impl Hud {
             }
             Screen::Maps => {
                 let maps = fe.tier_maps();
+                let tier_counts: Vec<usize> = (0..TIERS.len()).map(|t| fe.tier_maps_of(t).len()).collect();
                 let pages = maps.len().div_ceil(6).max(1);
                 fe.page = fe.page.min(pages - 1);
                 if let Some(m) = fe.maps.as_mut() {
@@ -2327,7 +2663,7 @@ impl Hud {
                         m.set_active(&format!("{MAPS}/CommunityBtn/NewIcon"),false);
                         m.set_active(&format!("{MAPS}/CommunityBtn/NewRibbon"),false);
                         if community&&m.clicked(&format!("{MAPS}/CommunityBtn")){
-                            fe.mods_room=false;fe.mods_entry=1;fe.mods_from=Some(Screen::Maps);
+                            fe.mods_entry=1;fe.mods_from=Some(Screen::Maps);
                             next=Some(Screen::Menu(MenuPage::Mods));
                         }
                         if shown&&m.clicked(&format!("{MAPS}/{CUSTOM_BTN}")){
@@ -2423,14 +2759,14 @@ impl Hud {
                     }else if left{
                         if fe.page>0{fe.page-=1;}
                         else if fe.tier>0{
-                            fe.tier-=1;fe.page=fe.list.iter().filter(|(map,_)|map.difficulty==fe.tier).count().div_ceil(6).saturating_sub(1);
+                            fe.tier-=1;fe.page=tier_counts[fe.tier].div_ceil(6).saturating_sub(1);
                         }
                     }
                     m.set_active(&format!("{MAPS}/PageRightBtn"),fe.page+1<pages || fe.tier+1<TIERS.len());
                     m.set_active(&format!("{MAPS}/PageLeftBtn"),fe.page>0 || fe.tier>0);
                     // One pip per page of every difficulty (the game's MapPips run on across the
                     // tiers: the selected tier's pages sit at their place in the whole row).
-                    let tier_pages:Vec<usize>=(0..TIERS.len()).map(|t|fe.list.iter().filter(|(map,_)|map.difficulty==t).count().div_ceil(6).max(1)).collect();
+                    let tier_pages:Vec<usize>=tier_counts.iter().map(|c|c.div_ceil(6).max(1)).collect();
                     let all_pages:usize=tier_pages.iter().sum();
                     let at=tier_pages[..fe.tier.min(TIERS.len())].iter().sum::<usize>()+fe.page;
                     let pips_path = format!("{MAPS}/LayoutGroup/MapsAndPipsGroup/MapPips");
@@ -2492,7 +2828,7 @@ impl Hud {
                         let diff_txt=loc.get(raw_diff).map(String::as_str).unwrap_or(raw_diff);
                         let round_txt=loc.get("Continue Round").map(String::as_str).unwrap_or("Round {0}").replace("{0}",&saved["round"].as_u64().unwrap_or(0).to_string());
                         m.set_text(&format!("{base}/Body"),&format!("{mode_txt} - {diff_txt}\n{round_txt}"));
-                        if m.clicked(&format!("{base}/Continue")){out=Some(FrontAction::ContinueCustom);}
+                        if m.clicked(&format!("{base}/Continue")){out=Some(FrontAction::ContinueCustom(crate::saved_games::CUSTOM_KEY.into()));}
                     }
                     if m.clicked(&format!("{DIFF}/EditMatch")){fe.solo_open=true;}
                     if m.clicked(&format!("{DIFF}/StartMatch")){
@@ -2586,13 +2922,11 @@ impl Hud {
                                 fe.sliders[k] = ((mx - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                             }
                         crate::menus::set_slider(m, &sl, fe.sliders[k]);
-                        let pct = if k == 3 { 50.0 + fe.sliders[k] * 100.0 } else { fe.sliders[k] * 100.0 };
+                        let pct = fe.sliders[k] * 100.0;
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
                     }
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
-                    } else if fe.sliders[3] != before[3] {
-                        out = Some(FrontAction::CursorScale(0.5 + fe.sliders[3]));
                     }
                 }
                 if m_click(fe.settings.as_ref(), &format!("{SETTINGS}/Panel/Buttons/Accessibility/Button")) {
@@ -2652,8 +2986,12 @@ impl Hud {
                         let r = format!("{HK_CONTENT}/{col}/{a}");
                         m.set_text(&format!("{r}/Text"), &label);
                         let waiting = fe.rebinding.as_deref() == Some(a.as_str());
-                        let key = fe.binds.keys.get(&a).map_or("", |k| kb::key_name(*k));
-                        m.set_text(&format!("{r}/Button/Text"), if waiting { "..." } else { key });
+                        let key = fe.binds.keys.get(&a).map_or(String::new(), |k| kb::chord_label(*k));
+                        m.set_text(&format!("{r}/Button/Text"), if waiting { "..." } else { &key });
+                        // HotkeysScreenField.UpdateUi: AnimationIndex 1 for an unbound key, the
+                        // HotkeysToggle animator's On state (m_Sprite swapped, RedBtnLong's colour
+                        // is the real frame's); 0 (Off) keeps GreenBtnLong.
+                        m.set_sprite(&format!("{r}/Button"), Some(if key.is_empty() { "RedBtnLong" } else { "GreenBtnLong" }));
                         m.set_active(&format!("{r}/BgSelected"), waiting);
                         if fe.rebinding.is_none() && m.clicked(&format!("{r}/Button")) {
                             fe.rebinding = Some(a.clone());
@@ -2667,24 +3005,34 @@ impl Hud {
                     m.set_active(&format!("{HK_CONTENT}/AdvancedHotkeys"), fe.hk_advanced);
                     m.set_active(&format!("{panel}/CloseIcon"), fe.hk_advanced);
                     m.set_active(&format!("{panel}/OpenIcon"), !fe.hk_advanced);
-                    // Cursor size slider: pixel size, shown relative to the game's Normal cursor.
-                    let sl = format!("{HK_CONTENT}/TopGroup/SandboxContent/Cursor/Bg /CursorSlider");
+                    // The cursor toggles (a ToggleGroup: HotkeysScreen.SetCursorConfig 0 / 1 / 2)
+                    // set the size; one is lit while the size is its preset's.
+                    let cursor = format!("{HK_CONTENT}/TopGroup/SandboxContent/Cursor/Bg ");
+                    for (i, n) in ["NormalCursorToggle", "LargeSoftwareCursorToggle", "XLargeSoftwareCursorToggle"].into_iter().enumerate() {
+                        let t = format!("{cursor}/{n}");
+                        if m.clicked(&t) && fe.cursor_px != CURSOR_PRESETS[i] {
+                            fe.cursor_px = CURSOR_PRESETS[i];
+                            out = Some(FrontAction::CursorPx(fe.cursor_px));
+                        }
+                        m.set_active(&format!("{t}/Background/Checkmark"), fe.cursor_px == CURSOR_PRESETS[i]);
+                    }
+                    // Our size slider: pixels across CURSOR_RANGE, shown as % of Normal; it snaps
+                    // onto a preset's size near it, which lights that toggle again.
+                    let sl = format!("{cursor}/CursorSlider");
                     if !is_mouse_button_down(MouseButton::Left) {
                         fe.drag = None;
                     }
+                    let (lo, hi) = CURSOR_RANGE;
                     if let Some(t) = drag_slider(m, &format!("{sl}/Slider"), 3, &mut fe.drag) {
-                        // Snap to the default near it.
-                        let def = (CURSOR_PX.2 - CURSOR_PX.0) / (CURSOR_PX.1 - CURSOR_PX.0);
-                        let t = if (t - def).abs() < 0.03 { def } else { t };
-                        if t != fe.sliders[3] {
-                            fe.sliders[3] = t;
-                            out = Some(FrontAction::CursorScale(CURSOR_PX.0 + t * (CURSOR_PX.1 - CURSOR_PX.0)));
+                        let px = lo + t * (hi - lo);
+                        let px = CURSOR_PRESETS.into_iter().find(|p| (p - px).abs() < (hi - lo) * 0.025).unwrap_or(px.round());
+                        if px != fe.cursor_px {
+                            fe.cursor_px = px;
+                            out = Some(FrontAction::CursorPx(px));
                         }
                     }
-                    crate::menus::set_slider(m, &format!("{sl}/Slider"), fe.sliders[3]);
-                    let px = CURSOR_PX.0 + fe.sliders[3] * (CURSOR_PX.1 - CURSOR_PX.0);
-                    m.set_text(&format!("{sl}/PercentText"), &format!("{}%", (px / CURSOR_PX.2 * 100.0).round()));
-                    fe.cursor_tick = m.rect(&format!("{sl}/Slider/Handle Slide Area"));
+                    crate::menus::set_slider(m, &format!("{sl}/Slider"), (fe.cursor_px - lo) / (hi - lo));
+                    m.set_text(&format!("{sl}/PercentText"), &format!("{}%", (fe.cursor_px / CURSOR_PRESETS[0] * 100.0).round()));
                     if m.clicked(&format!("{HOTKEYS}/RestoreBtn")) {
                         fe.binds = kb::Keybinds::defaults();
                         out = Some(FrontAction::Hotkeys(fe.binds.clone()));
@@ -2782,18 +3130,19 @@ impl Hud {
                     // the previous arrangement, and must not receive the same click.
                     // The original's options.
                     m.set_text(&format!("{c}/AccessibilityTitle/Title"), &l("Accessibility", "Accessibility"));
-                    for (row, title, desc, slot) in [("EffectsScale/FxSlider", "EffectsScale", "EffectsScaleDescription", 0usize),
-                        ("Stereo/StereoSlider", "Stereoscopic", "StereoscopicDescription", 1)] {
+                    // The Stereoscopic row's TurnOffOnPlatform destroys it on PC.
+                    m.set_active(&format!("{c}/Stereo"), false);
+                    for (row, title, desc, slot) in [("EffectsScale/FxSlider", "EffectsScale", "EffectsScaleDescription", 0usize)] {
                         let r = format!("{c}/{row}");
                         m.set_text(&format!("{r}/Title"), &l(title, title));
-                        let dpath = if slot == 0 { "EffectsScale/FxDescription/Text" } else { "Stereo/StereoDescription/Text" };
+                        let dpath = "EffectsScale/FxDescription/Text";
                         m.set_text(&format!("{c}/{dpath}"), &l(desc, ""));
                         let sl = format!("{r}/Slider");
                         if let Some(t) = (!sections_changed).then(||drag_slider(m, &sl, 40 + slot, &mut fe.drag)).flatten() {
-                            *(if slot == 0 { &mut fe.adv.effects_scale } else { &mut fe.adv.stereo }) = (t * 20.0).round() / 20.0;
+                            fe.adv.effects_scale = (t * 20.0).round() / 20.0;
                             changed = true;
                         }
-                        let v = if slot == 0 { fe.adv.effects_scale } else { fe.adv.stereo };
+                        let v = fe.adv.effects_scale;
                         crate::menus::set_slider(m, &sl, v);
                         m.set_text(&format!("{r}/PercentText"), &format!("{}%", (v * 100.0).round()));
                     }
@@ -2871,12 +3220,7 @@ impl Hud {
                         cn.rt.pos.y = fe.adv_scroll;
                     }
                     let view_h = m.rect(ACC_VIEW).map_or(1.0, |r| r.h / s);
-                    let size = (view_h / (view_h + limit).max(1.0)).clamp(0.1, 1.0);
-                    let top = 1.0 - if limit > 0.0 { fe.adv_scroll / limit } else { 0.0 } * (1.0 - size);
-                    if let Some(h) = m.find_mut(&format!("{ACC}/Panel/Scroll/Scrollbar/Sliding Area/Handle")) {
-                        h.rt.amin = vec2(0.0, top - size);
-                        h.rt.amax = vec2(1.0, top);
-                    }
+                    scroll_bar(m, &format!("{ACC}/Panel/Scroll/Scrollbar"), fe.adv_scroll, limit, view_h);
                     advanced_dropdown_list(m, &fe.adv.rows(), fe.adv_dropdown.filter(|i| advanced_row_section(&format!("Ours{i}"),&fe.adv.rows()).0==fe.adv_section));
                     if !sections_changed && m.clicked(&format!("{ACC}/Panel/OkBtn")) {
                         fe.back_requested = true;
@@ -2951,6 +3295,22 @@ impl Hud {
             }
         }
         if let Some(index) = browse { self.menus.open_upgrades(index); }
+        // BossEventScreen's own ExtraSettings: the same two switches, not under its boss or map panel.
+        if fe.screen==Screen::Menu(MenuPage::BossEvent) && let Some(page)=fe.pages.get_mut(&MenuPage::BossEvent){
+            const SCREEN:&str="Canvas/BossEventScreen";
+            let m=&mut page.node;
+            let covered=["BossSelectPanel","BossChallengeMapSelect"].iter().any(|p|m.rect(&format!("{SCREEN}/{p}")).is_some());
+            for (name,hidden,on) in [("DoubleCashMode",fe.adv.hide_double_cash,fe.adv.double_cash_enabled),
+                ("FastTrackMode",fe.adv.hide_fast_track,fe.adv.fast_track_enabled)]{
+                let path=format!("{SCREEN}/ExtraSettings/{name}");
+                m.set_active(&path,!hidden);m.set_active(&format!("{path}/Tick"),on);
+                if !hidden && !covered && m.clicked(&path){
+                    match name{"DoubleCashMode"=>fe.adv.double_cash_enabled= !on,_=>fe.adv.fast_track_enabled= !on}
+                    out=Some(FrontAction::Advanced(fe.adv.clone()));
+                }
+            }
+            m.set_active(&format!("{SCREEN}/ExtraSettings/SocialSeasonPerks"),false);
+        }
         if let Some(fore)=fe.fore.as_mut(){
             for (name,hidden,on) in [("DoubleCashMode",fe.adv.hide_double_cash,fe.adv.double_cash_enabled),
                 ("FastTrackMode",fe.adv.hide_fast_track,fe.adv.fast_track_enabled)]{
@@ -2964,8 +3324,8 @@ impl Hud {
             // 58.0's all-mods switch (ShowModsToggle: shown with CanSeeMods, ticked while AllModsOn;
             // OnModsChanged flips it): every mod stops applying, each mod's own state is kept.
             let path=format!("{FORE}/ExtraSettings/Mods");
-            fore.set_active(&path,fe.adv.show_mods);fore.set_active(&format!("{path}/Tick"),!fe.adv.all_mods_off);
-            if fe.adv.show_mods && fore.clicked(&path){fe.adv.all_mods_off=!fe.adv.all_mods_off;out=Some(FrontAction::Advanced(fe.adv.clone()));}
+            fore.set_active(&path,true);fore.set_active(&format!("{path}/Tick"),!fe.adv.all_mods_off);
+            if fore.clicked(&path){fe.adv.all_mods_off=!fe.adv.all_mods_off;out=Some(FrontAction::Advanced(fe.adv.clone()));}
             fore.set_active(&format!("{FORE}/ExtraSettings/SocialSeasonPerks"),false);
         }
         if std::env::var_os("RRBTD6_TIMING").is_some()&&ui_background.elapsed().as_millis()>5 {eprintln!("ui-phase: background/bind {:.3} ms",ui_background.elapsed().as_secs_f64()*1000.0);}
@@ -3025,9 +3385,9 @@ impl Hud {
                     ("Back",panel.back&&!editing),("ButtonsLayoutGroup/ChangeHeroButton",panel.change_hero&&!editing),("Friends",false),
                     // 58.0's Mod Manager (showModManagerButton; the game also needs mods visible,
                     // Btd6Player.CanSeeMods): RustTD6's Mods page.
-                    ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
+                    ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&!editing),
                     // (Its pip: PipEventChecker event 8, a newer mod version the Mod Manager hasn't shown.)
-                    ("ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",panel.mod_manager&&fe.adv.show_mods&&crate::mod_updates::unseen(&fe.root)),
+                    ("ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",panel.mod_manager&&crate::mod_updates::unseen(&fe.root)),
                     ("ExtraSettings",panel.extras&&!editing),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
@@ -3035,6 +3395,10 @@ impl Hud {
                 // Our Advanced screen is titled "Advanced Options", not "Accessibility and Advanced Options".
                 let heading=if panel.heading=="AccessibilityAdvancedOptions"{"Advanced Options"}else{self.menus.loc.get(&panel.heading).map(String::as_str).unwrap_or(&panel.heading)};
                 fore.set_text(&format!("{FORE}/Heading/Title"),heading);
+                // ForegroundAnimations' HeadingActive: the shown Heading at (0, -105), not the
+                // scene's (-13.4, -72.95). (Only for a shown Heading: the pose also sets it active,
+                // which put an empty banner over the co-op lobby.)
+                if !panel.heading.is_empty()&&!editing&&let Some(rt)=fe.fore_runtime.as_ref(){apply_animation(fore,rt,"ForegroundAnimations","HeadingActive",None);}
             }
             if let Some((_,data,buttons,controller,clip))=fe.screen_motions.iter_mut().find(|(s,..)|*s==fe.screen){
                 if fe.motion_pending{button_motion::warm_visible(n,ctx.sprites);}
@@ -3072,12 +3436,6 @@ impl Hud {
             }
         }
             if let Screen::Menu(page)=fe.screen&& let Some(page)=fe.pages.get_mut(&page){page.presented();}
-        // Hotkeys: a tick under the cursor slider at the game's Normal size.
-        if let (Screen::Hotkeys, Some(r)) = (fe.screen, fe.cursor_tick) {
-            let def = (CURSOR_PX.2 - CURSOR_PX.0) / (CURSOR_PX.1 - CURSOR_PX.0);
-            let x = r.x + r.w * def;
-            draw_rectangle(x - 3.0 * s, r.y + r.h * 0.78, 6.0 * s, r.h * 0.3, Color::new(1.0, 1.0, 1.0, 0.9));
-        }
         if let Some(f)=fe.fore.as_mut(){
             let hero=fe.selected_hero.as_deref().or_else(||fe.heroes.first().map(|h|h.id.as_str()));
             let icon=hero.and_then(|id|selected_skin(&fe.hero_data,&fe.hero_skins,id)["icon"].as_str()).map(|s|s.strip_suffix(".png").unwrap_or(s));
@@ -3102,6 +3460,7 @@ impl Hud {
         }
         match fe.save_warning.draw(full,&mut ctx){
             Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>{fe.solo_custom=None;out=fe.solo_pending.take().map(FrontAction::PlayCustom)}
+            Some(save_warning::Outcome::Play(map,_)) if map==BOSS_OVERWRITE=>out=fe.boss_pending.take().map(FrontAction::PlayBoss),
             Some(save_warning::Outcome::Play(map,mode))=>out=Some(FrontAction::Play{map,mode}),
             Some(save_warning::Outcome::ContinueMods(map,saved))=>out=Some(FrontAction::Continue{map,mods:Some(saved)}),
             Some(save_warning::Outcome::StartFresh(key))=>{crate::saved_games::set_aside(&fe.root,&key);}
@@ -3163,7 +3522,7 @@ impl Hud {
             Some(crate::challenge_editor::Closed::Map { rules, mods, custom }) if fe.solo_custom.is_some() => {
                 if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; }
                 // (Custom Map: the Content Browser's Maps tab; else the maps screen itself picks.)
-                if custom { fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = Some(Screen::Maps); next = Some(Screen::Menu(MenuPage::Mods)); } else { next = Some(Screen::Maps); }
+                if custom { fe.mods_entry = 1; fe.mods_from = Some(Screen::Maps); next = Some(Screen::Menu(MenuPage::Mods)); } else { next = Some(Screen::Maps); }
             }
             Some(crate::challenge_editor::Closed::Cancel) if fe.solo_custom.is_some() => { next = Some(Screen::Difficulty); }
             Some(crate::challenge_editor::Closed::Done(rules, mods)) => { self.challenge_done = Some((rules, mods)); }
@@ -3191,7 +3550,7 @@ impl Hud {
                 next = Some(Screen::Menu(MenuPage::CoopLobby));
             } else {
             if let Some(at) = fe.custom_map.take() && at < fe.list.len() { fe.list.remove(at); }
-            fe.list.push((MapEntry { id: key.clone(), difficulty: 0, sprite: None }, key));
+            fe.list.push((MapEntry { id: key.clone(), difficulty: 0, sprite: None, browser: false }, key));
             fe.custom_map = Some(fe.list.len() - 1);
             fe.map = fe.list.len() - 1;
             next = Some(Screen::Difficulty);
@@ -3210,11 +3569,14 @@ impl Hud {
             }
             None => {}
         }
+        // The lobby's host left and another player hosts the room now (an intended difference:
+        // DEVIATIONS.md; the game's lobby closes).
+        if let Some(text) = fe.net.notice.take() { self.welcome.show("New host", &text); }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
                 let title = self.menus.loc.get("ErrorRejoining").cloned().unwrap_or_else(|| "An error occurred while rejoining".into());
-                self.welcome.show(&title, &fe.net.status.clone());
+                self.welcome.show(&title, &crate::coop_lost::plain_reason(&fe.net.status));
                 fe.rejoining = false;
             } else if fe.net.running || fe.net.prepared.is_some() {
                 fe.rejoining = false;
@@ -3237,7 +3599,7 @@ impl Hud {
         // CommonForegroundScreen.ModManagerButtonClicked opens the game's Mod Manager; ours is the
         // Mods page, and Back returns here.
         if !support && !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
-            fe.mods_room=false;fe.mods_entry=0;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
+            fe.mods_entry=0;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
         }
         // Back from a custom map's difficulty returns to the Content Browser; leaving the choice drops its entry.
         // Backing out of the Custom Map browser (to the lobby) leaves the lobby's map as it was.
@@ -3245,7 +3607,7 @@ impl Hud {
         // The Custom match being set up lives on the maps screen (and its Custom Map browser).
         if fe.solo_custom.is_some() && next.is_some_and(|n| !matches!(n, Screen::Maps | Screen::Difficulty | Screen::Menu(MenuPage::Mods))) { fe.solo_custom = None; }
         if fe.custom_map.is_some() && fe.screen == Screen::Difficulty && next == Some(Screen::Maps) {
-            fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = None;
+            fe.mods_entry = 1; fe.mods_from = None;
             next = Some(Screen::Menu(MenuPage::Mods));
         }
         if let (Some(at), Some(n)) = (fe.custom_map, next)
@@ -3260,7 +3622,7 @@ impl Hud {
             if !back && n != fe.screen && is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
                 crate::ui_sound::play("MenuManager.buttonClick2Sound", 1.0, "MenuManager.OpenMenu");
             }
-            if let Screen::Menu(page)=n&& let Some(p)=fe.pages.get_mut(&page){if page==MenuPage::Mods{p.set_mods_entry(if fe.mods_room{0}else{fe.mods_entry});}p.reopen();}
+            if let Screen::Menu(page)=n&& let Some(p)=fe.pages.get_mut(&page){if page==MenuPage::Mods{p.set_mods_entry(fe.mods_entry);}p.reopen();}
             if n == Screen::Main && fe.main.is_some() { fe.main_open_animation = Some(get_time()); }
             if n == Screen::Heroes && fe.heroes_ui.is_some() { fe.hero_open_animation = Some(get_time()); }
             fe.drag = None;

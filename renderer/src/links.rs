@@ -94,7 +94,77 @@ pub fn register(root: &Path) {
         }
     });
 }
-#[cfg(not(windows))]
+/// Linux: rrbtd6:// links open this game (for this player only), once per game location: a hidden
+/// desktop entry (`rusttd6-link.desktop`, MimeType x-scheme-handler/rrbtd6) in the player's
+/// applications folder, made the link type's default with `xdg-mime`. An AppImage registers the
+/// AppImage itself (the game inside it is mounted somewhere new each run): its launcher passes the
+/// link on to the game.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+pub fn register(root: &Path) {
+    let Some(exe) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()) else { return };
+    let Some(entry) = desktop_entry(&exe) else { return };
+    let marker = root.join("link-registered.txt");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(entry.as_str()) { return; }
+    let Some(apps) = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+        .map(|d| d.join("applications")) else { return };
+    std::thread::spawn(move || {
+        let quiet = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args)
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .status().is_ok_and(|s| s.success());
+        if std::fs::create_dir_all(&apps).and_then(|_| std::fs::write(apps.join(LINUX_ENTRY), &entry)).is_err() { return; }
+        // (Desktops that read the cache rather than the files; missing on some systems.)
+        let _ = quiet("update-desktop-database", &[&apps.to_string_lossy()]);
+        // Without xdg-utils, the line xdg-mime would write ($XDG_CONFIG_HOME/mimeapps.list).
+        let fallback = || {
+            let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
+            let list = config.join("mimeapps.list");
+            let old = std::fs::read_to_string(&list).unwrap_or_default();
+            std::fs::create_dir_all(&config).and_then(|_| std::fs::write(&list, with_default(&old))).ok()
+        };
+        if quiet("xdg-mime", &["default", LINUX_ENTRY, "x-scheme-handler/rrbtd6"]) || fallback().is_some() {
+            let _ = std::fs::write(marker, entry);
+        }
+    });
+}
+/// `mimeapps.list` with rrbtd6:// links going to the game's entry under [Default Applications].
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
+fn with_default(old: &str) -> String {
+    const KEY: &str = "x-scheme-handler/rrbtd6=";
+    let line = format!("{KEY}rusttd6-link.desktop");
+    let mut out: Vec<String> = Vec::new();
+    let (mut section, mut done) = (String::new(), false);
+    for l in old.lines() {
+        if l.trim_start().starts_with('[') {
+            if section == "[Default Applications]" && !done { out.push(line.clone()); done = true; }
+            section = l.trim().to_owned();
+        } else if section == "[Default Applications]" && l.trim_start().starts_with(KEY) {
+            if !done { out.push(line.clone()); done = true; }
+            continue;
+        }
+        out.push(l.to_owned());
+    }
+    if !done {
+        if section != "[Default Applications]" {
+            if out.last().is_some_and(|l| !l.trim().is_empty()) { out.push(String::new()); }
+            out.push("[Default Applications]".to_owned());
+        }
+        out.push(line);
+    }
+    out.join("\n") + "\n"
+}
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+const LINUX_ENTRY: &str = "rusttd6-link.desktop";
+/// The hidden desktop entry opening rrbtd6:// links with `exe`; none for a path its Exec line
+/// can't quote plainly.
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
+fn desktop_entry(exe: &Path) -> Option<String> {
+    let path = exe.to_str()?;
+    if path.is_empty() || path.chars().any(|c| matches!(c, '"' | '`' | '$' | '\\' | '%' | '\n' | '\r')) { return None; }
+    Some(format!("[Desktop Entry]\nType=Application\nName=RustTD6 room link\nExec=\"{path}\" %u\nNoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/rrbtd6;\n"))
+}
+#[cfg(not(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))))]
 pub fn register(_root: &Path) {}
 
 #[cfg(test)]
@@ -107,6 +177,26 @@ mod tests {
         for bad in ["rrbtd6://join/", "rrbtd6://other/K7QP", "https://rusttd6.com/join/K7QP", "rrbtd6://join/a b", "rrbtd6://join/x\"&calc"] {
             assert_eq!(join_code(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn the_linux_link_entry_opens_the_game_with_the_link_and_refuses_unquotable_paths() {
+        let entry = desktop_entry(Path::new("/home/p/Games/RustTD6 x86_64.AppImage")).unwrap();
+        assert!(entry.contains("\nExec=\"/home/p/Games/RustTD6 x86_64.AppImage\" %u\n"), "{entry}");
+        assert!(entry.contains("\nMimeType=x-scheme-handler/rrbtd6;\n") && entry.contains("\nNoDisplay=true\n"));
+        for bad in ["/a/\"b", "/a/$HOME", "/a/b%u", "/a/`x`", ""] {
+            assert_eq!(desktop_entry(Path::new(bad)), None, "{bad}");
+        }
+    }
+    #[test]
+    fn the_mimeapps_fallback_sets_only_our_link_type() {
+        let ours = "x-scheme-handler/rrbtd6=rusttd6-link.desktop";
+        assert_eq!(with_default(""), format!("[Default Applications]\n{ours}\n"));
+        assert_eq!(with_default("[Added Associations]\ntext/plain=a.desktop\n"),
+            format!("[Added Associations]\ntext/plain=a.desktop\n\n[Default Applications]\n{ours}\n"));
+        assert_eq!(with_default("[Default Applications]\nx-scheme-handler/rrbtd6=old.desktop\ntext/html=f.desktop\n[Other]\nk=v\n"),
+            format!("[Default Applications]\n{ours}\ntext/html=f.desktop\n[Other]\nk=v\n"));
+        assert_eq!(with_default("[Default Applications]\ntext/html=f.desktop\n[Other]\nk=v"),
+            format!("[Default Applications]\ntext/html=f.desktop\n{ours}\n[Other]\nk=v\n"));
     }
     #[test]
     fn a_link_opened_while_the_game_runs_reaches_it() {

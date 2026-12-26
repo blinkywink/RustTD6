@@ -1,0 +1,2 @@
+{"name": "upgrade_refused_test", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 300, "cash": 10000000, "seed": 699336078, "spec_index": true,
+ "towers": [{"id": "DartMonkey-500", "x": -112.815414, "y": -30.9, "upgrades": [{"frame": 60, "path": 0}, {"frame": 90, "path": 1}, {"frame": 120, "path": 2}]}], "quit": true}

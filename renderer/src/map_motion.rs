@@ -299,9 +299,11 @@ impl MapMotion {
                 let mesh = candidates.get(part.slot.unwrap_or(*slot)).copied();
                 *slot += 1;
                 let Some(mesh) = mesh.filter(|&i| model.parts[i].vertices.len() == part.vertices.len()) else { continue };
-                if part.bones.len() != part.binds.len() || part.bones.iter().any(|&b| b >= data.rig.nodes.len()) { continue; }
+                // (A renderer may list more bones than its mesh has bind poses, end joints no vertex uses: every pine tree.)
+                let used = part.binds.len();
+                if part.bones.len() < used || part.bones.iter().any(|&b| b >= data.rig.nodes.len()) { continue; }
                 if part.vertices.len() != part.weights.len() || part.vertices.len() != part.indices.len() { continue; }
-                if part.weights.iter().zip(&part.indices).any(|(w, i)| w.len() > 4 || w.len() != i.len() || i.iter().any(|&i| i >= part.bones.len())) { continue; }
+                if part.weights.iter().zip(&part.indices).any(|(w, i)| w.len() > 4 || w.len() != i.len() || i.iter().any(|&i| i >= used)) { continue; }
                 let vertices = part.vertices.iter().zip(&part.weights).zip(&part.indices).map(|((p, w), i)| {
                     let mut weights = [0.0; 4];
                     let mut indices = [0; 4];
@@ -310,11 +312,13 @@ impl MapMotion {
                     SkinVertex { position: Vec3::from_array(*p), weights, indices }
                 }).collect();
                 skinned.insert(mesh);
-                skins.push(Skin { mesh, vertices, bones: part.bones.clone(), binds: part.binds.iter().map(Mat4::from_cols_array).collect(),
-                    matrices: vec![Mat4::IDENTITY; part.bones.len()] });
+                skins.push(Skin { mesh, vertices, bones: part.bones[..used].to_vec(), binds: part.binds.iter().map(Mat4::from_cols_array).collect(),
+                    matrices: vec![Mat4::IDENTITY; used] });
             }
             let speed = data.speed_range.map_or(data.rig.speed, |[lo, hi]| macroquad::rand::gen_range(lo, hi));
             let phase = if data.random_start { macroquad::rand::gen_range(0.0, (data.rig.stop - data.rig.start).max(0.0001)) } else { 0.0 };
+            // (SimRecorder's `visual_restart` does the same to the real game's: picture comparisons.)
+            let (speed, phase) = if std::env::var_os("RRBTD6_VISUAL_START").is_some() { (if data.speed_range.is_some() { 1.0 } else { speed }, 0.0) } else { (speed, phase) };
             let driver = controller.and_then(|c| Driver::new(c, data.rig.nodes.len()));
             // Every generic channel the rig's clips bind, per node.
             let mut toggles = false;

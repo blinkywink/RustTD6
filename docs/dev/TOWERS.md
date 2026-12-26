@@ -181,7 +181,7 @@ Towers:
 - Wizard Necromancer / Prince of Darkness: graveyard, undead bloons on the track, stacks, Prince's
   alternate shot and global undead buff, graveyard count on the panel (stack effects and spawn
   point are hypotheses, P-NECRO).
-- Not modelled because bosses aren't in yet: AddHeatToBloonModel (Blastapopoulos heat).
+- AddHeatToBloonModel (Blastapopoulos heat): P-PROJHEAT, data `add_heat` (game_data 154).
 - Glue AddBehaviorModifierForTagModel (corrosive glue weaker on MOABs): which value the multiplier
   scales isn't known yet.
 - Not yet: Desperado bounty hunter toggle, Beast Handler move buttons, Mermonkey totem buttons,

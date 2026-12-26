@@ -853,6 +853,12 @@ pub const TO_PRESENT_KEPT:usize=256;
 /// A `publish`: the bytes and the step.
 #[derive(Clone)]
 pub struct Published{pub bytes:std::sync::Arc<[u8]>,pub tick:u64}
+/// A saved state (co-op: docs/dev/COOP.md) can't hold a script engine's memory: a match whose mods run
+/// scripts isn't saved (`Writer::refuse`), its players come back by replaying it.
+impl rrbtd6_snap::Snap for Runtime {
+    fn put(&self,w:&mut rrbtd6_snap::Writer){if self.engine.is_some()||!self.scripts.is_empty(){w.refuse("its mods run scripts");}}
+    fn get(_:&mut rrbtd6_snap::Reader)->Result<Self,rrbtd6_snap::Error>{Ok(Self::default())}
+}
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
 impl Clone for Runtime {
     fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popups:self.popups.clone(),props:self.props.clone(),picks:self.picks.clone(),camera:self.camera.clone(),last_towers:self.last_towers,

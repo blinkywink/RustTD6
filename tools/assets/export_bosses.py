@@ -9,6 +9,7 @@ fireballs, speed changes...), so the file keeps each behaviour whole, by the gam
 names, for the runtime to read. docs/dev/BOSSES.md explains them. Proprietary data: local use only.
 """
 import json
+import shutil
 import os
 import sys
 from pathlib import Path
@@ -21,6 +22,18 @@ OUT = ROOT / "game/bosses.json"
 MINIONS_OUT = ROOT / "game/boss_minions.json"
 MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon")
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants"}
+# Version of how a boss model folder is exported (written into its meta.json as "boss_export"); a
+# folder with an older or no version is exported again. 2: boss shaders translated (Phayze, Lych, Vortex).
+BOSS_EXPORT = 2
+
+
+def current(folder, family):
+    """Exported as the current version needs (no "boss_export" is version 1; only these families' materials changed in 2)."""
+    need = BOSS_EXPORT if family in ("Phayze", "Lych", "Vortex") else 1
+    try:
+        return json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("boss_export", 1) >= need
+    except (OSError, ValueError):
+        return False
 
 
 def read_text(path):
@@ -80,7 +93,9 @@ def main():
         name = f.get("id", "")
         if name.startswith(MINIONS):
             # (Their stats are in game.json's bloons too; this keeps the behaviour models.)
-            minions[name] = {"baseId": f.get("baseId"), "health": f.get("maxHealth"), "speed": f.get("speed"),
+            # ("model": its display prefab = the folder in models/extra; drawn by main.rs.)
+            minions[name] = {"baseId": f.get("baseId"), "model": prefabs.get(f.get("display"), "").removesuffix(".prefab"),
+                             "health": f.get("maxHealth"), "speed": f.get("speed"),
                              "radius": f.get("radius"), "tags": plain(f.get("tags")) or [],
                              "behaviors": [b for b in plain(f.get("behaviors")) or []
                                            if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
@@ -113,11 +128,31 @@ def main():
             print("no prefab", prefab, flush=True)
             continue
         out = ROOT / "models/bosses" / boss["model"]
-        if not (out / "meta.json").exists():
+        stale = (out / "meta.json").exists() and not current(out, boss["family"])
+        if stale or not (out / "meta.json").exists():
             # (Its bundle by the container index: 58.0 moved some tiers to asset_library.)
-            jobs.append([str(out), paths[prefab].rsplit("_", 1)[0], prefab])
+            # An out-of-date folder (older BOSS_EXPORT) is exported again beside it and swapped in
+            # when done, so a failed export leaves the old model.
+            target = out.with_name(out.name + ".new") if stale else out
+            shutil.rmtree(target, ignore_errors=True)
+            jobs.append([str(target), paths[prefab].rsplit("_", 1)[0], prefab])
     if jobs:
         run(sys.argv[1], jobs)
+        for job in jobs:
+            done = Path(job[0])
+            if not (done / "meta.json").exists():
+                shutil.rmtree(done, ignore_errors=True) if done.name.endswith(".new") else None
+                continue
+            meta = json.loads((done / "meta.json").read_text(encoding="utf-8"))
+            meta["boss_export"] = BOSS_EXPORT
+            (done / "meta.json").write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
+            if done.name.endswith(".new"):
+                final = done.with_name(done.name[:-4])
+                old = final.with_name(final.name + ".old")
+                shutil.rmtree(old, ignore_errors=True)
+                os.replace(final, old)
+                os.replace(done, final)
+                shutil.rmtree(old, ignore_errors=True)
     # Most of a boss model's size; tiers in a family share theirs, which the dedupe step links.
     import zstandard
     for attach in (ROOT / "models/bosses").glob("*/attach.bin"):

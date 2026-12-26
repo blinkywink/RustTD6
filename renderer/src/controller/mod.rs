@@ -19,6 +19,8 @@ mod beside;
 mod binds;
 mod core;
 mod device;
+#[cfg(windows)]
+mod device_windows;
 mod keyboard;
 mod menu;
 pub(crate) mod pad;
@@ -42,7 +44,7 @@ pub use self::beside::spot as beside_spot;
 pub use self::panel::{Can, Slot};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
 pub use self::raw::takes_clicks;
-pub use self::targets::{curtain, drawn, seen, watching};
+pub use self::targets::{OnCard, a_card, asked as asked_for, curtain, drawn, nowhere, on_card, watching};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;
@@ -111,12 +113,49 @@ fn in_front() -> bool {
     !miniquad::window::other_window_active() && !miniquad::window::is_minimized()
 }
 
+/// Whether this automatic run has a made-up pad (RRBTD6_AUTOTEST_PAD); real ones are left out then.
+fn script_set() -> bool {
+    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_AUTOTEST_PAD").is_some())
+}
+
+/// RRBTD6_AUTOTEST_PAD=frame:Button,...: that button of a made-up pad, held for five frames, or for
+/// frame:Button*30 thirty; frame:LeftX=0.8*20 pushes a stick. The
+/// events go the way a real pad's do.
+pub fn scripted(frame: u32) {
+    if !script_set() { return; }
+    static CONNECTED: std::sync::Once = std::sync::Once::new();
+    CONNECTED.call_once(|| device::push(pad::Event::Connected { pad: 0 }));
+    for step in std::env::var("RRBTD6_AUTOTEST_PAD").unwrap_or_default().split(',') {
+        let Some((at, name)) = step.split_once(':') else { continue };
+        let Ok(at) = at.trim().parse::<u32>() else { continue };
+        let (name, held) = name.trim().split_once('*').map_or((name.trim(), 5), |(n, held)| (n, held.parse().unwrap_or(5)));
+        if frame != at && frame != at + held { continue; }
+        if frame == at { eprintln!("autotest pad {frame}: {name}"); }
+        // (A stick: LeftX=0.8*20, back in the middle after 20 frames.)
+        if let Some((axis, value)) = name.split_once('=') {
+            use pad::Axis::*;
+            let Some(axis) = [LeftX, LeftY, RightX, RightY].into_iter().find(|a| format!("{a:?}") == axis) else { continue };
+            device::push(pad::Event::Axis { pad: 0, axis, value: if frame == at { value.parse().unwrap_or(0.0) } else { 0.0 } });
+            continue;
+        }
+        use pad::Button::*;
+        let Some(button) = [South, East, West, North, L1, R1, L2, R2, Select, Start, L3, R3, Up, Right, Down, Left].into_iter().find(|b| format!("{b:?}") == name) else { continue };
+        // (The triggers count by how far they're pulled.)
+        let axis = match button { L2 => Some(pad::Axis::L2), R2 => Some(pad::Axis::R2), _ => None };
+        device::push(match axis {
+            Some(axis) => pad::Event::Axis { pad: 0, axis, value: if frame == at { 1.0 } else { 0.0 } },
+            None => pad::Event::Button { pad: 0, button, down: frame == at },
+        });
+    }
+}
+
 /// Once as every frame starts, before anything reads the input.
 pub fn frame(place: Place) {
     // (Automatic runs have no player: a pad on the desk must not steer a benchmark.)
     static PLAYED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*PLAYED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_none()) { return; }
-    device::start();
+    if !*PLAYED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_none()) && !script_set() { return; }
+    if script_set() { FRAMES.set(FRAMES.get() + 1); } else { device::start(); }
     let events = device::take();
     STATE.with_borrow_mut(|s| {
         // (Lost: the last one went, and what it held is still to be let go.)
@@ -134,9 +173,9 @@ pub fn frame(place: Place) {
         *pad_last |= core.pads.used;
         core.mouse_last = !*pad_last;
         keyboard.frame(inject::listening(), *pad_last, get_time());
-        targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets, &mut core.away);
+        targets::turn_all(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets, &mut core.away, &mut core.parts);
         let mut out = GameInput { asked };
-        if !in_front() { core.let_go(&mut out); return; }
+        if !in_front() && !script_set() { core.let_go(&mut out); return; }
         if awake.due(core.pads.used, get_time()) { awake::tell(); }
         // A settings row waits for a button: that button does nothing else.
         if waiting.is_some() {
@@ -150,7 +189,12 @@ pub fn frame(place: Place) {
     });
 }
 
-fn now() -> Now { Now { dt: get_frame_time(), time: get_time(), size: vec2(screen_width(), screen_height()), pointer: mouse_position().into() } }
+/// The controller's clock: with a made-up pad 60 frames a second whatever the computer does, so a
+/// run's presses land on the same things every time.
+fn time() -> f64 { if script_set() { FRAMES.get() as f64 / 60.0 } else { get_time() } }
+thread_local! { static FRAMES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
+fn now() -> Now { Now { dt: if script_set() { 1.0 / 60.0 } else { get_frame_time() }, time: time(), size: vec2(screen_width(), screen_height()), pointer: mouse_position().into() } }
 
 /// The controller's frame of a match, before the hotkeys and the mouse are read. What comes back
 /// is for main.rs to do as the hotkeys do it.
@@ -162,7 +206,7 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
         // (What has come since the frame began: the match reads its input as late as it can.)
         for event in device::take() { core.pads.arrive(event); }
         core.pads.intake(core.match_play.busy(), true);
-        if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
+        if in_front() || script_set() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
         Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), mark: asked.mark.take(), refused: asked.refused.take(), actions: Vec::new() }
     })
 }
@@ -178,8 +222,24 @@ pub(crate) use shape::FEEL;
 /// Where to draw the hand for this pointer: where it is, or a moment behind after a controller's jump.
 pub fn hand(pointer: Vec2) -> Vec2 {
     if !watching() { return pointer; }
-    STATE.with_borrow(|s| pointer + s.core.behind(get_time()))
+    STATE.with_borrow(|s| pointer + s.core.behind(time()))
 }
+
+/// A controller turns the page this frame (LB and RB, or the hand past the page's edge): back -1, on 1. For screens
+/// that don't take the arrow keys.
+pub fn page_turned() -> i32 {
+    if !watching() { return 0; }
+    STATE.with_borrow(|s| s.core.tapped(KeyCode::Right) as i32 - s.core.tapped(KeyCode::Left) as i32)
+}
+
+/// Automatic runs (RRBTD6_AUTOTEST_STOPS): where the hand stops, where X goes, and what's named like a button and is no stop.
+pub fn tell_stops() {
+    let list = |all: Vec<Rect>| all.iter().map(|r| format!("{:.0},{:.0},{:.0},{:.0}", r.x, r.y, r.w, r.h)).collect::<Vec<_>>().join(" ");
+    STATE.with_borrow(|s| eprintln!("autotest stops: {} | {} | {}", list(s.core.targets.iter().map(|t| t.rect).collect()), list(s.core.parts.iter().map(|t| t.rect).collect()), list(targets::what_was_left_out())));
+}
+
+/// Where the hint for X belongs: on the first small button of the card the hand is on.
+pub fn hint() -> Option<Rect> { if watching() { STATE.with_borrow(|s| s.core.hint()) } else { None } }
 
 /// Whether the controller pressed this action's hotkey this frame (keybinds.rs).
 pub fn asked(action: &str) -> bool { ANY.get() && STATE.with_borrow(|s| s.asked.actions.iter().any(|a| a == action)) }

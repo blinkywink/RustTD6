@@ -788,6 +788,10 @@ sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon 
 
 ## 58.2 big batch: hr_* / md_* (2026-12-09)
 
+CORRECTION 2026-12-21: these are recordings of the older build (58.1 return addresses in their draw lines), not 58.2.
+hr_psi_{quad,cargo,ravine}_l15 differ only through FilterWithTags.CantTargetMoab (58.2 dropped Bfb/Zomg/Ddt/Bad from it):
+re-record them on 58.2.
+
 - 58.2 game data has none of import_paths.py's dumped path tables (no `dists`/`quick`/`reverse_paths` on any of
   91 maps): forward paths are built by `complete_map_path` (exact), Reverse now too (ReverseAllPoints @0x181817400
   + CalcPointInfo). md_reverse_cargo/quad/ravine still differ; md_reverse_tutorial down to projectiles at rt 1117.

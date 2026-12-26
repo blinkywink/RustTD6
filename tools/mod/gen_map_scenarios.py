@@ -31,7 +31,7 @@ def load(path):
         elif f[0] == "p" and paths:
             paths[-1].append((float(f[1]), float(f[2]), float(f[4])))
         elif f[0] == "area":
-            cur = {"type": int(f[4]), "active": f[6] == "True", "polys": [], "holes": []}
+            cur = {"type": int(f[4]), "active": f[6] == "True", "polys": [], "holes": [], "name": " ".join(f[7:])}
             areas.append(cur)
         elif f[0] == "poly" and cur is not None:
             cur["polys"].append([tuple(map(float, t.split(","))) for t in f[1:]])
@@ -41,13 +41,28 @@ def load(path):
 
 
 def apply_logic(areas, key, start_round):
-    """Marks the dump's areas (same order as map.json's, BaseArea extra at the end) inactive / active as
-    AfterRound events fired by `start_round` leave them (STAND-IN: AfterRound triggers only)."""
+    """Marks the dump's areas inactive / active as
+    AfterRound events fired by `start_round` leave them (STAND-IN: AfterRound triggers only).
+    By name ("AreaModel_" + map.json's): the two list the areas in different orders (Erosion: the second is
+    PathEdge7 in the dump, LandArea (5) in map.json). Same-named areas (Cargo): the
+    nearest middle (the dump's y is map.json's negated)."""
+
+    def mid(pts, s=1):
+        return (sum(q[0] for q in pts) / len(pts), s * sum(q[1] for q in pts) / len(pts)) if pts else (0, 0)
+
     mj = os.path.join(ROOT, "local_extracted", "maps", key, "map.json")
     if not os.path.exists(mj):
         return
     d = json.load(open(mj, encoding="utf-8"))
-    ids = [a.get("id") for a in d["areas"]]
+    left = {}
+    for a in areas:
+        left.setdefault(a["name"], []).append(a)
+    by_id = {}
+    for a in d["areas"]:
+        same = left.get("AreaModel_" + str(a.get("name", "")).strip())
+        if same:
+            m = mid(a.get("points") or [], -1)
+            by_id[a.get("id")] = min(same, key=lambda x: math.dist(m, mid(x["polys"][0] if x["polys"] else [])))
     r = start_round - 1
     for ev in (d.get("logic") or {}).get("events", []):
         fired = any(t["kind"] == "AfterRound" and (r == t["round"] or (t.get("missed") and r > t["round"])
@@ -57,8 +72,8 @@ def apply_logic(areas, key, start_round):
         for act in ev["actions"]:
             if act["kind"] == "Area":
                 for i in act["ids"]:
-                    if i in ids and ids.index(i) < len(areas):
-                        areas[ids.index(i)]["active"] = act["create"]
+                    if i in by_id:
+                        by_id[i]["active"] = act["create"]
 
 
 def inside(p, poly):

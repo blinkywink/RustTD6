@@ -91,9 +91,9 @@ pub(crate) fn list(from: &Path) -> Vec<Backup> {
 /// (checked to parse first; the replaced one is kept as local-profile.backup.json). A backup made without
 /// tower XP had none, so the current tower-xp.json goes; settings stay unless the backup has some.
 pub(crate) fn restore_files(root: &Path, backup: &Path) -> Result<crate::local_profile::Profile, String> {
-    let bytes = std::fs::read(backup.join(FILES[0])).map_err(|_| "That backup has no profile.".to_owned())?;
-    let profile: crate::local_profile::Profile = serde_json::from_slice(&bytes).map_err(|_| "That backup's profile can't be read.".to_owned())?;
-    let fail = |_| "Could not write the restored profile.".to_owned();
+    let bytes = std::fs::read(backup.join(FILES[0])).map_err(|_| crate::lang::ours("That backup has no profile."))?;
+    let profile: crate::local_profile::Profile = serde_json::from_slice(&bytes).map_err(|_| crate::lang::ours("That backup's profile can't be read."))?;
+    let fail = |_| crate::lang::ours("Could not write the restored profile.");
     for file in &FILES[1..] {
         let source = backup.join(file);
         if source.is_file() {
@@ -110,9 +110,9 @@ pub(crate) fn restore_files(root: &Path, backup: &Path) -> Result<crate::local_p
 
 /// Backup: the current state into Documents\RustTD6 Backups. Returns the new folder.
 pub(crate) fn backup(root: &Path) -> Result<PathBuf, String> {
-    let into = folder().ok_or("Couldn't find your Documents folder.")?;
-    crate::local_profile::save_current(root).map_err(|_| "Could not save the profile before backing it up.".to_owned())?;
-    backup_files(root, &into).map_err(|e| format!("Backup failed ({e})."))
+    let into = folder().ok_or_else(|| crate::lang::ours("Couldn't find your Documents folder."))?;
+    crate::local_profile::save_current(root).map_err(|_| crate::lang::ours("Could not save the profile before backing it up."))?;
+    backup_files(root, &into).map_err(|e| crate::lang::ours_fmt("Backup failed ({0}).", &[&e]))
 }
 
 /// Restore: backs up the current state first, then loads `chosen`. Returns the automatic backup.

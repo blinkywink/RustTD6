@@ -61,7 +61,7 @@ if '--images' in sys.argv:
         images=UnityPy.load(str(base/bundle));table=images.container  # (built once: UnityPy rebuilds it per access)
         for path,name in paths:
             source=table[path].read();im=full_rect(source) if hasattr(source,'m_Rect') else source.image
-            im.save(dest/name)
+            im.save(dest/(name+'.pending'),'PNG');(dest/(name+'.pending')).replace(dest/name)
             for f in images.files.values():
                 for sf in getattr(f,'files',{}).values():
                     if hasattr(sf,'_cache'):sf._cache.clear()

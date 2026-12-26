@@ -106,7 +106,10 @@ impl Txt {
         }
         self.layout_with(fonts.layout_identity(&self.font),bw,bh,
             |text,size|fonts.line_size(&self.font,text,size,self.spacing),
-            |text,size|fonts.wrap(&self.font,text,size,self.spacing,bw))
+            // (The same half-unit slack as the fit checks below: a text laid out at its own
+            // preferred width, as a layout group's ChildControlWidth does, never wraps; without
+            // it the rect's float round-trip broke a pop count "63" into "6" / "3".)
+            |text,size|fonts.wrap(&self.font,text,size,self.spacing,bw+0.5))
     }
     fn layout_with<'a>(&'a self,font_identity:(u64,[u32;4]),bw:f32,bh:f32,measure:impl Fn(&str,f32)->Vec2,wrap:impl Fn(&str,f32)->String)->std::cell::Ref<'a,TextLayout>{
         let dimensions=[bw.to_bits(),bh.to_bits(),self.size.to_bits(),self.min.to_bits(),self.max.to_bits(),self.spacing.to_bits()];
@@ -116,7 +119,9 @@ impl Txt {
             if self.wrap{
                 let lay=|sz|wrap(&shown,sz);
                 if self.auto{
-                    let fits=|sz|{let d=measure(&lay(sz),sz);d.x<=bw+0.5&&d.y<=bh+0.5};
+                    // (TMP_Text.GenerateTextMesh with auto sizing: a word too wide for a line
+                    // makes the text smaller before it is ever broken inside.)
+                    let fits=|sz|{let l=lay(sz);let d=measure(&l,sz);d.x<=bw+0.5&&d.y<=bh+0.5&&!splits_a_word(&shown,&l)};
                     let one_line=measure(&shown,self.max);
                     if one_line.x<=bw+0.5&&one_line.y<=bh+0.5{size=self.max;}else{
                         let (mut lo,mut hi)=(self.min,self.max);
@@ -144,6 +149,37 @@ impl Txt {
             8 => text.to_lowercase().into(),
             _ => text,
         }
+    }
+}
+
+/// Whether `laid` (the wrapped `text`) broke a word in two. Chinese, Japanese and Korean (from
+/// U+1100) break between any two characters.
+fn splits_a_word(text: &str, laid: &str) -> bool {
+    let mut rest = text.trim_end_matches('\n');
+    let mut lines = laid.split('\n');
+    let Some(mut line) = lines.next() else { return false };
+    for next in lines {
+        let Some(after) = rest.strip_prefix(line) else { return false };
+        let cut = !after.starts_with([' ', '\n']) && !line.ends_with(['-', ' ']);
+        if cut && line.chars().last().zip(after.chars().next()).is_some_and(|(a, b)| a < '\u{1100}' && b < '\u{1100}') {
+            return true;
+        }
+        rest = after.strip_prefix([' ', '\n']).unwrap_or(after);
+        line = next;
+    }
+    false
+}
+
+#[cfg(test)]
+mod split_tests {
+    #[test]
+    fn only_a_break_inside_a_word_counts() {
+        use super::splits_a_word;
+        assert!(splits_a_word("Nicht verbessert", "Nicht\nverbesse\nrt"));
+        assert!(!splits_a_word("Nicht verbessert", "Nicht\nverbessert"));
+        assert!(!splits_a_word("Doppel-HP-MOABs", "Doppel-HP-\nMOABs"));
+        assert!(!splits_a_word("A\nB c", "A\nB\nc"));
+        assert!(!splits_a_word("最大升级", "最大\n升级"));
     }
 }
 
@@ -190,6 +226,14 @@ mod mask_graphic_tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn tiled_pictures_repeat_from_the_bottom_left() {
+        let got = tiles(vec2(250.0, 150.0), vec2(100.0, 100.0));
+        assert_eq!(got.len(), 6);
+        assert_eq!(got[0], (Rect::new(0.0, 50.0, 100.0, 100.0), Rect::new(0.0, 0.0, 1.0, 1.0)));
+        assert_eq!(got[5], (Rect::new(200.0, 0.0, 50.0, 50.0), Rect::new(0.0, 0.5, 0.5, 0.5)));
+        assert_eq!(tiles(vec2(9000.0, 9000.0), vec2(1.0, 1.0)).len(), 1);
+    }
+    #[test]
     fn prefab_sprite_resolves_in_its_own_atlas_until_code_replaces_it(){
         let mut node=Node::from_json(&json!({"name":"Icon","active":true,"comps":[
             {"type":"Image","enabled":true,"sprite":"PowersIcon","atlas":"Ui"}]}));
@@ -200,6 +244,17 @@ mod mask_graphic_tests {
         assert_eq!(node.img.as_ref().unwrap().key(),Some("Ui/PowersIcon"));
         let plain=Node::from_json(&json!({"name":"Icon","active":true,"comps":[{"type":"Image","enabled":true,"sprite":"Loose"}]}));
         assert_eq!(plain.img.as_ref().unwrap().key(),Some("Loose"));
+    }
+    #[test]
+    fn a_preserved_picture_lies_at_its_pivot(){
+        let (r,wide)=(Rect::new(10.0,20.0,800.0,200.0),vec2(1600.0,200.0));
+        // (800 x 100 in 800 x 200: against the top, the middle, the bottom; mirrored, the other side.)
+        assert_eq!(super::preserved(r,wide,vec2(0.5,1.0),[false;2]),Rect::new(10.0,20.0,800.0,100.0));
+        assert_eq!(super::preserved(r,wide,vec2(0.5,0.5),[false;2]),Rect::new(10.0,70.0,800.0,100.0));
+        assert_eq!(super::preserved(r,wide,vec2(0.5,0.0),[false;2]),Rect::new(10.0,120.0,800.0,100.0));
+        assert_eq!(super::preserved(r,wide,vec2(0.5,1.0),[false,true]),Rect::new(10.0,120.0,800.0,100.0));
+        // (A square one, to the left edge.)
+        assert_eq!(super::preserved(r,vec2(50.0,50.0),vec2(0.0,0.5),[false;2]),Rect::new(10.0,20.0,200.0,200.0));
     }
     #[test]
     fn aspect_ratio_fitter_fits_in_or_envelopes_its_parent(){
@@ -235,6 +290,8 @@ pub struct Node {
     pub spin_rate: f32,
     source_id:Option<i64>,
     selectable:Option<Selectable>,
+    /// A Toggle that can be pressed. (Many have no picture of their own, so no `selectable`.)
+    toggle:bool,
     pub common: Option<Box<CommonPanel>>,
     pub active: bool,
     pub rt: Rt,
@@ -289,12 +346,13 @@ impl Node {
     pub fn clear_button(&mut self) {
         self.button = false;
         self.selectable = None;
+        self.toggle = false;
     }
 
     pub fn from_json(v: &Value) -> Node {
         let mut n = Node {
             name: v["name"].as_str().unwrap_or("").to_string(),
-            source_id:v["id"].as_i64(),selectable:None,spin_rate:0.0,
+            source_id:v["id"].as_i64(),selectable:None,toggle:false,spin_rate:0.0,
             common: None,
             active: b(&v["active"]),
             rt: Rt::default(),
@@ -374,7 +432,9 @@ impl Node {
                     })
                 }
                 "TextMeshProUGUI" => {
-                    let ta = c["m_textAlignment"].as_i64().unwrap_or(514);
+                    // (TMP_Text.LoadDefaultSettings @0x183db0a90: a text still holding the old m_textAlignment, not 65535 "Converted",
+                    // has it split into the two new fields, which hold only defaults until then.)
+                    let ta = c["m_textAlignment"].as_i64().filter(|&a| a != 65535);
                     let m = &c["m_margin"];
                     n.txt = Some(Txt {
                         cached_layout:Default::default(),
@@ -388,8 +448,8 @@ impl Node {
                         color: color(&c["color"]).unwrap_or(WHITE),
                         gradient: c["gradient"].as_array().filter(|g| g.len() == 4)
                             .map(|g| [0, 1, 2, 3].map(|i| color(&g[i]).unwrap_or(WHITE))),
-                        h: c["m_HorizontalAlignment"].as_i64().unwrap_or(ta & 0xff),
-                        v: c["m_VerticalAlignment"].as_i64().unwrap_or(ta & 0xff00),
+                        h: ta.map(|a| a & 0xff).or(c["m_HorizontalAlignment"].as_i64()).unwrap_or(2),
+                        v: ta.map(|a| a & 0xff00).or(c["m_VerticalAlignment"].as_i64()).unwrap_or(512),
                         margin: [f(&m["x"], 0.0), f(&m["y"], 0.0), f(&m["z"], 0.0), f(&m["w"], 0.0)],
                         style: c.get("mat").filter(|m| m.is_object()).map(TmpStyle::from_json).unwrap_or_default(),
                         bold: c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0,
@@ -438,6 +498,7 @@ impl Node {
                     if linear&&duration>0.0{n.spin_rate=360.0*f(&c["rotationsPerDuration"],1.0)*f(&c["speedMultiplier"],1.0)/duration;}
                 }
                 "Button" if enabled => n.button = true,
+                "Toggle" if enabled => n.toggle = c.get("m_Interactable").map(b).unwrap_or(true),
                 // TSMButton.OnButtonPressed plays its sounds (a skinnable one its skin's instead).
                 "TSMButton" if enabled && !b(&c["isSkinnable"]) =>
                     n.click = Some(crate::ui_sound::Click::Tsm(c["buttonId"].as_str().unwrap_or("").to_owned())),
@@ -622,7 +683,7 @@ impl Node {
     }
 
     /// A descendant if it and every node on the way are active (as `rect`).
-    fn active_node(&self, path: &str) -> Option<&Node> {
+    pub(crate) fn active_node(&self, path: &str) -> Option<&Node> {
         let mut n = self;
         if !n.active { return None; }
         for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -643,13 +704,49 @@ impl Node {
         Some(n)
     }
 
+    /// The button this path's node lies on, for a controller: all of it.
+    fn card_above(&self, path: &str) -> Option<Rect> {
+        path.match_indices('/').filter_map(|(i, _)| self.active_node(&path[..i])).find(|n| n.is_card()).map(|n| n.unclipped_screen)
+    }
+
+    fn takes_a_press(&self) -> bool {
+        self.button || self.selectable.as_ref().map_or(self.toggle, |s| s.interactable) || self.is_song()
+    }
+    /// A song's row: all of it picks the song, but for its plus or minus.
+    fn is_song(&self) -> bool { self.name.starts_with("Track") && self.children.iter().any(|c| c.name == "SelectTrackButton") }
+
+    /// A button with a face of its own, which may have small ones on it (not a text field or a slider).
+    fn is_card(&self) -> bool {
+        // (The Content Browser's cards are made here: Card0 and so on, no Button themselves.)
+        if self.name.starts_with("Card") && crate::controller::takes_clicks(&self.name) { return self.children.len() > 1 && crate::controller::a_card(self.unclipped_screen); }
+        let control = ["Input", "Slider", "Dropdown", "Search", "Field", "Spawn"].iter().any(|n| self.name.contains(n));
+        !control && self.takes_a_press() && crate::controller::a_card(self.unclipped_screen)
+    }
+
+    /// Tells a controller that this node is somewhere to go, if it takes clicks. What comes back is kept while its
+    /// children are drawn, for they lie on it.
+    fn tell_controller(&self, clip: Option<Rect>) -> Option<crate::controller::OnCard> {
+        if self.name == "JewelBar" { return Some(crate::controller::nowhere()); }
+        let real = self.takes_a_press();
+        // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
+        // (A map's picture is a button in the Challenge Editor alone, where the game's files say so.)
+        if real || crate::controller::takes_clicks(&self.name) && self.name != "MapMask" {
+            let at = self.active_node("Handle Slide Area/Handle").unwrap_or(self);
+            crate::controller::drawn(at.screen, at.unclipped_screen, clip, &self.name);
+        }
+        self.is_card().then(|| crate::controller::on_card(self.unclipped_screen))
+    }
+
     /// Pressed this frame inside the node's rect; the node's click sound (ui_sound.rs) plays.
     pub fn clicked(&self, path: &str) -> bool {
         let (mx, my) = mouse_position();
         if crate::controller::watching() && !input_blocked() && let Some(n) = self.active_node(path) {
             // (A slider: where its handle is, so going there and pressing changes nothing.)
             let n = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
-            crate::controller::seen(n.screen, n.unclipped_screen, path);
+            crate::controller::asked_for(n.screen, n.unclipped_screen, path, self.card_above(path));
+        }
+        if !INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) && synth_click_matches(path) && self.active_node(path).is_some() {
+            return true;
         }
         if INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) || !is_mouse_button_pressed(MouseButton::Left) {
             return false;
@@ -660,6 +757,27 @@ impl Node {
         }
         true
     }
+}
+
+/// Autotest only (RRBTD6_AUTOTEST_CLICKS=frame:Name,...): this frame, `Node::clicked` on an active
+/// node whose path ends in Name reports a click, as a press inside it would.
+static SYNTH_CLICK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// A hotkey standing in for a press of one tower panel button.
+static KEY_PRESS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_key_press(path: Option<String>) {
+    *KEY_PRESS.lock().unwrap() = path;
+}
+
+pub fn set_synth_click(name: Option<String>) {
+    *SYNTH_CLICK.lock().unwrap() = name;
+}
+
+fn synth_click_matches(path: &str) -> bool {
+    if KEY_PRESS.lock().unwrap().as_deref() == Some(path) {
+        return true;
+    }
+    SYNTH_CLICK.lock().unwrap().as_deref().is_some_and(|n| path == n || path.ends_with(&format!("/{n}")))
 }
 
 /// How many levels below a node's children a path step looks for a moved node.
@@ -682,6 +800,9 @@ fn localized(c: &Value) -> Option<String> {
     let loc = LOC.get()?;
     Some(loc.get(key).cloned().unwrap_or_else(|| key.to_string()))
 }
+
+/// The game's own text for this id, in the player's language.
+pub fn game_text(key: &str) -> Option<String> { LOC.get()?.get(key).cloned() }
 
 pub fn block_input(on: bool) {
     INPUT_BLOCKED.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -1022,7 +1143,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     }
     // Half turns are exact as a flip of both axes (children included); other angles only
     // rotate this node's own graphic and hit box.
-    let rot = (n.rt.rot + n.spin_rate * get_time() as f32).rem_euclid(360.0);
+    let rot = (n.rt.rot + if n.spin_rate == 0.0 { 0.0 } else { n.spin_rate * get_time() as f32 }).rem_euclid(360.0);
     let half_turn = (rot - 180.0).abs() < 0.5;
     if half_turn {
         scale = -scale;
@@ -1051,13 +1172,9 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // Preserve layout and hit bounds outside masks, but do not decode textures or shape
     // text for off-screen catalog cards (hundreds of Trophy Store / Achievement entries).
     let graphic_visible = n.screen.w > 0.0 && n.screen.h > 0.0 && alpha > 0.001;
-    // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
-    if crate::controller::watching() && !input_blocked() && alpha > 0.05 && (n.button || n.selectable.as_ref().is_some_and(|s| s.interactable) || crate::controller::takes_clicks(&n.name)) {
-        let at = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
-        crate::controller::drawn(at.screen, at.unclipped_screen, ctx.clip, &n.name);
-    }
+    let _card = if crate::controller::watching() && !input_blocked() && alpha > 0.05 { n.tell_controller(ctx.clip) } else { None };
     if let Some(img) = n.img.as_ref().filter(|i| i.enabled && graphic_visible && i.color.a*i.tint.a>0.0) {
-        draw_image(img, screen, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);
+        draw_image(img, screen, n.rt.pivot, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);
     }
     if let Some(txt) = n.txt.as_ref().filter(|t| t.enabled && !t.text.is_empty() && graphic_visible && t.color.a*t.tint.a>0.0) {
         let k = screen.h / r.size.y.max(1e-3);
@@ -1092,7 +1209,11 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
                     let height = flexible_grid_height(width,*pad,*cell,*spacing,ctx.layout_children(c).len());
                     (height,height,0.0)
                 } else { ctx.sizes(c, axis) };
-                c.rt.size[axis] = if c.fit[axis] == 1 { min } else { pref };
+                // (RectTransform.SetSizeWithCurrentAnchors: the size is the rect's, so a stretched
+                // node's sizeDelta is that size less its anchors' share of the parent: the
+                // spellbook's mana Cost text, stretched across its card.)
+                let want = if c.fit[axis] == 1 { min } else { pref };
+                c.rt.size[axis] = want - (c.rt.amax[axis] - c.rt.amin[axis]) * r.size[axis];
             }
         }
     }
@@ -1175,18 +1296,38 @@ pub(crate) fn with_gray(f: impl FnOnce()) {
     });
 }
 
+/// Unity UI Image.PreserveSpriteAspectRatio: the largest rect of the sprite's shape in `r`, the
+/// space left over shared out by the RectTransform's pivot (Play Social's banner, pivot at the top,
+/// lies against the top), not always centred. `flip`: the element is mirrored, its pivot with it.
+fn preserved(r: Rect, sprite: Vec2, piv: Vec2, flip: [bool; 2]) -> Rect {
+    let k = (r.w / sprite.x).min(r.h / sprite.y);
+    let (w, h) = (sprite.x * k, sprite.y * k);
+    let x = if flip[0] { 1.0 - piv.x } else { piv.x };
+    // (Screen y runs down, the pivot's up.)
+    let y = if flip[1] { piv.y } else { 1.0 - piv.y };
+    Rect::new(r.x + (r.w - w) * x, r.y + (r.h - h) * y, w, h)
+}
+
 /// Draws an Image into screen rect `r`, mirrored per axis and optionally rotated
 /// (screen radians, about a screen point).
-fn draw_image(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Option<(f32, Vec2)>, ctx: &mut Ctx) {
+fn draw_image(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], spin: Option<(f32, Vec2)>, ctx: &mut Ctx) {
     if img.gray && img.sprite.is_some() {
         let plain = Img { gray: false, ..img.clone() };
-        with_gray(|| draw_image_inner(&plain, r, alpha, flip, spin, ctx));
+        with_gray(|| draw_image_inner(&plain, r, piv, alpha, flip, spin, ctx));
     } else {
-        draw_image_inner(img, r, alpha, flip, spin, ctx);
+        draw_image_inner(img, r, piv, alpha, flip, spin, ctx);
     }
 }
 
-fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Option<(f32, Vec2)>, ctx: &mut Ctx) {
+/// Pops the model matrix `draw_image_inner` pushed for a rotated multi-quad image.
+struct PopModel;
+impl Drop for PopModel {
+    fn drop(&mut self) {
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+    }
+}
+
+fn draw_image_inner(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], spin: Option<(f32, Vec2)>, ctx: &mut Ctx) {
     let mut tint = multiply_color(img.color,img.tint);
     tint.a *= alpha;
     // An Image without a sprite draws its colour as a solid rect (Unity's default UI sprite).
@@ -1206,11 +1347,24 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
     let scale = ctx.scale;
     let Some(s) = ctx.sprites.get(name) else { return };
     let (tw, th) = (s.tex.width(), s.tex.height());
+    // Sliced / tiled / filled images are drawn from several quads: a rotated one (the shop's
+    // PowersButton Strikethrough, 44.54 degrees) turns them all about its pivot, as Simple's
+    // draw_texture_ex rotation does.
+    let _turned = spin.filter(|_| img.kind != 0).map(|(a, p)| {
+        let at = vec3(p.x, p.y, 0.0);
+        let m = Mat4::from_translation(at) * Mat4::from_rotation_z(a) * Mat4::from_translation(-at);
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        PopModel
+    });
     match img.kind {
         1 | 2 => {
             // Border in canvas units = pixels * referencePPU / (spritePPU * multiplier).
             let k = 10.8 / (s.ppu * img.ppum) * scale;
             let [l, b, rr, t] = s.border;
+            if img.kind == 2 && s.border == [0.0; 4] {
+                if img.fill_center { draw_tiled(&s.tex, r, vec2(tw * k, th * k), tint, flip); }
+                return;
+            }
             // Image.GenerateSlicedSprite: a sprite without a border draws as Simple (whole,
             // whatever fillCenter says), e.g. the Paragon panel's key spirals.
             let fill = img.fill_center || (img.kind == 1 && s.border == [0.0; 4]);
@@ -1236,8 +1390,7 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
         _ => {
             let mut d = r;
             if img.preserve {
-                let k = (r.w / tw).min(r.h / th);
-                d = Rect::new(r.x + (r.w - tw * k) / 2.0, r.y + (r.h - th * k) / 2.0, tw * k, th * k);
+                d = preserved(r, vec2(tw, th), piv, flip);
             }
             draw_texture_ex(&s.tex, d.x, d.y, tint, DrawTextureParams {
                 dest_size: Some(d.size()),
@@ -1248,6 +1401,43 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
                 ..Default::default()
             });
         }
+    }
+}
+
+/// The pieces of a rect `size` repeated in tiles of `tile` from its bottom left corner, the last
+/// ones cut off at the top and right edges (Unity UI Image.GenerateTiledSprite, a sprite without
+/// a border): each piece's place from the rect's top left, and the part of the tile it shows (0..1).
+fn tiles(size: Vec2, tile: Vec2) -> Vec<(Rect, Rect)> {
+    // (A tile far smaller than its rect would be thousands of pieces: once, stretched.)
+    let count = (size / tile).ceil();
+    if !(tile.x > 0.0 && tile.y > 0.0 && size.x > 0.0 && size.y > 0.0) || count.x * count.y > 8000.0 {
+        return vec![(Rect::new(0.0, 0.0, size.x, size.y), Rect::new(0.0, 0.0, 1.0, 1.0))];
+    }
+    let mut out = Vec::new();
+    for j in 0..count.y as i32 {
+        let up = j as f32 * tile.y;
+        let h = tile.y.min(size.y - up);
+        for i in 0..count.x as i32 {
+            let x = i as f32 * tile.x;
+            let w = tile.x.min(size.x - x);
+            if w > 0.0 && h > 0.0 {
+                out.push((Rect::new(x, size.y - up - h, w, h), Rect::new(0.0, 1.0 - h / tile.y, w / tile.x, h / tile.y)));
+            }
+        }
+    }
+    out
+}
+fn draw_tiled(tex: &Texture2D, r: Rect, tile: Vec2, tint: Color, flip: [bool; 2]) {
+    let (tw, th) = (tex.width(), tex.height());
+    for (d, s) in tiles(r.size(), tile) {
+        let x = if flip[0] { r.right() - d.x - d.w } else { r.x + d.x };
+        let y = if flip[1] { r.bottom() - d.y - d.h } else { r.y + d.y };
+        draw_texture_ex(tex, x, y, tint, DrawTextureParams {
+            dest_size: Some(d.size()),
+            source: Some(Rect::new(s.x * tw, s.y * th, s.w * tw, s.h * th)),
+            flip_x: flip[0], flip_y: flip[1],
+            ..Default::default()
+        });
     }
 }
 

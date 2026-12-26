@@ -93,7 +93,7 @@ pub fn validate(d: Option<&Decl>, api: u32) -> Result<(), String> {
 }
 
 /// Who has each claim, and which mods want moves, from the scripts' `input` in load order.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct Claims {
     keys: Vec<(u8, String)>,
     buttons: Vec<(u8, String)>,

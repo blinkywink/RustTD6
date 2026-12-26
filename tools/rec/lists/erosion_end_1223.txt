@@ -1,0 +1,8 @@
+# Erosion scenarios re-placed with the area-by-name fix, the two moved off Erosion, and the shrink scenario (2026-12-23)
+coverage/pairs/cov_pair_046.json cov_pairs
+coverage/pairs/cov_pair_102.json cov_pairs
+coverage/pairs/cov_pair_190.json cov_pairs
+coverage/knowledge/cov_mk_16.json cov_knowledge
+coverage/late/cov_late_r113.json cov_late
+coverage/bosses/cov_boss_phayze_t3.json cov_bosses
+coverage/maps/cov_map_erosion_shrink_r17.json cov_maps

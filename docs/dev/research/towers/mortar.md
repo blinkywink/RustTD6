@@ -43,7 +43,7 @@
     - A bloon in the grid ranks by the bucket it was filed in (cell_pos), then its slot in that
       bucket (path-list order at the fill), not its current position / creation order (rt 2329: a
       White listed before an older Black in their cell is hit first).
-    - HYPOTHESIS P-DEADCOPIES: when a projectile's hit destroys the bloon's own object (no first
+    - (DISPROVED 2026-12-22, P-DEADLINEAGE: the copies do keep them; see sim-fixes-done.) HYPOTHESIS P-DEADCOPIES: when a projectile's hit destroys the bloon's own object (no first
       child carrying it on), the copies that pop made don't carry the layers up to the hit one, so
       the same projectile can hit them again (250 rt 633 / 652 / 672 / 843 re-hits). Not for DoT
       damage (glue_205's Ceramics stay protected). Not traced in code: SpawnChildren

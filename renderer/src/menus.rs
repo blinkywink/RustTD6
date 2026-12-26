@@ -13,8 +13,6 @@ use std::path::Path;
 
 /// CommonBackgroundScreen BlurRawImg colour.
 const BLUR_TINT: Color = Color::new(0.4039, 0.4706, 0.4941, 1.0);
-const VIGNETTE_MUL: f32 = 0.7;
-const VIGNETTE_POW: f32 = 1.0;
 
 thread_local! {
     /// The Upgrades screen's tiled background, created on first draw (GPU objects stay on
@@ -25,12 +23,31 @@ thread_local! {
 const PAUSE: &str = "Canvas/PauseMenuPanel";
 const VICTORY: &str = "Canvas/VictoryPanel";
 const DEFEAT: &str = "Canvas/DefeatPanel";
+const BOSS_VICTORY: &str = "Canvas/BossVictoryPanel";
+const BOSS_DEFEAT: &str = "Canvas/BossDefeatPanel";
+
+/// BossVictoryUI's and BossDefeatUI's Animators (BossVictoryOverrideController over Victory,
+/// BossDefeatControllerOverride over Defeat): the clip standing in for each of Victory's and
+/// Defeat's in the same states.
+fn boss_end_clip(clip: &str) -> &str {
+    match clip {
+        "VictoryStatsIn" => "BossVictoryIn",
+        "VictoryStatsOut" => "BossStatsOut",
+        "VictoryOut" => "BossFreeplayOut",
+        "VictoryIn" => "BossFreeplayIn",
+        "DefeatStatsIn" => "BossDefeatStatsIn",
+        "DefeatStatsOut" => "BossDefeatStatsOut",
+        "DefeatOut" => "BossDefeatOut",
+        "DefeatIn" => "SingleBossDefeatIn",
+        c => c,
+    }
+}
 const UPG: &str = "MainMenuCanvas/UpgradeScreen";
 const FORE: &str = "Canvas/ForegroundScreen";
 const PORTRAIT: &str = "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait";
 const PARAGON: &str = "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Menu {
     Pause,
     Upgrades,
@@ -54,6 +71,8 @@ pub enum MenuAction {
     Hotkeys,
     Advanced,
     Restart,
+    /// Defeat past CHIMPS's last round: back to that round's start (saved_games::retry_last_round).
+    RetryLastRound,
     /// Victory screen: keep playing (freeplay).
     Freeplay,
     /// Back to the main menu.
@@ -69,6 +88,10 @@ pub enum MenuAction {
     Volume([f32; 3]),
     /// The pause screen's Drag & Drop radio: true for Drag & Drop, false for Lock & Drop.
     DragAndDrop(bool),
+    /// Pet Sounds switched (on).
+    PetSounds(bool),
+    /// The pause screen's Store.
+    Store,
     /// Jukebox: previous (-1) / next (+1) track.
     Track(i32),
     ToggleLoop,
@@ -116,16 +139,8 @@ impl Backdrop {
             px = box_blur(&px, sw, sh, 3, true);
             px = box_blur(&px, sw, sh, 3, false);
         }
-        // NinjaKiwi/BTD6/VignetteUI (CommonBackground's vignetteMat, _Pow 1, _mul 0.7):
-        // colour *= saturate(1 - _mul * pow(|uv * 2 - 1|, _Pow)).
-        for y in 0..sh {
-            for x in 0..sw {
-                let uv = vec2((x as f32 + 0.5) / sw as f32, (y as f32 + 0.5) / sh as f32);
-                let d = (uv * 2.0 - Vec2::ONE).length();
-                let k = (1.0 - VIGNETTE_MUL * d.powf(VIGNETTE_POW)).clamp(0.0, 1.0);
-                px[y * sw + x] = px[y * sw + x].map(|c| c * k);
-            }
-        }
+        // No vignette: CommonBackgroundScreen puts vignetteMat only on customBackgroundIn/Out
+        // (Awake); BlurRawImg is a plain RawImage (colour BLUR_TINT, no material).
         let bytes: Vec<u8> = px.iter().flat_map(|p| [p[0] as u8, p[1] as u8, p[2] as u8, 255]).collect();
         let tex = Texture2D::from_rgba8(sw as u16, sh as u16, &bytes);
         tex.set_filter(FilterMode::Linear);
@@ -439,12 +454,24 @@ pub struct Menus {
     pub(crate) coop: bool,
     /// The Defeat screens' Continue / Restart popups (continue_popup.rs).
     pub(crate) continue_popup: crate::continue_popup::ContinuePopup,
+    /// That popup asked by the Quick Restart hotkey: only it shows, over the game.
+    quick_restart: bool,
     pause: Option<Node>,
     paragon: Option<Node>,
     /// The tower the Paragon popup is for, and its investment slider (0..=1).
     pub paragon_tower: usize,
     paragon_slide: f32,
     victory: Option<Node>,
+    /// BossVictoryUI (BossVictoryScreen): InGame opens it in place of VictoryUI for a boss game.
+    boss_victory: Option<Node>,
+    boss_victory_pristine: Option<Node>,
+    boss_victory_runtime: serde_json::Value,
+    /// BossDefeatUI (BossDefeatScreen): in place of DefeatUI for a boss game.
+    boss_defeat: Option<Node>,
+    boss_defeat_pristine: Option<Node>,
+    boss_defeat_runtime: serde_json::Value,
+    /// ui/runtime/boss_ui.json: BossData's sprites by BossType (the defeat portraits).
+    pub(crate) boss_sprites: serde_json::Value,
     defeat: Option<Node>,
     /// VictoryUI / DefeatUI Animators (ui/runtime; controllers "Victory" / "Defeat", states with
     /// Write Defaults), each tree as loaded (those defaults), and the state playing: its clip,
@@ -466,6 +493,8 @@ pub struct Menus {
     /// Drag & Drop chosen over Lock & Drop (the game's PlayerPrefs "dropAndLock" 0, unset by
     /// default; settings.json "drop_and_lock").
     pub drag_and_drop: bool,
+    /// Pet Sounds on (settings.json "pet_sounds_muted" off; AudioPrefs.PetSoundsMuted).
+    pub pet_sounds: bool,
     upgrades: Option<Node>,
     fore: Option<Node>,
     /// UpgradePopup (description bubble) and its first-column variant.
@@ -543,11 +572,22 @@ impl Menus {
             (false, _) => "DefeatIn",
         };
         self.end_state = (clip, get_time(), None);
+        // VictoryScreen.Open / DefeatScreen.Open play their jingle (@0x180b9e4c0; CoopDefeatScreen.Open @0x180b6ff40)
+        // (victorySound / defeatSound); SummaryScreen.ReOpen doesn't.
+        if !reopen {
+            crate::ui_sound::play(if won { "VictoryScreen.victorySound" } else { "DefeatScreen.defeatSound" }, 1.0, "EndScreen.Open");
+        }
     }
 
     /// Autotest: the end screen's clip as if it had started `secs` earlier.
     pub fn end_rewind(&mut self, secs: f64) {
         self.end_state.1 -= secs;
+    }
+
+    /// The Quick Restart hotkey: the Restart question over the game (`draw_pause` draws nothing else).
+    pub fn ask_quick_restart(&mut self) {
+        self.continue_popup.restart();
+        self.quick_restart = true;
     }
 
     pub fn private_coop(&mut self,enabled:bool){
@@ -569,10 +609,8 @@ impl Menus {
                 "Bg/ChallengeRules",
                 "Bg/CTTileID",
                 "Bg/Goals",
-                "Bg/HorzLayout/PetSoundsObject",
                 // DEVIATION: no game hints (PauseScreen's GameHints toggle).
                 "Bg/GameHints",
-                "Bg/Buttons/Store",
                 "Bg/Buttons/ConsoleControls",
                 "Bg/Buttons/RetryFromCheckpointBtn",
                 "Bg/Buttons/PurchaseRaceTickets",
@@ -611,7 +649,7 @@ impl Menus {
             for n in [
                 "PurchaseButtons",
                 // The Monkey XP "+" (a store product): hidden as SetIapButtons hides it when the
-                // store has no product (DEVIATIONS 1).
+                // store has no product (DEVIATIONS.md "Store and purchases").
                 "TowerInfo/PurchaseTowerXPButton/PurchaseTowerXPButton",
                 "TowerGiftUnlock",
                 "GamepadInfoButton",
@@ -649,6 +687,26 @@ impl Menus {
                 v.set_active(&format!("{VICTORY}/{n}"), false);
             }
         }
+        let mut boss_victory = scene(&dir.join("BossVictoryUI.json"));
+        if let Some(v) = boss_victory.as_mut() {
+            // The boss event's online parts: its leaderboard (scores, button, loading wheel),
+            // rewards and their claimed banner; the boss challenge panel (a challenge's boss).
+            for n in ["LeaderboardsGroup", "Buttons/LeaderboardBtn", "LoadingImg", "Rewards", "ClaimedBanner", "BossChallenge"] {
+                v.set_active(&format!("{BOSS_VICTORY}/Container/FreeplayBackground/{n}"), false);
+            }
+            v.set_active(&format!("{BOSS_VICTORY}/CalloutData"), false);
+        }
+        let mut boss_defeat = scene(&dir.join("BossDefeatUI.json"));
+        if let Some(d) = boss_defeat.as_mut() {
+            // The event's leaderboard; Retry From Round (checkpoint saves, not in this game); the
+            // best round (the profile's boss event records, not kept); BossDefeatScreen.Open's
+            // lostToBossObj branch (ranOutOfTimeObj is a timed boss's).
+            for n in ["Container/LeaderboardsGroup", "Container/Buttons/LeaderboardBtn", "Container/Buttons/RetryLastRound",
+                "Container/RoundsGroup/BestRound", "Container/RoundsGroup/NewBestRound", "Container/Banner/RanOutOfTimeText", "CalloutData"] {
+                d.set_active(&format!("{BOSS_DEFEAT}/{n}"), false);
+            }
+            d.set_active(&format!("{BOSS_DEFEAT}/Container/Banner/Defeated"), true);
+        }
         let mut defeat = scene(&dir.join("DefeatUI.json"));
         if let Some(d) = defeat.as_mut() {
             // DefeatScreen.Open: no user challenge or alternate game-over message; regularObject
@@ -683,6 +741,16 @@ impl Menus {
             end_runtime: ["VictoryUI", "DefeatUI"].map(|s| std::fs::read_to_string(root.join(format!("ui/runtime/{s}.json"))).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),
             end_pristine: [victory.clone(), defeat.clone()],
+            boss_victory_pristine: boss_victory.clone(),
+            boss_defeat_pristine: boss_defeat.clone(),
+            boss_defeat,
+            boss_defeat_runtime: std::fs::read_to_string(root.join("ui/runtime/BossDefeatUI.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            boss_victory,
+            boss_victory_runtime: std::fs::read_to_string(root.join("ui/runtime/BossVictoryUI.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            boss_sprites: std::fs::read_to_string(root.join("ui/runtime/boss_ui.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             end_state: ("", 0.0, None),
             callout_ui: callout_ui(&dir.join("VictoryUI.json"), false),
             coop_end: crate::coop_end::CoopEndScreen::load(root, &dir),
@@ -690,15 +758,19 @@ impl Menus {
             level_up: crate::level_up::LevelUp::load(root),
             coop: false,
             continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &loc),
+            quick_restart: false,
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
             pause_runtime: std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             pause_drawn: f64::NEG_INFINITY,
             pause_opened: 0.0,
             radio_since: 0.0,
-            drag_and_drop: std::fs::read_to_string(root.join("settings.json")).ok()
+            drag_and_drop: std::fs::read_to_string(crate::settings_path(&root)).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .is_none_or(|v| v["drop_and_lock"].as_bool() != Some(true)),
+            pet_sounds: std::fs::read_to_string(crate::settings_path(&root)).ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .is_none_or(|v| v["pet_sounds_muted"].as_bool() != Some(true)),
             victory,
             defeat,
             upgrades,
@@ -738,6 +810,10 @@ impl Menus {
     /// else the clip name without its "Music" prefix and variant letter, spaced ("Upbeat 1").
     pub fn track_display(&self, clip: Option<&str>) -> String {
         let Some(c) = clip else { return String::new() };
+        // (A file of the player's own: named after it.)
+        if let Some(f) = c.strip_prefix(crate::frontend::jukebox::CUSTOM) {
+            return f.rsplit_once('.').map_or(f, |(stem, _)| stem).to_owned();
+        }
         if let Some(t) = self.loc.get(&format!("GameUIMusicTrack{c}")) {
             return t.clone();
         }
@@ -758,6 +834,8 @@ impl Menus {
         out
     }
 
+    /// BossDefeatUI loaded (a boss game's loss, co-op too).
+    pub fn boss_defeat_available(&self) -> bool { self.boss_defeat.is_some() }
     pub fn available(&self, m: Menu) -> bool {
         match m {
             Menu::Pause => self.pause.is_some(),
@@ -935,13 +1013,29 @@ impl Hud {
         if popup_open {
             crate::uitree::block_input(true);
         }
-        let controller = if won { "Victory" } else { "Defeat" };
+        // InGame: a boss game's win opens BossVictoryUI (BossVictoryScreen), the same states as
+        // VictoryUI's under an override controller (boss_victory_clip).
+        // A boss game's loss opens BossDefeatUI (BossDefeatScreen) the same way.
+        let boss = game.boss_game.is_some() && if won { self.menus.boss_victory.is_some() } else { self.menus.boss_defeat.is_some() };
+        let vroot = if boss { BOSS_VICTORY } else { VICTORY };
+        let droot = if boss { BOSS_DEFEAT } else { DEFEAT };
+        let anim = |clip: &'static str| if boss { boss_end_clip(clip) } else { clip };
+        let controller = match (boss, won) {
+            (true, true) => "BossVictoryOverrideController",
+            (true, false) => "BossDefeatControllerOverride",
+            (false, true) => "Victory",
+            (false, false) => "Defeat",
+        };
         if self.menus.end_state.0.is_empty() {
             self.menus.open_end(won, false, game.freeplay);
         }
         let now = get_time();
-        let data = &self.menus.end_runtime[k];
-        let len = |clip: &str| end_clip_len(data, controller, clip);
+        let data = match (boss, won) {
+            (true, true) => &self.menus.boss_victory_runtime,
+            (true, false) => &self.menus.boss_defeat_runtime,
+            _ => &self.menus.end_runtime[k],
+        };
+        let len = |clip: &'static str| end_clip_len(data, controller, anim(clip));
         // Callouts Out leaves for Summary In at exit time 1; an exit animation's end does what
         // was clicked.
         let (clip, began, then) = self.menus.end_state;
@@ -964,12 +1058,22 @@ impl Hud {
             .and_then(|p| p.find(&format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player/TowerIcon")))
             .and_then(|t| t.img.as_ref()).and_then(|i| i.key().map(String::from));
         let mut continue_clicked = false;
+        let mut restart_clicked = false;
         let sprites = &mut self.sprites;
-        let Some(n) = (if won { self.menus.victory.as_mut() } else { self.menus.defeat.as_mut() }) else { return out };
-        if let Some(pristine) = &self.menus.end_pristine[k] {
+        let Some(n) = (match (boss, won) {
+            (true, true) => self.menus.boss_victory.as_mut(),
+            (true, false) => self.menus.boss_defeat.as_mut(),
+            (false, true) => self.menus.victory.as_mut(),
+            (false, false) => self.menus.defeat.as_mut(),
+        }) else { return out };
+        if let Some(pristine) = match (boss, won) {
+            (true, true) => &self.menus.boss_victory_pristine,
+            (true, false) => &self.menus.boss_defeat_pristine,
+            _ => &self.menus.end_pristine[k],
+        } {
             reset_animated(n, pristine, data, controller);
         }
-        crate::frontend::apply_animation(n, data, controller, clip, Some((now - began) as f32));
+        crate::frontend::apply_animation(n, data, controller, anim(clip), Some((now - began) as f32));
         if !won {
             let spin_len = end_clip_len(data, "DizzySpinAnimation", "spin").max(1e-3) as f64;
             crate::frontend::apply_animation(n, data, "DizzySpinAnimation", "spin", Some(((now - began).max(0.0) % spin_len) as f32));
@@ -978,7 +1082,22 @@ impl Hud {
         // neither Monkey Teams nor golden bloons are in this game (DEVIATIONS.md).
         n.set_active(&format!("{VICTORY}/Container/MonkeyTeamsContainer"), false);
         n.set_active(&format!("{VICTORY}/Container/GoldenBloonContainer"), false);
-        if won {
+        if boss && !won && let Some(bg) = &game.boss_game {
+            // BossDefeatScreen.Open (@0x180b5a500): bossIcon = BossData's normal / elite Portrait;
+            // lostToBossTxt = Format("BossDefeatedYou", the BossType's name).
+            let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "elitePortrait" } else { "normalPortrait" }].as_str();
+            n.set_sprite(&format!("{droot}/Container/BossIcon"), portrait);
+            n.set_text(&format!("{droot}/Container/Banner/Defeated/DefeatedText"), &text("BossDefeatedYou").replace("{0}", &bg.family));
+        }
+        if boss && won && let Some(bg) = &game.boss_game {
+            // BossVictoryScreen.Open (@0x180b6b430): bossIcon = BossData's normal / elite
+            // DefeatPortrait; defeatedBossTxt = Format("BossDefeated", LocsKey) (the BossType's
+            // name, passed through as it is).
+            let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
+            n.set_sprite(&format!("{vroot}/Container/BossIcon"), portrait);
+            n.set_text(&format!("{vroot}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+        }
+        if won && !boss {
             // The win's Monkey Money in VictoryScreen's rewards (LootPanel).
             let reward = self.menus.trophy_reward;
             if let (Some(template), Some(panel)) = (&self.menus.trophy_loot, n.find_mut(&format!("{VICTORY}/Container/Background/Rewards/LootPanel"))) {
@@ -989,12 +1108,14 @@ impl Hud {
                     panel.children.push(item);
                 }
             }
-            n.set_active(&format!("{VICTORY}/Container/Background/Rewards"), reward > 0);
+            // VictoryScreen.Open: rewardsObject on outside creation / user-challenge play, an
+            // empty LootPanel included (the real frame: "Rewards:" over an empty box).
+            n.set_active(&format!("{VICTORY}/Container/Background/Rewards"), true);
         }
         // SinglePlayerStatsPanel (VictoryUI's, and DefeatUI's for a freeplay game over: the same
         // panel under StatsContainer).
         if won || game.freeplay {
-            let player = if won { format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player") } else { format!("{DEFEAT}/StatsContainer/StatsBackground/PlayerStats/Player") };
+            let player = if won { format!("{vroot}/Container/StatsBackground/PlayerStats/Player") } else { format!("{droot}/StatsContainer/StatsBackground/PlayerStats/Player") };
             n.set_text(&format!("{player}/PlayerName"), &profile_name);
             // SinglePlayerStatsPanel: the session's stats (LocalizationManager.FormatLong), the
             // Monkey Star (the player's tower with the most pops: portrait, tiers, pops) and no
@@ -1035,7 +1156,23 @@ impl Hud {
         }
         let summary = matches!(clip, "VictoryIn" | "DefeatIn");
         let mut state = self.menus.end_state;
-        if won {
+        if boss && won {
+            if clip == "VictoryStatsIn" && n.clicked(&format!("{vroot}/Container/Buttons/NextButton")) {
+                state = ("VictoryStatsOut", now, None);
+            }
+            if summary {
+                if n.clicked(&format!("{vroot}/Container/FreeplayBackground/Buttons/HomeButton")) {
+                    out.push(MenuAction::Home);
+                }
+                if n.clicked(&format!("{vroot}/Container/FreeplayBackground/Buttons/ReviewMapBtn")) {
+                    state = ("VictoryOut", now, Some(MenuAction::ReviewMap));
+                }
+                // PlayAgainClicked (@0x180b5f560): an unranked event's boss game again.
+                if n.clicked(&format!("{vroot}/Container/FreeplayBackground/Buttons/PlayAgain")) {
+                    state = ("VictoryOut", now, Some(MenuAction::Restart));
+                }
+            }
+        } else if won {
             // "Victory Body" with the difficulty's text (ReadonlyInGameData.selectedDifficulty).
             n.set_text(&format!("{VICTORY}/Container/Background/Body"), &text("Victory Body").replace("{0}", &text(&game.difficulty)));
             if clip == "VictoryStatsIn" && n.clicked(&format!("{VICTORY}/Container/NextButton/NextButton")) {
@@ -1059,14 +1196,27 @@ impl Hud {
             // Game::continue_cost).
             // (SummaryScreenData.finalRound is the round index: shown + 1, as CoopDefeatScreen.Open
             // formats "Game Over Round".)
-            n.set_text(&format!("{DEFEAT}/Container/RegularObject/DiedRoundTxt"), &text("Game Over Round").replace("{0}", &(game.round + 1).to_string()));
+            if boss {
+                // finalRoundTxt: (finalRound + 1).ToString().
+                n.set_text(&format!("{droot}/Container/RoundsGroup/CurrentRound/DiedRoundTxt"), &(game.round + 1).to_string());
+            } else {
+                n.set_text(&format!("{DEFEAT}/Container/RegularObject/DiedRoundTxt"), &text("Game Over Round").replace("{0}", &(game.round + 1).to_string()));
+            }
             // continuePrice: 0 while the profile's continuesUsed is 0, shown as "Free".
             let cost = if crate::local_profile::free_continue(&self.menus.root) { text("Free") } else { game.continue_cost().to_string() };
-            n.set_text(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &cost);
+            n.set_text(&format!("{droot}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &cost);
+            if boss {
+                // continueDescTxt: Format("Retry From Round", continueMapSave.round), the save's
+                // round being MapSaveLoader.CreateMapSaveData's round index + 1.
+                n.set_text(&format!("{droot}/Container/Buttons/ContinueButton/Text"), &text("Retry From Round").replace("{0}", &(game.round + 1).to_string()));
+            }
             // Not in freeplay (SummaryScreenData.isFreeplay false): AnimationIndex 2, title
             // GetText("Defeat"); in freeplay GetText("GameOverScreen").
-            n.set_text(&format!("{DEFEAT}/TitleImage/TitleText"), &text(if game.freeplay { "GameOverScreen" } else { "Defeat" }));
-            if clip == "DefeatStatsIn" && n.clicked(&format!("{DEFEAT}/StatsContainer/NextButton/NextButton")) {
+            // (BossDefeatScreen.Open sets the title only for a freeplay event game: "GameOverScreen".)
+            if !boss || game.freeplay {
+                n.set_text(&format!("{droot}/TitleImage/TitleText"), &text(if game.freeplay { "GameOverScreen" } else { "Defeat" }));
+            }
+            if clip == "DefeatStatsIn" && n.clicked(&format!("{droot}/StatsContainer/NextButton/NextButton")) {
                 state = ("DefeatStatsOut", now, None);
             }
             // Bloons Leaked: a bloonCauseDeathDisplayPrefab per cause-of-defeat entry in the
@@ -1088,31 +1238,44 @@ impl Hud {
                 }).collect();
             }
             if summary {
-                if n.clicked(&format!("{DEFEAT}/Container/Buttons/HomeButton")) {
+                if n.clicked(&format!("{droot}/Container/Buttons/HomeButton")) {
                     out.push(MenuAction::Home);
                 }
-                if n.clicked(&format!("{DEFEAT}/Container/Buttons/RetryButton")) {
-                    out.push(MenuAction::Restart);
+                if n.clicked(&format!("{droot}/Container/Buttons/RetryButton")) {
+                    // BossDefeatScreen.RestartClick @0x180b5b7c0 asks first ("Restart?" /
+                    // "Restart Details", Restart / Cancel); DefeatScreen restarts at once.
+                    if boss { restart_clicked = true; } else { out.push(MenuAction::Restart); }
                 }
-                if n.clicked(&format!("{DEFEAT}/Container/Buttons/ReviewMapBtn")) {
+                if n.clicked(&format!("{droot}/Container/Buttons/ReviewMapBtn")) {
                     state = ("DefeatOut", now, Some(MenuAction::ReviewMap));
                 }
-                if game.continue_enabled() && n.clicked(&format!("{DEFEAT}/Container/Buttons/ContinueButton")) {
+                if game.continue_enabled() && n.clicked(&format!("{droot}/Container/Buttons/ContinueButton")) {
                     continue_clicked = true;
+                }
+            }
+            // Retry Last Round: free in CHIMPS (its price is left out).
+            if !boss {
+                let retry = crate::saved_games::can_retry_last_round(game.chimps(), game.round, game.end_round);
+                let b = format!("{DEFEAT}/Container/Buttons/RetryLastRound");
+                n.set_active(&b, retry.is_some());
+                n.set_active(&format!("{b}/ContinueCost"), false);
+                n.set_text(&format!("{b}/Text"), &text("DefeatScreenRetryLastRound"));
+                if let Some(asks) = retry.filter(|_| summary && n.clicked(&b)) {
+                    if asks { self.menus.continue_popup.retry_last_round(); } else { out.push(MenuAction::RetryLastRound); }
                 }
             }
             // GameModel.continueEnabled (DisableContinueModModel: CHIMPS, Deflation): ContinueClick
             // does nothing without it; the button is left out.
-            n.set_active(&format!("{DEFEAT}/Container/Buttons/ContinueButton"), game.continue_enabled());
+            n.set_active(&format!("{droot}/Container/Buttons/ContinueButton"), game.continue_enabled());
         }
         self.menus.end_state = state;
         // The screen's CommonPanel picks the foreground's parts (DefeatUI: the Monkey Money
         // counter; VictoryUI: none), with the account's values. Its buy button is removed
-        // (DEVIATIONS.md 1).
+        // (DEVIATIONS.md "Store and purchases").
         let panel = n.common_panel().map(|p| p.money) == Some(true);
         let mut ctx = Ctx { sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
         draw_tree(n, full, &mut ctx);
-        self.end_overlays(panel, game, full, canvas_h, s, if continue_clicked { Some(false) } else { None }, popup_open, &mut out);
+        self.end_overlays(panel, game, full, canvas_h, s, if continue_clicked { Some(false) } else if restart_clicked { Some(true) } else { None }, popup_open, &mut out);
         out
     }
 
@@ -1157,6 +1320,7 @@ impl Hud {
                     }
                 }
                 Some(crate::continue_popup::Answer::Restart) => out.push(MenuAction::Restart),
+                Some(crate::continue_popup::Answer::RetryLastRound) => out.push(MenuAction::RetryLastRound),
                 _ => {}
             }
             if !self.menus.continue_popup.is_open() {
@@ -1167,22 +1331,35 @@ impl Hud {
 
     fn draw_pause(&mut self, game: &Game, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {
         let mut out = Vec::new();
+        // (The screen under the Restart popup takes nothing meanwhile.)
+        let popup_open = self.menus.continue_popup.is_open();
+        if popup_open {
+            crate::uitree::block_input(true);
+        }
+        if self.menus.quick_restart {
+            self.end_overlays(false, game, full, canvas_h, s, None, popup_open, &mut out);
+            if !self.menus.continue_popup.is_open() {
+                self.menus.quick_restart = false;
+                out.push(MenuAction::Close);
+            }
+            return out;
+        }
+        let mut restart_asked = false;
         let (mut vols, mut drag) = (self.menus.volumes, self.menus.drag);
         let (track_name, jukebox_controls, loop_on, shuffle_on) = (self.menus.track_name.clone(), self.menus.jukebox_controls, self.menus.loop_on, self.menus.shuffle_on);
+        // PauseScreen.SetupCTLogic (@0x180903330): txtInfo is Format("Pause Difficulty", the
+        // difficulty's text) ("Medium Difficulty"), and for a mode other than Standard, " - " and
+        // GetText("Mode " + mode); no map name.
         let match_label = {
-            let map = if self.menus.match_map.is_empty() {
-                String::new()
-            } else {
-                self.menus.loc.get(&self.menus.match_map).cloned().unwrap_or_else(|| crate::spaced(&self.menus.match_map))
-            };
+            let difficulty = self.menus.text(&game.difficulty);
+            let base = self.menus.loc.get("Pause Difficulty").map_or_else(|| format!("{difficulty} Difficulty"), |f| f.replace("{0}", &difficulty));
             let variant = game.mode_name.rsplit(' ').next().unwrap_or(&game.mode_name);
-            let mode = if variant == game.difficulty {
-                self.menus.text(&game.difficulty)
+            if variant == game.difficulty || variant.eq_ignore_ascii_case("standard") {
+                base
             } else {
                 let key = if variant == "CHIMPS" { "Mode Clicks".to_owned() } else { format!("Mode {variant}") };
-                self.menus.loc.get(&key).cloned().unwrap_or_else(|| self.menus.text(variant))
-            };
-            if map.is_empty() { mode } else { format!("{map} - {mode}") }
+                format!("{base} - {}", self.menus.loc.get(&key).cloned().unwrap_or_else(|| self.menus.text(variant)))
+            }
         };
         let now = get_time();
         if now - self.menus.pause_drawn > 0.25 {
@@ -1190,7 +1367,7 @@ impl Hud {
             self.menus.radio_since = now;
         }
         self.menus.pause_drawn = now;
-        let (opened, radio_since, drag_and_drop) = (self.menus.pause_opened, self.menus.radio_since, self.menus.drag_and_drop);
+        let (opened, radio_since, drag_and_drop, pet_sounds) = (self.menus.pause_opened, self.menus.radio_since, self.menus.drag_and_drop, self.menus.pet_sounds);
         let runtime = &self.menus.pause_runtime;
         let Some(p) = self.menus.pause.as_mut() else { return out };
         // PauseScreenUI's opening animation (PauseAnimation.Open).
@@ -1207,7 +1384,7 @@ impl Hud {
             let sl = format!("{PAUSE}/Bg/{sname}/Slider");
             let area = p.rect(&format!("{sl}/Handle Slide Area")).or_else(|| p.rect(&sl));
             let hit = p.rect(&sl).is_some_and(|r| r.contains(vec2(mx, my)));
-            if is_mouse_button_pressed(MouseButton::Left) && hit {
+            if is_mouse_button_pressed(MouseButton::Left) && hit && !popup_open {
                 drag = Some(k);
             }
             if drag == Some(k)
@@ -1263,6 +1440,15 @@ impl Hud {
         if p.clicked(&format!("{cp}/ContinuousPlayHitBox")) {
             out.push(MenuAction::ToggleAuto);
         }
+        // Pet Sounds (PetSoundToggleControl.TogglePetSounds; Open sets it from
+        // AudioPrefs.PetSoundsMuted).
+        let pet = format!("{PAUSE}/Bg/HorzLayout/PetSoundsObject/PetSounds");
+        set_toggle(p, &[&format!("{pet}/BtnOn")], pet_sounds);
+        if p.clicked(&format!("{pet}/PetSoundsHitBox")) {
+            out.push(MenuAction::PetSounds(!pet_sounds));
+        }
+        // Store (PauseScreen.StoreClicked; shown with IAPs, as on Steam): the support popup.
+        if p.clicked(&format!("{PAUSE}/Bg/Buttons/Store")) {out.push(MenuAction::Store);}
         if p.clicked(&format!("{PAUSE}/Bg/SidePanel/ButtonGroup/Hotkeys")) {out.push(MenuAction::Hotkeys);}
         if p.clicked(&format!("{PAUSE}/Bg/SidePanel/ButtonGroup/Accessibility")) {out.push(MenuAction::Advanced);}
         if p.clicked(&format!("{PAUSE}/Bg/Buttons/ContinueBtn")) {
@@ -1271,8 +1457,9 @@ impl Hud {
         if p.clicked(&format!("{PAUSE}/Bg/Buttons/Home")) {
             out.push(MenuAction::Home);
         }
+        // PauseScreen.Restart @0x1805dfa50 always asks first ("Restart?" / "Restart Details").
         if p.clicked(&format!("{PAUSE}/Bg/Buttons/Restart")) {
-            out.push(MenuAction::Restart);
+            restart_asked = true;
         }
         // Clicking outside the panel resumes (PauseScreen.backgroundBtn).
         let on_panel = p.rect(&format!("{PAUSE}/Bg")).is_some_and(|r| r.contains(vec2(mx, my)));
@@ -1283,10 +1470,14 @@ impl Hud {
         draw_tree(p, full, &mut ctx);
         self.menus.volumes = vols;
         self.menus.drag = drag;
+        if let Some(&MenuAction::PetSounds(v)) = out.iter().find(|a| matches!(a, MenuAction::PetSounds(_))) {
+            self.menus.pet_sounds = v;
+        }
         if let Some(&MenuAction::DragAndDrop(v)) = out.iter().find(|a| matches!(a, MenuAction::DragAndDrop(_))) {
             self.menus.drag_and_drop = v;
             self.menus.radio_since = now;
         }
+        self.end_overlays(false, game, full, canvas_h, s, restart_asked.then_some(true), popup_open, &mut out);
         out
     }
 
@@ -1542,7 +1733,7 @@ impl Hud {
             Some(since) => crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Closed", Some((now - since) as f32)),
             None => crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Open", Some(open_t)),
         };
-        // (It also turns PurchaseButtons on: the store buttons stay hidden, DEVIATIONS 1.)
+        // (It also turns PurchaseButtons on: the store buttons stay hidden, DEVIATIONS.md "Store and purchases".)
         u.set_active(&format!("{UPG}/PurchaseButtons"), false);
         // ParagonPanel's default state (ParagonPanelOpen: the card scales in, the frame fades in)
         // restarts whenever UpdateUi turns the panel on: on opening, or switching from a tower

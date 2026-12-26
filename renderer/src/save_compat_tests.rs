@@ -25,7 +25,7 @@ fn temp(name: &str) -> PathBuf {
 
 // --- In-game saves (saved_games.rs, `format`) ---
 
-const GAME_SAVES: &[&str] = &["game-format-1-early.json", "game-format-1.json", "game-format-2.json"];
+const GAME_SAVES: &[&str] = &["game-format-1-early.json", "game-format-1.json", "game-format-2.json", "game-format-3.json"];
 
 #[test]
 fn there_is_a_game_save_fixture_for_every_format() {

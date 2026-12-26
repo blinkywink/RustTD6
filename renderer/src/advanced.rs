@@ -53,6 +53,10 @@ pub struct Advanced {
     pub skip_startup: bool,
     pub hide_double_cash:bool,
     pub hide_fast_track:bool,
+    /// Main menu: the Mods button (the Mod Manager), bottom right. Off by default (owner,
+    /// 2026-12-23); saved as "show_mods_button", so the old "show_mods" (on by default then)
+    /// counts once as unset. Only the home button: the map select's Mod Manager stays.
+    #[serde(rename="show_mods_button")]
     pub show_mods:bool,
     /// 58.0's all-mods switch (ModRegistry.AllModsOn, unticked): no mod applies, each mod's own
     /// enabled state is kept (`modding::enabled`).
@@ -72,7 +76,7 @@ pub struct Advanced {
     pub perf_overlay: bool,
     /// In game: each shop tower shows its hotkey in the button's top-right corner (ours; DEVIATIONS.md).
     pub shop_hotkeys: bool,
-    /// Download newer versions of installed mods in the background (ours; DEVIATIONS.md 7, mod_updates.rs).
+    /// Download newer versions of installed mods in the background (ours; DEVIATIONS.md "Mods", mod_updates.rs).
     pub auto_update_mods: bool,
     // The game's Extras (ExtraSettingsUI; ProfileModel bigBloonsActive ... smallBossesActive,
     // saved per player like the game's profile). Display only: docs/dev/research/size-modes.md.
@@ -215,7 +219,7 @@ impl Default for Advanced {
             // (A new install: 60 FPS, the Mods button shown.)
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
-            show_mods:true,all_mods_off:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
+            show_mods:false,all_mods_off:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
             big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
             bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, decorations: 0, map_decorations: None }
@@ -302,8 +306,9 @@ impl Advanced {
     /// The main menu event kinds turned off.
     pub fn hidden_events(&self) -> Vec<crate::frontend::home_events::EventKind> {
         use crate::frontend::home_events::EventKind as K;
-        [(self.hide_boss, K::Boss)]
-            .into_iter().filter(|(on, _)| *on).map(|(_, k)| k).collect()
+        // (The event slot's boss button: the live event's, else Boss Challenge's; Hide Boss Button
+        // hides it.)
+        if self.hide_boss { vec![K::Boss] } else { Vec::new() }
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -328,7 +333,7 @@ impl Advanced {
             Row::Toggle("Hide Fast Track Button",self.hide_fast_track,"Turns Fast Track off, then hides its control."),
             Row::Toggle("Fullscreen", self.fullscreen,
                 "Fill the screen. You can also press F11 to switch fullscreen on or off."),
-            Row::Toggle("Show Mods Button",self.show_mods,"Shows the Mods button on the main menu and the Mod Manager button on the map select screen. Hiding the button does not disable installed mods."),
+            Row::Toggle("Show Mods Button",self.show_mods,"Shows the Mods button (the Mod Manager) at the bottom right of the main menu. Hiding it does not disable installed mods."),
             Row::Toggle("Hide Mailbox Button",self.hide_mailbox,"Hides the Mailbox button on the main menu."),
             {
                 // A dropdown, not a slider: a resize mid-drag moved the slider under the cursor.
@@ -593,10 +598,12 @@ mod hidden_features_tests{
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){
-        let mut settings=Advanced::default();assert!(settings.show_mods);assert_eq!(settings.fps_cap,60);
-        settings.toggle(11 - ROW_OFFSET);assert!(!settings.show_mods);
-        assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).show_mods);
+        let mut settings=Advanced::default();assert!(!settings.show_mods);assert_eq!(settings.fps_cap,60);
         settings.toggle(11 - ROW_OFFSET);assert!(settings.show_mods);
+        assert!(Advanced::load(&serde_json::json!({"advanced":settings})).show_mods);
+        settings.toggle(11 - ROW_OFFSET);assert!(!settings.show_mods);
+        // (An older version's "show_mods", on by default there, is read as off once.)
+        assert!(!Advanced::load(&serde_json::json!({"advanced":{"show_mods":true}})).show_mods);
     }
     #[test]
     fn fullscreen_toggle_migrates_old_preferences_and_roundtrips() {

@@ -4,7 +4,9 @@
 //! (or "FirstTimeContinue" while the profile's continuesUsed is 0), continuePrice, "Continue",
 //! "Cancel"), its confirm button showing the price and the top the Monkey Money; with less Monkey
 //! Money than the price, ShowPopup("btd6_monkeymoney", "btd6_needmoremonkeymoneyprompt_no_iap",
-//! "OK") instead (the store is left out, DEVIATIONS.md 1).
+//! "OK") instead (the store is left out, DEVIATIONS.md "Store and purchases").
+//! Retry Last Round (SummaryScreen.RetryLastRound 58.2 @0x180b932b0, CHIMPS): ShowPopup("rlr_CHIMPStitle",
+//! "rlr_CHIMPSdescription", "OK", "Cancel").
 //! Restart (CoopDefeatScreen.ShowRestartPopup @0x180859290): ShowPopup("Restart?", "Restart
 //! Details", "Restart", "Cancel").
 
@@ -22,6 +24,7 @@ enum Kind {
     Pay,
     NotEnough,
     Restart,
+    RetryLastRound,
 }
 
 /// What was confirmed, on the frame the popup closes.
@@ -29,6 +32,7 @@ enum Kind {
 pub enum Answer {
     Continue,
     Restart,
+    RetryLastRound,
     /// Cancelled, or the not-enough popup's OK.
     Closed,
 }
@@ -69,12 +73,13 @@ impl ContinuePopup {
         self.open = Some((kind, get_time()));
     }
 
-    /// Continue pressed: the payment popup (price 0 for the free first one), or the not-enough one.
+    /// Continue pressed: the payment popup, or the not-enough one. Free (always, DEVIATIONS.md): no price, no
+    /// Monkey Money and nothing about a first one (owner, 2026-12-26).
     pub fn open(&mut self, price: u32, free: bool, money: u64) {
         if free || money >= price as u64 {
-            let body = if free { self.text("FirstTimeContinue", "") } else { self.text("Continue Details", "") };
+            let body = if free { "Play this round again with all your lives?".to_owned() } else { self.text("Continue Details", "") };
             let (title, ok, cancel) = (self.text("Continue?", "Continue?"), self.text("Continue", "Continue"), self.text("Cancel", "Cancel"));
-            self.set(Kind::Pay, &title, &body, &ok, Some(&cancel), Some(if free { 0 } else { price }), Some(money));
+            self.set(Kind::Pay, &title, &body, &ok, Some(&cancel), (!free).then_some(price), (!free).then_some(money));
         } else {
             let (title, body, ok) = (self.text("btd6_monkeymoney", "Monkey Money"), self.text("btd6_needmoremonkeymoneyprompt_no_iap", "Not enough Monkey Money!"), self.text("OK", "OK"));
             self.set(Kind::NotEnough, &title, &body, &ok, None, None, Some(money));
@@ -87,8 +92,19 @@ impl ContinuePopup {
         self.set(Kind::Restart, &title, &body, &ok, Some(&cancel), None, None);
     }
 
+    /// Retry Last Round pressed for the first time in a CHIMPS match.
+    pub fn retry_last_round(&mut self) {
+        let (title, body, ok, cancel) = (self.text("rlr_CHIMPStitle", "Retry Last Round?"), self.text("rlr_CHIMPSdescription", "").replace("\\n", "\n"), self.text("OK", "OK"), self.text("Cancel", "Cancel"));
+        self.set(Kind::RetryLastRound, &title, &body, &ok, Some(&cancel), None, None);
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some() && self.node.is_some()
+    }
+
+    /// Goes with its screen, unanswered (a co-op partner continued or restarted first).
+    pub fn dismiss(&mut self) {
+        self.open = None;
     }
 
     /// Draws it over the dimmed screen; the answer on the frame it closes.
@@ -108,6 +124,7 @@ impl ContinuePopup {
         let confirm = match kind {
             Kind::Pay => Answer::Continue,
             Kind::Restart => Answer::Restart,
+            Kind::RetryLastRound => Answer::RetryLastRound,
             Kind::NotEnough => Answer::Closed,
         };
         let answer = if k < 1.0 {

@@ -21,6 +21,7 @@ mod redact;
 mod compatibility;
 mod crash_notice;
 mod crash_report;
+mod crash_session;
 mod system;
 mod ui;
 mod uninstall;
@@ -214,6 +215,15 @@ fn app() {
     };
     // Windows' installed apps list: --uninstall (and the copy that finishes it), --register.
     let args: Vec<String> = std::env::args().collect();
+    // --supervise [link]: runs the game and offers a crash report if it crashes (crash_session.rs);
+    // the install folder is the working directory (this may be a temporary copy of the launcher).
+    if let Some(i) = std::env::args().position(|a| a == "--supervise") {
+        if let Ok(install) = std::env::current_dir() {
+            let link = std::env::args().nth(i + 1);
+            crash_session::supervise(&install, link.as_deref());
+        }
+        return;
+    }
     match uninstall::mode(&args) {
         uninstall::Mode::Play => {}
         uninstall::Mode::Uninstall { quiet } => std::process::exit(uninstall::uninstall(&dir, quiet)),
@@ -236,6 +246,7 @@ fn app() {
         }
     };
     open_log(&dir);
+    follow_moved_install(&dir);
     crash_report::set_install(&dir);
     // Listed in Windows' installed apps first; size is measured after setup/updates finish so
     // transient staging folders aren't counted.
@@ -627,6 +638,15 @@ fn run(dir: &Path) -> Result<bool> {
             say!("Couldn't start bundled {} ({err}); trying installed copy.", bundled.display());
         }
     }
+    // Unpacked or copied by something that dropped the permission: the game must still start.
+    let game_file = dir.join(GAME);
+    if game_file.is_file() && !is_executable(&game_file) {
+        make_executable(&game_file);
+    }
+    // A crash gets the report dialog: the game runs under a supervisor (crash_session.rs).
+    if crash_session::launch_supervised(dir, link.as_deref()) {
+        return Ok(installed_or_updated);
+    }
     let mut game_process=Command::new(dir.join(GAME));
     game_process.arg("--from-launcher").args(link).current_dir(dir).stdin(Stdio::null());
     game_output(&mut game_process, dir);
@@ -793,6 +813,11 @@ mod folder_tests {
 fn standalone_install(dir: &Path) -> Result<Install> {
     let installed = dir.join("rrbtd6.json").exists() || dir.join("version.json").exists() || dir.join(GAME).exists();
     let Some(mut target) = recommended_dir() else { return Ok(Install::Here) };
+    let recommended = target.clone();
+    let chosen = !installed && !recommended.join(LAUNCHER).is_file();
+    if chosen && let Some(folder) = chosen_folder(&recommended) {
+        target = folder;
+    }
     if installed || std::env::args().any(|a| a == "--from-installer" || a == "--here") || dir == target {
         return Ok(Install::Here);
     }
@@ -819,6 +844,7 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         }
     }
     fs::create_dir_all(&target)?;
+    remember_folder(&recommended, &target);
     let me = std::env::current_exe()?;
     let copy = target.join(LAUNCHER);
     // Already installed there: keep a working, current (or newer) launcher; replace it if the
@@ -826,11 +852,14 @@ fn standalone_install(dir: &Path) -> Result<Install> {
     let first_copy = !copy.is_file();
     let refresh_copy = should_refresh_launcher_copy(&target, &copy, APP_VERSION);
     if refresh_copy {
-        if copy.is_file() {
-            let _ = fs::remove_file(&copy);
-        }
-        fs::copy(&me, &copy).map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
-        make_executable(&copy);
+        // Copied beside it and renamed: a copy that is cut off never becomes the launcher.
+        let stage = copy.with_extension("new");
+        fs::copy(&me, &stage)
+            .and_then(|_| {
+                make_executable(&stage);
+                fs::rename(&stage, &copy)
+            })
+            .map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
     }
     // On macOS, ensure RustTD6.app itself is installed in Applications (or ~/Applications) so
     // Spotlight / Finder can find it easily, and stay inside the .app unless the installed launcher
@@ -861,12 +890,40 @@ fn standalone_install(dir: &Path) -> Result<Install> {
     Ok(Install::HandedOver)
 }
 
+/// A folder the player chose instead of the recommended one is noted in the recommended folder, so
+/// that opening the download (or the Mac app) again finds that install instead of asking again.
+const CHOSEN_FOLDER: &str = "installed-at.txt";
+
+fn remember_folder(recommended: &Path, target: &Path) {
+    let note = recommended.join(CHOSEN_FOLDER);
+    if target == recommended {
+        let _ = fs::remove_file(note);
+    } else if fs::create_dir_all(recommended).is_ok() {
+        let _ = fs::write(note, target.to_string_lossy().as_bytes());
+    }
+}
+
+/// The noted folder, when an install is still there.
+fn chosen_folder(recommended: &Path) -> Option<PathBuf> {
+    let folder = PathBuf::from(fs::read_to_string(recommended.join(CHOSEN_FOLDER)).ok()?);
+    folder.join(LAUNCHER).is_file().then_some(folder)
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent().filter(|p| p.file_name().is_some_and(|n| n == "MacOS"))?;
     let contents = macos.parent().filter(|p| p.file_name().is_some_and(|n| n == "Contents"))?;
     let app = contents.parent().filter(|p| p.extension().is_some_and(|e| e == "app"))?;
     Some(app.to_path_buf())
+}
+
+/// Whether an app that isn't in an Applications folder was put there by the player (kept where it
+/// is), rather than being a download still to be installed: a disk image, the Downloads folder, or
+/// macOS's translocated copy of a quarantined app.
+#[cfg(any(target_os = "macos", test))]
+fn app_was_moved(app: &Path) -> bool {
+    !app.starts_with("/Volumes") && !app.starts_with("/private/var")
+        && !app.components().any(|c| c.as_os_str() == "Downloads" || c.as_os_str() == "AppTranslocation")
 }
 
 #[cfg(target_os = "macos")]
@@ -913,6 +970,10 @@ fn install_macos_app(me: &Path, target: &Path) {
     let Some(running_app) = app_bundle_root(me) else { return };
     let candidates = macos_applications_dirs();
     if candidates.contains(&running_app) {
+        return;
+    }
+    let installed_elsewhere = candidates.iter().any(|c| c.exists());
+    if !installed_elsewhere && setup_complete(target) && app_was_moved(&running_app) {
         return;
     }
     for dest in candidates {
@@ -1030,16 +1091,10 @@ enum Install {
     CarryOnIn(PathBuf),
 }
 
-/// "RustTD6" shortcuts to the launcher on the desktop and in the Start menu (a convenience, so
-/// failures are ignored).
-#[cfg(not(windows))]
-fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, menu: bool) {
-    // Linux: a .desktop entry in the app menu and/or on the desktop.
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-    // RustTD6's icon (renderer/assets/icon/icon.png, tools/assets/make_icon.py) beside the launcher.
-    let icon = dir.join("rusttd6.png");
-    let _ = fs::write(&icon, include_bytes!("../../renderer/assets/icon/icon.png"));
-    let entry = format!("[Desktop Entry]
+/// Linux's shortcut file for the launcher in `dir`.
+#[cfg(any(not(windows), test))]
+fn desktop_entry(launcher: &Path, dir: &Path) -> String {
+    format!("[Desktop Entry]
 Type=Application
 Name=RustTD6
 Comment=Bloons TD 6, built to go further
@@ -1049,7 +1104,53 @@ Icon={}
 Terminal=false
 Categories=Game;
 ",
-        launcher.display(), dir.display(), icon.display());
+        launcher.display(), dir.display(), dir.join("rusttd6.png").display())
+}
+
+/// After the install folder was moved: the shortcuts in `places` that start a launcher which is no
+/// longer there are pointed at this one. A shortcut that still works (another install) is left.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn repoint_shortcuts(dir: &Path, places: &[PathBuf]) {
+    for place in places {
+        let file = place.join("rusttd6.desktop");
+        let Ok(text) = fs::read_to_string(&file) else { continue };
+        let target = text.lines().find_map(|l| l.strip_prefix("Exec=\"")?.split('"').next());
+        if target.is_some_and(|t| !Path::new(t).is_file()) {
+            let _ = fs::write(&file, desktop_entry(&dir.join(LAUNCHER), dir));
+        }
+    }
+}
+
+/// An installed launcher that was moved: the Linux shortcuts and the note of where the install is
+/// follow it.
+fn follow_moved_install(dir: &Path) {
+    if !dir.join(LAUNCHER).is_file() || !setup_complete(dir) {
+        return;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+        repoint_shortcuts(dir, &[data.join("applications"), home.join("Desktop")]);
+    }
+    if let Some(recommended) = recommended_dir()
+        && dir != recommended
+        && !recommended.join(LAUNCHER).is_file()
+        && chosen_folder(&recommended).is_none()
+    {
+        remember_folder(&recommended, dir);
+    }
+}
+
+/// "RustTD6" shortcuts to the launcher on the desktop and in the Start menu (a convenience, so
+/// failures are ignored).
+#[cfg(not(windows))]
+fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, menu: bool) {
+    // Linux: a .desktop entry in the app menu and/or on the desktop.
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    // RustTD6's icon (renderer/assets/icon/icon.png, tools/assets/make_icon.py) beside the launcher.
+    let icon = dir.join("rusttd6.png");
+    let _ = fs::write(&icon, include_bytes!("../../renderer/assets/icon/icon.png"));
+    let entry = desktop_entry(launcher, dir);
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
     let mut places = Vec::new();
     if menu {
@@ -1400,11 +1501,14 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         let staged:serde_json::Value=serde_json::from_slice(&fs::read(payload.join("local_extracted/assets_version.json"))?)?;
         if compatibility::needs_assets(&remote,&staged){return Err("New extraction did not satisfy this build's asset requirements".into());}
         // Preserve only user-owned state, never copy stale generated assets into the new tree.
-        for name in ["settings.json","local-profile.json","local-profile.backup.json","player-name.json"] {
+        for name in ["settings.json","settings.backup.json","local-profile.json","local-profile.backup.json","player-name.json",
+                     "tower-xp.json","tower-xp.backup.json","custom_presets.json","community_favourites.json","mod_shaders_hang.json"] {
             let old=dir.join("local_extracted").join(name);
             if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
         }
-        preserve_user_tree(&dir.join("local_extracted").join("online"),&payload.join("local_extracted").join("online"))?;
+        for name in ["online","saved-games"] {
+            preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;
+        }
         extracted_game = Some(game);
     }
     transaction::install(dir)?;
@@ -1487,7 +1591,14 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
             let archive = dir.join("python.tgz");
             let (url, sha256) = unix_python();
             fetch_checked(&url, &archive, &download, |path| check_sha256("Python", path, sha256))?;
-            check(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(dir))?;
+            // Unpacked aside first: a cancelled unpack leaves no half a Python in place.
+            let unpack = dir.join("python.new");
+            let _ = fs::remove_dir_all(&unpack);
+            fs::create_dir_all(&unpack)?;
+            check(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&unpack))?;
+            fs::remove_dir_all(&root)?;
+            fs::rename(unpack.join("python"), &root)?;
+            fs::remove_dir_all(&unpack)?;
             fs::remove_file(&archive)?;
         }
         #[cfg(windows)]
@@ -2158,6 +2269,46 @@ mod update_tests{
         // One file another program holds is still the access screen, which retries.
         assert_ne!(Problem::of("Permission denied (os error 13)").heading,"RustTD6's folder can't be written to");
         assert!(Problem::of("Permission denied (os error 13)").retry);
+    }
+
+    #[test]
+    fn a_chosen_install_folder_is_found_again(){
+        let base=std::env::temp_dir().join(format!("rrbtd6-chosen-{}",std::process::id()));
+        let (recommended,other)=(base.join("recommended"),base.join("my games").join("RustTD6"));
+        fs::create_dir_all(&other).unwrap();
+        remember_folder(&recommended,&other);
+        assert_eq!(chosen_folder(&recommended),None,"nothing is installed there yet");
+        fs::write(other.join(LAUNCHER),b"x").unwrap();
+        assert_eq!(chosen_folder(&recommended),Some(other.clone()));
+        remember_folder(&recommended,&recommended);
+        assert_eq!(chosen_folder(&recommended),None);
+        let _=fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_shortcut_to_a_moved_launcher_is_repointed(){
+        let base=std::env::temp_dir().join(format!("rrbtd6-moved-{}",std::process::id()));
+        let (old,new)=(base.join("old"),base.join("new place"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join(LAUNCHER),b"x").unwrap();
+        let file=base.join("rusttd6.desktop");
+        fs::write(&file,desktop_entry(&old.join(LAUNCHER),&old)).unwrap();
+        repoint_shortcuts(&new,std::slice::from_ref(&base));
+        assert_eq!(fs::read_to_string(&file).unwrap(),desktop_entry(&old.join(LAUNCHER),&old),"it still works");
+        fs::remove_file(old.join(LAUNCHER)).unwrap();
+        repoint_shortcuts(&new,std::slice::from_ref(&base));
+        assert_eq!(fs::read_to_string(&file).unwrap(),desktop_entry(&new.join(LAUNCHER),&new));
+        let _=fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_moved_mac_app_is_told_from_a_download(){
+        assert!(app_was_moved(Path::new("/Users/a/Desktop/RustTD6.app")));
+        assert!(app_was_moved(Path::new("/Users/a/Games/RustTD6.app")));
+        assert!(!app_was_moved(Path::new("/Users/a/Downloads/RustTD6.app")));
+        assert!(!app_was_moved(Path::new("/Volumes/RustTD6/RustTD6.app")));
+        assert!(!app_was_moved(Path::new("/private/var/folders/x/AppTranslocation/y/d/RustTD6.app")));
     }
 
     /// A real folder the launcher may not write to (macOS and Linux; Windows has no such mode bit

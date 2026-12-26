@@ -1,0 +1,8 @@
+# part of stale_58_2.txt, recorder order 2026-12-23 (main: short likely-stale first, lg_/rt_ last)
+bucc_paragon_auto_hi_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv1_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv2_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv3_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv4_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv5_r40.json update58 sim-heroes-maps paragon_inv
+bucc_paragon_inv6_r40.json update58 sim-heroes-maps paragon_inv

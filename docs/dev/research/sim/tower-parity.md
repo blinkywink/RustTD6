@@ -222,8 +222,8 @@
    it was when the throw started; readers hold copies of the struct), a REUSED factory object = the new bloon's
    position (PT lines show it), so a blast can land on a new bloon, the frame's spawn included; a throw whose target
    died: an instant shot sits on the eject point after its first frame and keeps the Target; Submerge.Attatched sets
-   target type Submerge on the upgrade that adds it. P-POOLBACK (from recordings): a bloon made and fully popped in
-   the same frame frees its object at once.
+   target type Submerge on the upgrade that adds it. (P-POOLBACK is gone: it was
+   P-UNMADELAYER, a layer popped through is never made.)
 0. **Sub, older notes**: sub_005 / sub_025 (Sub Commander) first
    differ at rt 675: the main dart (TrackTargetModel, pierce 1, recorded at z 8.7, P line's emittedFrom z and
    Position z) expires one frame after it's made and CreateProjectileOnExpire.Expired (@0xca4a00) emits the
@@ -272,10 +272,9 @@
    bloons carrying Ice:*); copies made by a degrade get their mutators with the parent's time left as their
    total (a refresh restores that), their own CarryProjectile icicles (collidedWith = the popped bloon's
    layerId), and EmitOnPop re-armed only on copies; RemoveMutatorsById destroys carried projectiles at once.
-   OPEN (INFERRED): CopyMutatorsFrom passes the source TimedMutator's removeAt (0x18) as the copy's duration,
-   so a copy's totalDuration should be the parent's time left; ice_025 needs that for freezes, but glue_005 /
-   glue_025 need copied glue mutators to keep the full lifespan on refresh. Applied to freezes only; find what
-   differs (removeAt may be absolute, or Slow / AddBehaviorToBloon refresh another way).
+   CLOSED 2026-12-23 (P-COPYTOTAL, sim-fixes-done.md): CopyMutatorsFrom passes the source TimedMutator's removeAt
+   as the copy's duration, so a copy's totalDuration is the parent's time left, for every mutator. The full
+   lifespan that a copy's glue seemed to get back is a second TimedMutator, added without the refresh flag.
 0. **Glue 34/34 (done 2026-11-02)**: the last recording (glue_upgrades_r30) needed the game's mutator and
    behaviour order, now modelled from the disassembly: Mutable.AddMutator's SortedListLite insert (@0x181ffcdb0,
    binary search @0x18014ca90, Mutable.SortMutators by priority; Slow and AddBehaviorToBloon mutators are all

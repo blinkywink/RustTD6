@@ -1,0 +1,4 @@
+{"name": "pointer_test", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 700, "cash": 10000000, "seed": 699336078,
+ "towers": [{"id": "DartlingGunner", "x": -112.815414, "y": -30.9}, {"id": "HeliPilot", "x": 60, "y": -40}],
+ "pointer": [[100, 50, 30, 1], [300, -100, -50, 1], [500, 0, 0, 0]],
+ "shots": [290, 490], "quit": true}

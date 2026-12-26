@@ -1,0 +1,36 @@
+# RustTD6 recorder box: josh5/steam-headless (classic line) with the Intel GPU; BTD6 through Proton.
+# Screen view: http://10.1.10.222:8093/ (noVNC)
+services:
+  steam:
+    image: josh5/steam-headless:debian-1.0.3
+    container_name: rrbtd6-steam
+    hostname: rrbtd6-steam
+    restart: unless-stopped
+    privileged: true
+    shm_size: 2G
+    ulimits:
+      nofile: {soft: 1024, hard: 524288}
+    devices: [/dev/dri:/dev/dri, /dev/fuse:/dev/fuse]
+    ports: ["8093:8083"]
+    environment:
+      NAME: rrbtd6-steam
+      TZ: America/Los_Angeles
+      USER_LOCALES: "en_US.UTF-8 UTF-8"
+      DISPLAY: ":55"
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "000"
+      USER_PASSWORD: "unused-local"
+      MODE: primary
+      WEB_UI_MODE: vnc
+      ENABLE_VNC_AUDIO: "false"
+      PORT_NOVNC_WEB: "8083"
+      NEKO_NAT1TO1: ""
+      ENABLE_STEAM: "true"
+      STEAM_ARGS: "-no-cef-sandbox -cef-single-process -cef-disable-gpu -gamepadui"
+      ENABLE_SUNSHINE: "false"
+      ENABLE_EVDEV_INPUTS: "false"
+      FORCE_X11_DUMMY_CONFIG: "true"
+    volumes:
+      - ./sh-home:/home/default
+      - ./games:/mnt/games

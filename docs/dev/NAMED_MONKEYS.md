@@ -40,7 +40,10 @@ every player has it. What the game does (decompiled, Steam build, 2026-11-28):
 
 ## Not done
 
-- Which towers the theme passes `canName` for wasn't found in the code (TSMThemeDefault.UpdateName's
-  caller is a virtual call); here: the named monkey's owner (a base tower; heroes keep their name).
+- `canName` (58.2 TowerSelectionMenuThemeManager.ShowCustomNameAsync @0x180eef350, arguments isHero and isOwnMonkey): the
+  player's own tower, not a hero, not in co-op, not a child account, the store item owned, and the last character of the
+  key not a digit other than 1. Ported but for one quirk: the 11th, 21st... tower of a kind gets a pencil in the game too.
+- OPEN: for a hero the same code calls UpdateName(its skin's English name, no pencil), so the name banner should show over
+  every hero, a skin's name included ("Cyber Quincy"). Here heroes have the plain name. Needs one picture of the real game.
 - Stats per bloon type, abilities used, times sacrificed, boss damage (need the towers to count them).
 - The profanity check (PlayerStatsScreen.CheckForProfanity).

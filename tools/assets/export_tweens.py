@@ -17,7 +17,7 @@ For every models/projectiles/<name> folder whose prefab has them, writes tweens.
   space (export_model.py: the prefab root's own transform left out), "base": [rotation x, y, z, w,
   scale x, y, z] (its own local rotation and scale),
   "rot": {"keys": [[time, value, in, out], ...], "duration", "speed", "loop", "turns", "offset",
-          "axis": [x, y, z]} or null, "scale": {... no turns / offset / axis} or null}, ...]}
+          "axis": [x, y, z], "random_angle" (Awake @0x180522480: offset = Random.Range(0, 360))} or null, "scale": {... no turns / offset / axis} or null}, ...]}
 """
 import json
 import os
@@ -68,7 +68,7 @@ def anim(tt, kind):
         ax = int(tt.get("axis", 1))
         a.update(turns=float(tt.get("rotationsPerDuration", 1.0)), offset=float(tt.get("angleOffset", 0.0)),
                  axis=[[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]][ax if 0 <= ax < 3 else 1],
-                 local=bool(tt.get("useLocalCoordinateSustem", 1)))
+                 local=bool(tt.get("useLocalCoordinateSustem", 1)), random_angle=bool(tt.get("randomizeAngle", 0)))
     return a
 
 

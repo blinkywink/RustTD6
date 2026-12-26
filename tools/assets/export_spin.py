@@ -8,8 +8,11 @@ object's localEulerAngles to (0, currentRotation - its grandparent's world yaw, 
 vertical. For every exported model folder whose prefab has one, writes <folder>/spin.json:
 {"parts": [{"index": part index in meta.json, "rps": ..., "start": ...}, ...]}: every renderer at
 or under a spinning object, matched to meta.json's parts in hierarchy order (the exporter's).
+The exported vertices already have the object's rest pose in them, its mount's yaw included (90 degrees on every Heli's rig, 121.7 under
+a Chinook's front rotor), which the game's angle replaces: "start" is startingRotation less that.
 """
 import json
+import math
 import os
 import sys
 from collections import defaultdict
@@ -20,6 +23,34 @@ import UnityPy
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "local_extracted"
 AA = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam/steamapps/common/BloonsTD6/BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
+
+
+def _mul(a, b):
+    (ax, ay, az, aw), (bx, by, bz, bw) = a, b
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+def _rotation(tr):
+    """A transform's rotation in its prefab (the root's own left out)."""
+    q = (0.0, 0.0, 0.0, 1.0)
+    while tr is not None and tr.m_Father and tr.m_Father.path_id:
+        x = tr.m_LocalRotation
+        q, tr = _mul((x.x, x.y, x.z, x.w), q), tr.m_Father.read()
+    return q
+
+
+def _yaw(q):
+    """Transform.eulerAngles.y: where its forward points, seen from above."""
+    x, y, z, w = q
+    return math.degrees(math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y)))
+
+
+def baked(tr):
+    """RotateDisplayModel: the exported pose's yaw less what the game leaves in the turned one (its parent's yaw - its grandparent's)."""
+    parent = tr.m_Father.read()
+    grand = parent.m_Father.read() if parent.m_Father and parent.m_Father.path_id else None
+    return _yaw(_rotation(tr)) - _yaw(_rotation(parent)) + (_yaw(_rotation(grand)) if grand else 0.0)
 
 
 def walk(go, spin, out, simple=False):
@@ -37,7 +68,7 @@ def walk(go, spin, out, simple=False):
                 cls = mb.m_Script.read().m_ClassName
                 if cls == "RotateDisplayModel":
                     tt = ptr.read_typetree()
-                    spin = (float(tt["rotationsPerSecond"]), float(tt["startingRotation"]))
+                    spin = (float(tt["rotationsPerSecond"]), float(tt["startingRotation"]) - baked(go.m_Transform.read()))
                 # CustomRotationSimple (the Rare Quincy Action Figure's turntable and figure): its own
                 # transform turned by AngleAxis(angle + speed x deltaTime x 360, rotationAxis)
                 # (export_home_animations.py: speed is in turns a second). Only a vertical axis with a
@@ -98,7 +129,7 @@ def main():
                     out = None
                     break
                 if found[j][1]:
-                    out.append({"index": i, "rps": found[j][1][0], "start": found[j][1][1]})
+                    out.append({"index": i, "rps": found[j][1][0], "start": round(found[j][1][1], 4)})
                 j += 1
             if out is None:
                 print(f.name, "parts don't follow the prefab's renderers; skipped", parts, [n for n, _ in found])
@@ -106,7 +137,7 @@ def main():
             if out:
                 (f / "spin.json").write_text(json.dumps({"parts": out}), encoding="utf-8")
                 written += 1
-                print(f.name, [(parts[p["index"]], p["rps"]) for p in out])
+                print(f.name, [(parts[p["index"]], p["rps"], p["start"]) for p in out])
     print(f"spin.json written for {written} models")
 
 

@@ -73,7 +73,7 @@ def sprite_renderer(root):
     g = root.read_typetree()
     stack = [next(c["component"]["m_PathID"] for c in g["m_Component"]
                   if af.objects[c["component"]["m_PathID"]].type.name == "Transform")]
-    found = None
+    found, meshes, shadow = None, 0, False
     while stack:
         t = af.objects[stack.pop()].read_typetree()
         go = af.objects[t["m_GameObject"]["m_PathID"]].read_typetree()
@@ -82,6 +82,7 @@ def sprite_renderer(root):
             # A rigged model with a sprite on it (Bloon Trap's blinker light) is a mesh.
             if o is not None and o.type.name == "SkinnedMeshRenderer":
                 return None, None, None
+            meshes += o is not None and o.type.name == "MeshRenderer"
             if found is None and o is not None and o.type.name == "SpriteRenderer":
                 sr = o.read_typetree()
                 if sr["m_Sprite"]["m_FileID"] == 0 and sr["m_Sprite"]["m_PathID"] in af.objects:
@@ -89,17 +90,21 @@ def sprite_renderer(root):
                     # display node's localScale to the entity's own.)
                     root_go = t["m_Father"]["m_PathID"] == 0
                     found = sr, {"x": 1.0, "y": 1.0, "z": 1.0} if root_go else t["m_LocalScale"], af
+                    shadow = go["m_Name"] == "RadialShadow"
         stack.extend(ch["m_PathID"] for ch in t["m_Children"])
-    return found or (None, None, None)
+    # (A model with a ground shadow, the Easter egg rockets: they were exported as the shadow alone.)
+    return found if found and not (shadow and meshes) else (None, None, None)
 
 
 def sprite_layers(root, out):
     """Every active SpriteRenderer of the prefab as a layer (layer_<i>.png + layers.json): its
     offset and angle in the sprite plane relative to the root (x across the flight, y along it),
     size from the whole parent chain,
-    tint, and the prefab's animators: CustomRotationSimple (spin, degrees / s about z) and
-    CustomScaleAnimator (scale curve over `duration`, looping). Sun Temple / Plasma blasts are a
-    stack of these (core, spinning sprite, pulsing orange glow)."""
+    tint, and the prefab's animators (each acts on its `target`): CustomRotationSimple (spin, degrees / s about z, from a
+    random angle in `spin_from`), CustomRotationAnimator (turns: curve x rotationsPerDuration), CustomScaleAnimator (58.2
+    @0x180522a60: localScale = curve, in place of the node's own), CustomColorAnimator (its targetSprite) and
+    CustomSpriteFrameAnimator (frames). Curve keys: [time, value, in slope, out slope]. Sun Temple / Plasma blasts are a
+    stack of these (core, spinning sprite, pulsing glow)."""
     import math
     af = root.assets_file
     g = root.read_typetree()
@@ -116,11 +121,51 @@ def sprite_layers(root, out):
         x, y, z, w = qmul(qmul(q, (v[0], v[1], v[2], 0.0)), (-q[0], -q[1], -q[2], q[3]))
         return (x, y, z)
 
+    def curve(mb):
+        flat = lambda v: v if math.isfinite(v) and abs(v) < 1e9 else 1e9  # (a stepped key)
+        return {"duration": mb["duration"], "loop": bool(mb.get("loop", 1)),
+                "keys": [[k["time"], k["value"], flat(k["inSlope"]), flat(k["outSlope"])] for k in mb["curve"].get("m_Curve", [])]}
+
+    # Every animator of the prefab by what it moves: GameObjects' scale and turning, SpriteRenderers' colour and frames.
+    scale_of, turn_of, spin_of, color_of, frames_of = {}, {}, {}, {}, {}
+    todo = [root_tr]
+    while todo:
+        t = af.objects[todo.pop()].read_typetree()
+        gid = t["m_GameObject"]["m_PathID"]
+        todo += [ch["m_PathID"] for ch in t["m_Children"]]
+        for x in af.objects[gid].read_typetree()["m_Component"]:
+            o = af.objects.get(x["component"]["m_PathID"])
+            if o is None or o.type.name != "MonoBehaviour":
+                continue
+            try:
+                mb = o.read_typetree()
+            except Exception:
+                continue
+            if not mb.get("m_Enabled", 1):
+                continue
+            target = (mb.get("target") or {}).get("m_PathID") or gid
+            if "rotationAxis" in mb and "speed" in mb and mb.get("isEnabled", 1):
+                spin_of[target] = (mb["speed"] * (mb["rotationAxis"].get("z", 0.0) or 1.0),
+                                   sorted([mb.get("minStartingOffset", 0.0), mb.get("maxStartingOffset", 0.0)]))
+            elif "frames" in mb and "fps" in mb:
+                frames_of[(mb.get("spriteRenderer") or {}).get("m_PathID") or gid] = mb
+            elif isinstance(mb.get("curve"), dict) and mb["curve"].get("m_Curve") and "duration" in mb \
+                    and (mb.get("isPlaying", 1) or mb.get("resetOnEnable")):
+                if "color1" in mb and "color2" in mb:
+                    color_of[(mb.get("targetSprite") or {}).get("m_PathID") or target] = {
+                        **curve(mb), "colors": [[mb[c].get(k, 1.0) for k in ("r", "g", "b", "a")] for c in ("color1", "color2")]}
+                elif "rotationsPerDuration" in mb:
+                    if mb.get("axis") != 2:
+                        print("  turns about another axis:", mb.get("axis"))
+                        continue
+                    turn_of[target] = {**curve(mb), "degrees": 360.0 * mb["rotationsPerDuration"], "random": bool(mb.get("randomizeAngle"))}
+                elif not {"startOffset", "startPoint"} & set(mb):
+                    scale_of[target] = curve(mb)
+
     layers = []
     # (transform id, parent frame: position, rotation, scale x / y / z, all relative to the root)
-    # Each entry also carries the animators of its ancestors: a container's scale / colour
-    # animator acts on what is under it (UnpoppedArmyBloon's GlowAnimContainer fades its glow).
-    stack = [(root_tr, None, True, [])]
+    # Each entry also carries what scales and turns its ancestors (Blade's BladeAnimationContainer turns its sprite).
+    stack = [(root_tr, None, True, ([], [], []))]
     while stack:
         tid, parent, is_root, inherited = stack.pop()
         t = af.objects[tid].read_typetree()
@@ -128,6 +173,11 @@ def sprite_layers(root, out):
         if not go.get("m_IsActive", 1):
             continue
         lp, lq, ls = t["m_LocalPosition"], t["m_LocalRotation"], t["m_LocalScale"]
+        gid = t["m_GameObject"]["m_PathID"]
+        if gid in scale_of:
+            ls = {"x": 1.0, "y": 1.0, "z": 1.0}
+        if gid in turn_of or gid in spin_of:
+            lq = {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}
         if is_root:
             frame = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))  # (as sprite_renderer)
         else:
@@ -150,27 +200,12 @@ def sprite_layers(root, out):
         mirrored = axis_x[0] * axis_y[k] - axis_x[k] * axis_y[0] < 0.0
         comps = [af.objects.get(c["component"]["m_PathID"]) for c in go["m_Component"]]
         sr = next((o for o in comps if o is not None and o.type.name == "SpriteRenderer"), None)
-        spin = 0.0
-        anims = list(inherited)
-        for o in comps:
-            if o is None or o.type.name != "MonoBehaviour":
-                continue
-            try:
-                mb = o.read_typetree()
-            except Exception:
-                continue
-            if "rotationAxis" in mb and "speed" in mb and mb.get("isEnabled", 1):
-                spin = mb["speed"] * (mb["rotationAxis"].get("z", 0.0) or 1.0)
-            if "curve" in mb and "duration" in mb and isinstance(mb["curve"], dict):
-                keys = [[k["time"], k["value"]] for k in mb["curve"].get("m_Curve", [])]
-                if keys:
-                    # (An animator without a loop flag is the looping CustomScaleAnimator kind.)
-                    anim = {"duration": mb["duration"], "keys": keys, "loop": bool(mb.get("loop", 1))}
-                    if "color1" in mb and "color2" in mb:
-                        anim["colors"] = [[mb[c].get(k, 1.0) for k in ("r", "g", "b", "a")] for c in ("color1", "color2")]
-                    anims.append(anim)
-        scale_anim = next((a for a in reversed(anims) if "colors" not in a), None)
-        color_anim = next((a for a in reversed(anims) if "colors" in a), None)
+        # What turns or scales this node acts on everything under it.
+        scales, turns, spins = inherited
+        sign = -1.0 if mirrored else 1.0
+        scales = scales + [scale_of[gid]] if gid in scale_of else scales
+        turns = turns + [{**turn_of[gid], "degrees": sign * turn_of[gid]["degrees"]}] if gid in turn_of else turns
+        spins = spins + [(sign * spin_of[gid][0], spin_of[gid][1])] if gid in spin_of else spins
         if sr is not None:
             r = sr.read_typetree()
             sp_pp = r["m_Sprite"]
@@ -185,10 +220,20 @@ def sprite_layers(root, out):
                     layers.append({"png": f"layer_{i}.png", "w": sp.m_Rect.width / ppu * wsc[0],
                                    "h": sp.m_Rect.height / ppu * wsc[1], "pivot": [sp.m_Pivot.x, sp.m_Pivot.y],
                                    "offset": [offset[0], offset[1]], "angle": math.degrees(angle), "color": color,
-                                   "order": r.get("m_SortingOrder", 0), "spin": spin, "scale_anim": scale_anim, "color_anim": color_anim,
+                                   "order": r.get("m_SortingOrder", 0), "spin": sum(x[0] for x in spins),
+                                   "spin_from": [sum(x[1][i] for x in spins) for i in (0, 1)], "scale_anims": scales, "turns": turns,
+                                   "color_anim": color_of.get(sr.path_id) or color_of.get(gid),
                                    "flip": [bool(r.get("m_FlipX", 0)), bool(r.get("m_FlipY", 0)) != mirrored]})
+                    fr = frames_of.get(sr.path_id) or frames_of.get(gid)
+                    pics = [af.objects[f["m_PathID"]].read() for f in (fr or {}).get("frames", []) if f["m_PathID"] in af.objects]
+                    if pics:
+                        names = [f"layer_{i}_{n}.png" for n in range(len(pics))]
+                        for pic, png in zip(pics, names):
+                            full_rect_image(pic).save(os.path.join(out, png))
+                        layers[-1]["frames"] = {"pngs": names, "fps": fr["fps"], "loop": bool(fr["loop"]), "end": fr.get("endLoopBehaviour", 0),
+                                                "random": bool(fr["randomizeFrames"]), "random_start": bool(fr["randomStartFrame"])}
         for ch in reversed(t["m_Children"]):
-            stack.append((ch["m_PathID"], frame, False, anims))
+            stack.append((ch["m_PathID"], frame, False, (scales, turns, spins)))
     if layers:
         json.dump({"layers": layers}, open(os.path.join(out, "layers.json"), "w"), indent=1)
     return len(layers)
@@ -277,7 +322,7 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
     if name in done:
         continue
     out = os.path.join(ROOT, name)
-    signature = json.dumps([1, index.get(prefab), prefab])
+    signature = json.dumps([3, index.get(prefab), prefab])
     existing = os.path.isdir(out) and bool(os.listdir(out))
     on_disk = export_checkpoint.complete(out, signature)
     if ONLY and name not in ONLY:
@@ -324,6 +369,9 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
     else:
         # Reuse the scene already loaded to inspect the projectile. This avoids
         # another interpreter, decompression and catalogue parse for each mesh.
+        for old in ("sprite.png", "sprite.json", "layers.json"):  # (exported as a sprite before)
+            if os.path.exists(os.path.join(out, old)):
+                os.remove(os.path.join(out, old))
         done[name] = export_mesh(out, bundle, prefab, envs[bundle])
         if done[name].startswith("FAIL"):
             # The subprocess runs out of memory while this process holds every loaded bundle.

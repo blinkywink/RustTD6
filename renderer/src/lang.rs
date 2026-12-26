@@ -240,7 +240,9 @@ pub fn saved(settings: &serde_json::Value) -> i64 {
 /// `<T id="..">text</T>` entries of a table, the first of a repeated id kept.
 pub fn parse_table(s: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    // (The tables write a line break as the two characters \n, which TMP parses
+    // (parseCtrlCharacters): "Maximale \nUpgrades".)
+    let unescape = |t: &str| t.replace("\\n", "\n").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
     for part in s.split("<T id=\"").skip(1) {
         let Some((id, rest)) = part.split_once("\">") else { continue };
         let Some((text, _)) = rest.split_once("</T>") else { continue };
@@ -347,7 +349,7 @@ fn joins_next(c: char) -> bool {
     c == '\u{0640}' || forms(c).is_some_and(|f| f[2] != 0)
 }
 
-fn is_rtl_char(c: char) -> bool {
+pub(crate) fn is_rtl_char(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
 
@@ -515,6 +517,55 @@ mod tests {
                 assert!(root.join(format!("fonts/lang/{}/{kind}/font.json", l.font)).is_file(), "{} {kind}", l.font);
             }
         }
+    }
+
+    /// Every character of every translated text (Arabic as shaped for drawing; a presentation form
+    /// the font lacks draws its letter) is in its language's exported font (body or title, with the
+    /// font's fallbacks), so no text draws with holes.
+    #[test]
+    fn every_translated_text_draws_with_its_font() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/fonts/lang");
+        if !root.is_dir() {
+            println!("skipped: no exported fonts (local_extracted/fonts/lang)");
+            return;
+        }
+        let glyphs = |font: &str| -> std::collections::HashSet<char> {
+            let mut set = std::collections::HashSet::new();
+            let mut folders = vec![root.join(font).join("body"), root.join(font).join("title")];
+            let mut i = 0;
+            while i < folders.len() {
+                if let Ok(text) = std::fs::read_to_string(folders[i].join("font.json")) {
+                    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    if let Some(g) = json["glyphs"].as_object() {
+                        set.extend(g.keys().filter_map(|k| k.parse::<u32>().ok()).filter_map(char::from_u32));
+                    }
+                    for f in json["fallbacks"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
+                        let dir = root.join(f);
+                        if !folders.contains(&dir) { folders.push(dir); }
+                    }
+                }
+                i += 1;
+            }
+            // (As ui::chain_glyphs: a presentation form the font lacks draws its letter.)
+            for (form, letter) in presentation_bases() {
+                if set.contains(&letter) { set.insert(form); }
+            }
+            set
+        };
+        // (A presentation form the font lacks draws its letter: ui.rs, presentation_bases.)
+        let bases: HashMap<char, char> = presentation_bases().collect();
+        let mut missing = Vec::new();
+        for l in LANGUAGES.iter().filter(|l| l.ours.is_some()) {
+            let set = glyphs(l.font);
+            assert!(!set.is_empty(), "{}: no glyphs", l.font);
+            for (english, texts) in crate::lang_ours::OURS {
+                let text = texts[l.ours.unwrap()];
+                let drawn = if l.rtl { shape_rtl(text) } else { text.to_string() };
+                let holes: String = drawn.chars().filter(|c| !c.is_whitespace() && !"{}0123456789".contains(*c) && !set.contains(c) && !bases.get(c).is_some_and(|b| set.contains(b))).collect();
+                if !holes.is_empty() { missing.push(format!("{} {english:?}: {holes}", l.name)); }
+            }
+        }
+        assert!(missing.is_empty(), "characters the font doesn't draw:\n{}", missing.join("\n"));
     }
 
     /// Every text literal given to `lang::ours` in the renderer sources has a row in lang_ours.rs, and

@@ -129,7 +129,7 @@ impl Ask for Field<'_> {
 
     fn abilities(&self) -> Vec<Ability> {
         let Some(hud) = self.hud else { return Vec::new() };
-        hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { id: id_of(&g.name), at, ready: g.ready > 0 }).collect()
+        hud.ability_buttons().zip(self.game.ability_menu()).map(|(at, g)| Ability { id: id_of(&g.name), at, ready: g.ready > 0 }).collect()
     }
 
     fn around(&self, tower: u64, off: Vec2) -> Option<Vec2> {
@@ -207,7 +207,7 @@ mod tests {
                 }
             }
             g.step();
-            (g.pops.clear(), g.sfx.clear(), g.tracers.clear(), g.bursts.clear(), g.cash_pops.clear());
+            (g.pops.clear(), g.sfx.clear(), g.tracers.clear(), g.bursts.clear(), g.cash_pops.clear(), g.text_fx.clear());
             self.states.push(g.coop_digest());
         }
     }

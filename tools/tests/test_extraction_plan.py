@@ -416,6 +416,46 @@ class CacheCleanupTests(unittest.TestCase):
                         self.assertEqual(json.loads(stamp.read_text())["revision"], driver.asset_revision())
 
 
+class SplitArgs(unittest.TestCase):
+    def test_groups_fit_a_windows_command_and_keep_every_argument(self):
+        args = [f"sub:Assets/Monkeys/{'x' * 60}{i}.prefab" for i in range(1500)]
+        groups = driver.split_args(args)
+        self.assertEqual([a for g in groups for a in g], args)
+        self.assertTrue(all(sum(len(a) + 3 for a in g) <= 24000 for g in groups))
+        self.assertEqual(driver.split_args([]), [])
+
+
+class ShortOfMemoryTest(unittest.TestCase):
+    """An exporter that catches a MemoryError on some items must not count as done."""
+
+    def ctx(self, folder, fails):
+        root = Path(folder)
+        (root / "local_extracted").mkdir()
+        (root / "job.py").write_text("import pathlib, sys\nroot = pathlib.Path(sys.argv[1])\nn = len(list(root.glob('run*')))\n"
+                                     "(root / f'run{n}').touch()\n"
+                                     f"print('thing.prefab -> FAIL MemoryError' if n < {fails} else 'thing.prefab -> ok')\n", encoding="utf-8")
+        ctx = driver.Ctx(root, root)
+        ctx.progress = MagicMock()
+        ctx.progress.child.return_value = False
+        return ctx, root
+
+    def test_runs_again_alone_and_in_a_pool(self):
+        for pool in (False, True):
+            with self.subTest(pool=pool), tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+                ctx, root = self.ctx(folder, 1)
+                if pool:
+                    ctx.parallel("Jobs", [["job.py", root]], 1)
+                else:
+                    ctx.py("job.py", root)
+                self.assertEqual(len(list(root.glob("run*"))), 2)
+
+    def test_says_so_when_it_stays_short(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(out):
+            ctx, root = self.ctx(folder, 9)
+            ctx.py("job.py", root)
+        self.assertIn("WARNING", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

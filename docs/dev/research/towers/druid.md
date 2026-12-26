@@ -105,7 +105,7 @@
   - CreateProjectileOnInterval's off-track candidates: any carried bloon in a grid cell of the
     square range around the shooter, no distance of its own (502_strong rt 1903: one 52 away taken
     at range 43; druid_400 rt 2369: one 62 away in a cell outside left).
-- DONE: HYPOTHESIS P-OFFCELL: the interval target's carried candidates, within one grid cell, the
+- (Replaced 2026-12-22 by P-INTVLISTORDER: list order, by the cell at the frame's start.) DONE: HYPOTHESIS P-OFFCELL: the interval target's carried candidates, within one grid cell, the
   later-filed first (502_strong rt 1903: Greens 2845 / 2854, ranks 1 / 2, 2854 taken; bloons and
   weapons exact there now). A lightning bounce skips bloons not yet moved (`unplaced`: Bloon.Move
   sets the path Path.Process files by) unless carried (420_strong rt 2625: a pop's copy behind the
@@ -350,7 +350,7 @@
   Avatar of Wrath counts bosses (GetTotalRbeOfActiveBloons(true)); a boss adds its model's
   maxHealth (+0xb8), other bloons GetTotalLeakDamage. *_druid_005 rt 84: bolts deal 9 (4 + Lych's
   14000 / 3000) to the MOAB. Note the decomp adds the model value only (no damage taken off), so
-  P-ACTIVERBE's "less the damage taken" for ordinary bloons is still a HYPOTHESIS against it.
+  no damage is taken off (P-WRATHRBE), and the count is taken once a frame, lazily (P-WRATHLAZY; both replace P-ACTIVERBE).
 - P-INTVINVULN: CreateProjectileOnInterval's GetTarget (Targetting.GetTargets) skips invulnerable
   bloons; the spawning boss (Invulnerable mutator) is never a Superstorm ball target
   (*_druid_500: the clone's Superstorm threw at Lych at 102, the game's none until much later).

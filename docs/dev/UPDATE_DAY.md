@@ -1,82 +1,91 @@
-# BTD6 update day (v58 and later)
+# BTD6 update day
 
-What to do, in order, when a BTD6 update comes out. Goal: a RustTD6 release on the new version
-within the week, with everything that was exact still exact.
+What to do, in order, when BTD6 updates. Goal: a RustTD6 release on the new version within the week, with everything
+that matched still matching. Steam keeps no old build, so steps 1 and 2 cannot be done late.
 
-## Before it lands
+## What players see meanwhile
 
-- Snapshot the current game data: `python tools/version_diff.py --snapshot 57.4`
-  (research/snapshots/57.4, git-ignored). Done for 57.4 on 2026-11-28.
-- Snapshot the game code our sim cites (Steam keeps no old build, so this is the only "before"):
-  `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <version>`
-  (research/dumps/update/code-<version>.json; 58.0 taken 2026-12-02, 57.4 from the kept
-  GameAssembly_57.4_steam.dll + research/dumps/methods-all.jsonl). Also copy GameAssembly.dll and
-  global-metadata.dat somewhere outside Steam.
-- Keep the canary list current: `python tools/update/canary.py` (tools/update/canary.txt: one
-  matching recording per tower and hero, seeds pinned).
-- Players' Steam updates BTD6 by itself. The launcher's version gate (launcher/src/compatibility.rs,
-  BTD6_VERSION) lets a newer BTD6 through with a note, so their next setup reads the new version:
-  setup must not stop on new data (warnings, not failures, where an item can be left out).
+Nothing breaks: our rules are pinned (the hosted numbers pack, `tools/hosted_data.json`), setup relinks art a newer
+build renamed or moved, and the launcher lets a newer BTD6 through with a note. So there is no rush to publish
+anything half-matched. If a newer build does stop setup, fix that first (a warning and one item left out, never a stop).
 
-## Dry run (2026-11-28, before v58)
+## 0. Before an update is out
 
-- `tools/version_diff.py research/snapshots/57.4 local_extracted/game` runs (no changes yet).
-- The launcher's version gate tests pass (`cargo test -p rrbtd6-launcher compat`).
-- Setup's own steps warn instead of stopping on unknown effects, Trophy item types and emotes
-  (extract_all, export_trophy_changes). The strict spots left are the ones below.
+- Keep a way to read the old game: `python tools/version_diff.py --snapshot <version>` and
+  `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <version>` after each release of ours.
+- Keep a copy of `GameAssembly.dll` and `global-metadata.dat` outside Steam (both are needed to decompile the old build).
+- Refresh the small recording lists after big fixes (they should all match now):
+  `python tools/rec/core_set.py --results <name, MATCH|DIFF per line>` (from the Mac's
+  `~/failure_board/history.tsv`, newest per name: `tools/rec/lists/core.txt`, 250 scenarios that match, and
+  `core_knowledge.txt` for the knowledge items those miss) and
+  `python tools/update/canary.py` (`tools/update/canary.txt`, one per tower and hero).
 
-## The day it lands
+## 1. Stop recording (the hour it lands)
 
-1. Update BTD6 in Steam here, then a fresh setup into a test folder (or `tools/extract_all.py
-   --force`). Read setup.log / local_extracted/.extract.log for `WARNING`, `Traceback`, `FAIL`,
-   `not found`.
-   - Known strict spots (dry run 2026-11-28): tools/assets/build_game_data.py stops on game data it
-     doesn't know, and every player's setup fails there until it's handled, so check these first:
-     - `raise SystemExit("GiveCashOnPop: unhandled filter ...")` and `"... several tag filters ..."`
-       (Lead to Gold style AddBehaviorToBloonModel filters): a new filter type or a second tag.
-     - `assert len(owners) == 1` in MutateDamageOnAbilityModel (MOAB Barrage's +3): a new ability
-       whose targetDamageId matches no projectile, or several.
-     - `assert gm["type"] == "GameModel"`: the decoded model's root changed (a big update).
-     The fix for a release: print a WARNING naming the item and leave that one effect out, then
-     match it properly; the file is the tower-matching session's, so do it with them.
-   - The IL2CPP metadata version (tools/il2cpp/type_dump.py): a Unity upgrade changes it; the
-     launcher then tells players "This BTD6 version isn't supported yet".
-2. `python tools/version_diff.py research/snapshots/57.4 local_extracted/game`: new towers, heroes,
-   bloons, Powers, bosses, Trophy items, emotes; every existing tower whose data changed (which
-   tiers, how many values).
-3. Re-run the native-address dependent tools: addresses move every build
-   (tools/il2cpp/decompile.py rebuilds its method map and Ghidra project by itself).
-4. Towers whose data changed: the tower-matching workflow again (docs/dev/HANDOFF.md), recordings
-   with the new build.
-5. New content:
-   - New towers (v58: the Bloonscrapper): new simulation behaviours, decompile and record before
-     calling them exact; until then leave them out of the shop or mark them work in progress
-     (docs/DEVIATIONS.md).
-   - New maps, Trophy items, emotes, avatars, Monkey Knowledge: data driven where their behaviours
-     already exist; check the diff and the game.
-   With the tools (2026-12-02), in this order:
-   - `python tools/update/model_types.py OLD_extracted NEW_extracted`: model types new / gone /
-     spreading; a NEW type build_game_data doesn't read is a behaviour to decompile, a GONE type it
-     reads means a rework (58.0: BloonsInRangeAttackSpeedModel left Rosalia's laser).
-   - `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <new>` then
-     `... diff <old> <new>`: the cited game methods that changed, compared without registers and
-     field offsets (58.0 moved most model fields by +8). GONE and CALLS first: those are logic
-     changes; re-read them and the code citing them (each line is listed). 58.0's list:
-     research/dumps/update/code-diff-57.4-58.0.txt.
-   - `python tools/update/update_report.py OLD_extracted NEW_extracted [--write]`: changed tiers and
-     hero levels, the recordings they make outdated (per set), the changed tiers no recording
-     covers, and UI health (unresolved sprites "?<id>", prefabs gone, catalogs shrinking: 58.0's
-     moved bundles broke the heroes screen this way). --write pins the old recordings' seeds into
-     their scenarios and writes gap scenarios plus research/dumps/update/rerecord.txt / gaps.txt.
-   - Record the canaries first (`sh tools/mod/record.sh $(cat tools/update/canary.txt)`, warn the
-     user, the game is muted by SimRecorder), compare, then rerecord.txt and gaps.txt.
-   - Sort: `python tools/rec/rec_diff.py --sort research/dumps/recordings/pending
-     research/dumps/recordings` keeps an old recording when the game played it the same and moves
-     the outdated one to recordings/pending_<old>/ (record new ones FIRST, never delete before).
-   - Compare everything on the clone with the new data; fix what fails, one tower at a time.
-   - Check the installed app's own update too: setup runs in the staged tree, which has no
-     research/dumps (58.0's update stopped at 76.7% on export_game_version.py: fixed 0.832 / 0.833).
-     Read %LOCALAPPDATA%/RustTD6/setup.log after the release.
-6. Raise BTD6_VERSION to the new version once matched, bump VERSION, publish (the release builds
-   Windows, macOS and Linux).
-7. Re-run a Mac setup bench (`~/bench.sh`, docs: memory reference) to catch speed regressions.
+- Tell the recorder session and every session: no more recordings. A run made after Steam updated is the new game and
+  would be compared with the old rules.
+- Check which recordings are already new: the header's time, against the game folder's `GameAssembly.dll` time. Move
+  those into their own folder; do not delete them.
+- Do not run setup into the shared `local_extracted`.
+
+## 2. Keep the old data
+
+- Copy the whole old `local_extracted` (manager only) to `~/rrbtd6-data-<old>`; the Mac's `~/rrbtd6-data/<step>` folders
+  stay as they are.
+- `python tools/version_diff.py --snapshot <old>` if step 0 was skipped; the old `GameAssembly.dll` if Steam has not
+  updated yet (stop Steam first).
+
+## 3. Export the new version
+
+Into a new scratch folder, never over the old data:
+
+    python -I tools/extract_all.py --game "<BTD6 folder>" --root <scratch>   # <scratch> holds a copy of tools/
+
+- Read `<scratch>/local_extracted/.extract.log` for `WARNING`, `Traceback`, `FAIL`, `not found`.
+- `python -I tools/asset_check.py <scratch>/local_extracted <old>`: names missing only in the new one are real gaps.
+- `python -I tools/version_output_diff.py <old> <scratch>/local_extracted`: folders that shrank or lost entries.
+- Known strict spots (`tools/assets/build_game_data.py` stops on data it does not know): `GiveCashOnPop: unhandled
+  filter`, `several tag filters`, `assert len(owners) == 1` (MutateDamageOnAbilityModel), `assert gm["type"] ==
+  "GameModel"`. A new Unity version changes the IL2CPP metadata (`tools/il2cpp/type_dump.py`).
+
+## 4. Compare the data and the code
+
+- `python tools/version_diff.py research/snapshots/<old> <scratch>/local_extracted/game`: towers, heroes, bloons,
+  Powers, bosses, items new or changed (which tiers, how many values).
+- `python tools/update/model_types.py <old> <scratch>/local_extracted`: a new model type is a behaviour to decompile,
+  a vanished one that we read is a rework.
+- `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <new>` then `... diff <old> <new>`: the game methods
+  our code cites that changed. Read GONE and CALLS first.
+- `python tools/update/update_report.py <old> <scratch>/local_extracted --write`: recordings the update makes outdated,
+  changed tiers nothing covers, UI sprites and prefabs lost.
+- Native addresses move every build; `tools/il2cpp/decompile.py` rebuilds its method map by itself.
+
+## 5. Record the small set again
+
+- Rebuild the recorder for the new build (`sh tools/mod/build.sh`) and record one scenario; MelonLoader may need an
+  update first.
+- The owner is told before the game opens (it is muted). Into a new folder, so no old recording is overwritten:
+
+      OUT="$PWD/research/dumps/recordings/pending/core_<new>" RECORD_BATCH=1 RECORD_SPEED=10 \
+        sh tools/mod/record.sh $(cat tools/rec/lists/core.txt)
+
+  on the PC only through `pc_game.sh`, at most about 25 per call. Then `canary.txt` for towers and heroes core missed,
+  and `research/dumps/update/rerecord.txt` / `gaps.txt`. `core_knowledge.txt` when a knowledge item changed.
+
+## 6. Replay and fix
+
+- Replay the new core recordings with the current program (old rules): what matches is untouched; what differs, with
+  step 4's lists, is the work.
+- Switch the data to the new extraction, then fix one tower at a time (`.claude/skills/fix-mismatch`), each rule with
+  decompile evidence.
+- `python tools/rec/rec_diff.py --sort research/dumps/recordings/pending research/dumps/recordings` keeps an old
+  recording the game plays the same and moves outdated ones to `pending_<old>/`. Record new ones first; never delete.
+- New towers, heroes, maps: leave out or mark work in progress (`docs/DEVIATIONS.md`) until recorded and matching.
+
+## 7. Release
+
+- Set `BTD6_VERSION`; raise the steps of changed exporters (`sh tools/rec/next_step.sh`).
+- `docs/dev/RELEASE_CHECK.md`, then (owner / manager) `sh tools/publish_data.sh`, commit `tools/hosted_data.json`,
+  bump `VERSION`, publish.
+- Test an update from the previous release: `sh tools/test_update_from.sh`; after the release read the installed app's
+  `setup.log` (the staged tree has no `research/dumps`).

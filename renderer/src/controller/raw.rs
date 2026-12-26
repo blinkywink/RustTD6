@@ -7,19 +7,19 @@ use std::sync::LazyLock;
 /// ("#": a number, as in Mod12.)
 const NAMES: &str = "
     Action AddAllBtn AddBtn AddButton AddCode AddListed AddMonkeyButton AddRestrictionsButton AllModsToggle ApplyAllButton Avatars
-    Back BackButton BannerSettingsBtn Banners BaseTowerButton Browse CamoToggle Cancel CancelButton Card# Cat# CatalogAction
+    Back BackButton BannerSettingsBtn Banners BaseTowerButton BossCheck BossDropdown Browse CamoToggle Cancel CancelButton Card# Cat# CatalogAction
     ChallengesTog Choice# Clear ClearBtn CloseBtn CloseSlotBtn Code CodeInput CollectionViewToggle Confirm ConfirmButton
     ContentBrowserTab ContinueCard ContinueToggle Cosmetic# CosmeticCustom CreateBtn CreateModBtn Custom CustomMapBtn DefaultBtn
     Delete DeleteBtn DoneDescriptionIcon Draft# E# EditBtn EditButton EditDownBtn EditMod EditModNameIcon EditNameBtn
-    EditParameterBtn EditUpBtn EnableCheck EndRoundInput F# FavouriteCheck FavouriteToggle Favourites FlavorDropdown G#
+    EditParameterBtn EditUpBtn EliteCheck EnableCheck EndRoundInput F# FavouriteCheck FavouriteToggle Favourites FlavorDropdown G#
     GalleryNext GalleryPrev Gear Hero# HomeButton I# InfoBtn Input InputField InstaTowerMenuBtn InventoryTab L# LeftBtn LibraryTab
     LikeToggle LinkBtn LinkTypeBtn Lst# M# MKToggle Manager MapMask MapsTog MaxLivesInput MaxTowersInput Minus MinusBtn Mod#
     ModDescription ModEnabledToggle ModListBtn ModNameInput ModOPBtn ModsTog MoreCell MoveDown MoveDownButton MoveUp MoveUpButton
-    NameField New NewCellBtn NextPageBtn NextTrack NotificationPip OKButton OdysseysTog OkButton OpenFolderBtn OpenSlotBtn P#
+    NameField New NewCellBtn NextPageBtn NextTrack NotificationPip OKButton OdysseysTog OkButton OpenFolderBtn OpenSlotBtn Option# P#
     ParagonButton ParameterAmount Pip# PlayBtn PlayButton PlayChallenge Plus PlusBtn Power# PowersTitle PowersToggle PresetsBtn
     PresetsSaveBtn PreviewContentBtn PreviousPageBtn PreviousTrack PublicSwapButton R# RailBloonBtn RailKnowledgeBtn RailMonkeyBtn
     RailPowerBtn RailRoundBtn RefreshBtn RegenToggle RemoveAllBtn RemoveBtn RemoveButton RemoveCommunity Rename ResetAllButton
-    ResetBtn ResetButton ResetSettings RightBtn RoundSetDropdown Row# RustTD# Save SaveButton Search SearchBar SearchField
+    ResetBtn ResetButton ResetSettings RightBtn RoundSetDropdown RoundsetDropdown Row# RustTD# Save SaveButton Search SearchBar SearchField
     SelectTrackButton SellingToggle SettingsBtn ShowMore Skin# SocialShareBtn SortNewest SortPlayed SortPopular
     SpecialConditionInput SpecialConditionsDropdown StartRoundInput StartingCashInput StartingLivesInput Sub# SwitchVisualButton
     T# Tab# Tile# Toggle TrackIcon Trophy# TrophyStoreTab U# UpdateButton UpgradeButton UseMine V#";
@@ -36,6 +36,16 @@ pub fn takes_clicks(name: &str) -> bool {
     SET.contains(key.as_str())
 }
 
+/// Names that take clicks where they stand alone, and are only a picture where they lie on a button: a map's picture, a
+/// NEW ribbon, a map's Monkey Teams, the plus of an Add button, a shared card's upvotes and trophy (nothing to press), a song's note.
+pub fn picture_on_a_button(name: &str) -> bool {
+    matches!(name, "MapMask" | "New" | "Plus" | "LikeToggle" | "TrophyImgTgl" | "TrackIcon" | "SelectTrackButton" | "BtnOnject") || name.strip_prefix("Card").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Names that are a picture with no button under them too, if they're small: the note of the song that plays, the team
+/// badges after a game. (New is the Challenge Editor's own button, Plus the one beside Minus.)
+pub fn picture_by_itself(name: &str) -> bool { name == "TrackIcon" || name.starts_with("Card") && picture_on_a_button(name) }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,7 +54,7 @@ mod tests {
     /// place to go to (lists and panels, where a click beside them closes them; a closure's own argument; no node at all).
     /// "=": the game's own files have it as a button, toggle, dropdown or slider, which the hand finds by itself. That was
     /// not checked here: those files aren't in the repository.
-    const SAME: [(&str, &str, &str); 90] = [
+    const SAME: [(&str, &str, &str); 93] = [
         ("challenge_editor.rs", "Content", ""),
         ("challenge_editor.rs", "ExcludedBg", ""),
         ("challenge_editor.rs", "IncludedBg", ""),
@@ -73,12 +83,14 @@ mod tests {
         ("coop_menu.rs", "drop_path(i)", "="),
         ("coop_menu.rs", "p", ""),
         ("coop_menu.rs", "{name}", "LeftBtn RightBtn"),
+        ("corvus_spellbook.rs", "ROOT", ""),
         ("frontend.rs", "Option{k}", "="),
         ("frontend.rs", "card", "="),
         ("frontend.rs", "p", "Hero0"),
         ("frontend.rs", "path", "Skin0"),
         ("frontend.rs", "row", ""),
         ("game.rs", "i", ""),
+        ("game.rs", "j", ""),
         ("game.rs", "mut g", ""),
         ("geraldo_shop.rs", "ROOT", ""),
         ("hud.rs", "PauseButton", ""),
@@ -104,13 +116,14 @@ mod tests {
         ("mod_browser.rs", "BG", ""),
         ("mod_browser.rs", "Background", ""),
         ("mod_browser.rs", "Close", ""),
+        ("mod_browser.rs", "Playlist", ""), // (A mod's details over the Mod Manager: a click beside them closes them.)
         ("mod_browser.rs", "Content", ""),
         ("mod_browser.rs", "card", "Card0"),
         ("mod_browser.rs", "path", ""),
         ("mod_browser.rs", "row", "="),
         ("mod_browser.rs", "{action}", "Minus Plus"),
         ("mod_browser.rs", "{btn}", "PreviousPageBtn NextPageBtn"),
-        ("mod_browser.rs", "{name}", "SortPopular SortPlayed SortNewest MoveUp MoveDown MoveUpButton MoveDownButton RustTD6 Browse Manager"),
+        ("mod_browser.rs", "{name}", "MoveUpButton MoveDownButton"),
         ("mod_browser.rs", "{row}", "="),
         ("mod_browser.rs", "{tab}", "ContentBrowserTab LibraryTab ChallengesTog MapsTog ModsTog"),
         ("mod_editor.rs", "LinkTypeGroup", ""),
@@ -160,7 +173,8 @@ mod tests {
     fn whatever_takes_a_click_can_be_reached() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let (mut missing, mut found) = (Vec::new(), 0);
-        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+        // (game.rs is the simulation: it has no buttons, and its own closures named `hit`.)
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs") && f.file_name() != "game.rs") {
             let name = file.file_name().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(file.path()).unwrap();
             let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();

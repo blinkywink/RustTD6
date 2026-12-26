@@ -462,6 +462,28 @@ for p in PATHS:
         json.dump(tree, open(os.path.join(OUT, alias + ".json"), "w"), indent=1)
         print(p, sf.name, len(roots), "roots")
         continue
+    if p.startswith("root:"):
+        # A root GameObject of that name in any loaded file (a prefab the container index has no
+        # path for, inside a big asset file: CorvusSpellbook): "root:<name>=<out>".
+        spec, _, alias = p[5:].partition("=")
+        found = None
+        for sf in files.values():
+            for o in sf.objects.values():
+                if o.type.name in ("RectTransform", "Transform"):
+                    t = o.read_typetree()
+                    if t["m_Father"]["m_PathID"] == 0:
+                        go = resolve(o, t["m_GameObject"])
+                        if go is not None and go.read_typetree()["m_Name"] == spec:
+                            found = go
+                            break
+            if found is not None:
+                break
+        if found is None:
+            print(p, "not found")
+            continue
+        json.dump(node(found), open(os.path.join(OUT, (alias or spec) + ".json"), "w"), indent=1)
+        print(p, "dumped")
+        continue
     if p.startswith("scene:"):
         # All root objects of the scene file containing a GameObject named <name>: "scene:<name>=<out>".
         spec, _, alias = p[6:].partition("=")

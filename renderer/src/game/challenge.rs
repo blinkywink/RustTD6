@@ -64,6 +64,10 @@ pub(super) fn apply_mode(mode: &mut crate::data::Mode, c: &Challenge) -> Option<
     }
     if c.end_round >= 0 {
         mode.end_round = (c.end_round as usize).max(mode.start_round);
+    } else if let Some(last) = c.boss.as_ref().and_then(|b| b.rounds.iter().max()) {
+        // (No end round picked: a boss match runs on past its last tier, to round 140 as the boss events do. The
+        // difficulty's own last round would win it at tier 1 on Easy.)
+        mode.end_round = mode.end_round.max((*last).max(0) as usize + 21);
     }
     if c.disable_selling {
         mode.no_sell = true;
@@ -279,6 +283,12 @@ mod tests {
         let g = Game::new(d);
         assert_eq!((g.lives, g.lives_max), (300.0, Some(300.0)), "lives capped at the max");
         assert_eq!((g.round, g.end_round), (19, 50));
+        let boss = |end_round| {
+            let mut d = data();
+            d.challenge = Some(Challenge { end_round, boss: Some(rrbtd6_coop::ChallengeBoss { family: "Bloonarius".into(), elite: false, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec() }), ..Default::default() });
+            Game::new(d).end_round
+        };
+        assert_eq!((boss(-1), boss(60)), (140, 60), "every tier comes, unless the match ends sooner by choice");
         assert!(!g.continue_enabled() && g.no_sell);
         // (Cash: the set, plus nothing from Knowledge here.)
         assert_eq!(g.cash, 1234.0);
@@ -326,6 +336,21 @@ mod tests {
         // Least cash 2000: what's spent counts; nothing past it.
         assert!(g.challenge_cash() < 2000.0);
         assert!(!g.challenge_paragon_ok());
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_heros_levels_go_on_past_five_under_custom_rules() {
+        let mut d = data();
+        d.challenge = Some(Challenge::default());
+        let mut g = Game::new(d);
+        g.cash = 1e9;
+        let hero = g.tower_defs.iter().position(|(x, _)| x == "Quincy").unwrap();
+        let t = place_near(&mut g, hero, 200.0);
+        for level in 2..=20 {
+            assert!(g.upgrade(t, 0), "level {level}");
+        }
+        assert!(g.next_upgrade(t, 0).is_none(), "20 is the top level");
     }
 
     #[test]

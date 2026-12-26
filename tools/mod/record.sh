@@ -72,6 +72,14 @@ done
 # One attempt: 0 when the recording came back. A game that stops writing its recording for
 # STALL seconds (a frozen launch or menu) is killed and counts as a failed attempt.
 STALL="${STALL:-90}"
+# (The recorder quits at once when its profile lock can't be made sure of: never launch again then.)
+lock_failed() {
+  grep -q "profile lock not in place" "$GAME/MelonLoader/Latest.log" 2>/dev/null || return 1
+  echo "record.sh: the profile lock is not in place (self-test failed): stopping, no retry"
+  grep "profile lock\|profile file\|profile write\|profile FileStream" "$GAME/MelonLoader/Latest.log" | tail -25
+  kill_game
+  exit 3
+}
 record_one() {
   sc=$1; name=$(basename "$sc" .json)
   cp "$sc" "$UD/scenario.json" || return 1
@@ -91,10 +99,13 @@ record_one() {
     sleep 1
   done
   sleep 2
+  # (The recorder only plays, and only locks the profile for, a scenario file younger than 15 minutes.)
+  touch "$UD/scenario.json"
   powershell -NoProfile -Command "Start-Process '$URI'"
   # Wait for this run's log (it names the scenario), then for its end.
   started=""
   for i in $(seq 1 60); do
+    lock_failed || true
     if grep -q "scenario $name:" "$GAME/MelonLoader/Latest.log" 2>/dev/null; then started=1; break; fi
     sleep 3
   done
@@ -181,7 +192,7 @@ record_batch() {
   rm -rf "$BD"; mkdir -p "$BD"
   i=0
   for sc in "$@"; do i=$((i+1)); cp "$sc" "$BD/$(printf %05d $i)_$(basename "$sc")"; done
-  failed_once=" "
+  failed_once=" "; dead=0
   while ls "$BD"/*.json >/dev/null 2>&1; do
     kill_game
     for i in $(seq 1 20); do running || break; sleep 1; done
@@ -192,15 +203,36 @@ record_batch() {
       rm -f "$UD/$n.rec" "$UD/$n.fx" "$UD/$n.perf" "$UD/${n}_"*.png 2>/dev/null || true
     done
     sleep 2
+    # (The recorder only plays, and only locks the profile for, batch files younger than 15 minutes at the launch.)
+    touch "$BD"/*.json
     powershell -NoProfile -Command "Start-Process '$URI'"
     started=""
     for i in $(seq 1 60); do
+      lock_failed || true
       if grep -q "SimRecorder\] scenario " "$GAME/MelonLoader/Latest.log" 2>/dev/null; then started=1; break; fi
       sleep 3
     done
+    # (A launch that never reached a scenario isn't the scenario's fault: it doesn't count against it. Its log is
+    # kept under its own name; after two such launches in a row, no more tries: the reason is in the kept log, and
+    # every build in the PC line would wait behind more (2026-12-23: five dead launches cost 17 minutes).)
+    if [ -z "$started" ]; then
+      dead=$((dead+1)); kept="$OUT/launch_dead_$(date +%Y%m%d_%H%M%S).log"
+      cp "$GAME/MelonLoader/Latest.log" "$kept" 2>/dev/null || echo "(no Latest.log)" > "$kept"
+      echo "launch never reached a scenario ($dead in a row), log kept: $kept"
+      if [ "$dead" -ge 2 ]; then
+        echo "LAUNCH DEAD: two launches in a row never reached a scenario, not trying again; logs: $kept and the one before"
+        echo "$(date '+%m-%d %H:%M:%S') two dead launches in a row; last log $kept" >> "$OUT/launch_dead.txt"
+        # (The chain's stop file, when it runs under rerecord_chain.sh: it ends before its next piece.)
+        [ -n "${STOP:-}" ] && touch "$STOP"
+        kill_game
+        return 3
+      fi
+      continue
+    fi
+    dead=0
     seen=0; last=-1; still=0
-    while :; do
-      [ -n "$started" ] || break
+    # (Each "finished" line once: its recording is copied out.)
+    collect() {
       lines=$(grep "SimRecorder finished " "$GAME/MelonLoader/Latest.log" 2>/dev/null || true)
       n=$(printf '%s' "$lines" | grep -c . || true)
       while [ "$seen" -lt "$n" ]; do
@@ -211,7 +243,13 @@ record_batch() {
         for w in 1 2 3 4 5; do [ -f "$UD/$name.rec" ] && break; sleep 1; done
         if copy_out "$name"; then echo "$name: SimRecorder done: $res"; else echo "$name: FAILED (no recording; $res)"; fi
       done
-      running || break
+    }
+    while :; do
+      [ -n "$started" ] || break
+      collect
+      # (Read once more after the game has gone: the last scenario's line can land between the read and this check
+      # (2026-12-23: cmb1880 finished ok as the game quit, and its recording stayed in UserData).)
+      running || { collect; break; }
       cur=$(ls "$BD"/*.json 2>/dev/null | head -1); cur=$(basename "${cur:-x}" .json); cur=${cur#*_}
       size=$(( $(stat -c %s "$UD/$cur.rec" 2>/dev/null || echo 0) + $(grep -cv "on screen:" "$GAME/MelonLoader/Latest.log" 2>/dev/null || echo 0) + $(stat -c %s "$UD/$cur.perf" 2>/dev/null || echo 0) ))
       # (The log counts in lines, without the "on screen:" ones a menu stuck behind a popup keeps printing.)

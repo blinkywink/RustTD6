@@ -11,6 +11,8 @@
 // rate limited per address, so guessing codes gets nowhere. Only the secret's hash is stored.
 // No cookies, no logs of invites, no cross-site access (no CORS headers).
 
+import { crashRoute, crashCleanup } from "./crash.js";
+
 const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_LEN = 8;
 const TTL_SECONDS = 6 * 60 * 60;
@@ -29,11 +31,17 @@ export default {
   // Hourly: expired codes go (lookups ignore them anyway).
   async scheduled(_event, env) {
     await env.DB.prepare("DELETE FROM rooms WHERE expires < ?").bind(now()).run();
+    await crashCleanup(env);
   },
 };
 
 async function route(request, env) {
   const path = new URL(request.url).pathname;
+  // Crash reports (crash.js).
+  if (path === "/crash" || path.startsWith("/crashes")) {
+    const answer = await crashRoute(request, env, path);
+    if (answer) return answer;
+  }
   if (path === "/api/rooms") {
     return request.method === "POST" ? create(request, env) : json({ error: "method" }, 405);
   }

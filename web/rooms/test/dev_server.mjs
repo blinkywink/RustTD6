@@ -7,9 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.js";
 
-export function environment({ lookups = 20, creates = 10 } = {}) {
+export function environment({ lookups = 20, creates = 10, crashes = 5 } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0002_crashes.sql", import.meta.url), "utf8"));
   const statement = (sql) => {
     const s = db.prepare(sql);
     let args = [];
@@ -17,6 +18,7 @@ export function environment({ lookups = 20, creates = 10 } = {}) {
       bind: (...a) => { args = a; return bound; },
       run: async () => { const r = s.run(...args); return { meta: { changes: Number(r.changes) } }; },
       first: async () => s.get(...args) ?? null,
+      all: async () => ({ results: s.all(...args) }),
     };
     return bound;
   };
@@ -31,7 +33,7 @@ export function environment({ lookups = 20, creates = 10 } = {}) {
       },
     };
   };
-  return { DB: { prepare: statement }, LOOKUPS: limiter(lookups), CREATES: limiter(creates), sqlite: db };
+  return { DB: { prepare: statement }, LOOKUPS: limiter(lookups), CREATES: limiter(creates), CRASHES: limiter(crashes), sqlite: db };
 }
 
 export function serve(env, port = 0) {

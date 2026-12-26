@@ -91,7 +91,9 @@ pub fn drain(root: &Path, game: &mut crate::game::Game) {
     };
     let root = root.to_path_buf();
     std::thread::spawn(move || {
-        let _ = save(&root, &snapshot);
+        if let Err(e) = save(&root, &snapshot) {
+            crate::shader_guard::save_failed(e);
+        }
     });
 }
 

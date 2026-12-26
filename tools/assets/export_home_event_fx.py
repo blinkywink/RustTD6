@@ -93,5 +93,6 @@ for pid, o in af.objects.items():
     ep.write_effect_json(data, fx)
     placed.append({"effect": name, "object": path, "pos": [float(x) for x in w[:3, 3]], "events": events})
 out = root / "models/mainmenu_anim/event_fx.json"
+out.parent.mkdir(parents=True, exist_ok=True)  # (runs beside the step that makes the folder)
 out.write_text(json.dumps(placed, indent=1))
 print("Home event effects:", [(p["object"], p["events"]) for p in placed])

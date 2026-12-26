@@ -13,7 +13,7 @@ use crate::game::DetMinMax;
 use serde::Deserialize;
 
 /// A spawner's forward splitter as exported.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct SpawnerDef {
     pub kind: String,
     /// Path ids (`MapPath::id`), in the splitter's order.
@@ -41,7 +41,7 @@ pub struct SpawnerDef {
     pub rules: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rrbtd6_snap::Snap)]
 pub enum SpawnRoute {
     Alternate { active: Vec<usize>, per: i32, offset: i32, no_loop: bool },
     Moab { active: Vec<usize>, bloons: Vec<usize>, moabs: Vec<usize> },
@@ -133,6 +133,12 @@ impl SpawnRoute {
 
     /// Splitter.SpawnRout(emissionIndex, round (0-based), bloon). None: nothing to route on.
     pub fn route(&self, emission: i32, round: i32, bloon_tags: &[String]) -> Option<usize> {
+        self.route_boss(emission, round, bloon_tags, bloon_tags.iter().any(|t| t == "Boss"))
+    }
+
+    /// `route` with the bloon's BloonModel.isBoss: VERIFIED-DECOMP P-RULEISBOSS, RuleBossBloon.RulePassed
+    /// (58.2 @0x18182c640) returns it, not the Boss tag, which Dreadbloon's rocks have without it.
+    pub fn route_boss(&self, emission: i32, round: i32, bloon_tags: &[String], is_boss: bool) -> Option<usize> {
         let at = |list: &[usize], i: i32| (!list.is_empty()).then(|| list[i.rem_euclid(list.len() as i32) as usize]);
         // Moab and tag splitters fall back on every active path when the chosen list is empty.
         let or_active = |list: &'_ [usize], active: &[usize]| at(if list.is_empty() { active } else { list }, emission);
@@ -168,7 +174,7 @@ impl SpawnRoute {
             // SpawnRout: the first active path whose rule passes, else the last active path.
             SpawnRoute::Rule { rules, active } => {
                 let passes = |rule: &str| match rule {
-                    "RuleBossBloon" => bloon_tags.iter().any(|t| t == "Boss"),
+                    "RuleBossBloon" => is_boss,
                     "RulePrimeNumberRound" => is_prime(round + 1),
                     _ => false,
                 };
@@ -192,6 +198,9 @@ mod tests {
         let def = SpawnerDef { kind: "RuleSplitter".into(), paths: vec![0, 1, 2], rules: vec!["RuleBossBloon".into(), "RulePrimeNumberRound".into()], ..Default::default() };
         let r = SpawnRoute::new(&def, all).unwrap();
         assert_eq!(r.route(0, 3, &tags(&["Boss"])), Some(0));
+        // A Dreadbloon rock: the Boss tag without isBoss.
+        assert_eq!(r.route_boss(0, 4, &tags(&["Moabs", "Boss", "Rock"]), false), Some(1));
+        assert_eq!(r.route_boss(0, 5, &tags(&["Moabs", "Boss", "Rock"]), false), Some(2));
         // Round index 4 is round 5, a prime.
         assert_eq!(r.route(0, 4, &tags(&["Red"])), Some(1));
         assert_eq!(r.route(0, 5, &tags(&["Red"])), Some(2));

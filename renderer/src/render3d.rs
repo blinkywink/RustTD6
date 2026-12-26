@@ -109,10 +109,20 @@ thread_local! {
     /// their transparent corners don't hide what is drawn after them.
     static SPRITE_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(false))
         .expect("sprite shader");
+    /// The towers' ground shadows (NinjaKiwi/BTD6/Shadow: ZTest Always) over the parts drawn before them (Model::below).
+    static SHADOW_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, {
+        let mut p = sprite_params(false);
+        p.pipeline_params.depth_test = Comparison::Always;
+        p
+    }).expect("shadow shader");
+    static SHADOWS_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
     static ADD_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(true))
         .expect("additive sprite shader");
 }
+
+/// While on, the plain sprites drawn are ground shadows over all that is drawn already, whatever its height.
+pub fn set_shadows_over(on: bool) { SHADOWS_OVER.with(|s| s.set(on)); }
 
 /// Runs `f` with the sprite material: a mod's `sprites` override while one is active in a match's
 /// world pass (`mod_shaders`), else the stock one. Without mods this reads one thread-local flag.
@@ -120,7 +130,7 @@ fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
     if let Some(m) = crate::mod_shaders::sprite_override(additive) {
         return f(&m);
     }
-    if additive { ADD_MAT.with(f) } else { SPRITE_MAT.with(f) }
+    if additive { ADD_MAT.with(f) } else if SHADOWS_OVER.with(|s| s.get()) { SHADOW_MAT.with(f) } else { SPRITE_MAT.with(f) }
 }
 
 /// `flat_sprite_tinted`, blended additively. With `beam` the texture's middle row runs the
@@ -157,6 +167,25 @@ fn turned(fwd: Vec2, view: Vec3) -> (Vec3, Vec3) {
     if right.length_squared() < 1e-8 { right = vec3(fwd.y, 0.0, -fwd.x); }
     let right = right.normalize();
     (gl(right.x, right.y, right.z), gl(along.x, along.y, along.z))
+}
+
+/// A sprite display's quad (UnityDisplayNode.isSprite): in the plane facing the stock camera (pitched 60 degrees), its
+/// long side along `dir` in that plane (x right, y up the screen).
+pub fn facing_sprite(tex: &Texture2D, at: [f32; 3], w: f32, h: f32, pivot: [f32; 2], dir: [f32; 2], color: [u8; 4], additive: bool) {
+    let d = vec2(dir[0], dir[1]).normalize_or_zero();
+    let (r3, f3) = match MOD_VIEW.with(|v| v.get()) {
+        Some((right, up, _)) => (right * d.y - up * d.x, right * d.x + up * d.y),
+        None => { let in_plane = |v: Vec2| gl(v.x, v.y * 0.5, v.y * 0.866_025_4); (in_plane(vec2(d.y, -d.x)), in_plane(d)) }
+    };
+    let v = |u: f32, vv: f32| Vertex {
+        position: gl(at[0], at[1], at[2]) + r3 * ((u - pivot[0]) * w) + f3 * ((vv - pivot[1]) * h),
+        uv: vec2(u, 1.0 - vv), color, normal: Vec4::ZERO,
+    };
+    with_sprite_mat(additive, |m| {
+        gl_use_material(m);
+        draw_geometry(&[v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)], &[0, 1, 2, 0, 2, 3], Some(tex));
+        gl_use_default_material();
+    });
 }
 
 fn draw_sprite_mesh(mesh: &Mesh) {
@@ -266,10 +295,22 @@ pub fn decorations() -> u8 {
     }
 }
 
+thread_local! {
+    /// The towers' outline material and the camera's forward, for the models' hulls (set each frame).
+    static HULL_MAT: std::cell::RefCell<Option<(Material, Vec3)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_hull_material(mat: &Material, forward: Vec3) {
+    HULL_MAT.with(|m| *m.borrow_mut() = Some((mat.clone(), forward)));
+}
+
 pub struct Model {
     /// CPU meshes retained for streaming/transformed draws. Before directly
     /// editing map geometry/materials, call `invalidate_map_geometry`.
     pub parts: Vec<Mesh>,
+    /// A projectile's outline (hull.bin): the part it goes round and its mesh, coloured, the normal's w its width in world
+    /// units. Drawn before the parts by the `draw_at` family, which only shows the silhouette.
+    hulls: Vec<(usize, Mesh)>,
     pub names: Vec<String>,
     paths: Vec<String>,
     hidden: Vec<bool>,
@@ -292,6 +333,9 @@ pub struct Model {
     /// Per part: 0 opaque, 1 alpha blended, 2 additive (a map scene's transparent standard
     /// materials, tools/assets/export_map_blend.py's blend.json), drawn after the opaque parts.
     pub blend: Vec<u8>,
+    /// Per part: its material's render queue is below the towers' ground shadows' (queue.json, a map's grass and ground:
+    /// tools/assets/export_map_blend.py). Those are drawn first, then the shadows over them, then everything else.
+    pub below: Vec<bool>,
     /// Per part: moved by the map's prop animation (motion_paths.json, map_motion.rs), so drawn
     /// from its live vertices instead of the static map batches.
     pub dynamic: Vec<bool>,
@@ -342,6 +386,8 @@ pub struct TweenAnim {
     turns: f32,
     offset: f32,
     axis: Vec3,
+    /// CustomRotationAnimator.Awake (@0x180522480): the offset is a whole random angle, Range(0, 360).
+    random_angle: bool,
 }
 
 impl TweenAnim {
@@ -352,14 +398,23 @@ impl TweenAnim {
         self.curve.eval(if self.looping { p.rem_euclid(1.0) } else { p.min(1.0) })
     }
 
-    fn parse(v: &serde_json::Value) -> Option<TweenAnim> {
+    /// CustomRotationAnimator.UpdateAnimation (@0x1804e3600): the target's local rotation.
+    pub(crate) fn turn(&self, seconds: f32) -> Quat {
+        self.turn_from(seconds, self.offset)
+    }
+
+    fn turn_from(&self, seconds: f32, offset: f32) -> Quat {
+        Quat::from_axis_angle(self.axis.normalize_or_zero(), (self.value(seconds) * self.turns * 360.0 + offset).to_radians())
+    }
+
+    pub(crate) fn parse(v: &serde_json::Value) -> Option<TweenAnim> {
         let keys = v["keys"].as_array()?.iter().filter_map(|k| {
             let k = k.as_array()?;
             Some([k.first()?.as_f64()? as f32, k.get(1)?.as_f64()? as f32, k.get(2)?.as_f64()? as f32, k.get(3)?.as_f64()? as f32])
         }).collect();
         let f = |n: &str, d: f64| v[n].as_f64().unwrap_or(d) as f32;
         let axis = v["axis"].as_array().map_or(Vec3::Y, |a| { let c = |i: usize, d: f64| a.get(i).and_then(|x| x.as_f64()).unwrap_or(d) as f32; vec3(c(0, 0.0), c(1, 1.0), c(2, 0.0)) });
-        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis })
+        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis, random_angle: v["random_angle"].as_bool().unwrap_or(false) })
     }
 }
 
@@ -380,9 +435,10 @@ pub struct Tween {
 }
 
 impl Tween {
-    /// The move from the exported pose to this one, `seconds` after the projectile was made.
-    fn matrix(&self, seconds: f32) -> Mat4 {
-        let r = self.rot.as_ref().map_or(self.base_rot, |a| Quat::from_axis_angle(a.axis.normalize_or_zero(), (a.value(seconds) * a.turns * 360.0 + a.offset).to_radians()));
+    /// The move from the exported pose to this one, `seconds` after the projectile was made. `chance`: its own random number,
+    /// 0 to 1 (the display's, never the simulation's), for an animator that starts at a random angle.
+    fn matrix(&self, seconds: f32, chance: f32) -> Mat4 {
+        let r = self.rot.as_ref().map_or(self.base_rot, |a| if a.random_angle { a.turn_from(seconds, (chance * 360.0).floor()) } else { a.turn(seconds) });
         let s = self.scale.as_ref().map_or(self.base_scale, |a| self.base_scale * a.value(seconds));
         self.p * Mat4::from_scale_rotation_translation(s, r, Vec3::ZERO) * self.base_inv * self.p_inv
     }
@@ -469,6 +525,145 @@ fn with_opaque_mat<R>(f: impl FnOnce(&Material) -> R) -> R {
     OPAQUE_MAT.with(f)
 }
 
+/// The two line displays with a shader of their own, translated in shaders/Shader_Graphs_BeamLight(Mesh).json: `u` runs across the
+/// beam, `v` along it. Their variant for a transparent surface (the materials' keyword): the sides fade out; C.a is _EdgeClip.
+const BEAM_FS: &str = r#"#version 100
+precision highp float;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform vec4 A;
+uniform vec4 B;
+uniform vec4 C;
+uniform vec4 P;
+void main() {
+    float q = uv.x * (1.0 - uv.x);
+    if (P.w < 0.5) {
+        float a = (pow(clamp(q, 0.0, 1.0), 1.04) - 0.217637643) * 3.0 + 0.217637643;
+        float m = a * P.z;
+        vec3 k = clamp(vec3(m) - vec3(0.5, 1.0, 1.0), 0.0, 1.0);
+        vec3 c = clamp(m, 0.0, 1.0) * (A.rgb * A.a - B.rgb) + B.rgb;
+        c += k * (vec3(B.a) - c);
+        vec2 t = fract(uv + P.xy);
+        float glow = texture2D(Texture, vec2(t.x, 1.0 - t.y)).b;
+        gl_FragColor = vec4(c + vec3(glow), clamp((q - C.a) * 10.0 + glow, 0.0, 1.0));
+    } else {
+        float x = clamp((q - (0.05 * P.z + 0.1)) * 5.47 + 0.4, 0.0, 1.0);
+        float y = clamp(((q - (P.x + 0.07)) * 33.3333359 - 0.275 * P.z) * 5.0, 0.0, 1.0);
+        vec3 c = mix(B.rgb, A.rgb, x);
+        gl_FragColor = vec4(mix(c, C.rgb, y), clamp((q - C.a) * 11.166667 + 0.6 - (P.z * 0.22 + 0.1), 0.0, 1.0));
+    }
+}"#;
+const BEAM_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying highp vec2 uv;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    uv = texcoord;
+}"#;
+
+thread_local! {
+    static BEAM_MAT: std::cell::OnceCell<Option<Material>> = const { std::cell::OnceCell::new() };
+}
+
+/// Ray of Doom's and Plasma Accelerator's beam display: its quad, texture and material values.
+pub struct BeamQuad {
+    /// Across, along, u, v.
+    verts: Vec<[f32; 4]>,
+    idx: Vec<u16>,
+    tex: Option<Texture2D>,
+    mesh_kind: bool,
+    a: Vec4,
+    b: Vec4,
+    c: Vec4,
+    /// Texture speed x / y, the sine's speed, _BeamPower or _Beam_Width.
+    speed: [f64; 3],
+    power: f32,
+}
+
+impl BeamQuad {
+    pub fn load(dir: &Path) -> Option<BeamQuad> {
+        let meta: serde_json::Value = serde_json::from_str(&crate::packed::read_to_string(&dir.join("meta.json")).ok()?).ok()?;
+        let part = &meta["parts"][0];
+        let mesh_kind = match part["shader"].as_str()? {
+            "Shader Graphs/BeamLight" => false,
+            "Shader Graphs/BeamLightMesh" => true,
+            _ => return None,
+        };
+        let col = |k: &str, w: f32| {
+            let v = &part["props"]["colors"][k];
+            let f = |i: usize| v[i].as_f64().unwrap_or(0.0) as f32;
+            vec4(f(0), f(1), f(2), w)
+        };
+        let fl = |k: &str| part["props"]["floats"][k].as_f64().unwrap_or(0.0);
+        let vb = crate::packed::read(&dir.join("verts.bin")).ok()?;
+        let f = |o: usize| vb.get(o * 4..o * 4 + 4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
+        let verts = (0..vb.len() / 20).filter_map(|i| Some([f(i * 5)?, f(i * 5 + 2)?, f(i * 5 + 3)?, f(i * 5 + 4)?])).collect();
+        let idx = crate::packed::read(&dir.join("idx.bin")).ok()?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u16).collect();
+        let tex = part["texture"].as_str().and_then(|t| crate::packed::read(&dir.join(t)).ok()).map(|b| {
+            let t = Texture2D::from_file_with_format(&b, None);
+            t.set_filter(FilterMode::Linear);
+            t
+        });
+        let sp = &part["props"]["colors"]["_Speed"];
+        Some(if mesh_kind {
+            BeamQuad { verts, idx, tex, mesh_kind, a: col("_Glow_Dark", 1.0), b: col("_Glow_Light", 1.0), c: col("_Beam_Colour", fl("_EdgeClip") as f32), speed: [0.0, 0.0, fl("_Pulse_Speed")], power: fl("_Beam_Width") as f32 }
+        } else {
+            BeamQuad {
+                verts,
+                idx,
+                tex,
+                mesh_kind,
+                a: col("_Color1", fl("_Color1Power") as f32),
+                b: col("_Color2", fl("_Float") as f32),
+                c: vec4(0.0, 0.0, 0.0, fl("_EdgeClip") as f32),
+                speed: [sp[0].as_f64().unwrap_or(0.0), sp[1].as_f64().unwrap_or(0.0), fl("_sinSpeed")],
+                power: fl("_BeamPower") as f32,
+            }
+        })
+    }
+
+    /// At `at`, along `dir`, `k` times as long as made, at the shader's `time` in seconds.
+    pub fn draw(&self, at: [f32; 3], dir: [f32; 2], k: f32, time: f64) {
+        if k <= 0.0 {
+            return;
+        }
+        let fwd = vec2(dir[0], dir[1]).normalize_or_zero();
+        let right = vec2(fwd.y, -fwd.x);
+        let turn = MOD_VIEW.with(|v| v.get()).map(|b| turned(fwd, b.2));
+        let verts: Vec<Vertex> = self.verts.iter().map(|v| {
+            let position = match turn {
+                Some((r3, f3)) => gl(at[0], at[1], at[2]) + r3 * v[0] + f3 * (v[1] * k),
+                None => { let p = vec2(at[0], at[2]) + right * v[0] + fwd * (v[1] * k); gl(p.x, at[1], p.y) }
+            };
+            Vertex { position, uv: vec2(v[2], v[3]), color: [255; 4], normal: Vec4::ZERO }
+        }).collect();
+        let wave = (time * self.speed[2]).sin() as f32;
+        let p = if self.mesh_kind {
+            vec4(self.power, 0.0, wave + 1.0, 1.0)
+        } else {
+            vec4((time * self.speed[0]).rem_euclid(1.0) as f32, (time * self.speed[1]).rem_euclid(1.0) as f32, wave * 0.3 + self.power, 0.0)
+        };
+        BEAM_MAT.with(|m| {
+            let m = m.get_or_init(|| {
+                let uniforms = ["A", "B", "C", "P"].map(|n| UniformDesc::new(n, UniformType::Float4)).to_vec();
+                load_material(ShaderSource::Glsl { vertex: BEAM_VS, fragment: BEAM_FS }, MaterialParams { uniforms, ..sprite_params(false) }).ok()
+            });
+            let Some(m) = m else { return };
+            m.set_uniform("A", self.a);
+            m.set_uniform("B", self.b);
+            m.set_uniform("C", self.c);
+            m.set_uniform("P", p);
+            gl_use_material(m);
+            draw_geometry(&verts, &self.idx, self.tex.as_ref());
+            gl_use_default_material();
+        });
+    }
+}
+
 fn draw_grad(mesh: &Mesh, g: &Grad) {
     GRAD_MAT.with(|m| {
         let m = m.get_or_init(|| {
@@ -505,14 +700,16 @@ fn draw_grad(mesh: &Mesh, g: &Grad) {
 impl Model {
     pub async fn load(dir: &Path) -> Option<Model> {
         let worker_dir=dir.to_owned();
-        let (meta,vb,ib,cb,nb)=crate::load_work::spawn(move||{
+        let (meta,vb,ib,cb,nb,hb)=crate::load_work::spawn(move||{
             let meta:serde_json::Value=serde_json::from_str(&std::fs::read_to_string(worker_dir.join("meta.json")).ok()?).ok()?;
             Some((meta,crate::packed::read(&worker_dir.join("verts.bin")).ok()?,crate::packed::read(&worker_dir.join("idx.bin")).ok()?,crate::packed::read(&worker_dir.join("colors.bin")).unwrap_or_default(),
-                  crate::packed::read(&worker_dir.join("normals.bin")).unwrap_or_default()))
+                  crate::packed::read(&worker_dir.join("normals.bin")).unwrap_or_default(),
+                  crate::packed::read(&worker_dir.join("hull.bin")).unwrap_or_default()))
         }).await?;
         let mut budget=crate::load_work::Budget::new();
         let f = |o: usize| f32::from_le_bytes(vb[o..o + 4].try_into().unwrap());
         let mut parts = Vec::new();
+        let mut hulls: Vec<(usize, Mesh)> = Vec::new();
         // Each mesh's meta.json part (a part split in pieces gives several): for tweens.json.
         let mut mesh_part: Vec<usize> = Vec::new();
         let mut part_mats: Vec<String> = Vec::new();
@@ -560,10 +757,10 @@ impl Model {
             // Map textures (up to 4096^2) are seen at about the window's width: below 2048 px the
             // full-size level is never what the game's trilinear sampling shows, so it's
             // uploaded as its 2x box-filtered mip (a quarter of the memory).
-            let half = screen_width() * screen_dpi_scale() <= 2048.0;
+            let half = screen_width() * screen_dpi_scale() <= 2048.0 && !no_mips();
             // (One uploaded at full size, with the game's compressed data, uploads that: the
-            // halved ones keep their box-filtered mip.)
-            let compressed: Vec<bool> = paths.iter().map(|p| bct_size(p).is_some_and(|(w, h)| !(half && w > 2048 && h > 1024))).collect();
+            // halved ones keep their box-filtered mip. One installed without a PNG, In The Loop's ground, uploads it too.)
+            let compressed: Vec<bool> = paths.iter().map(|p| bct_size(p).is_some_and(|(w, h)| !(half && w > 2048 && h > 1024 && half_variant(p).exists()))).collect();
             let worker_paths: Vec<std::path::PathBuf> = paths.iter().zip(&compressed).filter(|(_, c)| !**c).map(|(p, _)| half_variant(p)).collect();
             let mut imgs=crate::load_work::spawn(move||decode_batch(&worker_paths)
                 .into_iter()
@@ -633,6 +830,15 @@ impl Model {
             for (selection,ci) in chunks {
                 let cv=if selection.is_empty(){verts.clone()}else{selection.iter().map(|&i|verts[i as usize]).collect()};
                 mesh_part.push(part_index);
+                if let Some(h) = p["hull"].as_u64().map(|h| h as usize).filter(|h| (h + vcount) * 28 <= hb.len()) {
+                    let hf = |k: usize, i: usize| f32::from_le_bytes(hb[(h + k) * 28 + i * 4..(h + k) * 28 + i * 4 + 4].try_into().unwrap());
+                    let vertices = cv.iter().enumerate().map(|(j, v)| {
+                        let k = selection.get(j).map_or(j, |&i| i as usize);
+                        let c = [3, 4, 5].map(|i| (hf(k, i).clamp(0.0, 1.0) * 255.0) as u8);
+                        Vertex { uv: Vec2::ZERO, color: [c[0], c[1], c[2], 255], normal: gl(hf(k, 0), hf(k, 1), hf(k, 2)).extend(hf(k, 6)), ..*v }
+                    }).collect();
+                    hulls.push((parts.len(), Mesh { vertices, indices: ci.clone(), texture: None }));
+                }
                 parts.push(Mesh { vertices: cv, indices: ci, texture: tex.clone() });
                 names.push(p["name"].as_str().unwrap_or("").to_string());
                 part_mats.push(p["material"].as_str().unwrap_or("").to_string());
@@ -647,13 +853,15 @@ impl Model {
         // blend.json: the scene's transparent materials by name (alpha / add).
         let blend_by: std::collections::HashMap<String, String> = std::fs::read_to_string(dir.join("blend.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let blend: Vec<u8> = part_mats.iter().zip(&fxs).map(|(m, fx)| if fx.is_some() { 0 } else { match blend_by.get(m).map(String::as_str) { Some("add") => 2, Some(_) => 1, None => 0 } }).collect();
+        let queue_by: std::collections::HashMap<String, i64> = std::fs::read_to_string(dir.join("queue.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let below: Vec<bool> = part_mats.iter().zip(&names).map(|(m, n)| !queue_by.is_empty() && (queue_by.contains_key(m) || queue_by.contains_key(&format!("{n}/{m}")))).collect();
         let moving: std::collections::HashSet<String> = std::fs::read_to_string(dir.join("motion_paths.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let dynamic: Vec<bool> = scene_paths.iter().map(|p| moving.contains(p)).collect();
         let mut transparent_order: Vec<usize> = (0..parts.len()).filter(|&i| fxs[i].as_ref().is_some_and(|f| f.shader.transparent)).collect();
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
         let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
-        let mut model=Model { parts, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, dynamic, gpu_parts: Default::default(), tweens };
+        let mut model=Model { parts, hulls, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), tweens };
         model.sync_decorations();
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){
             model.gpu_map=crate::static_map::Geometry::build(&model,&mut budget).await;
@@ -746,35 +954,46 @@ impl Model {
     /// Opaque parts first, then the transparent translated-shader ones (water ripples, edges,
     /// waterfalls) by render queue, as Unity orders them.
     pub fn draw(&self) {
-        self.draw_inner(opaque_batching(),get_time() as f32);
+        self.draw_inner(opaque_batching(),crate::fx::now());
     }
     /// With shader time `time` rather than the clock.
     pub fn draw_with_time(&self, time: f32) { self.draw_inner(opaque_batching(), time); }
 
     /// Identity-transform, unclipped map pass. Menu worlds and mutable prop
     /// models deliberately retain the streaming path.
-    pub fn draw_map(&self,viewport:Option<(i32,i32,i32,i32)>){self.draw_map_inner(viewport,get_time() as f32);}
+    /// `layer`: Some(true) the parts below the towers' shadows, Some(false) the others, None both.
+    pub fn draw_map(&self,viewport:Option<(i32,i32,i32,i32)>,layer:Option<bool>){self.draw_map_layer(viewport,crate::fx::now(),layer);}
+    /// Whether some parts are drawn before the towers' ground shadows (`below`).
+    pub fn has_below(&self)->bool{self.below.iter().any(|&b|b)}
+    fn in_layer(&self,i:usize,layer:Option<bool>)->bool{layer.is_none_or(|l|l==self.below.get(i).copied().unwrap_or(false))}
+    /// The parts in drawing order: those below the shadows first.
+    pub fn draw_order(&self)->impl Iterator<Item=usize>+'_{
+        let n=self.parts.len();let of=move|want:bool|(0..n).filter(move|&i|self.below.get(i).copied().unwrap_or(false)==want);
+        of(true).chain(of(false))
+    }
     /// Drop immutable buffers before editing a map's vertices, indices or
     /// materials. Visibility changes already use the safe streaming fallback.
     #[allow(dead_code)]
     pub fn invalidate_map_geometry(&mut self){self.gpu_map=None;}
-    fn draw_map_inner(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32)->Option<crate::static_map::DrawStats>{
-        let Some(gpu)=self.gpu_map.as_ref().filter(|_|std::env::var_os("RRBTD6_PARTS").is_none())else{self.draw_inner(opaque_batching(),time);return None;};
+    fn draw_map_inner(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32)->Option<crate::static_map::DrawStats>{self.draw_map_layer(viewport,time,None)}
+    fn draw_map_layer(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32,layer:Option<bool>)->Option<crate::static_map::DrawStats>{
+        let Some(gpu)=self.gpu_map.as_ref().filter(|_|std::env::var_os("RRBTD6_PARTS").is_none())else{self.draw_layer(opaque_batching(),time,layer);return None;};
         gl_use_default_material();
         let vp=unsafe{get_internal_gl()}.quad_gl.get_projection_matrix()*Mat4::from_scale(vec3(1.0,1.0,-1.0));
-        let stats=gpu.draw(&self.hidden,viewport,|i|{
+        let stats=gpu.draw(&self.hidden,viewport,layer,|i|{
             match (&self.grads[i],&self.fx[i]){
                 (_,Some(fx))=>fx.draw(&self.parts[i],vp,time),
                 (Some(g),None)=>draw_grad(&self.parts[i],g),
                 (None,None)=>with_opaque_mat(|mat|{gl_use_material(mat);draw_mesh(&self.parts[i]);gl_use_default_material();}),
             }
         });
-        self.draw_blended();
-        for &i in &self.transparent_order{if !self.hidden[i]{if let Some(fx)=&self.fx[i]{fx.draw(&self.parts[i],vp,time);}}}
+        self.draw_blended(layer);
+        for &i in &self.transparent_order{if !self.hidden[i]&&self.in_layer(i,layer){if let Some(fx)=&self.fx[i]{fx.draw(&self.parts[i],vp,time);}}}
         gl_use_default_material();Some(stats)
     }
 
-    fn draw_inner(&self,batch:bool,time:f32) {
+    fn draw_inner(&self,batch:bool,time:f32) {self.draw_layer(batch,time,None);}
+    fn draw_layer(&self,batch:bool,time:f32,layer:Option<bool>) {
         let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
         let range: Option<(usize, usize)> = std::env::var("RRBTD6_PARTS").ok().and_then(|v| {
             let (a, b) = v.split_once("..")?;
@@ -782,8 +1001,9 @@ impl Model {
         });
         with_opaque_mat(|mat| {
             let mut opaque=false;
-            for (i, ((m, g), fx)) in self.parts.iter().zip(&self.grads).zip(&self.fx).enumerate() {
-                if self.hidden[i] || self.blend.get(i).is_some_and(|&b| b > 0) { continue; }
+            for i in self.draw_order() {
+                let (m, g, fx) = (&self.parts[i], &self.grads[i], &self.fx[i]);
+                if self.hidden[i] || !self.in_layer(i, layer) || self.blend.get(i).is_some_and(|&b| b > 0) { continue; }
                 if range.is_some_and(|(a, b)| i < a || i >= b) {
                     continue;
                 }
@@ -802,9 +1022,9 @@ impl Model {
             }
             if opaque{gl_use_default_material();}
         });
-        self.draw_blended();
+        self.draw_blended(layer);
         for &i in &self.transparent_order {
-            if self.hidden[i] { continue; }
+            if self.hidden[i] || !self.in_layer(i, layer) { continue; }
             if let Some(fx) = &self.fx[i] {
                 fx.draw(&self.parts[i], vp, time);
             }
@@ -813,13 +1033,13 @@ impl Model {
 
     /// The parts with a transparent standard material: alpha blended or additive, depth tested
     /// and not written (Unity's transparent queue), after the opaque ones.
-    fn draw_blended(&self) {
+    fn draw_blended(&self, layer: Option<bool>) {
         if !self.blend.iter().any(|&b| b > 0) {
             return;
         }
         for (i, m) in self.parts.iter().enumerate() {
             let b = self.blend.get(i).copied().unwrap_or(0);
-            if b == 0 || self.hidden[i] {
+            if b == 0 || self.hidden[i] || !self.in_layer(i, layer) {
                 continue;
             }
             with_sprite_mat(b == 2, gl_use_material);
@@ -837,24 +1057,25 @@ impl Model {
 
     /// `draw_at` for a projectile `seconds` old: a model with tweens is posed on the CPU (each
     /// tweened mesh moved by its tweens, deepest first), else as `draw_at`.
-    pub fn draw_at_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, scratch: &mut Vec<Vertex>) {
+    pub fn draw_at_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>) {
         if self.tweens.is_empty() {
             return self.draw_at(pos, yaw, scratch);
         }
-        self.draw_posed(pos, yaw, seconds, scratch, None);
+        self.draw_posed(pos, yaw, seconds, chance, scratch, None);
     }
 
     /// `draw_at_aged` posed on the CPU, the vertex colours multiplied by `tint` (a mod's; the GPU
     /// instances share one buffer, so a tinted model can't be one). Translated-shader parts don't
     /// read the vertex colour.
-    pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
+    pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
         let mut moves: Vec<Option<Mat4>> = vec![None; self.parts.len()];
         for t in &self.tweens {
-            let m = t.matrix(seconds);
+            let m = t.matrix(seconds, chance);
             for &i in &t.meshes {
                 moves[i] = Some(m * moves[i].unwrap_or(Mat4::IDENTITY));
             }
         }
+        self.draw_hulls(pos, yaw, scratch, &moves);
         let (s, c) = yaw.sin_cos();
         for (i, m) in self.parts.iter().enumerate() {
             let mv = moves[i];
@@ -874,15 +1095,44 @@ impl Model {
             }));
             if let Some(fx) = self.fx.get(i).and_then(|f| f.as_ref()) {
                 let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
-                fx.draw(&Mesh { vertices: scratch.clone(), indices: m.indices.clone(), texture: None }, vp, get_time() as f32);
+                fx.draw(&Mesh { vertices: scratch.clone(), indices: m.indices.clone(), texture: None }, vp, crate::fx::now());
                 continue;
             }
             draw_geometry(scratch, &m.indices, m.texture.as_ref());
         }
     }
 
+    /// The outline's meshes placed as `draw_posed` places the parts (`moves` by its tweens).
+    fn draw_hulls(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, moves: &[Option<Mat4>]) {
+        if self.hulls.is_empty() {
+            return;
+        }
+        let Some((mat, forward)) = HULL_MAT.with(|m| m.borrow().clone()) else { return };
+        gl_use_material(&mat);
+        mat.set_uniform("Forward", forward);
+        let (s, c) = yaw.sin_cos();
+        for (i, m) in &self.hulls {
+            let mv = moves.get(*i).copied().flatten();
+            scratch.clear();
+            scratch.extend(m.vertices.iter().map(|vx| {
+                let (mut p, mut n) = (vec3(vx.position.x, vx.position.y, -vx.position.z), vec3(vx.normal.x, vx.normal.y, -vx.normal.z));
+                if let Some(mv) = mv {
+                    (p, n) = (mv.transform_point3(p), mv.transform_vector3(n).normalize_or_zero());
+                }
+                Vertex {
+                    position: gl(p.x * c + p.z * s + pos[0], p.y + pos[1], -p.x * s + p.z * c + pos[2]),
+                    normal: gl(n.x * c + n.z * s, n.y, -n.x * s + n.z * c).extend(vx.normal.w),
+                    ..*vx
+                }
+            }));
+            draw_geometry(scratch, &m.indices, None);
+        }
+        gl_use_default_material();
+    }
+
     /// `draw_at`, instanced on the GPU or (`instance` false) transformed on the CPU.
     pub fn draw_at_with(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, instance: bool) {
+        self.draw_hulls(pos, yaw, scratch, &[]);
         let (s, c) = yaw.sin_cos();
         for (i, m) in self.parts.iter().enumerate() {
             // The GPU places the part (macroquad's instanced draw call, kept in its place in the
@@ -914,7 +1164,7 @@ impl Model {
             // Plasma Accelerator beam) draws with it, as map parts do.
             if let Some(fx) = self.fx.get(i).and_then(|f| f.as_ref()) {
                 let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
-                fx.draw(&Mesh { vertices: scratch.clone(), indices: m.indices.clone(), texture: None }, vp, get_time() as f32);
+                fx.draw(&Mesh { vertices: scratch.clone(), indices: m.indices.clone(), texture: None }, vp, crate::fx::now());
                 continue;
             }
             draw_geometry(scratch,&m.indices,m.texture.as_ref());
@@ -1050,7 +1300,7 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
     let tip = v.iter().map(|x| x.position - c).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let verts = v.iter().map(|x| Vertex { position: x.position - c, ..*x }).collect();
     let part = Mesh { vertices: verts, indices: p.indices.clone(), texture: p.texture.clone() };
-    Some((Model { parts: vec![part], names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new() }, tip.normalize_or_zero()))
+    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new() }, tip.normalize_or_zero()))
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).
@@ -1271,6 +1521,9 @@ pub struct SpriteBatch {
     up: Vec3,
     /// Draw calls issued (profiling).
     pub flushes: u32,
+    /// `hold`: flushed meshes wait here until `release`.
+    held: Option<Vec<Mesh>>,
+    parked: Vec<Mesh>,
 }
 
 /// macroquad's default draw call holds 5000 indices: 800 quads = 4800.
@@ -1288,6 +1541,26 @@ impl SpriteBatch {
             right: vec3(1.0, 0.0, 0.0),
             up: gl(0.0, a.cos(), a.sin()),
             flushes: 0,
+            held: None,
+            parked: Vec::new(),
+        }
+    }
+
+    /// From here, what is flushed waits (`park` ends that) and is drawn by `release`: the bloon sprites, which
+    /// go over the blimps, towers and lower shots whatever was drawn between.
+    pub fn hold(&mut self) {
+        self.flush();
+        self.held = Some(Vec::new());
+    }
+    pub fn park(&mut self) {
+        self.flush();
+        self.parked.extend(self.held.take().unwrap_or_default());
+    }
+    pub fn release(&mut self) {
+        self.flush();
+        for mesh in self.parked.drain(..) {
+            self.flushes += 1;
+            draw_sprite_mesh(&mesh);
         }
     }
 
@@ -1306,6 +1579,16 @@ impl SpriteBatch {
     /// The next billboard's `normal` (a mod shader's slot and kind: `mod_shaders`; zero otherwise).
     pub fn normal_next(&mut self, n: Vec4) {
         self.next_normal = n;
+    }
+
+    /// `billboard` turned in the screen plane by `roll` degrees.
+    #[allow(clippy::too_many_arguments)]
+    pub fn billboard_rolled(&mut self, tex: &Texture2D, x: f32, z: f32, height: f32, w: f32, h: f32, roll: f32, tint: [u8; 4]) {
+        let (r, u) = (self.right, self.up);
+        let (s, c) = roll.to_radians().sin_cos();
+        (self.right, self.up) = (r * c + u * s, u * c - r * s);
+        self.billboard(tex, x, z, height, w, h, tint);
+        (self.right, self.up) = (r, u);
     }
 
     pub fn billboard(&mut self, tex: &Texture2D, x: f32, z: f32, height: f32, w: f32, h: f32, tint: [u8; 4]) {
@@ -1334,6 +1617,10 @@ impl SpriteBatch {
         if self.verts.is_empty() {
             return;
         }
+        if let Some(held) = self.held.as_mut() {
+            held.push(Mesh { vertices: std::mem::take(&mut self.verts), indices: std::mem::take(&mut self.idx), texture: self.tex.clone() });
+            return;
+        }
         self.flushes += 1;
         let mesh = Mesh { vertices: std::mem::take(&mut self.verts), indices: std::mem::take(&mut self.idx), texture: self.tex.clone() };
         draw_sprite_mesh(&mesh);
@@ -1356,6 +1643,17 @@ impl Default for SpriteBatch {
 #[allow(clippy::too_many_arguments)]
 pub fn flat_sprite(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivot: [f32; 2], dir: [f32; 2]) {
     flat_sprite_tinted(tex, x, y, z, w, h, pivot, dir, [255; 4]);
+}
+
+/// A flat w x h quad centred on (x, y, z), long side along `dir`, its (repeating) texture `times` times along it.
+pub fn flat_sprite_repeated(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, times: f32, dir: [f32; 2]) {
+    let fwd = vec2(dir[0], dir[1]);
+    let right = vec2(fwd.y, -fwd.x);
+    let v = |u: f32, vv: f32| {
+        let p = vec2(x, z) + right * ((u - 0.5) * w) + fwd * ((vv - 0.5) * h);
+        Vertex { position: gl(p.x, y, p.y), uv: vec2(u, (1.0 - vv) * times), color: [255; 4], normal: Vec4::ZERO }
+    };
+    draw_sprite_geometry(&[v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)], &[0, 1, 2, 0, 2, 3], Some(tex));
 }
 
 /// Draws until dropped scaled by `k` about `at` (GL space), as a display node's scale (the
@@ -1508,7 +1806,8 @@ pub fn ground_band(x: f32, z: f32, r: f32, w: f32, inner: Color, outer: Color) {
     draw_sprite_mesh(&Mesh { vertices: v, indices: idx, texture: None });
 }
 
-/// PNGs decoded on worker threads (same pixels as loading them one by one).
+/// PNGs decoded on worker threads (same pixels as loading them one by one). An empty path decodes
+/// to None without a "missing texture" line (a tower with no icon).
 pub fn decode_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Image>> {
     let t0 = std::time::Instant::now();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(paths.len().max(1));
@@ -1525,7 +1824,7 @@ pub fn decode_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Image>> {
         eprintln!("load: decoded {} images (largest {} px) in {:.0} ms", images.len(), big, t0.elapsed().as_secs_f64() * 1e3);
     }
     for (img, path) in images.iter().zip(paths) {
-        if img.is_none() {
+        if img.is_none() && !path.as_os_str().is_empty() {
             eprintln!("missing texture {}", path.display());
         }
     }
@@ -1560,7 +1859,18 @@ thread_local! {
         MaterialParams { uniforms: vec![UniformDesc::new("Texel", UniformType::Float2)], ..Default::default() },
     )
     .expect("upscale shader");
+    /// The plain copy: opaque, since the view's own alpha is whatever its last blended draws left (glows came out dimmed over the clear colour).
+    static COPY_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: COPY_FS }, MaterialParams::default()).expect("copy shader");
 }
+
+const COPY_FS: &str = r#"#version 100
+precision mediump float;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = vec4(texture2D(Texture, uv).rgb, 1.0);
+}"#;
 
 /// Draws an offscreen 3D view (render target texture) into the screen rect, optionally sharpened.
 pub fn draw_scaled(tex: &Texture2D, w: f32, h: f32, sharpen: bool) {
@@ -1573,11 +1883,23 @@ pub fn draw_scaled(tex: &Texture2D, w: f32, h: f32, sharpen: bool) {
             gl_use_default_material();
         });
     } else {
-        draw_texture_ex(tex, 0.0, 0.0, WHITE, params);
+        COPY_MAT.with(|m| {
+            gl_use_material(m);
+            draw_texture_ex(tex, 0.0, 0.0, WHITE, params);
+            gl_use_default_material();
+        });
     }
 }
 
 /// The next mip level of an RGBA image: each output texel the mean of a 2x2 block.
+/// RRBTD6_NO_MIPS: model textures at their full size without mip levels, as the real game samples them (picture comparisons against
+/// SimRecorder's `full_textures`; smaller mips look calmer and cost less, so play keeps them). The real game loads its Full bundles
+/// only on a screen wider than 1920 px, else the Half ones (DeviceScaleCheck.GetDesiredDeviceScale @0x1818510c0).
+pub fn no_mips() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var_os("RRBTD6_NO_MIPS").is_some())
+}
+
 /// A big map texture's PNG may be installed only as `<name>.half.png` (its `half_size`, written by
 /// tools/assets/pack_storage.py): the image a window of up to 2048 px wide draws, since the full one is
 /// then drawn from its `.bct` instead.
@@ -1632,6 +1954,7 @@ pub fn bct_size(png: &std::path::Path) -> Option<(u32, u32)> {
 /// levels (export_compressed.py --mips: the PNG's 2x2 means DXT encoded, as glGenerateMipmap
 /// makes them for a PNG; level 0 stays the game's blocks), else level 0 alone.
 pub fn upload_bct(png: &std::path::Path, mip: bool) -> Option<Texture2D> {
+    let mip = mip && !no_mips();
     let bytes = crate::packed::read(&bct_path(png)?).ok()?;
     let u = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     if bytes.get(0..4)? != b"RBCT" || u(4)? != 1 {
@@ -1812,7 +2135,7 @@ mod tex_key_tests {
 
 thread_local! {
     /// Uploaded model textures by `tex_key`: each image is on the GPU once however many models
-    /// use it. Kept for the session (towers and bloons come back; maps aren't cached).
+    /// use it. Those no loaded model uses go after a while (`retire_textures`; maps aren't cached).
     static TEX_CACHE: std::cell::RefCell<std::collections::HashMap<TexKey, Texture2D>> = Default::default();
 }
 
@@ -1834,6 +2157,21 @@ pub fn release_decode_claim(key:&TexKey){
 
 fn mark_uploaded(key:&TexKey){
     CLAIMED.lock().unwrap_or_else(|e|e.into_inner()).get_or_insert_with(Default::default).insert(key.clone(),true);
+}
+
+/// Lets go of model textures no loaded model has used for a while (`model_retire`); call every frame.
+pub fn retire_textures(now: f64) {
+    thread_local!(static RESERVE: std::cell::RefCell<crate::model_retire::Reserve<TexKey>> = std::cell::RefCell::new(crate::model_retire::Reserve::new(8)));
+    RESERVE.with(|r| TEX_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        let mut gone = Vec::new();
+        r.borrow_mut().tick(now, &mut c, |held, used| used.extend(held.iter().filter(|(_, t)| t.holders() != 1).map(|(k, _)| k.clone())), |_| true, &mut gone);
+        if !gone.is_empty() {
+            // The next model with one of these decodes and uploads it again.
+            let mut g = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(claims) = g.as_mut() { for k in &gone { claims.remove(k); } }
+        }
+    }));
 }
 
 pub fn cached_tex(key: &TexKey) -> Option<Texture2D> {
@@ -2053,14 +2391,14 @@ mod tween_tests {
         }
         let tw = load_tweens(&dir, &[0]);
         assert_eq!(tw.len(), 2, "container and pineapple");
-        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0) * acc);
+        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0, 0.0) * acc);
         let lin = Mat3::from_mat4(m);
         let k = lin.determinant().cbrt();
         assert!((k - 0.593).abs() < 0.002, "scale {k}");
         let off = (lin - Mat3::from_diagonal(Vec3::splat(k))).to_cols_array().iter().map(|x| x.abs()).fold(0.0f32, f32::max);
         assert!(off < 1e-3, "no net rotation: {lin:?}");
         // Halfway through, it is turning (not the end pose).
-        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35) * acc);
+        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35, 0.0) * acc);
         assert!((Mat3::from_mat4(h) - Mat3::from_mat4(m)).to_cols_array().iter().any(|x| x.abs() > 0.05));
     }
 

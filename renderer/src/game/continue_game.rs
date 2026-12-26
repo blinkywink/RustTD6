@@ -39,6 +39,7 @@ impl Game{
         self.pending.clear();
         self.round_frame=0;
         self.emit_round=self.round;
+        self.rounds_over.clear();
         self.clear_bloons();
         self.reset_cooldowns();
         self.lives=self.start_lives;

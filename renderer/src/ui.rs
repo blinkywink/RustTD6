@@ -59,9 +59,75 @@ void main() {
 }
 "#;
 
+// SDF_FS with TMP_SDF's _FaceTex / _OutlineTex: the vertex colour carries the glyph quad's uv2
+// (TMP's Character mapping: 0..1 across the quad, x right, y down here; TMP's v is up) and Tint
+// the text colour. FaceST / OutlineST: the textures' scale (xy) and offset (zw), Unity v-up.
+const SDF_TEX_FS: &str = r#"#version 100
+precision highp float;
+varying lowp vec4 color;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform sampler2D FaceTex;
+uniform sampler2D OutlineTex;
+uniform vec4 P0;
+uniform vec4 FaceColor;
+uniform vec4 OutlineColor;
+uniform vec4 UnderlayColor;
+uniform vec4 U;
+uniform vec4 Tint;
+uniform vec4 FaceST;
+uniform vec4 OutlineST;
+uniform vec4 G0;
+uniform vec4 G1;
+uniform vec4 G2;
+uniform vec4 G3;
+vec2 st(vec2 g, vec4 t) {
+    vec2 v = vec2(g.x, 1.0 - g.y) * t.xy + t.zw;
+    return vec2(v.x, 1.0 - v.y);
+}
+void main() {
+    vec2 g = color.rg;
+    // The vertex gradient (TL, TR, BL, BR), as the quad's two triangles interpolate it.
+    vec4 grad = g.x + g.y <= 1.0
+        ? G0 + g.x * (G1 - G0) + g.y * (G2 - G0)
+        : G3 + (1.0 - g.x) * (G2 - G3) + (1.0 - g.y) * (G1 - G3);
+    vec4 tint = Tint * grad;
+    float c = texture2D(Texture, uv).a;
+    float sd = (P0.y - c) * P0.x;
+    float outline = P0.z;
+    float softness = P0.w;
+    vec4 face = FaceColor * tint * texture2D(FaceTex, st(g, FaceST));
+    vec4 oc = OutlineColor * texture2D(OutlineTex, st(g, OutlineST));
+    oc.a *= tint.a;
+    float faceAlpha = 1.0 - clamp((sd - outline * 0.5 + softness * 0.5) / (1.0 + softness), 0.0, 1.0);
+    float outlineAlpha = clamp(sd + outline * 0.5, 0.0, 1.0) * sqrt(min(1.0, outline));
+    face.rgb *= face.a;
+    oc.rgb *= oc.a;
+    face = mix(face, oc, outlineAlpha);
+    face *= faceAlpha;
+    if (UnderlayColor.a > 0.0) {
+        float d = texture2D(Texture, uv + U.xy).a * U.z;
+        vec4 ul = UnderlayColor;
+        ul.rgb *= ul.a;
+        ul *= tint.a;
+        face += ul * clamp(d - U.w, 0.0, 1.0) * (1.0 - face.a);
+    }
+    gl_FragColor = face;
+}
+"#;
+
+/// A TMP material's _FaceTex / _OutlineTex (fonts/faces, export_font_faces.py): the texture and
+/// its scale / offset; a missing one is white.
+struct FaceTextures {
+    face: (Texture2D, Vec4),
+    outline: (Texture2D, Vec4),
+}
+
 /// TMP material properties (dumped per text by dump_ui_prefab.py).
 #[derive(Clone, Debug)]
 pub struct TmpStyle {
+    /// The material's name (fonts/faces/faces.json's key).
+    pub name: String,
     pub face: Color,
     pub outline: Color,
     pub outline_width: f32,
@@ -78,6 +144,7 @@ pub struct TmpStyle {
 impl Default for TmpStyle {
     fn default() -> Self {
         Self {
+            name: String::new(),
             face: WHITE,
             outline: BLACK,
             outline_width: 0.0,
@@ -104,6 +171,7 @@ impl TmpStyle {
         let mut s = Self::default();
         let f = |k: &str, d: f32| m[k].as_f64().map(|x| x as f32).unwrap_or(d);
         let keywords: Vec<&str> = m["keywords"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        s.name = m["name"].as_str().unwrap_or_default().to_string();
         s.face = color(&m["_FaceColor"]).unwrap_or(WHITE);
         s.outline = color(&m["_OutlineColor"]).unwrap_or(BLACK);
         s.outline_width = f("_OutlineWidth", 0.0);
@@ -123,6 +191,26 @@ impl TmpStyle {
             ));
         }
         s
+    }
+}
+
+/// A font's glyphs by character, looked up twice a letter for every text of every frame: the character's
+/// number, spread over the table by one multiplication (the standard hash cost more than the letter's quad).
+type Glyphs = HashMap<char, Glyph, std::hash::BuildHasherDefault<CharHash>>;
+#[derive(Default)]
+struct CharHash(u64);
+impl std::hash::Hasher for CharHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(b as u32);
+        }
+    }
+    fn write_u32(&mut self, c: u32) {
+        let h = (self.0 ^ c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = h ^ (h >> 32);
     }
 }
 
@@ -165,8 +253,8 @@ pub fn font_chain(dir: &Path) -> Vec<(PathBuf, serde_json::Value)> {
 /// Every glyph the chain draws: TMP's lookup, the font's own first, then each fallback's, scaled
 /// by the point sizes (TMP_Text: a fallback glyph's scale is fontSize / its font's point size).
 /// Arabic presentation forms a font lacks draw its letter (lang::shape_rtl emits every form).
-fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> HashMap<char, Glyph> {
-    let mut glyphs = HashMap::new();
+fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> Glyphs {
+    let mut glyphs = Glyphs::default();
     let point = chain.first().and_then(|(_, m)| m["point_size"].as_f64()).unwrap_or(1.0) as f32;
     for (k, (_, meta)) in chain.iter().enumerate() {
         let scale = point / (meta["point_size"].as_f64().unwrap_or(point as f64) as f32).max(1e-3);
@@ -192,17 +280,21 @@ pub struct SdfFont {
     tex: Texture2D,
     /// The fallback fonts' atlases (Glyph::tex 1..).
     extra: Vec<Texture2D>,
-    glyphs: HashMap<char, Glyph>,
+    glyphs: Glyphs,
     pub point: f32,
     pub ascent: f32,
     pub descent: f32,
     pub line_height: f32,
     padding: f32,
     atlas: Vec2,
+    /// The Latin title atlas (fonts/title or fonts/lang/Latin/title): the one faces.json's
+    /// textures were exported for.
+    latin_title: bool,
 }
 
 impl SdfFont {
     pub async fn load(dir: &Path) -> Option<Self> {
+        let latin_title = dir.ends_with("fonts/title") || dir.ends_with("fonts/lang/Latin/title");
         let dir=dir.to_owned();let (chain,images)=crate::load_work::spawn(move||{
             let chain=font_chain(&dir);
             let images=chain.iter().map(|(d,_)|std::fs::read(d.join("atlas.png")).ok().and_then(|b|Image::from_file_with_format(&b,Some(ImageFormat::Png)).ok())).collect::<Vec<_>>();
@@ -229,6 +321,7 @@ impl SdfFont {
             line_height: f("line_height"),
             padding: f("padding"),
             atlas: vec2(meta["atlas"][0].as_f64()? as f32, meta["atlas"][1].as_f64()? as f32),
+            latin_title,
         })
     }
 
@@ -261,6 +354,9 @@ const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-
 pub struct Fonts {
     pub fonts: HashMap<String, SdfFont>,
     mat: Material,
+    /// SDF_TEX_FS, for the materials in `faces`.
+    mat_tex: Option<Material>,
+    faces: HashMap<String, FaceTextures>,
     wordmark: Texture2D,
 }
 
@@ -277,6 +373,36 @@ pub struct TextBox<'a> {
     pub spacing: f32,
     /// TMP vertex gradient corners (TL, TR, BL, BR), each multiplied by `color` per glyph quad.
     pub gradient: Option<[Color; 4]>,
+}
+
+/// fonts/faces/faces.json: {material: {"face" / "outline": [texture, sx, sy, ox, oy]}} and the
+/// textures beside it.
+fn load_faces(dir: &Path) -> HashMap<String, FaceTextures> {
+    let Some(v) = std::fs::read_to_string(dir.join("faces.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return HashMap::new() };
+    let white = || Texture2D::from_rgba8(1, 1, &[255; 4]);
+    let mut cache: HashMap<String, Texture2D> = HashMap::new();
+    let mut load = |e: &serde_json::Value| -> Option<(Texture2D, Vec4)> {
+        let name = e[0].as_str()?;
+        let f = |i: usize| e[i].as_f64().unwrap_or(0.0) as f32;
+        let tex = match cache.get(name) {
+            Some(t) => t.clone(),
+            None => {
+                let t = Texture2D::from_image(&Image::from_file_with_format(&std::fs::read(dir.join(format!("{name}.png"))).ok()?, Some(ImageFormat::Png)).ok()?);
+                t.set_filter(FilterMode::Linear);
+                cache.insert(name.to_string(), t.clone());
+                t
+            }
+        };
+        Some((tex, vec4(f(1), f(2), f(3), f(4))))
+    };
+    v.as_object().into_iter().flatten().filter_map(|(mat, e)| {
+        let face = load(&e["face"]);
+        let outline = load(&e["outline"]);
+        (face.is_some() || outline.is_some()).then(|| (mat.clone(), FaceTextures {
+            face: face.unwrap_or_else(|| (white(), vec4(1.0, 1.0, 0.0, 0.0))),
+            outline: outline.unwrap_or_else(|| (white(), vec4(1.0, 1.0, 0.0, 0.0))),
+        }))
+    }).collect()
 }
 
 impl Fonts {
@@ -307,7 +433,21 @@ impl Fonts {
         .expect("tmp sdf shader");
         let wordmark = Texture2D::from_image(&Image::from_file_with_format(WORDMARK_PNG, Some(ImageFormat::Png)).expect("wordmark png"));
         wordmark.set_filter(FilterMode::Linear);
-        Self { fonts, mat, wordmark }
+        let mat_tex = load_material(
+            ShaderSource::Glsl { vertex: SDF_VS, fragment: SDF_TEX_FS },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    color_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
+                    ..Default::default()
+                },
+                uniforms: ["P0", "FaceColor", "OutlineColor", "UnderlayColor", "U", "Tint", "FaceST", "OutlineST", "G0", "G1", "G2", "G3"]
+                    .map(|u| UniformDesc::new(u, UniformType::Float4)).to_vec(),
+                textures: vec!["FaceTex".to_string(), "OutlineTex".to_string()],
+                ..Default::default()
+            },
+        ).ok();
+        let faces = load_faces(&root.join("fonts/faces"));
+        Self { fonts, mat, mat_tex, faces, wordmark }
     }
 
     pub fn get(&self, name: &str) -> Option<&SdfFont> {
@@ -340,15 +480,40 @@ impl Fonts {
             if i > 0 {
                 out.push('\n');
             }
+            if para.chars().any(crate::lang::is_rtl_char) {
+                out.push_str(&wrap_rtl(para, |s| self.line_size(font, s, size, spacing).x <= width).join("\n"));
+                continue;
+            }
             let mut line = String::new();
-            for word in para.split(' ') {
-                let cand = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            // (TMP also breaks a line after a hyphen: "Doppel-HP-MOABs".)
+            let pieces = para.split(' ').flat_map(|word| word.split_inclusive('-').enumerate().map(|(n, piece)| (if n == 0 { " " } else { "" }, piece)).chain(word.is_empty().then_some((" ", ""))));
+            for (gap, word) in pieces {
+                let cand = if line.is_empty() { word.to_string() } else { format!("{line}{gap}{word}") };
                 if !line.is_empty() && self.line_size(font, &cand, size, spacing).x > width {
                     out.push_str(&line);
                     out.push('\n');
                     line = word.to_string();
                 } else {
                     line = cand;
+                }
+                // TMP_Text.GenerateTextMesh: a word wider than a line of its own is broken at the
+                // character that overflows (character wrap), the rest going on.
+                while self.line_size(font, &line, size, spacing).x > width && line.chars().count() > 1 {
+                    let mut head = String::new();
+                    for c in line.chars() {
+                        head.push(c);
+                        if head.chars().count() > 1 && self.line_size(font, &head, size, spacing).x > width {
+                            head.pop();
+                            break;
+                        }
+                    }
+                    let rest = line[head.len()..].to_string();
+                    if rest.is_empty() {
+                        break;
+                    }
+                    out.push_str(&head);
+                    out.push('\n');
+                    line = rest;
                 }
             }
             out.push_str(&line);
@@ -385,12 +550,28 @@ impl Fonts {
             }
             None => (Color::new(0.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0)),
         };
-        self.mat.set_uniform("P0", vec4(scale, bias, outline, softness));
-        self.mat.set_uniform("FaceColor", vec4(s.face.r, s.face.g, s.face.b, s.face.a));
-        self.mat.set_uniform("OutlineColor", vec4(s.outline.r, s.outline.g, s.outline.b, s.outline.a));
-        self.mat.set_uniform("UnderlayColor", vec4(ucol.r, ucol.g, ucol.b, ucol.a));
-        self.mat.set_uniform("U", uoff);
-        gl_use_material(&self.mat);
+        // A material with face / outline textures (FancyYellow's yellow-to-orange letters):
+        // SDF_TEX_FS, each glyph's uv2 in its vertex colour and the text colour in Tint.
+        let textured = self.mat_tex.as_ref().filter(|_| f.latin_title).zip(self.faces.get(&s.name));
+        let mat = textured.map_or(&self.mat, |(m, _)| m);
+        mat.set_uniform("P0", vec4(scale, bias, outline, softness));
+        mat.set_uniform("FaceColor", vec4(s.face.r, s.face.g, s.face.b, s.face.a));
+        mat.set_uniform("OutlineColor", vec4(s.outline.r, s.outline.g, s.outline.b, s.outline.a));
+        mat.set_uniform("UnderlayColor", vec4(ucol.r, ucol.g, ucol.b, ucol.a));
+        mat.set_uniform("U", uoff);
+        if let Some((m, ft)) = textured {
+            m.set_uniform("Tint", vec4(b.color.r, b.color.g, b.color.b, b.color.a));
+            m.set_uniform("FaceST", ft.face.1);
+            m.set_uniform("OutlineST", ft.outline.1);
+            let w = Color::new(1.0, 1.0, 1.0, 1.0);
+            let g = b.gradient.unwrap_or([w; 4]);
+            for (i, c) in g.iter().enumerate() {
+                m.set_uniform(&format!("G{i}"), vec4(c.r, c.g, c.b, c.a));
+            }
+            m.set_texture("FaceTex", ft.face.0.clone());
+            m.set_texture("OutlineTex", ft.outline.0.clone());
+        }
+        gl_use_material(mat);
         let lines: Vec<&str> = b.text.trim_end_matches('\n').split('\n').collect();
         let block_h = (f.ascent - f.descent + (lines.len() as f32 - 1.0) * f.line_height) * k;
         // TMP vertical alignment: Top 256, Middle 512, Bottom 1024, Geometry 4096 (the glyphs'
@@ -412,6 +593,21 @@ impl Fonts {
             _ => b.rect.y + (b.rect.h - block_h) / 2.0,
         };
         let p = f.padding;
+        // A gradient text's letters go to the batch together, not one mesh each.
+        let mut run = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+        let mut run_tex = usize::MAX;
+        let mut run_size = (1.0f32, 1.0f32);
+        if b.gradient.is_some() && textured.is_none() {
+            run.vertices.reserve(b.text.len() * 4);
+            run.indices.reserve(b.text.len() * 6);
+        }
+        let flush = |run: &mut Mesh| {
+            if !run.vertices.is_empty() {
+                draw_mesh(run);
+                run.vertices.clear();
+                run.indices.clear();
+            }
+        };
         for (i, line) in lines.iter().enumerate() {
             let w = f.line_width(line, b.spacing) * k;
             let mut pen = match b.h_align {
@@ -422,12 +618,13 @@ impl Fonts {
             let baseline = top + (f.ascent + i as f32 * f.line_height) * k;
             for c in line.chars() {
                 if c == WORDMARK_CHAR {
+                    flush(&mut run);
                     // The wordmark inline: capital height, centred on the capitals, in its own colours.
                     let size = f.wordmark_size() * k;
                     let cap = f.glyphs.get(&'H').map_or(f.point * 0.7, |g| g.bearing.y) * k;
                     gl_use_default_material();
                     draw_texture_ex(&self.wordmark, pen, baseline - cap / 2.0 - size.y / 2.0, Color::new(1.0, 1.0, 1.0, b.color.a), DrawTextureParams { dest_size: Some(size), ..Default::default() });
-                    gl_use_material(&self.mat);
+                    gl_use_material(mat);
                     pen += size.x + b.spacing * k;
                     continue;
                 }
@@ -438,21 +635,41 @@ impl Fonts {
                     let (p, k) = if g.tex == 0 { (p, k) } else { (g.pad, k * g.scale) };
                     let src = Rect::new(g.src.x - p, g.src.y - p, g.src.w + 2.0 * p, g.src.h + 2.0 * p);
                     let (x, y) = (pen + (g.bearing.x / g.scale - p) * k, baseline - (g.bearing.y / g.scale + p) * k);
-                    if let Some(corners) = b.gradient {
+                    if textured.is_some() {
+                        // TMP's Character uv2 at the quad's corners, through the vertex colour.
                         let (tw, th) = (tex.width(), tex.height());
-                        let mul = |c: Color| Color::new(c.r * b.color.r, c.g * b.color.g, c.b * b.color.b, c.a * b.color.a);
                         let (w, h) = (src.w * k, src.h * k);
                         let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
+                        let g2 = |x: f32, y: f32| Color::new(x, y, 0.0, 1.0);
                         draw_mesh(&Mesh {
                             vertices: vec![
-                                Vertex::new(x, y, 0.0, u0, v0, mul(corners[0])),
-                                Vertex::new(x + w, y, 0.0, u1, v0, mul(corners[1])),
-                                Vertex::new(x, y + h, 0.0, u0, v1, mul(corners[2])),
-                                Vertex::new(x + w, y + h, 0.0, u1, v1, mul(corners[3])),
+                                Vertex::new(x, y, 0.0, u0, v0, g2(0.0, 0.0)),
+                                Vertex::new(x + w, y, 0.0, u1, v0, g2(1.0, 0.0)),
+                                Vertex::new(x, y + h, 0.0, u0, v1, g2(0.0, 1.0)),
+                                Vertex::new(x + w, y + h, 0.0, u1, v1, g2(1.0, 1.0)),
                             ],
                             indices: vec![0, 1, 2, 1, 3, 2],
                             texture: Some(tex.clone()),
                         });
+                    } else if let Some(corners) = b.gradient {
+                        let mul = |c: Color| Color::new(c.r * b.color.r, c.g * b.color.g, c.b * b.color.b, c.a * b.color.a);
+                        if run_tex != g.tex || run.vertices.len() > 4000 {
+                            flush(&mut run);
+                            run.texture = Some(tex.clone());
+                            run_tex = g.tex;
+                            run_size = (tex.width(), tex.height());
+                        }
+                        let (tw, th) = run_size;
+                        let (w, h) = (src.w * k, src.h * k);
+                        let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
+                        let at = run.vertices.len() as u16;
+                        run.vertices.extend_from_slice(&[
+                            Vertex::new(x, y, 0.0, u0, v0, mul(corners[0])),
+                            Vertex::new(x + w, y, 0.0, u1, v0, mul(corners[1])),
+                            Vertex::new(x, y + h, 0.0, u0, v1, mul(corners[2])),
+                            Vertex::new(x + w, y + h, 0.0, u1, v1, mul(corners[3])),
+                        ]);
+                        run.indices.extend_from_slice(&[at, at + 1, at + 2, at + 1, at + 3, at + 2]);
                     } else {
                         draw_texture_ex(tex, x, y, b.color, DrawTextureParams {
                             dest_size: Some(vec2(src.w * k, src.h * k)),
@@ -464,6 +681,7 @@ impl Fonts {
                 pen += (g.advance + b.spacing) * k;
             }
         }
+        flush(&mut run);
         gl_use_default_material();
     }
 }
@@ -835,6 +1053,8 @@ const ABILITY_ALIASES: &[(&str, &str)] = &[
     ("Tier5AmmoSwap", "AmmoDropT5AAIcon"),
     // DartlingGunner 050
     ("RocketStormMAD", "MADUpgradeIconAA"),
+    // Monkey Knowledge's Dartling ability (its file is named after the knowledge)
+    ("Emergency Unlock", "EmergencyUnlockMkAA"),
     // Desperado 040 / 050
     ("TakeAim2", "TakeAimAATier4Icon"),
     ("Marked To Pop2", "MarkedToPopAATier5Icon"),
@@ -943,7 +1163,7 @@ mod ability_icon_tests {
     }
 
     #[test]
-    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/ui/upgrades")]
+    #[cfg_attr(not(rrbtd6_ui_data), ignore = "needs local_extracted/ui (run setup)")]
     fn all_ability_aliases_exist_in_extracted_upgrades() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/ui/upgrades");
         let mut icons = std::collections::HashMap::new();
@@ -1021,5 +1241,39 @@ mod font_chain_tests {
             }
         }
         assert!(gaps.is_empty(), "translations the fonts can't draw:\n{}", gaps.join("\n"));
+    }
+}
+
+/// Right-to-left text reaches `wrap` already in drawing order (lang::shape_rtl), so its first
+/// words are at the right end: lines fill from there, top line first.
+fn wrap_rtl(para: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in para.rsplit(' ') {
+        let cand = if line.is_empty() { word.to_string() } else { format!("{word} {line}") };
+        if !line.is_empty() && !fits(&cand) {
+            lines.push(std::mem::replace(&mut line, word.to_string()));
+        } else {
+            line = cand;
+        }
+        // A word wider than a line: its right end (the start of the word) stays on top.
+        while !fits(&line) && line.chars().count() > 1 {
+            let cut = line.char_indices().map(|(i, _)| i).skip(1).find(|&i| fits(&line[i..])).unwrap_or(line.len() - line.chars().last().map_or(0, char::len_utf8));
+            lines.push(line.split_off(cut));
+        }
+    }
+    lines.push(line);
+    lines
+}
+
+#[cfg(test)]
+mod wrap_rtl_tests {
+    use super::wrap_rtl;
+
+    #[test]
+    fn the_first_word_read_is_on_the_top_line() {
+        // Drawing order: the word read first stands last.
+        assert_eq!(wrap_rtl("CC BB AA", |s| s.len() <= 5), ["BB AA", "CC"]);
+        assert_eq!(wrap_rtl("DCBA", |s| s.len() <= 2), ["BA", "DC"]);
     }
 }

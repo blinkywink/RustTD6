@@ -275,6 +275,14 @@ def map_logic(by, components, nodes, parts, key=""):
                             **created(scripts, parts, nodes),
                             **sold_display(c, scripts, components, nodes, key)})
 
+    def spot(m):
+        """A marker object's world [x, z] (the clone frame); a node's "pos" is already its world one."""
+        if not isinstance(m, dict) or m.get("go") is None:
+            return None
+        g = m["go"]
+        w = list(RAW_WORLD[g][0]) if g in RAW_WORLD else (nodes.get(g) or nodes.get(str(g)) or {}).get("pos", [0.0, 0.0, 0.0])
+        return [w[0], w[2]]
+
     def trigger(t):
         k, f = short(t), t["fields"]
         if k == "AfterRoundTrigger":
@@ -310,6 +318,17 @@ def map_logic(by, components, nodes, parts, key=""):
             # any tower). Luminous Cove's cave: one Mermonkey of each tier-5 path.
             return {"kind": "TowerPlaced", "tower": f.get("towerId") or "", "tiers": list(f.get("tiers") or []),
                     "mutators": list(f.get("mutatorIds") or []), "all_mutators": bool(f.get("mustIncludeAllMutators"))}
+        if k == "OnProjectileHitTrigger" and (f.get("collisionMarker") or {}).get("go") is not None:
+            # Init (VERIFIED-DECOMP 58.2 @0x1812c8490): a MapItemVsProjectileBehavior at the marker,
+            # collisionRadius, for projectiles whose ChipMapBasedObjectModel.chipTag is the tag.
+            return {"kind": "ProjHit", "at": spot(f["collisionMarker"]), "radius": f.get("collisionRadius", 0.0),
+                    "min": f.get("hitRangeMin", 0), "max": f.get("hitRangeMax", 0), "tag": f.get("projectileChipTag") or ""}
+        if k == "EncryptedTrigger":
+            # areas / graves in the model's order: primary, military, magic, support.
+            c_ = lambda n: comp_id(f.get(n)) or 0
+            return {"kind": "Encrypted", "areas": [c_("primaryArea"), c_("militaryArea"), c_("magicArea"), c_("supportArea")],
+                    "water": c_("militaryWaterArea"), "middle": c_("middleArea"),
+                    "graves": [c_("primaryGrave"), c_("militaryGrave"), c_("magicGrave"), c_("supportGrave")]}
         if k == "RepeatableTrigger" and comp_id(f.get("triggeredBy")):
             # Init (@0x1812cb3e0): fires on its RegenRemovable's OnRemoved (a sale).
             return {"kind": "RegenRemoved", "id": comp_id(f["triggeredBy"])}
@@ -335,12 +354,14 @@ def map_logic(by, components, nodes, parts, key=""):
             elif k == "MapEventActiveAction" and comp_id(f.get("mapEvent")):
                 out.append({"kind": "Event", "id": comp_id(f["mapEvent"]), "active": bool(f["setToActive"])})
             elif k == "RotateAreaAction" and comp_id(f.get("area")) in by:
-                # The area's pivotPoint object (world, clone frame: x, Unity z), else its own origin.
+                # The area's pivotPoint object (clone frame), else its own origin: Area.ToModel (VERIFIED-DECOMP 58.2 @0x181812ba0)
+                # takes it through Vector3.ToSimulationSpace, z + y / tan 60 (P-AREAPIVOT: Geared's inner gear, 3.4 high,
+                # turns about (-1.83, 46.937), the recordings' `# area` outlines).
                 area = by[comp_id(f["area"])]
                 pg = (area["fields"].get("pivotPoint") or {}).get("go")
                 wp = world_pos(nodes, pg if pg is not None else area["go"])
                 out.append({"kind": "RotateArea", "id": a["id"], "area": area["id"], "rotation": f["rotation"],
-                            "duration": f["duration"], "pivot": [wp[0], wp[2]]})
+                            "duration": f["duration"], "pivot": [wp[0], wp[2] + wp[1] / math.tan(math.radians(60.0))]})
             elif k == "CycleAreasAction":
                 # roundsPerRotate 0 in the scene; the model divides by it, so taken as 1.
                 out.append({"kind": "CycleAreas", "ids": ids(f.get("areas")), "invert": bool(f.get("invert")),
@@ -390,6 +411,13 @@ def map_logic(by, components, nodes, parts, key=""):
                             "delay": int(f.get("delay", 0.0) * 60), "set_dir": bool(f.get("setDirection")),
                             "rot": f.get("emitRotationDegrees", 0.0), "priority": f.get("targetPriority") or "",
                             "range": f.get("targetRange", 0.0)})
+            elif k == "CreateTowerAction" and spot(f.get("preferredReleaseMarker")):
+                # CreateTowerActionSimBehavior (VERIFIED-DECOMP 58.2 PerformAction @0x18124ac50).
+                out.append({"kind": "CreateTower", "id": a["id"], "tower": f.get("towerId", ""),
+                            "at": spot(f["preferredReleaseMarker"]), "at_rev": spot(f.get("preferredReverseReleaseMarker")),
+                            "force": bool(f.get("forceReleaseMarker", 0)), "min": f.get("minDistance", 0.0), "max": f.get("maxDistance", 0.0),
+                            "step": f.get("pointDistance", 0.0), "ideal": f.get("idealDistanceWithinTrack", 0.0),
+                            "delay": int(f.get("delay", 0.0) * 60), "rot": f.get("rotationY", 0.0)})
             elif k == "TriggerMapActionsAction" and depth < 8 and comp_id(f.get("mapActions")) in by:
                 out += actions(ids(by[comp_id(f["mapActions"])]["fields"].get("actions")), depth + 1)
         return out
@@ -638,10 +666,27 @@ def area_buffs(components, areas):
     """map.json area "buffs": the AreaBuff scripts on each Area's GameObject (AreaModel.buffs), each
     {kind, value, sets, id, priority} (Tower.set_AreaPlacedOn @0x180c1b740 adds each one's mutator
     unless the tower's set misses filterInTowerSets; TowerManager.GetAreaDiscount @0x180c28530 sums
-    the PriceAreaBuffs' multipliers). Returns whether any area's list changed."""
+    the PriceAreaBuffs' multipliers). Also "takes": the tower sizes, sets (flags) and names left out the
+    Area lists (AreaModel.filterInTowerSizes / filterInTowerSets / filterOutSpecificTowers, "{empty}" for
+    none; Map.CanHaveTowerSize @0x18128fe80). Returns whether any area changed."""
     area_go = {c["id"]: c["go"] for c in components if c["type"].endswith(".Area")}
+    area_fields = {c["id"]: c["fields"] for c in components if c["type"].endswith(".Area")}
     changed = False
     for a in areas:
+        f = area_fields.get(a.get("id"), {})
+        names = {k: [x.strip() for x in (f.get(k) or "").split(",") if x.strip() and x.strip() != "{empty}"]
+                 for k in ("filterInTowerSizes", "filterInTowerSets", "filterOutSpecificTowers")}
+        takes = {"sizes": names["filterInTowerSizes"], "sets": 0, "out": names["filterOutSpecificTowers"]}
+        for name in names["filterInTowerSets"]:
+            takes["sets"] |= TOWER_SETS.get(name, 0)
+        if not (takes["sizes"] or takes["sets"] or takes["out"]):
+            takes = None
+        if takes != a.get("takes"):
+            changed = True
+            if takes:
+                a["takes"] = takes
+            else:
+                a.pop("takes", None)
         go = area_go.get(a.get("id"))
         out = []
         for c in components:
@@ -719,10 +764,20 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
     # before PathRHEnd, the side the game's first reversed Green takes). P-REVSPLITTER.
     back = by.get(comp_id(fields.get("reverseSplitter")))
     reverse_spawner = splitter_def(back) if back else None
+    # Splitter.overrideBossPath, the spawner's two splitters' (plain ones' too): a boss's path. P-BOSSPATHDATA.
+    boss_path = comp_id((first or {}).get("fields", {}).get("overrideBossPath"))
+    reverse_boss_path = comp_id((back or {}).get("fields", {}).get("overrideBossPath"))
     with open(path, encoding="utf-8") as stream:
         data = json.load(stream)
     # Each area's id: map.json has the scene's Area scripts with polygons, in the scene's order.
     areas = [c for c in scene_order if c["type"].endswith(".Area") and c["fields"].get("polygons")]
+    # P-AREAACTIVE (export_map.py): not those under an inactive GameObject, which the game never gathers;
+    # a map.json exported before that rule still has them.
+    unseen = {c["id"] for c in areas if not active_in_hierarchy(c["go"], nodes)} if not os.environ.get("RRBTD6_NO_AREAACTIVE") else set()
+    areas = [c for c in areas if c["id"] not in unseen]
+    had = len(data["areas"])
+    data["areas"] = [a for a in data["areas"] if a.get("id") not in unseen]
+    dropped = len(data["areas"]) != had
     logic = None
     if len(areas) == len(data["areas"]) and all(nodes[c["go"]]["name"] == a["name"] for c, a in zip(areas, data["areas"])):
         for c, a in zip(areas, data["areas"]):
@@ -744,9 +799,11 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
     # MapMods.bloonSpeed -> Map.mapWideBloonSpeed (Bloon.get_TotalSpeedFrames multiplies by it).
     mods = next((c["fields"] for c in components if c["type"].endswith(".MapMods")), None)
     bloon_speed = float(mods["bloonSpeed"]) if mods else 1.0
-    if data.get("spawner") != spawner or data.get("reverse_spawner") != reverse_spawner or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed or buffs_changed:
+    if dropped or data.get("spawner") != spawner or data.get("reverse_spawner") != reverse_spawner or data.get("boss_path") != boss_path or data.get("reverse_boss_path") != reverse_boss_path or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed or buffs_changed:
         data["spawner"] = spawner
         data["reverse_spawner"] = reverse_spawner
+        data["boss_path"] = boss_path
+        data["reverse_boss_path"] = reverse_boss_path
         data["logic"] = logic
         if bloon_speed != 1.0 or "bloon_speed" in data:
             data["bloon_speed"] = bloon_speed

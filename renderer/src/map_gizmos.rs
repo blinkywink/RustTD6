@@ -41,7 +41,7 @@ fn n0(v: i64) -> String {
     if v < 0 { format!("-{out}") } else { out }
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 #[allow(dead_code)]
 pub struct GizmoDef {
     pub id: i64,
@@ -54,7 +54,7 @@ pub struct GizmoDef {
     pub behaviors: Vec<GizmoBehavior>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 #[serde(tag = "kind")]
 pub enum GizmoBehavior {
     PowerCore { duration: f32, first: i32, round_cost: i32, tier: i32, per_use: i32, #[serde(default)] normal: Vec<i64>, #[serde(default)] extended: Vec<i64> },
@@ -70,7 +70,7 @@ pub enum GizmoBehavior {
     Other,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct GizmoState {
     pub times: i32,
     pub active: bool,
@@ -219,6 +219,12 @@ impl Game {
         for k in 0..self.logic.def.gizmos[i].behaviors.len() {
             let b = self.logic.def.gizmos[i].behaviors[k].clone();
             if matches!(b, GizmoBehavior::Other | GizmoBehavior::TrainController { .. }) || self.logic.gizmos[i][k].active {
+                continue;
+            }
+            // P-STATUEONCE (RRBTD6_NO_STATUEONCE): DarkDungeonsStatue.IsInteractable (@0x1812a46c0) is
+            // false for good once activated, sold or not (recordings mapmech_darkdungeons_statue_double_buy
+            // rt 599 and _sell_rebuy rt 1199: the second purchase does nothing).
+            if matches!(b, GizmoBehavior::Statue { .. }) && self.logic.gizmos[i][k].times > 0 && !env_flag!("RRBTD6_NO_STATUEONCE") {
                 continue;
             }
             if let GizmoBehavior::TrainSender { index, track } = &b {
@@ -397,8 +403,8 @@ impl Game {
                     if at <= self.steps as i64 {
                         self.logic.gizmos[i][k].release_at = None;
                         // (Without forceReleaseMarker the game picks a spot near the track from shuffled
-                        // offsets (CalculatePossibleOffsets / CheckPositions): STAND-IN P-CREATETOWERSPOT,
-                        // the marker. No map in 58.2 does so.)
+                        // offsets (map_logic.rs `logic_create_tower`): STAND-IN P-CREATETOWERSPOT, the
+                        // marker. No statue in 58.2 does so.)
                         let _ = force;
                         let p = if self.logic.reversed { at_rev.or(*p) } else { *p };
                         let def = self.tower_defs.iter().position(|(n, _)| n == tower);

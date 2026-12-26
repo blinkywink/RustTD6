@@ -147,6 +147,9 @@ impl Hud {
         let retry = format!("{SCREEN}/Container/Buttons/RetryButton");
         let cont = format!("{SCREEN}/Container/Buttons/ContinueButton");
         n.set_active(&cont, can_continue);
+        // Retry Last Round (58, Open @0x180b6ff40: canRetryLastRound) is on in the prefab; the game shows it only
+        // in CHIMPS past its last round and in creation mode. Its reload of the last round's save isn't here yet.
+        n.set_active(&format!("{SCREEN}/Container/Buttons/RetryLastRound"), false);
         n.set_interactable(&retry, ready);
         n.set_interactable(&cont, ready && can_continue);
         for (b, done) in [(&retry, 1.0), (&cont, if can_continue { 0.0 } else { 1.0 })] {

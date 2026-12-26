@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["engine", "tests", "benchmarks", "renderer", "coop", "launcher"]
+members = ["engine", "tests", "benchmarks", "renderer", "coop", "launcher", "snap", "snap/derive"]
 
 [workspace.package]
 edition = "2024"

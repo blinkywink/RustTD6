@@ -211,6 +211,32 @@ def export_projectile_skins(game, root, items, names):
     print(len(wanted), "projectile skin displays,", len(todo), "to export", flush=True)
     if todo:
         WORK["projectiles"].update(todo)
+    # Their model swaps: where the original is one of the tower's own models (Superstorm ->
+    # ChristmasSuperStorm, Buckshot -> EasterEggBuckshot) the replacement goes beside it in that
+    # tower's tiers folder; where it is a models/extra display (the Buccaneer's hooks, the Bloon
+    # Trap, the Unpopped Phoenix MOABs) and not an effect, to models/extra.
+    jobs = {}
+    for changes in items.values():
+        for c in changes:
+            ch = c["change"]
+            if c["type"] != "TowerAssetChange" or not ch or ch.get("exclusivity") != 1:
+                continue
+            for swap in ch.get("prefabSwaps", []):
+                original, target = names.get(swap["original"]["guidRef"]), names.get(swap["swapToo"]["guidRef"])
+                found = sorted(by_name.get(target or "", []))
+                if not (original and found):
+                    continue
+                tower = ch.get("towerId") or ""
+                if tower and (root / "models" / tower / "tiers" / original / "meta.json").exists():
+                    out = root / "models" / tower / "tiers" / target
+                elif (root / "models/extra" / original / "meta.json").exists() and not (root / "effects" / original / "effect.json").exists():
+                    out = root / "models/extra" / target
+                else:
+                    continue
+                if not (out / "meta.json").exists():
+                    jobs[str(out)] = [str(out), paths[found[0]].rsplit("_", 1)[0], found[0]]
+    print(len(jobs), "projectile skin models to export", flush=True)
+    WORK["models"].update(jobs)
 
 
 def export_pets(game, root, items, names):

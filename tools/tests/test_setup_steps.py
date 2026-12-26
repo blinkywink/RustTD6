@@ -287,5 +287,94 @@ class FolderTests(unittest.TestCase):
                     self.assertEqual(driver.load_state(other / ".extract_state.json", FP)["done"], setup.state()["done"])
 
 
+class UpdateCleanUpTests(unittest.TestCase):
+    """Clean-ups an update needs where an exporter skips what is already there."""
+
+    def test_maps_without_point_ids_and_the_old_beam_are_exported_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = type("C", (), {"out": Path(tmp)})()
+            for key, path in (("old", {"points": [[0, 0]]}), ("new", {"points": [[0, 0]], "has_id": [True]})):
+                (c.out / "maps" / key).mkdir(parents=True)
+                (c.out / "maps" / key / "map.json").write_text(json.dumps({"paths": [path]}), encoding="utf-8")
+            beam = c.out / "models/projectiles/RayOfDoomBeam"
+            beam.mkdir(parents=True)
+            (beam / ".export_complete").write_text("x", encoding="utf-8")
+            driver.drop_maps_without_point_ids(c)
+            driver.drop_ray_of_doom_beam(c)
+            self.assertFalse((c.out / "maps/old/map.json").exists())
+            self.assertTrue((c.out / "maps/new/map.json").exists())
+            self.assertFalse((beam / ".export_complete").exists())
+
+
+class StaleDataTests(unittest.TestCase):
+    """An update must not keep the old version's files: exporters skip what exists."""
+
+    class Ctx:
+        def __init__(self, root):
+            self.root, self.out = root, root / "local_extracted"
+
+    def install(self, root, versions):
+        out = root / "local_extracted"
+        for rel in ("effects/Pop/effect.json", "models/extra/Gone/meta.json", "assets_version.json",
+                    "settings.json", "tower-xp.json", "saved-games/Cubism.json"):
+            path = out / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("old")
+        (out / ".extract_state.json").write_text(json.dumps({"fingerprint": FP, "done": versions}))
+        return out
+
+    def clean(self, root):
+        with redirect_stdout(io.StringIO()):
+            return driver.start_clean(self.Ctx(root), root / "local_extracted/.extract_state.json", FP)
+
+    def test_a_raised_step_version_rewrites_files_that_exist_and_drops_the_gone_ones(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            out = self.install(root, dict(driver.STEP_VERSIONS, pending_models=driver.STEP_VERSIONS["pending_models"] - 1))
+            self.assertTrue(self.clean(root))
+
+            def pending_models():  # like the exporters: a file that exists is kept
+                path = out / "effects/Pop/effect.json"
+                if not path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("new")
+
+            pending_models()
+            self.assertEqual((out / "effects/Pop/effect.json").read_text(), "new")
+            self.assertFalse((out / "models/extra/Gone/meta.json").exists())
+            self.assertFalse((out / "assets_version.json").exists())
+            for kept in ("settings.json", "tower-xp.json", "saved-games/Cubism.json"):
+                self.assertEqual((out / kept).read_text(), "old", kept)
+
+    def test_every_step_is_covered_and_current_data_or_a_checkout_is_left(self):
+        for step in NAMES:
+            with tempfile.TemporaryDirectory() as t:
+                self.install(Path(t), dict(driver.STEP_VERSIONS, **{step: 0}))
+                self.assertTrue(self.clean(Path(t)), step)
+        with tempfile.TemporaryDirectory() as t:
+            # An interrupted setup of this version resumes.
+            self.install(Path(t), {NAMES[0]: driver.STEP_VERSIONS[NAMES[0]]})
+            self.assertFalse(self.clean(Path(t)))
+        with tempfile.TemporaryDirectory() as t:
+            out = self.install(Path(t), dict(driver.STEP_VERSIONS, particles=0))
+            (Path(t) / "Cargo.toml").write_text("")
+            self.assertFalse(self.clean(Path(t)))
+            self.assertTrue((out / "effects/Pop/effect.json").exists())
+
+    def test_a_staged_update_takes_the_players_files_from_the_install(self):
+        with tempfile.TemporaryDirectory() as t:
+            install = Path(t) / "RustTD6"
+            old = self.install(install, {})
+            (old / "coop-rejoin.json").write_text("old")
+            payload = install / "update/payload"
+            (payload / "local_extracted").mkdir(parents=True)
+            driver.carry_player_files(self.Ctx(payload))
+            new = payload / "local_extracted"
+            for kept in ("settings.json", "tower-xp.json", "saved-games/Cubism.json"):
+                self.assertEqual((new / kept).read_text(), "old", kept)
+            self.assertFalse((new / "effects").exists())
+            self.assertFalse((new / "coop-rejoin.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

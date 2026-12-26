@@ -191,6 +191,15 @@ pub fn toast(text: String) {
     eprintln!("{text}");
     if let Ok(mut t) = TOASTS.lock() { t.push((text, std::time::Instant::now())); }
 }
+/// A save that didn't reach the disk (full, or the folder can't be written): the player is told,
+/// once at a time, as the game would otherwise look as if it had been kept.
+pub fn save_failed(error: impl std::fmt::Display) {
+    eprintln!("couldn't save: {error}");
+    let text = crate::lang::ours("Couldn't save. Check that there is free disk space.");
+    if !toasts().iter().any(|t| t.0 == text) {
+        toast(text);
+    }
+}
 /// The toasts showing now, oldest first, with their opacity (fading over the last second).
 pub fn toasts() -> Vec<(String, f32)> {
     let Ok(mut t) = TOASTS.lock() else { return Vec::new() };
@@ -221,7 +230,7 @@ pub fn take_new() -> Option<(String, String, String, Option<String>)> {
 }
 
 fn and_list(v: &[String]) -> String {
-    match v { [] => "a mod".into(), [a] => a.clone(), [a @ .., b] => format!("{} and {b}", a.join(", ")) }
+    match v { [] => crate::lang::ours("a mod"), [a] => a.clone(), [a @ .., b] => crate::lang::ours_fmt("{0} and {1}", &[&a.join(", "), &b]) }
 }
 pub fn words(d: &Dialog) -> (String, String, String, Option<String>) {
     match d {
@@ -233,12 +242,14 @@ pub fn words(d: &Dialog) -> (String, String, String, Option<String>) {
                 (_, [name]) => format!("{name}'s shaders were"),
                 _ => format!("shaders from {} were", and_list(&names)),
             };
-            ("Mod shaders".into(),
-             format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. {}'s shaders are now off; turn them back on on {} in Mods.", and_list(&names), if names.len() > 1 { "their pages" } else { "its page" }),
-             "Disable all mod shaders".into(), Some("Keep playing".into()))
+            // (The sentence naming each shader is English grammar: other languages get a plain one.)
+            let plain = crate::lang::ours("Keep playing") != "Keep playing";
+            (crate::lang::ours("Mod shaders"),
+             if plain { crate::lang::ours_fmt("Drawing stalled while mod shaders were in use. Their shaders are now off: {0}. You can turn them back on in Mods.", &[&names.join(", ")]) } else { format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. {}'s shaders are now off; turn them back on on {} in Mods.", and_list(&names), if names.len() > 1 { "their pages" } else { "its page" }) },
+             crate::lang::ours("Disable all mod shaders"), Some(crate::lang::ours("Keep playing")))
         }
-        Dialog::AfterHang { mods } => ("Mod shaders".into(),
-            format!("The game stopped responding last time while {} was drawing. Every mod's shaders are now off; you can turn them back on, one mod at a time, on its page in Mods.", and_list(mods)),
+        Dialog::AfterHang { mods } => (crate::lang::ours("Mod shaders"),
+            crate::lang::ours_fmt("The game stopped responding last time while {0} was drawing. Every mod's shaders are now off; you can turn them back on, one mod at a time, on its page in Mods.", &[&and_list(mods)]),
             "OK".into(), None),
     }
 }

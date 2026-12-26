@@ -6,7 +6,7 @@
 //!
 //! Shading follows the game's shaders (DXBC disassembled with d3dcompiler's
 //! D3DDisassemble): the monkey materials (`Shader Graphs/GrayscaleShader`,
-//! `NinjaKiwi/BTD6/LitMonkey`) are unlit, colour = mipmapped texture sample (saturation 1).
+//! `NinjaKiwi/BTD6/LitMonkey`) are unlit, colour = texture sample (no mip levels: the game's textures have none) (saturation 1).
 //! Outlines are the URP "Tower Outlines" RenderObjects pass (LightMode "Outline", every layer, no
 //! override material), which only `NinjaKiwi/SimpleUnlitOutline` has: each vertex moves in the
 //! view plane by normalize(viewNormal).xy * 0.7 * vertex colour alpha * `_OutlineColor.a` (white
@@ -94,9 +94,18 @@ precision mediump float;
 varying lowp vec4 color;
 void main() { gl_FragColor = vec4(color.rgb, 1.0); }"#;
 
+/// Whether `draw_meshes` writes the outlines' depth too (`Shaders::outline_depth`): only when something could cover them after.
+static OUTLINE_DEPTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_outline_depth(on: bool) {
+    OUTLINE_DEPTH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub struct Shaders {
     pub unlit: Material,
     pub outline: Material,
+    /// The outlines' depth alone, a little behind the body, per cull (Nothing, Front, Back): the game's outline writes depth, so
+    /// an effect behind the tower (the Inferno Ring's flames) stops at it.
+    outline_depth: [Material; 3],
     /// `unlit` / `outline` culling what the game's `Cull Front` / `Cull Back` does (`cull_face`).
     culled: [(Material, Material); 2],
     /// Camera forward (world, normalized); set each frame before drawing.
@@ -112,12 +121,14 @@ impl Shaders {
         .expect("unlit shader");
         // Drawn before the model without writing depth: the model then covers it, which leaves
         // only the silhouette band (the game's stencil test).
-        let outline = |cull_face| load_material(
-            ShaderSource::Glsl { vertex: OUTLINE_VS, fragment: OUTLINE_FS },
+        let depth_vs = OUTLINE_VS.replace("side * normal.w", "side * normal.w + Forward * 0.5");
+        let outline = |cull_face, color: bool| load_material(
+            ShaderSource::Glsl { vertex: if color { OUTLINE_VS } else { &depth_vs }, fragment: OUTLINE_FS },
             MaterialParams {
                 pipeline_params: PipelineParams {
                     depth_test: Comparison::LessOrEqual,
-                    depth_write: false,
+                    depth_write: !color,
+                    color_write: (color, color, color, color),
                     cull_face,
                     ..Default::default()
                 },
@@ -128,8 +139,9 @@ impl Shaders {
         .expect("outline shader");
         Self {
             unlit: unlit(CullFace::Nothing),
-            outline: outline(CullFace::Nothing),
-            culled: [CullFace::Front, CullFace::Back].map(|c| (unlit(c), outline(c))),
+            outline: outline(CullFace::Nothing, true),
+            outline_depth: [CullFace::Nothing, CullFace::Front, CullFace::Back].map(|c| outline(c, false)),
+            culled: [CullFace::Front, CullFace::Back].map(|c| (unlit(c), outline(c, true))),
             forward: vec3(0.0, -1.0, 0.0),
         }
     }
@@ -158,8 +170,19 @@ fn cull_face(cull: &serde_json::Value) -> CullFace {
     }
 }
 
+/// Whether model textures are drawn through mip levels. Off, as in the game: 1,148 of its 1,153 textures
+/// have none (export_compressed.py), and levels made from an atlas bleed its neighbouring colours into the
+/// model's edges (the Super Monkey's head, its shot). RRBTD6_MODEL_MIPS=1 turns them on to compare.
+fn model_mips() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RRBTD6_MODEL_MIPS").is_ok_and(|v| v == "1"))
+}
+
 /// Generates mipmaps and sets trilinear filtering (Unity's default for model textures).
 pub fn mipmapped(tex: &Texture2D) {
+    if crate::render3d::no_mips() {
+        return;
+    }
     use macroquad::miniquad::{FilterMode as MqFilter, MipmapFilterMode};
     let ctx = unsafe { get_internal_gl() }.quad_context;
     let id = tex.raw_miniquad_id();
@@ -188,9 +211,41 @@ pub struct Clip {
     pub weight: f32,
 }
 
+/// The idle a model shows (`idle_pose`): the clip, when it started, and whether an attack or a one-off
+/// clip played since (`busy`: the idle after it starts anew).
+#[derive(Clone, Copy)]
+pub struct IdlePick {
+    pub clip: usize,
+    pub start: f32,
+    pub busy: bool,
+    pub tiers: [u8; 3],
+    /// The clip this one fades from, and since when (`IDLE_FADE`).
+    pub from: Option<(usize, f32)>,
+    /// How far the idle and the attack-ready idle had run when they were left: a fade goes on from there.
+    pub left: [f32; 2],
+    pub at: f32,
+}
+
+impl IdlePick {
+    /// The pick kept for a model of these tiers; another tier's is a new display, which starts anew.
+    pub fn of(kept: Option<&IdlePick>, tiers: [u8; 3]) -> IdlePick {
+        kept.copied().filter(|p| p.tiers == tiers).unwrap_or(IdlePick { clip: usize::MAX, start: 0.0, busy: false, tiers, from: None, left: [0.0; 2], at: 0.0 })
+    }
+}
+
 /// MonkeyAnimationController.attackReadyIdleSustain (.ctor: 2.0): seconds AttackIdle plays after
 /// an attack.
 const ATTACK_IDLE_SUSTAIN: f32 = 2.0;
+/// An idle loop takes a step longer than its clip: the step it ends at is drawn (looped), the next loop goes on from what was left over
+/// a step later (real battle_a: Alchemist's 119 steps come every 120, Moab Mauler's 44 every 45; vb_TackShooter_500: 17, 0.5, 0.5, 1.5).
+const LOOP_STEP: f32 = 1.0 / 60.0;
+/// `Tower::show`'s time when a display is made: it is there a step later, at its clip's first frame (real vb_*_000: placed at 39, the
+/// placement clip at 0 at 40, all 19).
+pub const NEW_DISPLAY: f32 = -1.0 / 60.0;
+/// SetUpHighQualityAnimator (58.2 @0x181871fe0) gives every pair of the idle, the attack-ready idle and the idle variants a
+/// fade of 0.2 s; OnPlayableLoop (@0x1818716d0) uses it to and from the attack-ready idle (PlayableAnimator.Play @0x181874d20),
+/// and switches at once between the others. (Vertices are mixed, not joints: exact at both ends of the fade.)
+const IDLE_FADE: f32 = 0.2;
 /// The idle loop's weight in idleSelector (VERIFIED-DECOMP MonkeyAnimationController.Awake
 /// @0x181525850: idleSelector.Add(0, the f32 at 0x183e4fc30 = 1.0), then each IdleVariant with its
 /// variantWeight, 0.08 for the Dart Monkey's Look / Scratch).
@@ -223,11 +278,62 @@ struct Part<T = Texture2D> {
     /// startingRotation) of a part the game turns in code about the vertical (helicopter rotors,
     /// Etienne's drone fans).
     spin: Option<(f32, f32)>,
+    /// CustomRendererToggleAnimator (toggle.json, tools/assets/export_toggle.py): the runway / helipad lights the game
+    /// switches off while its curve is below 1.
+    toggle: Option<std::sync::Arc<Toggle>>,
+}
+
+/// A part's on/off curve: `dur` seconds a cycle, keys (time, value, inSlope, outSlope).
+pub(crate) struct Toggle {
+    dur: f32,
+    keys: Vec<[f32; 4]>,
+}
+
+impl Toggle {
+    /// CustomRendererToggleAnimator.Update (@0x18051c5b0): elapsed = clock / dur, the curve read at Mathf.Repeat(elapsed, 1)
+    /// (looping past its last key like Unity's wrap mode 2), on while the value is at least 1.
+    fn visible(&self, clock: f32) -> bool {
+        let (Some(first), Some(last)) = (self.keys.first(), self.keys.last()) else { return true };
+        let mut x = (clock / self.dur.max(1e-6)).rem_euclid(1.0);
+        let span = last[0] - first[0];
+        if span > 0.0 && (x > last[0] || x < first[0]) {
+            x = first[0] + (x - first[0]).rem_euclid(span);
+        }
+        let i = self.keys.windows(2).position(|w| x >= w[0][0] && x <= w[1][0]).unwrap_or(0);
+        let v = match self.keys.get(i..i + 2) {
+            Some([a, b]) => {
+                let dt = (b[0] - a[0]).max(1e-9);
+                let t = (x - a[0]) / dt;
+                let (t2, t3) = (t * t, t * t * t);
+                (2.0 * t3 - 3.0 * t2 + 1.0) * a[1] + (t3 - 2.0 * t2 + t) * a[3] * dt + (-2.0 * t3 + 3.0 * t2) * b[1] + (t3 - t2) * b[2] * dt
+            }
+            _ => first[1],
+        };
+        v >= 1.0
+    }
 }
 
 /// Game time for spinning parts (`Part::spin`): seconds, at game speed, paused behind menus (the
 /// game's Time.deltaTime). Set each frame by main.rs.
 static SPIN_CLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+thread_local! {
+    /// Seconds since the tower being drawn was placed: the CustomRendererToggleAnimator's elapsed starts when its display is made.
+    static TOGGLE_CLOCK: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+thread_local! {
+    /// Seconds since the display being drawn was made, for its RotateDisplayModel parts (None: the common clock).
+    static SPIN_AGE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_spin_age(t: Option<f32>) {
+    SPIN_AGE.with(|c| c.set(t));
+}
+
+pub fn set_toggle_clock(t: Option<f32>) {
+    TOGGLE_CLOCK.with(|c| c.set(t));
+}
 
 pub fn set_spin_clock(t: f32) {
     SPIN_CLOCK.store(t.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -236,12 +342,15 @@ pub fn set_spin_clock(t: f32) {
 /// The prefab's ground shadow (`RadialShadow` SpriteRenderer, MonkeyRadialShadow sprite).
 struct Shadow<T = Texture2D> {
     tex: T,
-    size: f32,
-    pos: [f32; 2],
+    /// Along the prefab's x and z.
+    size: [f32; 2],
+    /// x, z and height.
+    pos: [f32; 3],
 }
 
 pub struct AnimModel {
-    shadow: Option<Shadow<std::rc::Rc<Texture2D>>>,
+    /// (A Juggernaut has two: the monkey's round one and the machine's square one.)
+    shadow: Vec<Shadow<std::rc::Rc<Texture2D>>>,
     parts: Vec<Part>,
     /// Per part: its translated-shader material (`Part::fx_spec`), drawn by `draw_fx` after the
     /// towers instead of with the unlit shader.
@@ -250,6 +359,10 @@ pub struct AnimModel {
     nverts: usize,
     frames: std::sync::Arc<Frames>,
     attach: Option<std::sync::Arc<Attach>>,
+    inner: Option<std::sync::Arc<Inner>>,
+    turns: Option<std::sync::Arc<Turns>>,
+    /// Seconds the display has existed, for its inner clip players (`Inner`); the game's clock when not set. Taken by `meshes`.
+    pub inner_age: Option<f32>,
     /// MonkeyAnimationController.animationStates' clip names in order (states.json,
     /// export_anim_states.py): Weapon.SetAnimation's state n plays states[n].
     states: Vec<Option<String>>,
@@ -391,12 +504,14 @@ pub async fn verify_shadow_sharing(root:&Path){
 /// An `AnimModel` read and decoded but not yet on the GPU: built on any thread
 /// (`AnimModel::stage`), uploaded on the render thread (`AnimModel::from_staged`).
 pub struct Staged {
-    shadow: Option<Shadow<Image>>,
+    shadow: Vec<Shadow<Image>>,
     parts: Vec<Part<StagedTex>>,
     clips: Vec<Clip>,
     nverts: usize,
     frames: std::sync::Arc<Frames>,
     attach: Option<std::sync::Arc<Attach>>,
+    inner: Option<std::sync::Arc<Inner>>,
+    turns: Option<std::sync::Arc<Turns>>,
     states: Vec<Option<String>>,
     state_flags: Vec<[i32; 3]>,
     timeline: Option<Timeline>,
@@ -465,6 +580,148 @@ pub struct Attach {
     mats: Vec<f32>,
 }
 
+/// Clip players inside a display (PlayableAnimatorSimple on a cape's or scarf's own rig): their parts play a clip of their own while the
+/// body plays its own (export_animated.py write_inner: inner.json, inner_anchor.bin, inner<k>/).
+struct Inner {
+    players: Vec<InnerPlayer>,
+    /// The world matrix (3 x 4, row-major) of the transform above each player, per body frame, player by player.
+    anchors: Vec<[f32; 12]>,
+    /// A part's `voff` -> its player, and its first vertex among the player's.
+    parts: Vec<(usize, usize, usize)>,
+}
+
+struct InnerPlayer {
+    frames: std::sync::Arc<Frames>,
+    nverts: usize,
+    count: usize,
+    fps: f32,
+    looping: bool,
+    speed: f32,
+}
+
+/// An inner player's pose this frame: its two frames and the anchor's matrix.
+struct InnerPose<'a> {
+    player: &'a InnerPlayer,
+    base: (Pose<'a>, Pose<'a>, f32),
+    anchor: [f32; 12],
+}
+
+impl InnerPose<'_> {
+    fn vertex(&self, k: usize) -> ([f32; 3], [f32; 3]) {
+        let (p, n) = self.player.frames.mix(&self.base.0[k], &self.base.1[k], self.base.2);
+        let m = &self.anchor;
+        let turn = |v: [f32; 3]| [0, 4, 8].map(|r| m[r] * v[0] + m[r + 1] * v[1] + m[r + 2] * v[2]);
+        let at = turn(p);
+        ([at[0] + m[3], at[1] + m[7], at[2] + m[11]], turn(n))
+    }
+}
+
+impl Inner {
+    fn load(dir: &Path, parts: &serde_json::Value, body_frames: usize) -> Option<Self> {
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("inner.json")).ok()?).ok()?;
+        let list = j["players"].as_array()?;
+        let raw = std::fs::read(dir.join("inner_anchor.bin")).ok()?;
+        // (Another export of the body: its frames are not these.)
+        if j["body_frames"].as_u64()? as usize != body_frames || raw.len() != body_frames * list.len() * 48 {
+            eprintln!("model {}: its inner clips are of another export", dir.display());
+            return None;
+        }
+        let anchors = raw.chunks_exact(48).map(|c| std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))).collect();
+        let (mut players, mut of) = (Vec::new(), Vec::new());
+        for (k, p) in list.iter().enumerate() {
+            let folder = dir.join(format!("inner{k}"));
+            let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("meta.json")).ok()?).ok()?;
+            let v = |key: &str| -> Option<[f32; 3]> { let a = meta["quant"][key].as_array()?; Some([0, 1, 2].map(|i| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32)) };
+            let (nverts, count) = (meta["vertex_count"].as_u64()? as usize, meta["frames"].as_u64()? as usize);
+            let frames = load_frames(&folder, Some((v("min")?, v("max")?)), nverts, count).map_err(|e| eprintln!("model {}: {e}", folder.display())).ok()?;
+            let mut at = 0;
+            for i in p["parts"].as_array()? {
+                let part = &parts[i.as_u64()? as usize];
+                of.push((part["voff"].as_u64()? as usize, k, at));
+                at += part["vcount"].as_u64()? as usize;
+            }
+            if at != nverts || count == 0 {
+                eprintln!("model {}: its inner clips are of another export", dir.display());
+                return None;
+            }
+            players.push(InnerPlayer {
+                frames, nverts, count, fps: p["fps"].as_f64()? as f32,
+                looping: p["loop"].as_bool()?, speed: p["speed"].as_f64()? as f32,
+            });
+        }
+        Some(Self { players, anchors, parts: of })
+    }
+
+    /// The players' poses `t` seconds after their display was made, on the body's frames `f0` and `f1` (and those of a crossfade).
+    fn pose(&self, t: f32, (f0, f1, u): (usize, usize, f32), blend: Option<(usize, usize, f32, f32)>) -> Vec<InnerPose<'_>> {
+        let n = self.players.len();
+        self.players.iter().enumerate().map(|(k, p)| {
+            let at = |a: usize, b: usize, u: f32| -> [f32; 12] { let (a, b) = (self.anchors[a * n + k], self.anchors[b * n + k]); std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u) };
+            let mut anchor = at(f0, f1, u);
+            if let Some((b0, b1, bu, w)) = blend {
+                let other = at(b0, b1, bu);
+                for i in 0..12 { anchor[i] += (other[i] - anchor[i]) * w; }
+            }
+            let x = t.max(0.0) * p.speed * p.fps;
+            let (a, b, x) = if p.looping {
+                let x = x.rem_euclid(p.count as f32);
+                let a = x as usize % p.count;
+                (a, (a + 1) % p.count, x.fract())
+            } else {
+                let x = x.min((p.count - 1) as f32);
+                (x as usize, (x as usize + 1).min(p.count - 1), x.fract())
+            };
+            InnerPose { player: p, base: (p.frames.frame(a, p.nverts), p.frames.frame(b, p.nverts), x), anchor }
+        }).collect()
+    }
+}
+
+/// Nodes a script of the prefab turns by itself (turns.json, turns_anchor.bin: export_animated.py write_turns): propellers, wheels,
+/// gears, saws (CustomRotationSimple) and the ships' rocking (CustomRotationAnimator), a child's before its parent's.
+struct Turns {
+    /// Each turn's parts (their `voff`), its node's rest rotation, inverted, and its curve.
+    list: Vec<(Vec<usize>, Quat, crate::render3d::TweenAnim)>,
+    /// The space each one turns in, per body frame, turn by turn.
+    anchors: Vec<Affine3A>,
+}
+
+impl Turns {
+    fn load(dir: &Path, parts: &serde_json::Value, body_frames: usize) -> Option<Self> {
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("turns.json")).ok()?).ok()?;
+        let list = j["turns"].as_array()?.iter().map(|t| {
+            let voffs = t["parts"].as_array()?.iter().map(|i| Some(parts[i.as_u64()? as usize]["voff"].as_u64()? as usize)).collect::<Option<Vec<_>>>()?;
+            let q = |i: usize| t["rest"][i].as_f64().map(|x| x as f32);
+            Some((voffs, Quat::from_xyzw(q(0)?, q(1)?, q(2)?, q(3)?).normalize().inverse(), crate::render3d::TweenAnim::parse(t)?))
+        }).collect::<Option<Vec<_>>>()?;
+        let raw = std::fs::read(dir.join("turns_anchor.bin")).ok()?;
+        // (Another export of the body: its frames are not these.)
+        if j["body_frames"].as_u64()? as usize != body_frames || raw.len() != body_frames * list.len() * 48 {
+            eprintln!("model {}: its turning parts are of another export", dir.display());
+            return None;
+        }
+        let anchors = raw.chunks_exact(48).map(|c| {
+            let m: [f32; 12] = std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()));
+            Affine3A::from_cols_array(&[m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10], m[3], m[7], m[11]])
+        }).collect();
+        Some(Self { list, anchors })
+    }
+
+    /// Each part's moves `t` seconds after its display was made, on the body's frames `f0` and `f1` (and those of a crossfade).
+    fn pose(&self, t: f32, (f0, f1, u): (usize, usize, f32), blend: Option<(usize, usize, f32, f32)>) -> Vec<(usize, Affine3A)> {
+        let n = self.list.len();
+        let mix = |a: Affine3A, b: Affine3A, u: f32| Affine3A { matrix3: a.matrix3 + (b.matrix3 - a.matrix3) * u, translation: a.translation + (b.translation - a.translation) * u };
+        self.list.iter().enumerate().flat_map(|(k, (parts, rest, curve))| {
+            let at = |a: usize, b: usize, u: f32| mix(self.anchors[a * n + k], self.anchors[b * n + k], u);
+            let mut space = at(f0, f1, u);
+            if let Some((b0, b1, bu, w)) = blend {
+                space = mix(space, at(b0, b1, bu), w);
+            }
+            let m = space * Affine3A::from_quat(curve.turn(t.max(0.0)) * *rest) * space.inverse();
+            parts.iter().map(move |&p| (p, m))
+        }).collect()
+    }
+}
+
 /// A part texture read off-thread: its cache key, path, and pixels if this model was the first
 /// to claim it (otherwise another model's upload is reused).
 struct StagedTex {
@@ -484,6 +741,97 @@ struct Frames {
     lo: [f32; 3],
     /// (max - min) / 65535 per axis.
     step: [f32; 3],
+    /// Skinning data instead of `q`: frames are worked out when shown and kept while in use.
+    skin: Option<Skinned>,
+}
+
+struct Skinned {
+    skin: crate::animation_storage::Skin,
+    /// Per `Skin::row`: the frame's vertices and when (`FRAME_CLOCK`) it was last shown.
+    kept: std::sync::Mutex<std::collections::HashMap<u32, (std::sync::Arc<Vec<QVert>>, u32)>>,
+}
+
+/// Seconds counted by `sweep_frames`.
+static FRAME_CLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Worked-out frames kept beyond the last two seconds' (`sweep_frames`).
+const KEPT_FRAMES_BYTES: usize = 128 * 1024 * 1024;
+const KEPT_FRAMES_SECS: usize = 60;
+
+/// Whether models' frames are all worked out while loading, as before (RRBTD6_ALL_FRAMES=1, to compare).
+fn all_frames() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RRBTD6_ALL_FRAMES").is_some())
+}
+
+/// Once a second: lets go of worked-out frames not shown for a minute, or sooner while they take more than
+/// `KEPT_FRAMES_BYTES` together (those of the last two seconds always stay).
+pub fn sweep_frames() {
+    let now = FRAME_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let models: Vec<std::sync::Arc<Frames>> = {
+        let mut cache = FRAME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(cache) = cache.as_mut() else { return };
+        cache.retain(|_, v| v.strong_count() > 0);
+        cache.values().filter_map(std::sync::Weak::upgrade).filter(|f| f.skin.is_some()).collect()
+    };
+    let kept = || models.iter().filter_map(|f| f.skin.as_ref()).map(|s| s.kept.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut by_age = [0usize; KEPT_FRAMES_SECS];
+    for k in kept() {
+        for (v, t) in k.values() {
+            if let Some(b) = by_age.get_mut(now.wrapping_sub(*t) as usize) { *b += v.len() * std::mem::size_of::<QVert>(); }
+        }
+    }
+    let limit = frame_age_limit(&by_age, KEPT_FRAMES_BYTES);
+    for mut k in kept() {
+        k.retain(|_, (_, t)| (now.wrapping_sub(*t) as usize) < limit);
+        if k.capacity() > 64 && k.len() < k.capacity() / 4 { k.shrink_to_fit(); }
+    }
+}
+
+/// How many seconds of frames fit `room`, given their bytes by age; at least three (the present one and two before).
+fn frame_age_limit(by_age: &[usize], room: usize) -> usize {
+    let mut total = 0;
+    by_age.iter().position(|b| { total += b; total > room }).unwrap_or(by_age.len()).max(3)
+}
+
+/// One frame's vertices (`Frames::frame`).
+#[derive(Clone)]
+enum Pose<'a> {
+    Here(&'a [QVert]),
+    Held(std::sync::Arc<Vec<QVert>>),
+}
+impl std::ops::Deref for Pose<'_> {
+    type Target = [QVert];
+    #[inline(always)]
+    fn deref(&self) -> &[QVert] {
+        match self { Pose::Here(v) => v, Pose::Held(v) => v }
+    }
+}
+
+/// A model folder's animation: `count` frames of `nverts` vertices, from skinning data where that is what it has.
+fn load_frames(dir: &Path, quant: Option<([f32; 3], [f32; 3])>, nverts: usize, count: usize) -> std::io::Result<std::sync::Arc<Frames>> {
+    if let Some((lo, hi)) = quant.filter(|_| !all_frames() && crate::animation_storage::skin_only(dir)) {
+        let data = crate::packed::read(&dir.join("skin.bin"))?;
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"skin");
+        for v in lo.into_iter().chain(hi) { hash.update(&v.to_bits().to_le_bytes()); }
+        hash.update(&data);
+        let key = hash.finalize();
+        let find = || FRAME_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&key)).and_then(std::sync::Weak::upgrade);
+        let fits = |f: &Frames| f.skin.as_ref().is_some_and(|s| s.skin.size() == (nverts, count));
+        let wrong = || std::io::Error::new(std::io::ErrorKind::InvalidData, "skin.bin of another export");
+        if let Some(f) = find() { return if fits(&f) { Ok(f) } else { Err(wrong()) }; }
+        let skin = crate::animation_storage::Skin::parse(&data, lo, hi)?;
+        let frames = std::sync::Arc::new(Frames { q: Vec::new(), frame_bases: None, lo, step: [0, 1, 2].map(|k| (hi[k] - lo[k]) / 65535.0), skin: Some(Skinned { skin, kept: Default::default() }) });
+        if !fits(&frames) { return Err(wrong()); }
+        let mut cache = FRAME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.get_or_insert_with(Default::default);
+        // Another staging worker may have finished the same data meanwhile.
+        if let Some(f) = cache.get(&key).and_then(std::sync::Weak::upgrade) { return Ok(f); }
+        cache.insert(key, std::sync::Arc::downgrade(&frames));
+        return Ok(frames);
+    }
+    let bytes = crate::animation_storage::read(dir, if quant.is_some() { "anim_q.bin" } else { "anim.bin" }, (nverts * count * if quant.is_some() { 10 } else { 24 }) as u64)?;
+    Ok(shared_frames_for_model(&bytes, quant, nverts))
 }
 
 // Hashing/decoding happens while staging, never while sampling animation frames.
@@ -511,6 +859,12 @@ fn shared_frames_for_model(bytes:&[u8],quant:Option<([f32;3],[f32;3])>,nverts:us
     cache.insert(key,std::sync::Arc::downgrade(&decoded));decoded
 }
 
+/// (animations held, their frames' bytes), for the memory report.
+pub fn frames_memory()->(usize,usize){
+    let cache=FRAME_CACHE.lock().unwrap_or_else(|e|e.into_inner());
+    cache.iter().flat_map(|c|c.values()).filter_map(std::sync::Weak::upgrade).fold((0,0),|(n,b),f|(n+1,b+f.bytes()))
+}
+
 #[derive(Clone, Copy)]
 struct QVert {
     p: [u16; 3],
@@ -518,6 +872,25 @@ struct QVert {
 }
 
 impl Frames {
+    fn bytes(&self)->usize{
+        self.q.len()*std::mem::size_of::<QVert>()+self.frame_bases.as_ref().map_or(0,|b|b.len()*std::mem::size_of::<usize>())
+            +self.skin.as_ref().map_or(0,|s|s.skin.bytes()+s.kept.lock().unwrap_or_else(|e|e.into_inner()).values().map(|k|k.0.len()*std::mem::size_of::<QVert>()).sum::<usize>())
+    }
+
+    /// A frame's vertices.
+    fn frame(&self, frame: usize, nverts: usize) -> Pose<'_> {
+        let Some(s) = &self.skin else { return Pose::Here(&self.q[self.frame_base(frame, nverts)..][..nverts]) };
+        let now = FRAME_CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+        let row = s.skin.row(frame);
+        let mut kept = s.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let (v, shown) = kept.entry(row).or_insert_with(|| {
+            let mut v = Vec::with_capacity(nverts);
+            s.skin.pose(row, |p, n| v.push(QVert { p, n }));
+            (std::sync::Arc::new(v), now)
+        });
+        *shown = now;
+        Pose::Held(v.clone())
+    }
     fn frame_base(&self, frame:usize, nverts:usize)->usize {
         self.frame_bases.as_ref().map_or(frame*nverts,|bases|bases[frame])
     }
@@ -551,7 +924,7 @@ impl Frames {
             .chunks_exact(10)
             .map(|c| QVert { p: [0, 1, 2].map(|k| u16::from_le_bytes([c[2 * k], c[2 * k + 1]])), n: [0, 1, 2].map(|k| c[6 + k] as i8) })
             .collect();
-        Self { q, frame_bases: None, lo, step: [0, 1, 2].map(|k| (hi[k] - lo[k]) / 65535.0) }
+        Self { q, frame_bases: None, lo, step: [0, 1, 2].map(|k| (hi[k] - lo[k]) / 65535.0), skin: None }
     }
 
     fn float_bounds(ab:&[u8])->([f32;3],[f32;3]) {
@@ -578,16 +951,30 @@ impl Frames {
                 n: [3, 4, 5].map(|k| (c[k].clamp(-1.0, 1.0) * 127.0).round() as i8),
             }})
             .collect();
-        Self { q, frame_bases: None, lo, step: [0, 1, 2].map(|k| (hi[k] - lo[k]) / 65535.0) }
+        Self { q, frame_bases: None, lo, step: [0, 1, 2].map(|k| (hi[k] - lo[k]) / 65535.0), skin: None }
     }
 
     /// Position and normal blended between two frame vertices.
-    #[inline]
+    #[cfg(test)]
     fn lerp(&self, i0: usize, i1: usize, u: f32) -> ([f32; 3], [f32; 3]) {
-        let (a, b) = (self.q[i0], self.q[i1]);
-        let p = [0, 1, 2].map(|k| self.lo[k] + (a.p[k] as f32 * (1.0 - u) + b.p[k] as f32 * u) * self.step[k]);
-        let n = [0, 1, 2].map(|k| (a.n[k] as f32 * (1.0 - u) + b.n[k] as f32 * u) * (1.0 / 127.0));
-        (p, n)
+        self.mix(&self.q[i0], &self.q[i1], u)
+    }
+    #[inline(always)]
+    fn mix(&self, a: &QVert, b: &QVert, u: f32) -> ([f32; 3], [f32; 3]) {
+        // (Written out: `[0, 1, 2].map(..)` stayed a call per vertex.)
+        let v = 1.0 - u;
+        (
+            [
+                self.lo[0] + (a.p[0] as f32 * v + b.p[0] as f32 * u) * self.step[0],
+                self.lo[1] + (a.p[1] as f32 * v + b.p[1] as f32 * u) * self.step[1],
+                self.lo[2] + (a.p[2] as f32 * v + b.p[2] as f32 * u) * self.step[2],
+            ],
+            [
+                (a.n[0] as f32 * v + b.n[0] as f32 * u) * (1.0 / 127.0),
+                (a.n[1] as f32 * v + b.n[1] as f32 * u) * (1.0 / 127.0),
+                (a.n[2] as f32 * v + b.n[2] as f32 * u) * (1.0 / 127.0),
+            ],
+        )
     }
 }
 
@@ -637,11 +1024,12 @@ impl AnimModel {
                 cull: p.cull,
                 fx_spec: p.fx_spec,
                 spin: p.spin,
+                toggle: p.toggle,
             })
             .collect::<Vec<_>>();
         let fx = parts.iter().map(|p| p.fx_spec.as_ref().and_then(|s| make_fx(s))).collect();
-        let shadow = st.shadow.map(|s| Shadow { tex: upload_shadow(&s.tex), size: s.size, pos: s.pos });
-        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
+        let shadow = st.shadow.into_iter().map(|s| Shadow { tex: upload_shadow(&s.tex), size: s.size, pos: s.pos }).collect();
+        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, inner: st.inner, turns: st.turns, inner_age: None, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
     }
 
     async fn from_staged_cooperative(st:Staged)->Self{
@@ -657,20 +1045,20 @@ impl AnimModel {
             parts.push(Part{
                 tex,
                 voff:p.voff,vcount:p.vcount,uv:p.uv,chunks:p.chunks,outline:p.outline,
-                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,fx_spec:p.fx_spec,spin:p.spin,
+                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,fx_spec:p.fx_spec,spin:p.spin,toggle:p.toggle,
             });budget.checkpoint().await;
         }
         let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s))).collect();
-        let shadow=if let Some(s)=st.shadow{let tex=upload_shadow_cooperative(&s.tex).await;Some(Shadow{tex,size:s.size,pos:s.pos})}else{None};
-        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
+        let mut shadow=Vec::new();for s in st.shadow{let tex=upload_shadow_cooperative(&s.tex).await;shadow.push(Shadow{tex,size:s.size,pos:s.pos});}
+        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,inner:st.inner,turns:st.turns,inner_age:None,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
     }
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
     pub fn stage(dir: &Path) -> Option<Staged> {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).ok()?).ok()?;
         let anims = meta["anims"].as_array()?;
-        let vb = crate::packed::read(&dir.join("verts.bin")).ok()?;
-        let ib = crate::packed::read(&dir.join("idx.bin")).ok()?;
+        let vb = crate::packed::read(&dir.join("verts.bin")).map_err(|e| eprintln!("model {}: verts.bin: {e}", dir.display())).ok()?;
+        let ib = crate::packed::read(&dir.join("idx.bin")).map_err(|e| eprintln!("model {}: idx.bin: {e}", dir.display())).ok()?;
         // anim_q.bin (tools/assets/compact_anims.py): per vertex per frame 3 x u16 position in the
         // meta "quant" box, 3 x i8 normal, 1 pad; else the original f32 anim.bin.
         let quant = meta.get("quant").and_then(|q| {
@@ -680,20 +1068,33 @@ impl AnimModel {
             };
             Some((v("min")?, v("max")?))
         });
-        let stride = if quant.is_some() { 10 } else { 24 };
         let frame_count = anims.iter().try_fold(0u64, |end, a| {
             Some(end.max(a["offset"].as_u64()?.checked_add(a["frames"].as_u64()?)?))
         })?;
-        let expected = frame_count.checked_mul(meta["vertex_count"].as_u64()?)?.checked_mul(stride)?;
-        let ab = crate::animation_storage::read(dir, if quant.is_some() { "anim_q.bin" } else { "anim.bin" }, expected).ok()?;
+        let nverts = meta["vertex_count"].as_u64()? as usize;
+        (frame_count as usize).checked_mul(nverts)?.checked_mul(24)?;
+        let frames = match load_frames(dir, quant, nverts, frame_count as usize) {
+            Ok(frames) => frames,
+            Err(e) => {
+                eprintln!("model {}: animation data: {e}", dir.display());
+                return None;
+            }
+        };
         let ob = crate::packed::read(&dir.join("outline.bin")).unwrap_or_default();
         let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-        let nverts = meta["vertex_count"].as_u64()? as usize;
         let mut parts = Vec::new();
         // Spinning parts by their meta.json index (spin.json).
         let spins: std::collections::HashMap<usize, (f32, f32)> = std::fs::read_to_string(dir.join("spin.json")).ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|v| v["parts"].as_array().map(|a| a.iter().filter_map(|e| Some((e["index"].as_u64()? as usize, (e["rps"].as_f64()? as f32, e["start"].as_f64()? as f32)))).collect()))
+            .unwrap_or_default();
+        // Parts the game switches by a curve (toggle.json): the runway and helipad lights.
+        let toggles: std::collections::HashMap<usize, std::sync::Arc<Toggle>> = std::fs::read_to_string(dir.join("toggle.json")).ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["parts"].as_array().map(|a| a.iter().filter_map(|e| {
+                let keys: Vec<[f32; 4]> = e["keys"].as_array()?.iter().filter_map(|k| { let k = k.as_array()?; Some([k.first()?.as_f64()? as f32, k.get(1)?.as_f64()? as f32, k.get(2)?.as_f64()? as f32, k.get(3)?.as_f64()? as f32]) }).collect();
+                Some((e["index"].as_u64()? as usize, std::sync::Arc::new(Toggle { dur: e["dur"].as_f64()? as f32, keys })))
+            }).collect()))
             .unwrap_or_default();
         for (part_index, p) in meta["parts"].as_array()?.iter().enumerate() {
             let (voff, vcount) = (p["voff"].as_u64()? as usize, p["vcount"].as_u64()? as usize);
@@ -715,14 +1116,14 @@ impl AnimModel {
             }
             let tex = p["texture"].as_str().and_then(|t| {
                 let path = dir.join(t);
-                let key = crate::render3d::tex_key(&path, true)?;
+                let key = crate::render3d::tex_key(&path, model_mips())?;
                 let claimed=crate::render3d::claim_tex(&key);
                 // (A texture with the game's compressed data (.bct) isn't decoded: it uploads that.)
                 let img = if claimed && crate::render3d::bct_path(&path).is_none() { decode(&path) } else { None };
                 Some(StagedTex { key, path, img, claimed })
             });
-            // STAND-IN: untextured quads are effect planes (glows) whose particle / additive
-            // materials aren't exported; drawn plain they'd be white squares, so they're left out.
+            // An untextured quad with no exported shader (an old export's effect plane) is left out: plain, it would be a
+            // white square. (No tower, bloon or boss export has one now.)
             let fx_spec = p["shader_file"].is_string().then(|| std::sync::Arc::new((dir.to_path_buf(), p.clone())));
             if tex.is_none() && vcount <= 4 && fx_spec.is_none() {
                 continue;
@@ -777,6 +1178,7 @@ impl AnimModel {
                 cull: cull_face(&p["cull"]),
                 fx_spec,
                 spin: spins.get(&part_index).copied(),
+                toggle: toggles.get(&part_index).cloned(),
             });
         }
         let clips: Vec<Clip> = anims
@@ -796,16 +1198,17 @@ impl AnimModel {
             .collect();
         // (No clip: nothing to pose it with; drawing indexed clip 0.)
         if clips.is_empty() {
+            eprintln!("model {}: no clips", dir.display());
             return None;
         }
-        let frames = shared_frames_for_model(&ab,quant,nverts);
-        let shadow = match meta["shadow"].as_object() {
-            Some(s) => decode(&dir.join("shadow.png")).map(|tex| {
-                let pos = s["pos"].as_array().map_or([0.0, 0.0], |p| [0, 1].map(|i| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32));
-                Shadow { tex, size: s["size"].as_f64().unwrap_or(0.0) as f32, pos }
-            }),
-            None => None,
-        };
+        // ("shadow": the first alone, exports before "shadows".)
+        let shadow = meta["shadows"].as_array().cloned().unwrap_or_else(|| meta["shadow"].is_object().then(|| meta["shadow"].clone()).into_iter().collect());
+        let shadow = shadow.iter().filter_map(|s| {
+            let tex = decode(&dir.join(s["file"].as_str().unwrap_or("shadow.png")))?;
+            let pos = s["pos"].as_array().map_or([0.0; 3], |p| [0, 1, 2].map(|i| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32));
+            let size = s["size"].as_f64().unwrap_or(0.0) as f32;
+            Some(Shadow { tex, size: [size, s["size_z"].as_f64().map_or(size, |v| v as f32)], pos })
+        }).collect();
         let attach = meta["attach"].as_array().filter(|a| !a.is_empty()).and_then(|a| {
             let paths: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
             let total: usize = anims.iter().filter_map(|a| Some(a["offset"].as_u64()? as usize + a["frames"].as_u64()? as usize)).max()?;
@@ -833,7 +1236,9 @@ impl AnimModel {
                 random_start: t["random_start"].as_bool().unwrap_or(false),
             })
         });
-        Some(Staged { shadow, parts, clips, nverts, frames, attach, states, state_flags, timeline })
+        let inner = Inner::load(dir, &meta["parts"], frame_count as usize).map(std::sync::Arc::new);
+        let turns = Turns::load(dir, &meta["parts"], frame_count as usize).map(std::sync::Arc::new);
+        Some(Staged { shadow, parts, clips, nverts, frames, attach, inner, turns, states, state_flags, timeline })
     }
 
     pub fn vertex_count(&self) -> usize {
@@ -871,10 +1276,10 @@ impl AnimModel {
         let (f0, f1, u) = self.frame_pair(c, t);
         let n = at.paths.len();
         let tilt = self.tilt.map_or(Mat4::IDENTITY, |(p, r, k)| {
-            // `tilted`: scale, roll about z (x, y), then pitch (y, z).
+            // `tilted`: scale, pitch (y, z), then roll about z (x, y).
             let roll = Mat4::from_cols(vec4(r.cos(), r.sin(), 0.0, 0.0), vec4(-r.sin(), r.cos(), 0.0, 0.0), Vec4::Z, Vec4::W);
             let pitch = Mat4::from_cols(Vec4::X, vec4(0.0, p.cos(), -p.sin(), 0.0), vec4(0.0, p.sin(), p.cos(), 0.0), Vec4::W);
-            pitch * roll * Mat4::from_scale(Vec3::splat(k))
+            roll * pitch * Mat4::from_scale(Vec3::splat(k))
         });
         at.paths
             .iter()
@@ -897,13 +1302,16 @@ impl AnimModel {
             .collect()
     }
 
-    /// Draws the ground shadow flat under the tower at Unity `pos`.
+    /// Draws the ground shadows flat under the tower at Unity `pos`, turned with it.
     pub fn draw_shadow(&self, pos: [f32; 3], yaw: f32) {
-        let Some(s) = &self.shadow else { return };
         let (sn, co) = yaw.sin_cos();
         let k = display_scale();
-        let (x, z) = ((s.pos[0] * co + s.pos[1] * sn) * k, (-s.pos[0] * sn + s.pos[1] * co) * k);
-        crate::render3d::flat_sprite(&s.tex, pos[0] + x, pos[1] + 0.3, pos[2] + z, s.size * k, s.size * k, [0.5, 0.5], [1.0, 0.0]);
+        for s in &self.shadow {
+            let (x, z) = ((s.pos[0] * co + s.pos[1] * sn) * k, (-s.pos[0] * sn + s.pos[1] * co) * k);
+            // (0.3 over the ground, on the screen where its own height puts it.)
+            let up = (s.pos[2] * k - 0.3) / 3f32.sqrt();
+            crate::render3d::flat_sprite(&s.tex, pos[0] + x, pos[1] + 0.3, pos[2] + z + up, s.size[0] * k, s.size[1] * k, [0.5, 0.5], [sn, co]);
+        }
     }
 
     /// The throw clip: "Attack", "CrossbowAttack", "JuggernautAttack", ...
@@ -926,7 +1334,7 @@ impl AnimModel {
                 n.contains("attack") && !n.contains("idle") && self.clips[c].role != "attack_idle"
             })
             .collect();
-        v.sort_by(|a, b| self.clips[*a].name.cmp(&self.clips[*b].name));
+        v.sort_by(|a, b| (&self.clips[*a].name, self.clips[*a].role.is_empty()).cmp(&(&self.clips[*b].name, self.clips[*b].role.is_empty())));
         v.dedup_by(|a, b| self.clips[*a].name == self.clips[*b].name);
         // Only one family alternates: the first name's stem without a trailing number or side
         // (Attack1-3, AttackL / R, AttackLeft / Middle / Right), not unrelated attacks (Beast
@@ -947,9 +1355,6 @@ impl AnimModel {
         v
     }
 
-    /// The attack clip for the tower's `n`th throw: several alternate in turn (AlternateAnimationModel
-    /// cycles the animator's attack states). STAND-IN: the animator's state-to-clip order isn't
-    /// exported; the clips are taken in name order.
     /// The clip of animation state `n` (Weapon.SetAnimation), when the model's states name one it has.
     /// MonkeyAnimationController.SetState (VERIFIED-DECOMP @0x1815264c0) plays state `n` only when
     /// it is within animationStatesByIndex: false when the model's list is known and `n` is past it.
@@ -971,9 +1376,100 @@ impl AnimModel {
         }
     }
 
+    /// The clip called `name`. Two clips can share a name (another path's in the same prefab: Bloonscrapper 0xx's Attack of 0.5 s beside the
+    /// 0.92 s one its state plays, 234 models): the one the model's own states play (its `role`), else the first.
+    fn named(&self, name: &str) -> Option<usize> {
+        let all = || (0..self.clips.len()).filter(|&c| self.clips[c].name == name);
+        all().find(|&c| !self.clips[c].role.is_empty()).or_else(|| all().next())
+    }
+
+    /// The steps an ended clip `c` was on screen: Unity's clock adds steps of 0.016666668 s, the first one at or past the clip's length
+    /// is still drawn, and what follows starts a step later (all 29 ends in the captures vb_*, 58.2).
+    pub fn clip_steps(&self, c: usize) -> i64 {
+        ((self.clips[c].duration as f64 / 0.01666666753590107).ceil() as i64).max(1) + 1
+    }
+
+    /// `clip_steps` in our seconds, between the last step drawn and the next.
+    pub fn clip_end(&self, c: usize) -> f32 {
+        (self.clip_steps(c) as f32 - 0.5) / 60.0
+    }
+
+    /// Whether the model's states are known (states.json, state_flags.json): `playing` tells its clip.
+    pub fn has_states(&self) -> bool {
+        // RRBTD6_NO_CLIPLOG: the clip by the last throw alone.
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !self.states.is_empty() && self.state_flags.len() == self.states.len() && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_CLIPLOG").is_some())
+    }
+
+    /// The Mermonkey's tentacles have Unity's own Animator (controller TentacleBase, 58.2; an override per tentacle): Respawn, then the
+    /// idle over and over; State 1 (a throw) from any state to Submerge at speed 2, then Submerged at 0.75, then out to Respawn. No fades,
+    /// every exit at the clip's end with what is left over carried on. `now`: since the tower was made, `thrown`: since its last throw.
+    /// (Real vb_Mermonkey_500: Respawn at 0 the step after the placement, Submerge at 0 in the throw's step.) None: another kind of model.
+    pub fn tentacle_pose(&self, now: f32, thrown: Option<f32>, pick: &mut IdlePick) -> Option<(usize, f32)> {
+        let named = |n: &str| self.clips.iter().position(|c| c.name.starts_with(n));
+        let down = self.clips.iter().position(|c| c.name.starts_with("TentacleSubmerge") && c.name != "TentacleSubmerged")?;
+        let (up, idle, under) = (named("TentacleRespawn")?, named("TentacleIdle")?, named("TentacleSubmerged")?);
+        if pick.clip != idle || now < pick.start {
+            *pick = IdlePick { clip: idle, start: if now < 0.1 { 0.0 } else { now }, ..*pick };
+        }
+        let mut t = match thrown {
+            Some(t) => {
+                let mut t = t;
+                for (c, speed) in [(down, 2.0), (under, 0.75)] {
+                    let len = self.clips[c].duration / speed;
+                    if t < len {
+                        return Some((c, t * speed));
+                    }
+                    t -= len;
+                }
+                t
+            }
+            None => (now - pick.start - 1.0 / 60.0).max(0.0),
+        };
+        if t < self.clips[up].duration {
+            return Some((up, t));
+        }
+        t -= self.clips[up].duration;
+        Some((idle, t.rem_euclid(self.clips[idle].duration.max(1.0 / 60.0))))
+    }
+
+    /// The one-off clip that plays now and its time (PlayableAnimator.Play @0x1815296e0): `show` (placement, upgrade) starts at once, a
+    /// throw's state starts if what plays has ended or lets it in, else it is lost. None: idling.
+    pub fn playing(&self, log: &[(u64, i32)], now: u64, show: Option<(usize, f32)>) -> Option<(usize, f32)> {
+        let now = now as i64;
+        let mut show = show.map(|(c, at)| (c, now - (at * 60.0).round() as i64));
+        // (clip, its state, the step it started)
+        let mut cur: Option<(usize, i32, i64)> = None;
+        let state_of = |c: usize| self.states.iter().position(|s| s.as_ref() == Some(&self.clips[c].name)).map_or(-1, |s| s as i32);
+        for &(at, n) in log {
+            let at = at as i64;
+            if let Some((c, s)) = show.filter(|s| s.1 <= at) {
+                (cur, show) = (Some((c, state_of(c), s)), None);
+            }
+            if let Some((c, s, from)) = cur {
+                if at < from + self.clip_steps(c) && (s < 0 || !self.state_interrupts(s, n)) {
+                    continue;
+                }
+            }
+            if let Some(c) = self.state_clip(n) {
+                cur = Some((c, n, at));
+            }
+        }
+        if let Some((c, s)) = show {
+            cur = Some((c, state_of(c), s));
+        }
+        let (c, _, from) = cur?;
+        (now < from + self.clip_steps(c)).then(|| (c, (now - from).max(0) as f32 / 60.0))
+    }
+
+    /// The clip of this exact name and its length in seconds (a display driven by name: the Tech Bot's top).
+    pub fn clip_with_len(&self, name: &str) -> Option<(usize, f32)> {
+        self.named(name).map(|i| (i, self.clips[i].duration))
+    }
+
     pub fn state_clip(&self, n: i32) -> Option<usize> {
         let name = self.states.get(usize::try_from(n).ok()?)?.as_deref()?;
-        self.clips.iter().position(|c| c.name == name)
+        self.named(name)
     }
 
     pub fn attack_clip_n(&self, n: u32) -> Option<usize> {
@@ -986,6 +1482,13 @@ impl AnimModel {
     pub fn pet_attack_clip(&self) -> Option<usize> {
         // (The Beast Handler birds: "Snatch", "HornedOwl_Snatch", "Puoakai_Snatch"...)
         self.clips.iter().position(|c| (c.name.starts_with("Attack") && !c.name.contains("Idle")) || c.name == "Launch" || c.name.ends_with("Snatch"))
+    }
+
+    /// A sub-tower's throw: the clip of the state its weapon set (a beast's three bites by CycleAnimation's draw: real
+    /// vb_BeastHandler_050, AttackBite3 = state 2), else its attack clip by name.
+    /// (The sharks and the Orca dive instead, and hide until their shot is over: not recorded yet, so they keep their idle.)
+    pub fn thrown_clip(&self, state: i32) -> Option<usize> {
+        (state >= 1).then(|| self.state_clip(state)).flatten().filter(|&c| !self.clips[c].name.ends_with("Submerge")).or_else(|| self.attack_clip()).or_else(|| self.pet_attack_clip())
     }
 
     /// The idle loop: "DartIdle", "CrossbowIdle", "Spike-o-pultIdle", ... ("AttackIdle" only as a fallback).
@@ -1010,6 +1513,8 @@ impl AnimModel {
             .or_else(|| self.clips.iter().position(|c| c.name.contains("Idle")))
             // (The Beast Handler birds' entry state: "Hover", "HornedOwl_Hover"...)
             .or_else(|| self.clips.iter().position(|c| c.name.ends_with("Hover")))
+            // (A Lych minion's loop: LychMini's first clip is the one-shot Spawn; "LychAlive" is its idle.)
+            .or_else(|| self.clips.iter().position(|c| c.name.ends_with("Alive")))
             .unwrap_or(0)
     }
 
@@ -1029,11 +1534,13 @@ impl AnimModel {
             let ups: Vec<usize> = (0..self.clips.len()).filter(|&c| self.clips[c].role == "upgrade").collect();
             return (ups.len() == 1).then(|| ups[0]);
         }
-        self.clips.iter().position(|c| c.name == name)
+        self.named(name)
     }
 
+    /// (A hair short: Unity adds up steps of 0.016666668 s, so a clip of n sixtieths has ended at its n-th step. Real game, Ninja 402:
+    /// its AttackIdle of 119 steps is at 8.8e-8 s of its next loop at the 119th; our f32 clock was as much before it.)
     pub fn clip_duration(&self, c: usize) -> f32 {
-        self.clips[c].duration
+        self.clips[c].duration - 1e-4
     }
 
     /// A projectile display with an Animator timeline: the clip and its time `age` seconds after
@@ -1047,39 +1554,77 @@ impl AnimModel {
         &self.clips[c].name
     }
 
-    /// The idle to show and its time (MonkeyAnimationController.SelectIdleHighQuality /
-    /// OnPlayableLoop): AttackIdle for ATTACK_IDLE_SUSTAIN after an attack (`since`: seconds
-    /// since it); otherwise the idle loop, and each time a loop ends the next is picked by weight
-    /// from it and the idle variants (looking around, scratching...). `pick` (clip, start) keeps
-    /// the choice between frames; `since` is also the clock.
-    pub fn idle_pose(&self, attacked: bool, since: f32, pick: &mut (usize, f32)) -> (usize, f32) {
-        if attacked && since < ATTACK_IDLE_SUSTAIN {
-            if let Some(a) = self.clips.iter().position(|c| c.role == "attack_idle") {
-                *pick = (usize::MAX, 0.0);
-                return (a, since);
-            }
-        }
+    /// The idle to show and its time (MonkeyAnimationController, VERIFIED-DECOMP SelectIdleHighQuality
+    /// @0x181526070, OnPlayableLoop @0x181525f20, PlayableAnimator.Update @0x18152acc0): when the attack clip
+    /// (or a one-off) has ended, the state it returns to starts from its first frame; it is AttackIdle within
+    /// ATTACK_IDLE_SUSTAIN of the attack, else the idle or one of its variants (looking around, scratching...) by
+    /// weight. Each loop that ends picks again the same way, so the AttackIdle always plays whole loops.
+    /// `since`: seconds since the attack; `now`: a clock that attacks don't reset; `pick` keeps the choice.
+    pub fn idle_pose(&mut self, attacked: bool, since: f32, now: f32, pick: &mut IdlePick) -> (usize, f32) {
         let idle = self.idle_clip();
-        let valid = |c: usize| c == idle || self.clips.get(c).is_some_and(|x| x.role == "idle_variant");
-        if !valid(pick.0) || since < pick.1 {
-            *pick = (idle, since);
-        }
-        while since - pick.1 >= self.clips[pick.0].duration.max(1.0 / 60.0) {
-            let start = pick.1 + self.clips[pick.0].duration.max(1.0 / 60.0);
-            let variants: Vec<usize> = (0..self.clips.len()).filter(|&c| self.clips[c].role == "idle_variant").collect();
-            let total = IDLE_WEIGHT + variants.iter().map(|&c| self.clips[c].weight).sum::<f32>();
+        let choose = |since: f32| -> usize {
+            if attacked && since <= ATTACK_IDLE_SUSTAIN {
+                if let Some(a) = self.clips.iter().position(|c| c.role == "attack_idle") {
+                    return a;
+                }
+            }
+            let variants = || (0..self.clips.len()).filter(|&c| self.clips[c].role == "idle_variant");
+            let total = IDLE_WEIGHT + variants().map(|c| self.clips[c].weight).sum::<f32>();
+            // (A comparison with a recording, RRBTD6_VISUAL_START: the recorder keeps the random variants out.)
+            if total <= IDLE_WEIGHT || crate::particles::visual_seed().is_some() {
+                return idle;
+            }
             let mut r = macroquad::rand::gen_range(0.0, total);
-            let mut next = idle;
-            for &c in &variants {
+            for c in variants() {
                 if r < self.clips[c].weight {
-                    next = c;
-                    break;
+                    return c;
                 }
                 r -= self.clips[c].weight;
             }
-            *pick = (next, start);
+            idle
+        };
+        let valid = |c: usize| c == idle || self.clips.get(c).is_some_and(|x| x.role == "idle_variant" || x.role == "attack_idle");
+        let ready = |c: usize| self.clips.get(c).is_some_and(|x| x.role == "attack_idle");
+        let slot = |c: usize| if ready(c) { Some(1) } else { (c == idle).then_some(0) };
+        if pick.busy {
+            if let Some(k) = slot(pick.clip) {
+                pick.left[k] = pick.at;
+            }
+            *pick = IdlePick { clip: choose(0.0), start: now, busy: false, from: None, ..*pick };
+        } else if !valid(pick.clip) || now < pick.start - pick.left[0].max(pick.left[1]) {
+            // (A display just made has idled since then: its first picture may be a step or two in.)
+            *pick = IdlePick { clip: idle, start: if now < 0.1 { 0.0 } else { now }, busy: false, from: None, left: [0.0; 2], ..*pick };
         }
-        (pick.0, since - pick.1)
+        loop {
+            let mut end = pick.start + self.clip_duration(pick.clip) + LOOP_STEP;
+            if let Some((c, t)) = pick.from {
+                if now < t + IDLE_FADE {
+                    break;
+                }
+                if let Some(k) = slot(c) {
+                    pick.left[k] = IDLE_FADE;
+                }
+                pick.from = None;
+                end = end.max(t + IDLE_FADE);
+            }
+            if now < end - 0.05 * LOOP_STEP {
+                break;
+            }
+            let c = choose(since - (now - end));
+            pick.start = end;
+            if c != pick.clip && (ready(c) || ready(pick.clip)) {
+                pick.from = Some((pick.clip, end));
+                pick.start -= slot(c).map_or(0.0, |k| pick.left[k]);
+            }
+            pick.clip = c;
+        }
+        pick.at = (now - pick.start).max(0.0);
+        if let Some((c, t)) = pick.from {
+            self.blend = Some((c, now - t, 1.0 - (now - t) / IDLE_FADE));
+        }
+        // (In that extra step the clip has looped.)
+        let len = self.clip_duration(pick.clip);
+        (pick.clip, if len > 0.0 && pick.at > len - 0.05 * LOOP_STEP { (pick.at - len).max(0.0) } else { pick.at })
     }
 
     /// Draws clip `c` at time `t` (seconds), yawed (Unity convention) and placed at Unity `pos`.
@@ -1089,7 +1634,7 @@ impl AnimModel {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, sh: &Shaders, c: usize, t: f32, pos: [f32; 3], yaw: f32, outline_scale: f32, blink: bool, outline_color: Option<[u8; 4]>) {
         let (meshes, outlines) = self.meshes(c, t, pos, yaw, outline_scale, blink, outline_color);
-        draw_meshes(sh, &[&outlines], &[&meshes]);
+        submit_meshes(sh, outlines, meshes);
     }
 
     /// The posed body meshes and outline meshes `draw` would draw.
@@ -1112,12 +1657,21 @@ impl AnimModel {
             let a = x.floor() as usize;
             (a, (a + 1).min(clip.frames - 1), x.fract())
         };
-        let base0 = self.frames.frame_base(clip.offset + f0,self.nverts);
-        let base1 = self.frames.frame_base(clip.offset + f1,self.nverts);
+        let data = self.frames.clone();
+        let pose0 = data.frame(clip.offset + f0, self.nverts);
+        let pose1 = data.frame(clip.offset + f1, self.nverts);
+        let age = self.inner_age.take().unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)));
+        let other = (self.inner.is_some() || self.turns.is_some()).then(|| self.blend.filter(|b| b.0 < self.clips.len() && b.2 > 0.0).map(|(bc, bt, w)| {
+            let (g0, g1, bu) = self.frame_pair(bc, bt);
+            (g0, g1, bu, w.min(1.0))
+        })).flatten();
+        let turns = self.turns.as_deref().map(|t| t.pose(age, (clip.offset + f0, clip.offset + f1, u), other)).unwrap_or_default();
+        let inner = self.inner.clone();
+        let inner = inner.as_deref().map(|i| (i, i.pose(age, (clip.offset + f0, clip.offset + f1, u), other)));
         // A crossfade's other pose: its frame pair and weight.
         let blend = self.blend.take().filter(|b| b.0 < self.clips.len() && b.2 > 0.0).map(|(bc, bt, w)| {
             let (g0, g1, bu) = self.frame_pair(bc, bt);
-            (self.frames.frame_base(g0, self.nverts), self.frames.frame_base(g1, self.nverts), bu, w.min(1.0))
+            (data.frame(g0, self.nverts), data.frame(g1, self.nverts), bu, w.min(1.0))
         });
         let (s, co) = yaw.sin_cos();
         let rot = |x: f32, z: f32| (x * co + z * s, -x * s + z * co);
@@ -1125,8 +1679,9 @@ impl AnimModel {
         let tilted = |v: [f32; 3], k: f32| -> [f32; 3] {
             let Some(((sp, cp), (sr, cr), _)) = tilt else { return v };
             let [x, y, z] = [v[0] * k, v[1] * k, v[2] * k];
-            let (x, y) = (x * cr - y * sr, y * cr + x * sr);
+            // (The pitch first: real vb_MonkeyAce_050's rotations are yaw * bank * pitch, to 1e-8 with both of them.)
             let (y, z) = (y * cp + z * sp, z * cp - y * sp);
+            let (x, y) = (x * cr - y * sr, y * cr + x * sr);
             [x, y, z]
         };
         let scale = tilt.map_or(1.0, |t| t.2);
@@ -1140,21 +1695,30 @@ impl AnimModel {
         let mut outlines = Vec::new();
         let body_color = TINT.with(|t| t.get());
         let ds = DISPLAY_SCALE.with(|t| t.get());
-        for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)|blink||!p.blink_only){
+        for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)|blink||!p.blink_only).filter(|(_, p)| p.toggle.as_ref().is_none_or(|t| t.visible(TOGGLE_CLOCK.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)))))){
             let (mut vertices,mut outline_vertices)=if reuse{
                 (take_pose_vertices(part.vcount),if part.outline>0.0{take_pose_vertices(part.vcount)}else{Vec::new()})
             }else{let (mut v,mut o)=self.legacy_scratch.take().unwrap_or_default();v.clear();o.clear();(v,o)};
             // RotateDisplayModel.Update: startingRotation + game seconds x rotationsPerSecond x 360
             // degrees about the vertical (Unity's yaw), here through the part's centre this frame
-            // (the rotor's hub; the game turns its transform, which bobs with the rig). (The game
-            // also takes off the grandparent's world yaw so the rotor's world angle doesn't follow
-            // the heli's turns: a symmetric rotor looks the same either way.)
+            // (the rotor's hub; the game turns its transform, which bobs with the rig). It also takes
+            // off the grandparent's world yaw (@0x1804ee020), so the rotor's angle on screen doesn't
+            // follow the heli's turns; its seconds count from Start, when the display was made
+            // (eight real pictures of vb_HeliPilot_000: 12 degrees a step at any heading).
             let spin = part.spin.map(|(rps, start)| {
-                let t = f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed));
-                let a = (start + t * rps * 360.0).rem_euclid(360.0).to_radians();
+                let t = SPIN_AGE.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)));
+                // (RRBTD6_SPIN_OFFSET, degrees, only for picture tests: the recorder holds the simulation while the real rotor turns on.
+                // A second number: for the rotors that turn the other way.)
+                static OFFSET: std::sync::OnceLock<[f32; 2]> = std::sync::OnceLock::new();
+                let start = start + OFFSET.get_or_init(|| {
+                    let v: Vec<f32> = std::env::var("RRBTD6_SPIN_OFFSET").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect();
+                    let first = v.first().copied().unwrap_or(0.0);
+                    [first, v.get(1).copied().unwrap_or(-first)]
+                })[(rps < 0.0) as usize];
+                let a = (start + t * rps * 360.0).rem_euclid(360.0).to_radians() - yaw;
                 let mut c = [0.0f32; 3];
                 for k in 0..part.vcount {
-                    let (vp, _) = self.frames.lerp(base0 + part.voff + k, base1 + part.voff + k, u);
+                    let (vp, _) = data.mix(&pose0[part.voff + k], &pose1[part.voff + k], u);
                     for i in 0..3 {
                         c[i] += vp[i];
                     }
@@ -1162,14 +1726,43 @@ impl AnimModel {
                 let n = part.vcount.max(1) as f32;
                 (a.sin_cos(), [c[0] / n, c[1] / n, c[2] / n])
             });
-            for k in 0..part.vcount {
-                let (mut vp, mut vn) = self.frames.lerp(base0 + part.voff + k, base1 + part.voff + k, u);
-                if let Some((b0, b1, bu, w)) = blend {
-                    let (bp, bn) = self.frames.lerp(b0 + part.voff + k, b1 + part.voff + k, bu);
+            let own = inner.as_ref().and_then(|(i, poses)| i.parts.iter().find(|p| p.0 == part.voff).map(|p| (&poses[p.1], p.2)));
+            let turned = turns.iter().filter(|t| t.0 == part.voff).fold(None, |m: Option<Affine3A>, t| Some(m.map_or(t.1, |m| t.1 * m)));
+            // Nearly every model: no crossfade, spin, mirror, tilt, turn or poses of its own. The loop below without those steps.
+            let plain = blend.is_none() && spin.is_none() && !mirror && tilt.is_none() && own.is_none() && turned.is_none();
+            if plain {
+                let q0 = &pose0[part.voff..][..part.vcount];
+                let q1 = &pose1[part.voff..][..part.vcount];
+                let has_outline = part.outline > 0.0;
+                // (`extend`, not a push each: the room is checked once.)
+                vertices.extend(q0.iter().zip(q1).zip(&part.uv[..part.vcount]).enumerate().map(|(k, ((a, b), &uv))| {
+                    let (vp, vn) = data.mix(a, b, u);
+                    let (px, pz) = rot(vp[0], vp[2]);
+                    let (nx, nz) = rot(vn[0], vn[2]);
+                    let p = gl(px * ds + pos[0], vp[1] * ds + pos[1], pz * ds + pos[2]);
+                    let n = gl(nx, vn[1], nz).normalize_or_zero();
+                    if has_outline {
+                        let (col, w) = part.vout.get(k).copied().unwrap_or((part.outline_color, part.outline));
+                        outline_vertices.push(Vertex { position: p, uv: Vec2::ZERO, color: outline_color.unwrap_or(col), normal: n.extend(w * outline_scale) });
+                    }
+                    Vertex { position: p, uv, color: body_color, normal: n.extend(0.0) }
+                }));
+            }
+            for k in if plain { 0..0 } else { 0..part.vcount } {
+                let (mut vp, mut vn) = match own {
+                    Some((pose, first)) => pose.vertex(first + k),
+                    None => data.mix(&pose0[part.voff + k], &pose1[part.voff + k], u),
+                };
+                if let Some((b0, b1, bu, w)) = blend.as_ref().filter(|_| own.is_none()) {
+                    let (bp, bn) = data.mix(&b0[part.voff + k], &b1[part.voff + k], *bu);
                     for i in 0..3 {
                         vp[i] += (bp[i] - vp[i]) * w;
                         vn[i] += (bn[i] - vn[i]) * w;
                     }
+                }
+                if let Some(m) = &turned {
+                    vp = m.transform_point3(vp.into()).into();
+                    vn = m.transform_vector3(vn.into()).into();
                 }
                 if let Some(((s, c), o)) = spin {
                     let (x, z) = (vp[0] - o[0], vp[2] - o[2]);
@@ -1275,6 +1868,44 @@ fn split_chunks(idx: &[u16], vcount: usize) -> Vec<(Vec<u16>, Vec<u16>)> {
     crate::render3d::split_indexed_mesh(idx,vcount)
 }
 
+thread_local! {
+    /// The outlines and bodies handed in since `gather_models`, while a pass gathers them.
+    static GATHERED: std::cell::RefCell<Option<(Vec<Vec<PosedMesh>>, Vec<Vec<PosedMesh>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// From here to `draw_gathered` models are only gathered: the game's outline pass comes after every opaque body and tests one stencil
+/// buffer for all of them (NinjaKiwi/SimpleUnlitOutline: the body writes 2, the outline has ref 1, GreaterEqual), so no model's outline
+/// covers another model's body (real vb_SuperMonkey_500: the golden plane has none over the temple). RRBTD6_NO_ONESTENCIL.
+pub fn gather_models() {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_ONESTENCIL").is_some()) {
+        GATHERED.with(|g| *g.borrow_mut() = Some(Default::default()));
+    }
+}
+
+/// Draws what was gathered: every outline, then every body.
+pub fn draw_gathered(sh: &Shaders) {
+    if let Some((outlines, bodies)) = GATHERED.with(|g| g.borrow_mut().take()) {
+        let (o, b): (Vec<&[PosedMesh]>, Vec<&[PosedMesh]>) = (outlines.iter().map(Vec::as_slice).collect(), bodies.iter().map(Vec::as_slice).collect());
+        draw_meshes(sh, &o, &b);
+    }
+}
+
+/// One model's outlines and bodies: drawn now, or kept for `draw_gathered`.
+pub fn submit_meshes(sh: &Shaders, outlines: Vec<PosedMesh>, bodies: Vec<PosedMesh>) {
+    let now = GATHERED.with(|g| match g.borrow_mut().as_mut() {
+        Some((o, b)) => {
+            o.push(outlines);
+            b.push(bodies);
+            None
+        }
+        None => Some((outlines, bodies)),
+    });
+    if let Some((o, b)) = now {
+        draw_meshes(sh, &[&o], &[&b]);
+    }
+}
+
 /// Every outline first, then every body, so no outline is drawn over any part of a tower (also
 /// across models that make up one tower, like a Paragon's legs and top).
 pub fn draw_meshes(sh: &Shaders, outlines: &[&[PosedMesh]], meshes: &[&[PosedMesh]]) {
@@ -1302,6 +1933,19 @@ pub fn draw_meshes(sh: &Shaders, outlines: &[&[PosedMesh]], meshes: &[&[PosedMes
                 using = true;
             }
             crate::render3d::draw_geometry(&m.vertices,&m.indices,m.texture.as_ref());
+        }
+    }
+    if OUTLINE_DEPTH.load(std::sync::atomic::Ordering::Relaxed) {
+        for (cull, mat) in CULLS.into_iter().zip(&sh.outline_depth) {
+            let mut using = false;
+            for m in outlines.iter().flat_map(|x| x.iter()).filter(|m| m.cull == cull) {
+                if !using {
+                    gl_use_material(mat);
+                    mat.set_uniform("Forward", sh.forward);
+                    using = true;
+                }
+                crate::render3d::draw_geometry(&m.vertices, &m.indices, m.texture.as_ref());
+            }
         }
     }
     gl_use_default_material();
@@ -1559,6 +2203,65 @@ pub async fn verify_prefetch(root:&Path){
             for k in 0..3{assert_eq!(q.q[i].n[k],(c[k+3].clamp(-1.0,1.0)*127.0).round() as i8);}
             for u in [0.0,0.37,1.0]{assert_eq!(direct.lerp(i,(i+1)%q.q.len(),u),q.lerp(i,(i+1)%q.q.len(),u));}
         }
+    }
+    /// RRBTD6_POSE_MODELS=<a models folder>: every model there (its turning parts, crossfades, inner poses, outlines) is drawn the same
+    /// from frames worked out one at a time as from all of them (what RRBTD6_ALL_FRAMES=1 loads).
+    #[test]
+    #[ignore]
+    fn models_pose_the_same_from_single_frames(){
+        fn folders(dir:&Path,out:&mut Vec<std::path::PathBuf>){
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten(){
+                if e.file_type().is_ok_and(|t|t.is_dir()){folders(&e.path(),out);}
+                else if e.file_name()=="skin.bin"{out.push(dir.to_path_buf());}
+            }
+        }
+        let mut dirs=Vec::new();folders(Path::new(&std::env::var("RRBTD6_POSE_MODELS").expect("RRBTD6_POSE_MODELS")),&mut dirs);dirs.sort();
+        // (No graphics here: the models go without their pictures.)
+        let model=|dir:&Path|{let mut s=AnimModel::stage(dir)?;s.shadow.clear();for p in &mut s.parts{p.tex=None;p.fx_spec=None;}Some(AnimModel::from_staged(s))};
+        let (mut models,mut turning,mut moved,mut poses,mut vertices)=(0,0,0,0usize,0usize);
+        for dir in &dirs{
+            let (Some(mut one),Some(mut all))=(model(dir),model(dir)) else{eprintln!("not loaded: {}",dir.display());continue};
+            if one.frames.skin.is_none(){continue;}
+            let (nv,count)=one.frames.skin.as_ref().unwrap().skin.size();
+            let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join("meta.json")).unwrap()).unwrap();
+            let bound=|k:&str|->[f32;3]{std::array::from_fn(|i|meta["quant"][k][i].as_f64().unwrap() as f32)};
+            let bytes=crate::animation_storage::read(dir,"anim_q.bin",(nv*count*10) as u64).unwrap();
+            all.frames=shared_frames_for_model(&bytes,Some((bound("min"),bound("max"))),nv);
+            assert!(all.frames.skin.is_none()&&one.frames.skin.is_some());
+            let mut draw=|c:usize,t:f32,age:f32,blend:Option<(usize,f32,f32)>|->Vec<[u32;13]>{
+                let mut two=[&mut one,&mut all].map(|m|{
+                    m.blend=blend;m.inner_age=Some(age);
+                    let (body,outline)=m.meshes(c,t,[3.0,0.0,-7.0],0.6,0.7,true,None);
+                    body.iter().chain(&outline).flat_map(|m|&m.vertices).map(|v|{
+                        let mut a=[0u32;13];
+                        for (a,b) in a.iter_mut().zip(v.position.to_array().into_iter().chain(v.uv.to_array()).chain(v.normal.to_array()).map(f32::to_bits).chain(v.color.map(u32::from))){*a=b;}
+                        a
+                    }).collect::<Vec<_>>()
+                });
+                assert!(two[0]==two[1],"{} clip {c} at {t}, age {age}, blend {blend:?}",dir.display());
+                poses+=1;vertices+=two[0].len();
+                std::mem::take(&mut two[0])
+            };
+            let clips=all_clips(&meta);
+            for c in 0..clips{
+                for (k,t) in [0.0f32,0.137,0.71,2.33].into_iter().enumerate(){
+                    let age=[0.0,0.4,1.9,31.7][k];
+                    draw(c,t,age,None);
+                    draw(c,t,age,Some(((c+1)%clips,t*0.5,0.35)));
+                }
+            }
+            let has_turns=dir.join("turns.json").exists();
+            if has_turns{turning+=1;if draw(0,0.137,0.0,None)!=draw(0,0.137,0.37,None){moved+=1;}}
+            models+=1;
+        }
+        eprintln!("single frames: {models} models drawn the same, {turning} with turning parts ({moved} of them turned), {poses} poses, {vertices} vertices");
+        assert!(models>0);
+    }
+    fn all_clips(meta:&serde_json::Value)->usize{meta["anims"].as_array().map_or(0,|a|a.len())}
+    #[test]fn frames_in_use_stay_and_old_ones_go_when_room_runs_out(){
+        assert_eq!(frame_age_limit(&[10,10,10,10,10],100),5);
+        assert_eq!(frame_age_limit(&[10,10,10,10,10],45),4);
+        assert_eq!(frame_age_limit(&[50,50,50,10,10],45),3,"the last two seconds' always stay");
     }
     #[test]fn changing_frames_keep_the_direct_layout(){
         let source:Vec<u8>=(0..40).collect();

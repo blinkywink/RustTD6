@@ -1,0 +1,2 @@
+Do not open: exam. These scenarios and their recordings are not read, replayed one by one or tuned on
+before the exam is graded. Rules: docs/dev/research/coverage.md, "The blind exam".

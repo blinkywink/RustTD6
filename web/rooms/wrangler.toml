@@ -22,5 +22,12 @@ name = "CREATES"
 namespace_id = "6102"
 simple = { limit = 10, period = 60 }
 
+# Crash reports (POST /crash): 5 a minute per address. Secrets (wrangler secret put): CRASH_KEY opens
+# /crashes; DISCORD_WEBHOOK (optional) posts new crash signatures.
+[[ratelimits]]
+name = "CRASHES"
+namespace_id = "6103"
+simple = { limit = 5, period = 60 }
+
 [triggers]
 crons = ["17 * * * *"]

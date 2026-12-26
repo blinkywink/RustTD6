@@ -122,6 +122,8 @@ pub const TOTAL_LIMIT: usize = 24;
 struct Clip {
     sound: Sound,
     secs: f64,
+    /// Its decoded samples' bytes.
+    bytes: usize,
 }
 
 /// Volumes at slider 100%.
@@ -148,10 +150,16 @@ pub struct Audio {
     /// The jukebox's saved playlist (owned tracks).
     jukebox:Vec<(String,String)>,
     pub sfx_volume: f32,
+    /// The Hero Voice slider's, for the heroes' lines.
+    pub voice_volume: f32,
     pub music_volume: f32,
     /// Jukebox: repeat the current track / pick the next track at random.
     pub loop_track: bool,
     pub shuffle: bool,
+    /// InGameMusicFactory.ShuffledTrackItemDataList: the playlist's indices in the shuffled order.
+    order: Vec<usize>,
+    /// Delayed sounds and when each is due.
+    later: Vec<(f64, Sfx)>,
     /// Requested track change (+1 next, -1 previous), applied on the next `music` call.
     skip: i32,
     /// In-game music state (InGameMusicFactory): the map switch accepted (SwitchNewMusicTrack's
@@ -312,9 +320,12 @@ impl Audio {
             playlist: Vec::new(),music_enabled:true,music_account:None,muted_seen:false,requested_track:None,
             jukebox: playlist(root),
             sfx_volume: DEFAULT_SFX,
+            voice_volume: DEFAULT_SFX,
             music_volume: DEFAULT_MUSIC,
-            loop_track: false,
-            shuffle: false,
+            loop_track: crate::frontend::jukebox::play_flags(root).0,
+            shuffle: crate::frontend::jukebox::play_flags(root).1,
+            order: Vec::new(),
+            later: Vec::new(),
             skip: 0,
             switched:None,seen_switch:None,boss:None,play_through:false,
             locs:std::fs::read(root.join("ui/runtime/jukebox.json")).ok().and_then(|b|serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
@@ -323,8 +334,15 @@ impl Audio {
     }
 
     fn install(&self,prepared:Prepared)->Clip{
+        let bytes=prepared.samples.len()*4;
         let native=quad_snd::Sound::from_samples(&self.context,prepared.samples);
-        Clip{sound:Sound{native,context:self.context.clone()},secs:prepared.secs}
+        Clip{sound:Sound{native,context:self.context.clone()},secs:prepared.secs,bytes}
+    }
+
+    /// Bytes of decoded samples held (effects, the music playing and the next track), for the memory report.
+    pub fn sample_bytes(&self)->usize{
+        self.clips.values().flatten().map(|c|c.bytes).sum::<usize>()+self.music.as_ref().map_or(0,|m|m.1.bytes)
+            +self.prepared_music.as_ref().map_or(0,|p|p.1.samples.len()*4)
     }
 
     fn request(&mut self,name:&str,music:bool){
@@ -358,8 +376,18 @@ impl Audio {
         self.pump();
         if self.sfx_volume>0.0{for s in sfx.iter(){self.request(&s.name,false);}}
         self.all.retain(|&e| e > now);
+        // (Sounds with a delay wait here; the due ones join this frame's.)
+        for s in std::mem::take(&mut self.later) {
+            if s.0 <= now { sfx.push(Sfx { delay: 0.0, ..s.1 }); } else { self.later.push(s); }
+        }
         for s in sfx.drain(..) {
-            if self.sfx_volume <= 0.0 || self.all.len() >= TOTAL_LIMIT {
+            if s.delay > 0.0 {
+                if self.later.len() < TOTAL_LIMIT { self.later.push((now + s.delay as f64, s)); }
+                continue;
+            }
+            let voice = s.group.as_ref().is_some_and(|g| g.0.starts_with("Hero"));
+            let volume = if voice { self.voice_volume } else { self.sfx_volume };
+            if volume <= 0.0 || self.all.len() >= TOTAL_LIMIT {
                 continue;
             }
             let (key, limit, gap) = match &s.group {
@@ -375,7 +403,7 @@ impl Audio {
                 let clip=self.load_effect(&s.name);self.clips.insert(s.name.clone(),clip);
             }
             let Some(clip)=self.clips.get(&s.name).and_then(|c|c.as_ref()) else{continue};
-            play_sound(&clip.sound, PlaySoundParams { looped: false, volume: self.sfx_volume * gain() });
+            play_sound(&clip.sound, PlaySoundParams { looped: false, volume: volume * gain() });
             let end = now + clip.secs.max(0.05);
             let slot=self.playing.get_mut(&key).unwrap();
             slot.0.push(end);
@@ -429,26 +457,19 @@ impl Audio {
             return;
         }
         let n = self.playlist.len().max(1);
+        self.ensure_order();
+        let order=(self.shuffle && self.play_through).then_some(self.order.as_slice());
         let mut next = if let Some(index)=self.requested_track {index.min(n-1)} else {match &self.music {
-            Some((i, _, _)) if self.skip != 0 => (*i as i32 + self.skip).rem_euclid(n as i32) as usize,
-            Some((i, _, end)) if now >= *end => {
-                if self.loop_track || !self.play_through {
-                    *i
-                } else if self.shuffle && n>1 {
-                    // Any other track (time-seeded; display only, not the game's RNG).
-                    (i + 1 + (now * 1000.0) as usize % (n - 1)) % n
-                } else {
-                    (i + 1) % n
-                }
-            }
+            Some((i, _, _)) if self.skip != 0 => step(order, *i, self.skip, n),
+            Some((i, _, end)) if now >= *end => if self.loop_track || !self.play_through { *i } else { step(order, *i, 1, n) },
             Some((i,_,end)) => {
                 // One short lookahead window; do not retain a whole playlist in RAM.
-                if n>1 && *end-now<2.0 && !self.shuffle && !self.loop_track {
-                    let name=self.playlist[(i+1)%n].0.clone();self.request(&name,true);
+                if n>1 && *end-now<2.0 && !self.loop_track && self.play_through {
+                    let name=self.playlist[step(order,*i,1,n)].0.clone();self.request(&name,true);
                 }
                 return;
             },
-            None => self.requested_track.unwrap_or(0).min(n-1),
+            None => self.requested_track.unwrap_or_else(||order.and_then(|o|o.first().copied()).unwrap_or(0)).min(n-1),
         }};
         for _ in 0..n{
             if !self.failed_music.contains(&self.playlist[next].0){break;}
@@ -518,16 +539,19 @@ impl Audio {
         let (want,through)=music_for(place.track,&self.jukebox,place.in_game,place.use_jukebox,self.switched.as_deref().map(track),self.boss.as_deref().map(track));
         self.play_through=through;
         if start.is_none()&&self.playlist==want{return;}
+        self.ensure_order();
+        // (The start of the active list: the shuffled one's first with shuffle on.)
+        let first=if self.shuffle&&through{self.order.first().copied().unwrap_or(0)}else{0};
         let at=match start{
             Some(usize::MAX)=>Some(want.len().saturating_sub(1)),
-            Some(i)=>Some(i),
+            Some(_)=>Some(first),
             // (Already playing one of them, e.g. the jukebox screen's preview of the title theme:
             // carry on with it.)
             None=>{
                 let at=self.track().and_then(|id|want.iter().position(|(next,_)|next==id)).filter(|_|self.music_enabled);
                 match (at,self.music.as_mut()){
                     (Some(i),Some((index,_,_)))=>{*index=i;self.requested_track=None;None}
-                    _=>Some(0),
+                    _=>Some(first),
                 }
             }
         };
@@ -539,10 +563,32 @@ impl Audio {
         self.playlist=want;self.music_enabled=true;self.skip=0;
     }
 
-    /// Jukebox previous / next.
+    /// Jukebox previous / next. Ignored while a boss's music plays (MiniJukeBoxPlayer.ChangeTrack
+    /// @0x1818d1c10 returns on InGameMusicFactory.BossMusicIsPlaying).
     pub fn skip_track(&mut self, delta: i32) {
+        if self.boss.is_some() { return; }
         self.skip = delta;
         self.requested_track=None;
+    }
+
+    /// The shuffle button (MiniJukeBoxPlayer.ShufflePlaylistClicked @0x1818d2330): nothing while
+    /// a boss's music plays; else turning it on makes a new order (ReshufflePlaylist
+    /// @0x1805207f0), and on or off it moves on to the next track of the order now in use.
+    /// True when it changed.
+    pub fn toggle_shuffle(&mut self) -> bool {
+        if self.boss.is_some() { return false; }
+        self.shuffle = !self.shuffle;
+        if self.shuffle { self.order.clear(); self.ensure_order(); }
+        self.skip_track(1);
+        true
+    }
+
+    fn ensure_order(&mut self) {
+        let n = self.jukebox.len();
+        if self.shuffle && self.order.len() != n {
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            self.order = shuffled(n, seed);
+        }
     }
 
     /// Clip name of the playing track.
@@ -557,7 +603,7 @@ impl Audio {
 
     /// True when the in-game jukebox playlist controls (skip/loop/shuffle) should be shown.
     pub fn jukebox_controls(&self) -> bool {
-        self.play_through
+        controls_shown(self.play_through, self.jukebox.len())
     }
 
     pub fn set_music_volume(&mut self, v: f32) {
@@ -566,6 +612,36 @@ impl Audio {
             set_sound_volume(&c.sound, v * gain());
         }
     }
+}
+
+/// The track `delta` on from `i`: previous / next (MiniJukeBoxPlayer.ChangeTrack @0x1818d1c10)
+/// and the end of a track (InGameMusicFactory.UpdateMusicFactory @0x180520dd0) both step through
+/// the list in use, wrapping: the shuffled order with shuffle on, else the playlist. A track not
+/// in the order (the boss's) steps through the `n` playing ones.
+fn step(order: Option<&[usize]>, i: usize, delta: i32, n: usize) -> usize {
+    let wrap = |at: usize, len: usize| (at as i32 + delta).rem_euclid(len.max(1) as i32) as usize;
+    match order.and_then(|o| o.iter().position(|&t| t == i).map(|p| (o, p))) {
+        Some((o, p)) => o[wrap(p, o.len())],
+        None => wrap(i, n),
+    }
+}
+
+/// 0..n in a random order (the game's is a fresh `new Random()`: display only, not the game's RNG).
+fn shuffled(n: usize, seed: u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    let mut x = seed | 1;
+    for i in (1..n).rev() {
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        order.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+/// MiniJukeBoxPlayer's Start (VERIFIED-DECOMP <Start>d__14::MoveNext @0x1818daf10): the previous /
+/// next / loop / shuffle buttons are active only with useJukeBox on and more than one track in
+/// savedPlayList; otherwise only the playing track's name and progress show.
+fn controls_shown(through: bool, saved_tracks: usize) -> bool {
+    through && saved_tracks > 1
 }
 
 /// Output gain: 0 for screenshot and test runs (RRBTD6_AUTOTEST, or RRBTD6_MUTE), which play
@@ -611,6 +687,22 @@ fn music_for(place:&(String,String),jukebox:&[(String,String)],in_game:bool,use_
 }
 #[cfg(test)]
 mod music_tests {
+    #[test]
+    fn next_previous_and_a_tracks_end_step_through_the_list_in_use(){
+        use super::step;
+        assert_eq!((step(None,0,1,3),step(None,2,1,3),step(None,0,-1,3)),(1,0,2));
+        let order=[2,0,3,1];
+        assert_eq!((step(Some(&order),2,1,4),step(Some(&order),1,1,4),step(Some(&order),2,-1,4)),(0,2,1));
+        assert_eq!(step(Some(&order),4,1,5),0,"the boss's track, not in the order");
+        for seed in 0..50{let mut o=super::shuffled(5,seed);o.sort();assert_eq!(o,[0,1,2,3,4]);}
+        assert_ne!(super::shuffled(8,1),super::shuffled(8,99));
+        assert!(super::shuffled(0,1).is_empty());
+    }
+    #[test]
+    fn the_buttons_need_the_tick_and_two_tracks(){
+        assert!(super::controls_shown(true,2));
+        assert!(!super::controls_shown(true,1)&&!super::controls_shown(true,0)&&!super::controls_shown(false,9));
+    }
     #[test]
     fn menus_play_the_title_theme_and_games_the_playlist_only_with_the_jukebox_on(){
         let t=|id:&str|(id.to_string(),String::new());

@@ -13,6 +13,8 @@ pub const REMOVED: &[&str] = &[
     "hide_events", "perks_enabled", "window_mode", "fullscreen_preference", "hide_legends", "hide_store",
     "hide_race", "hide_boss_rush", "hide_odyssey", "hide_contested_territory", "hide_social_season",
     "hide_perks", "hide_map_friends", "full_textures", "memory_opt",
+    // (Show Mods Button: now "show_mods_button", off by default; the old key's "on" was the old default.)
+    "show_mods",
 ];
 
 /// Sets `key` in the settings object to `value`. For "advanced", the keys of the old object that
@@ -73,6 +75,40 @@ mod tests {
     use super::*;
     use crate::advanced::Advanced;
     use serde_json::json;
+
+    /// Show Mods Button moved to a new key (off by default; 2026-12-23): an old save's "on" goes,
+    /// and the installed mods, which of them are on, their settings and the all-mods switch stay.
+    #[test]
+    fn the_show_mods_change_keeps_installed_mods_their_state_and_settings() {
+        let base = std::env::temp_dir().join(format!("rusttd6-showmods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("local_extracted");
+        let mod_dir = crate::modding::directory(&root).join("kept");
+        std::fs::create_dir_all(&mod_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(mod_dir.join("mod.json"), r#"{"api_version":1,"id":"kept","name":"Kept","version":"1"}"#).unwrap();
+        let mut settings = serde_json::json!({"mods":["kept"],"mod_settings":{"kept":{"values":{"cash":5}}},
+            "advanced":{"show_mods":true,"all_mods_off":false,"hide_boss":true}});
+        let advanced = crate::advanced::Advanced::load(&settings);
+        assert!(!advanced.show_mods && !advanced.all_mods_off && advanced.hide_boss);
+        set(&mut settings, "advanced", serde_json::to_value(&advanced).unwrap());
+        assert!(settings["advanced"].get("show_mods").is_none());
+        assert_eq!(settings["advanced"]["show_mods_button"], false);
+        assert_eq!(settings["advanced"]["all_mods_off"], false);
+        assert_eq!(settings["mods"], serde_json::json!(["kept"]));
+        assert_eq!(settings["mod_settings"]["kept"]["values"]["cash"], 5);
+        std::fs::write(root.join("settings.json"), settings.to_string()).unwrap();
+        assert!(crate::modding::selected(&root).contains("kept"));
+        assert!(crate::modding::overrides(&root).contains_key("kept"));
+        let catalog = crate::modding::Catalog::scan(&crate::modding::directory(&root));
+        assert!(catalog.entries.iter().any(|e| e.manifest.as_ref().is_ok_and(|m| m.id == "kept")));
+        // (A second load reads the new key: turned on again, it stays on.)
+        let mut on = advanced.clone();
+        on.show_mods = true;
+        set(&mut settings, "advanced", serde_json::to_value(&on).unwrap());
+        assert!(crate::advanced::Advanced::load(&settings).show_mods);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn fixtures() -> Vec<Value> {
         serde_json::from_str::<Vec<Value>>(include_str!("settings_fixtures.json")).unwrap()

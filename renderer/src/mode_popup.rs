@@ -234,11 +234,9 @@ impl ModePopup {
                 }
             }
         }
-        if !apop && open.closing.is_none() {
-            // PopupScreen.CreateBackground: the screen dims behind an event popup.
-            let k = (t / 0.25).clamp(0.0, 1.0);
-            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5 * k));
-        }
+        // (PopupScreen.CreateBackground runs for an event popup (<>c__DisplayClass126_0
+        // <ShowEventPopup>b__0 @0x180f1fd20), but nothing dims: the real CHIMPS popup sits over the
+        // undimmed map, recording scrapper_005_hover_view frames 30-600.)
         crate::uitree::block_input(false);
         crate::controller::curtain();
         draw_tree(n, full, ctx);

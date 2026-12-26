@@ -393,7 +393,11 @@ TRANSLATED = {
     # Covered Garden's pond fish wiggle (vertex animation).
     "unlit/Flag",
     # Projectile meshes with no texture: the Wizard Lord Phoenix's lava ball, the Plasma Accelerator beam.
-    "Shader Graphs/FireballCore", "Shader Graphs/BeamLightMesh",
+    "Shader Graphs/FireballCore", "Shader Graphs/BeamLightMesh", "Shader Graphs/BeamLight",
+    # Phayze's body (PhayzeStandardMat).
+    "Shader Graphs/PhayzeCamoDownURP",
+    # Lych's body (Ethereal), Vortex's body lightning layers (WindBoost).
+    "Shader Graphs/Ethereal", "Shader Graphs/WindBoost",
 }
 # local_extracted/shaders, wherever under local_extracted the model goes (maps: models/map_*;
 # projectiles: models/projectiles/*).
@@ -418,7 +422,7 @@ def export_shader(mat_obj, mt, name):
             if so is None and mt["m_Shader"]["m_FileID"] == 0:
                 so = mat_obj.assets_file.objects.get(mt["m_Shader"]["m_PathID"])
             if so is not None:
-                r = dxbc_glsl.translate(so)
+                r = dxbc_glsl.translate(so, mt.get("m_ValidKeywords") or ())
                 os.makedirs(SHADER_DIR, exist_ok=True)
                 # Multiple map/model workers may translate the same shared shader.
                 # Publish complete JSON atomically, never a partially written file.
@@ -489,6 +493,30 @@ vnormals = []
 # Vertex colours (RGBA bytes) of translated-shader parts, in colors.bin; a part's "coff" is its
 # first vertex there.
 vcolors = []
+# The outline of a prefab's opaque parts, in hull.bin (f32 per vertex: normal x y z in Unity world space, r g b, width in
+# world units); a part's "hull" is its first vertex there.
+vhulls = []
+
+
+def hull(mt, sh, colors, extras, af):
+    """(rgb, width per vertex) of a part's outline pass, or None: export_animated.py's rules (NinjaKiwi/SimpleUnlitOutline's
+    LightMode "Outline" pass: 0.7 x vertex alpha x _OutlineColor.a; the 3DMoabOutline material past the submeshes:
+    _OutlineThickness)."""
+    n = len(colors)
+    for xo in extras:
+        xt = xo.read_typetree()
+        if shader_name(xo, xt) == "NinjaKiwi/BTD6/3DMoabOutline":
+            xp = xt["m_SavedProperties"]
+            oc = dict(xp.get("m_Colors", [])).get("_OutlineColor")
+            w = dict(xp.get("m_Floats", [])).get("_OutlineThickness", 0.0)
+            return (np.tile([oc["r"], oc["g"], oc["b"]], (n, 1)), np.full(n, w)) if oc and w > 0 else None
+    if sh != "NinjaKiwi/SimpleUnlitOutline":
+        return None
+    oc = dict(mt["m_SavedProperties"].get("m_Colors", [])).get("_OutlineColor", {"r": 0, "g": 0, "b": 0, "a": 0})
+    keywords = set(mt.get("m_ValidKeywords") or []) | set((mt.get("m_ShaderKeywords") or "").split())
+    rgb = colors[:, :3] if "BAKED_MESHES" in keywords else np.tile([oc["r"], oc["g"], oc["b"]], (n, 1))
+    width = 0.7 * colors[:, 3] * oc["a"]
+    return (rgb, width) if width.max(initial=0.0) > 0 else None
 
 
 # (The home island's Seasonal group is exported by its HolidaySkin scripts like a map's: EVENTS.)
@@ -851,6 +879,24 @@ def add_renderer(r_obj, root_tr=None):
                 nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
                 extra["noff"] = sum(len(x) for x in vnormals)
                 vnormals.append(nrm[used].astype(np.float32))
+        elif MODE == "prefab" and h.m_Normals:
+            vc = np.array(h.m_Colors, dtype=np.float64).reshape(-1, 4)[used] if h.m_Colors else np.ones((len(used), 4))
+            past = [resolve(af, x) for x in r["m_Materials"][len(tris):]] if sub is tris[-1] else []
+            hl = hull(mt, sh, vc, [x for x in past if x is not None and x.type.name == "Material"], af)
+            if hl is not None:
+                nrm = np.array(h.m_Normals, dtype=np.float64)
+                nrm = nrm.reshape(len(v), -1)[:, :3] if nrm.size % len(v) == 0 else nrm.reshape(-1, 3)[: len(v)]
+                if w is not None:
+                    nh, posed = np.c_[nrm, np.zeros(len(nrm))], np.zeros((len(nrm), 4))
+                    for k in range(w.shape[1]):
+                        ms = np.stack([skin[j] if j < len(skin) else np.eye(4) for j in bi[:, k]])
+                        posed += w[:, k:k + 1] * np.einsum("nij,nj->ni", ms, nh)
+                    nrm = posed[:, :3]
+                else:
+                    nrm = nrm @ world_matrix(af, tr_pid, root_tr)[:3, :3].T
+                nrm = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+                extra["hull"] = sum(len(x) for x in vhulls)
+                vhulls.append(np.c_[nrm[used], hl[0], hl[1]].astype(np.float32))
         parts.append({"name": go["m_Name"], "path": hierarchy, "material": mt["m_Name"], "texture": tex, "tint": tint, **extra,
                       "vcount": int(len(used)), "icount": int(len(ind)), "voff": voff, "ioff": ioff,
                       "skinned": skinned, **({"inactive": True} if inactive_below else {}),
@@ -968,9 +1014,17 @@ def main(env=None):
                 f.write(x.tobytes())
     elif os.path.exists(os.path.join(OUT, "normals.bin")):
         os.remove(os.path.join(OUT, "normals.bin"))
+    if vhulls:
+        with open(os.path.join(OUT, "hull.bin"), "wb") as f:
+            for x in vhulls:
+                f.write(x.tobytes())
+    elif os.path.exists(os.path.join(OUT, "hull.bin")):
+        os.remove(os.path.join(OUT, "hull.bin"))
     allv = np.concatenate(verts) if verts else np.zeros((0, 5))
     bbox = (allv[:, :3].min(0).tolist(), allv[:, :3].max(0).tolist()) if len(allv) else None
-    json.dump(finite({"parts": parts, "bbox": bbox}), open(os.path.join(OUT, "meta.json"), "w"), indent=1)
+    with open(os.path.join(OUT, "meta.json.pending"), "w") as f:  # (meta.json marks a finished model)
+        json.dump(finite({"parts": parts, "bbox": bbox}), f, indent=1)
+    os.replace(os.path.join(OUT, "meta.json.pending"), os.path.join(OUT, "meta.json"))
     print(f"{len(parts)} parts, {len(allv)} verts, {sum(len(x) for x in idxs) // 3} tris, bbox {bbox}")
     for p in parts[:40]:
         print("  ", p["name"], p["material"], p["texture"], p["vcount"], "skinned" if p["skinned"] else "")

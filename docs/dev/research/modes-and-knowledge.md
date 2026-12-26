@@ -88,6 +88,15 @@ Open: read GameModel.CreateModded's TowerModel.mods handling to confirm whether 
 already-active knowledge re-runs Mutate; check m_cash's multiplier field against research/dumps/mk/all.mkdump.
 
 ### MORE_MK SET (2026-12-14, pending/more_mk: 708 = 6 tiers x (mkown + 3 mkhalf) per tower, heroes mkhero + 3 mkhalf; Tutorial r63 Clicks)
+
+(2026-12-22) Empty knowledge headers: 1,151 recordings have a "# knowledge" line with no bitmask (more_mk 676, mkt_magic 173,
+mkt_primary 166, mkt_support 108, mkt_heroes 26, _complex 2), and 246 of mkt_military (mode=Clicks, that is CHIMPS, which has
+no knowledge; its other 10 are mode=Standard with a bitmask). They were very probably played without knowledge, "_on" names
+included (main session: 374 of 412 "_on" ones match that way): look for ordinary tower rules in their differences.
+Bitmasks are present in mk, mk_ab, mk_combo, mk_sub, mk_t4, mk_t5, mk_up. mkt_military's .rec files are plain text, not
+gzip. 157 of the 159 _complex recordings have no "# seed" (Oct 27), so 105 of them can't match; on the re-record list.
+Real differences left on build 3022ffee4: 158 (heli_050, scrapper_005/500, sniper_050, sub_050 in mkt_military).
+
 - Before: 525/708 (mkt_primary 160/174, military 225/256, magic 139/183, support 110/126, heroes 40/44,
   powers 15/15). The 183 failures group by TOWER, not by knowledge: every tower fails in all its 3-4
   variants with identical diff counts, and the same towers fail in mkt_* `_mk_off` and types_t62

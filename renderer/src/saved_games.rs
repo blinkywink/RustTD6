@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// 1: the first saves (the fingerprint mixed the build's version in with the game data).
 /// 2: `version` names the build that wrote it; the fingerprint covers the game data and Monkey
 ///    Knowledge only, so a new RustTD6 version keeps the saves of the one before.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// What `open` says about a save file that is there but can't be used.
 #[derive(Debug, PartialEq)]
@@ -51,13 +51,12 @@ impl std::fmt::Display for Unreadable {
 }
 
 /// The message for a save that `open` couldn't read (the popup offers a new game in its place).
-pub const UNREADABLE: &str = "This save couldn't be loaded (it may be from a different version or damaged).";
 /// The unreadable save popup's body: the message, then what Start Fresh does.
 pub fn unreadable_body() -> String {
-    format!("{UNREADABLE}\n\nStart fresh? The old file is kept beside your saves as a .damaged.json copy.")
+    use crate::lang::ours;
+    format!("{}\n\n{} {}", ours("This save couldn't be loaded (it may be from a different version or damaged)."),
+        ours("Start fresh?"), ours("The old file is kept beside your saves as a .damaged.json copy."))
 }
-/// A save of other game data or Monkey Knowledge (`same_game`), which isn't continued.
-pub const OTHER_GAME: &str = "This saved game was made with other game data or Monkey Knowledge, so it can't be continued.";
 
 /// The single-player Custom match's one save slot: its own file, apart from the per-map saves.
 pub const CUSTOM_KEY: &str = "_custom_match";
@@ -73,6 +72,20 @@ pub struct CustomSetup {
     pub map: String,
     /// The mods added to the match (their ids, as the editor lists them).
     pub mods: Vec<String>,
+    /// A boss event's game: its boss. Its save is the family's slot (`boss_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<rrbtd6_coop::ChallengeBoss>,
+}
+impl CustomSetup {
+    pub fn key(&self) -> String {
+        self.event.as_ref().map_or_else(|| CUSTOM_KEY.to_owned(), |b| boss_key(&b.family))
+    }
+}
+
+/// A boss event's save slot: one per boss, Normal and Elite together (BossEventScreen.GetChallengeSave
+/// @0x180d1e580: DailyChallengeExtensions.GetMapSaveId of the boss type).
+pub fn boss_key(family: &str) -> String {
+    format!("_boss_{}", family.to_ascii_lowercase())
 }
 
 /// TowerSaveDataModel's fields RustTD6 models.
@@ -114,6 +127,9 @@ pub struct TowerSave {
     pub submerged: bool,
     #[serde(default)]
     pub focus: bool,
+    /// SwapProjectile's isProjectileBActive (Rosalia).
+    #[serde(default)]
+    pub weapon_b: bool,
     /// MutatorSaveDataModel (towerId, framesLeft): the tower's timed mutators (id, kind, value,
     /// frames left); their effects are read from this list, so restoring it restores them.
     #[serde(default)]
@@ -122,6 +138,9 @@ pub struct TowerSave {
     /// BananaFarmerRegrowBananas' linked farm, TechBotTriggerToggle, TechBotLink's spawn point.
     #[serde(default)]
     pub patrol: Option<[[f32; 2]; 2]>,
+    /// EmergencyUnlockPointX / Y: the point a Dartling goes back to when Emergency Unlock is switched off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlocked_from: Option<[f32; 2]>,
     #[serde(default)]
     pub hover_deploy: Option<[f32; 2]>,
     #[serde(default)]
@@ -134,12 +153,32 @@ pub struct TowerSave {
     /// game-frame rotation emissions start from, and the body's aim.
     #[serde(default)]
     pub rotation: Option<f32>,
+    /// RotateToPointer's metaData where each gun turns by itself (Dartling 0-0-4 / 0-0-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gun_rots: Vec<f32>,
     #[serde(default)]
     pub aim: f32,
     /// HoverMovement's save metaData (P-SAVEHOVER): the hover's position, rotation, currentSpeed,
     /// currentChargeCooldown.
     #[serde(default)]
     pub hover: Option<([f32; 2], f32, f32, i32)>,
+    /// isParagon: the degree and what its abilities have running (`Game::paragon_save`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paragon: Option<crate::game::paragon_abilities::ParagonSave>,
+    /// Geraldo items on it: (item, rounds left).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<(usize, u32)>,
+    /// Ultraboost's permanent stacks: (count, rate, Village range per stack), and its icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultra: Option<(u32, f32, f32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultra_icon: Option<(String, String, i32)>,
+    /// Monkeyopolis, once it has taken in the farms: (cash per crate, frame it took them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mopolis: Option<(f32, u64)>,
+    /// MonkeyTemple's metadata: the sacrifice groups a Sun Temple / True Sun God earned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temple: Vec<crate::game::TempleSave>,
 }
 
 /// A sub-tower (TowerSaveDataModel with parentTowerId: MapSaveLoader.LoadMapSaveData @0x1807b46a0
@@ -154,6 +193,12 @@ pub struct SubSave {
     pub pet: bool,
     pub position: [f32; 2],
     pub rotation: Option<f32>,
+    /// Tower.Rotation, which its shots' angles start from (an Engineer sentry keeps its throw's). P-SAVESUBBASE.
+    #[serde(default)]
+    pub base_rot: f32,
+    /// The rotation its projectile made it with (Tower.sub_base): its shots' angles go through it. P-SAVESUBBASE.
+    #[serde(default)]
+    pub sub_base: Option<f32>,
     pub aim: f32,
     pub target: u8,
     pub damage: u64,
@@ -162,6 +207,8 @@ pub struct SubSave {
     pub cooldowns: Vec<(String, f32)>,
     /// SubTower's state: frames left, age, rounds left, path index, height, birth round time
     /// (createdAtRoundTime), orbit, merge power, flying back.
+    /// (Infinite for one that stays: JSON has no infinity, serde_json writes null.)
+    #[serde(deserialize_with = "null_is_forever")]
     pub frames_left: f32,
     pub age: f32,
     pub rounds_left: u32,
@@ -172,6 +219,10 @@ pub struct SubSave {
     pub orbit_dir: [f32; 2],
     pub power: i32,
     pub back: bool,
+    #[serde(default)]
+    pub remodeled: bool,
+    #[serde(default)]
+    pub path_remodeled: Option<bool>,
 }
 
 /// BloonSaveDataModel's fields RustTD6 models (Bloon.SetSaveData): modelId, hp, pathId,
@@ -186,6 +237,9 @@ pub struct BloonSave {
     pub camo_mut: bool,
     pub grow_t: u32,
     pub grow_ceiling: u32,
+    /// spawnRound (none: a save from before).
+    #[serde(default)]
+    pub spawn_round: Option<u32>,
 }
 
 /// MapSaveDataModel's fields RustTD6 models, with what must match to rebuild the match.
@@ -219,6 +273,8 @@ pub struct Save {
     pub round: usize,
     pub health: f64,
     pub shield: f32,
+    #[serde(default)]
+    pub extra_shield: f32,
     pub cash: f64,
     /// loans (the IMF Loan's debt).
     pub debt: f64,
@@ -238,6 +294,26 @@ pub struct Save {
     /// Continue take ids from the saved 1056 on, in its path list order).
     #[serde(default)]
     pub next_id: u64,
+    /// CorvusManager.GetSaveMetaData, for each Corvus (P-CORVUSSPELLS).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corvus: Vec<crate::game::corvus::CorvusSave>,
+    /// Geraldo's shop: each item's stock (GeraldoShopInventory's saved geraldoShopItems).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geraldo: Vec<crate::game::ShopSave>,
+    /// The projectiles the game keeps (P-SAVEPROJ), in order; none: a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projectiles: Option<Vec<crate::game::ProjSave>>,
+    /// The towers with a 5-x-x Alchemist's Permanent Brew (P-SAVEPERMABREW).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub perma_brews: Vec<u64>,
+    /// timeStep, roundTimeStep: Simulation.time and roundTime (P-SAVECLOCK; 0: a save from before).
+    #[serde(default)]
+    pub time: u64,
+    #[serde(default)]
+    pub round_time: i64,
+    /// The boss game's state (P-BOSSSAVE); none: no boss game, or a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boss: Option<crate::game::BossSave>,
 }
 
 /// What a single-player match's saves carry besides the game (main.rs builds it as the match
@@ -250,8 +326,14 @@ pub struct Meta {
     pub fingerprint: String,
     pub mods: ModSetup,
     pub mod_history: Vec<(usize, ModSetup)>,
-    /// A Custom match: its setup, saved in its own slot.
+    /// A Custom match or a boss event's game: its setup, saved in its own slot.
     pub custom: Option<CustomSetup>,
+}
+impl Meta {
+    /// The match's save slot.
+    pub fn key(&self) -> String {
+        self.custom.as_ref().map_or_else(|| self.map.clone(), CustomSetup::key)
+    }
 }
 
 /// settings.json's mod keys: "mods" (enabled ids, in order), "mod_settings". (A save from before
@@ -268,6 +350,10 @@ pub struct ModSetup {
 }
 fn ignored<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
     serde::de::IgnoredAny::deserialize(d).map(|_| ())
+}
+/// `SubSave::frames_left` of a sub-tower that stays (Dark Phoenix, Spectre, a Beast Handler's beasts).
+fn null_is_forever<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok(Option::<f32>::deserialize(d)?.unwrap_or(f32::INFINITY))
 }
 fn without_old_utility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let mut mods = Vec::<String>::deserialize(d)?;
@@ -312,30 +398,77 @@ pub fn mod_choice(save: &ModSetup, current: &ModSetup, installed: &[String], in_
 }
 /// The popup's text (CommonPopup body).
 pub fn mod_choice_body(save: &ModSetup, choice: &ModChoice) -> String {
-    let list = if save.mods.is_empty() { "No mods".to_owned() } else { save.mods.join("\n") };
-    let mut body = format!("This game was created with these mods:\n{list}");
+    use crate::lang::{ours, ours_fmt};
+    let list = if save.mods.is_empty() { ours("No mods") } else { save.mods.join("\n") };
+    let mut body = ours_fmt("This game was created with these mods:\n{0}", &[&list]);
     if let ModChoice::Differ { missing, saved_available } = choice
         && !missing.is_empty() {
+            let names = missing.join(", ");
+            body += "\n\n";
             body += &if *saved_available {
-                format!("\n\nNot installed, will be downloaded: {}", missing.join(", "))
+                ours_fmt("Not installed, will be downloaded: {0}", &[&names])
             } else {
-                format!("\n\nNot installed and not in the mod catalogue: {}", missing.join(", "))
+                ours_fmt("Not installed and not in the mod catalogue: {0}", &[&names])
             };
         }
-    body + "\n\nThe save's mods are used for this match only. Loading a save with a different mod setup can break the game."
+    format!("{body}\n\n{}", ours("The save's mods are used for this match only. Loading a save with a different mod setup can break the game."))
+}
+
+/// The map loaded for the match is game.json's stand-in (its own file didn't load).
+static MAP_BROKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_map_broken(broken: bool) {
+    MAP_BROKEN.store(broken, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The match's last map save, kept in memory past the defeat that removes the file (InGame.mapSaveFile,
+/// GetLastRoundMapSaveData 58.2 @0x180dd29e0): what Retry Last Round goes back to, by its slot, and whether that was
+/// asked about in this match (InGameData +0x110: only the first retry asks).
+static LAST_ROUND: std::sync::Mutex<Option<(String, Box<Save>, bool)>> = std::sync::Mutex::new(None);
+fn last_round_slot() -> std::sync::MutexGuard<'static, Option<(String, Box<Save>, bool)>> {
+    LAST_ROUND.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// A match starts: over again (None) or from a save.
+pub fn start_last_round(key: &str, save: Option<&Save>) {
+    *last_round_slot() = save.map(|s| (key.to_owned(), Box::new(s.clone()), false));
+}
+fn keep_last_round(key: &str, save: &Save) {
+    let mut l = last_round_slot();
+    let asked = l.as_ref().is_some_and(|x| x.0 == key && x.2);
+    *l = Some((key.to_owned(), Box::new(save.clone()), asked));
+}
+fn past_last_round(chimps: bool, round: usize, end_round: usize) -> bool {
+    chimps && round >= end_round
+}
+/// Retry Last Round confirmed: the save to go back to; it doesn't ask again in this match.
+pub fn retry_last_round(key: &str) -> Option<Save> {
+    let mut l = last_round_slot();
+    let l = l.as_mut().filter(|x| x.0 == key)?;
+    l.2 = true;
+    Some((*l.1).clone())
+}
+/// DefeatScreen.Open (VERIFIED-DECOMP 58.2 @0x180b81060): Retry Last Round shows for a defeat past CHIMPS's last round
+/// (endRound - 1 < finalRound, the round's index; quests aside). None: it doesn't; Some(asks): it does, and whether
+/// SummaryScreen.RetryLastRound (@0x180b932b0) asks first.
+pub fn can_retry_last_round(chimps: bool, round: usize, end_round: usize) -> Option<bool> {
+    if !past_last_round(chimps, round, end_round) {
+        return None;
+    }
+    last_round_slot().as_ref().map(|l| !l.2)
 }
 
 /// After each step of a saved match (sim_thread::run_steps): InGame.RoundEnd's CreateMapSave as a
 /// round is won; InGame.Lose / OnVictory's RemoveCurrentMapSave as the match is lost or won.
 pub fn after_step(root: &Path, meta: &Meta, g: &Game, round_before: usize, over_before: bool) {
-    let key = if meta.custom.is_some() { CUSTOM_KEY } else { meta.map.as_str() };
-    if g.round != round_before && saves_now_as(g, meta.custom.is_some()) {
+    let key = &meta.key();
+    // (A match on stand-in map data never replaces the save made on the real map.)
+    if g.round != round_before && saves_now_as(g, meta.custom.is_some()) && !MAP_BROKEN.load(std::sync::atomic::Ordering::Relaxed) {
         let mut s = snapshot(g, &meta.map, &meta.mode, meta.hero.as_deref(), &meta.fingerprint);
         s.mods = meta.mods.clone();
         s.mod_history = meta.mod_history.clone();
         s.custom = meta.custom.clone();
+        keep_last_round(key, &s);
         if let Err(e) = write_as(root, key, &s) {
-            eprintln!("saved game: couldn't write: {e}");
+            crate::shader_guard::save_failed(e);
         }
         dump(g, "saved");
     } else if !over_before && ((g.game_over && !g.won) || (g.won && !g.freeplay)) {
@@ -355,7 +488,7 @@ pub fn names(mode: &str) -> (String, String) {
 
 /// Whether the real game saves this match as a round ends (RoundEnd's early returns; a sandbox,
 /// co-op or challenge match is not given a map save here).
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn saves_now(g: &Game) -> bool {
     saves_now_as(g, false)
 }
@@ -364,14 +497,38 @@ pub fn saves_now_as(g: &Game, custom: bool) -> bool {
     !g.sandbox && !g.game_over && g.lives > 0.0 && !(g.won && !g.freeplay) && g.match_result.is_none() && (custom || g.challenge.is_none())
 }
 
+/// P-SAVETEXT: a float a behaviour writes into its metaData: SerializationUtils.Serialize(float)
+/// (VERIFIED-DECOMP 58.2 @0x180bed500) is ToString("0.###", invariant): 7 significant digits, then 3
+/// decimals, half away from zero. Recordings _save/save_apop_fortified_*, a Mortar's target point and
+/// rotation a float step off after the load. RRBTD6_NO_SAVETEXT: as it is.
+pub(crate) fn meta_float(x: f32) -> f32 {
+    if !x.is_finite() || std::env::var_os("RRBTD6_NO_SAVETEXT").is_some() {
+        return x;
+    }
+    let seven: f64 = format!("{x:.6e}").parse().unwrap_or(x as f64);
+    // (Half away on the decimal digits: a hair over what the binary double may be under.)
+    let k = (seven.abs() * 1000.0 + 0.5 + 1e-7).floor() / 1000.0;
+    format!("{k:.3}").parse::<f32>().map_or(x, |v| v.copysign(x))
+}
+pub(crate) fn meta_point(p: [f32; 2]) -> [f32; 2] {
+    [meta_float(p[0]), meta_float(p[1])]
+}
+
+/// Whether the tower itself turns by a RotateToPointer (its rotation is in that behaviour's
+/// metaData too, and SetSaveMetaData @0x18110bb20 sets it after the tower's own).
+fn turns_by_pointer(g: &Game, t: usize) -> bool {
+    g.tier(t).is_some_and(|tr| tr.attacks.iter().any(|a| a.turn_rate.is_some_and(|r| r >= 1e5 || a.turn_tower)))
+}
+
 /// MapSaveLoader.CreateMapSaveData: the snapshot as the round ended.
 pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint: &str) -> Save {
     let (map_difficulty, mode_name) = names(mode);
     let towers = g
         .towers
         .iter()
-        .filter(|t| t.sub.is_none())
-        .map(|t| {
+        .enumerate()
+        .filter(|(_, t)| t.sub.is_none())
+        .map(|(ti, t)| {
             let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
             cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
             TowerSave {
@@ -387,22 +544,32 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 lives_gained: t.lives_gained,
                 hero_xp: t.xp,
                 cooldowns,
-                bank: t.bank,
-                point: t.point,
+                bank: meta_float(t.bank),
+                point: t.point.map(meta_point),
                 camo_prio: t.camo_prio,
                 left_hand: t.flip,
                 left_target: crate::coop_game::target_code(t.left_target),
                 submerged: t.submerged,
                 focus: t.focus,
+                weapon_b: t.weapon_b,
                 mutators: t.timed_muts.clone(),
-                patrol: t.patrol_set.then_some(t.patrol),
+                patrol: t.patrol_set.then_some(t.patrol.map(meta_point)),
+                // (SetSaveMetaData, VERIFIED-DECOMP 58.2 @0x181162f00: AddSavedTower only with a point.)
+                unlocked_from: t.unlocked_from.filter(|p| *p != [0.0; 2]).map(meta_point),
                 hover_deploy: t.hover_deploy,
                 regrow_link: t.regrow_link,
                 tech_manual: t.tech_manual,
                 tech_spawn: t.tech_spawn,
-                rotation: t.game_rot,
+                rotation: if turns_by_pointer(g, ti) { t.game_rot.map(meta_float) } else { t.game_rot },
+                gun_rots: t.aim_rots.iter().map(|r| meta_float(r.0)).collect(),
                 aim: t.aim,
-                hover: t.hover.as_ref().map(|h| (h.pos, h.heading, h.speed, h.charge_cd)),
+                hover: t.hover.as_ref().map(|h| (meta_point(h.pos), meta_float(h.heading), meta_float(h.speed), h.charge_cd)),
+                paragon: g.paragon_save(ti),
+                items: t.items.clone(),
+                ultra: (t.ultra.0 > 0).then_some(t.ultra),
+                ultra_icon: t.ultra_icon.clone(),
+                mopolis: t.mopolis_cash.filter(|_| t.mopolis_done).map(|c| (c, t.mopolis_at)),
+                temple: g.temple_save(ti),
             }
         })
         .collect();
@@ -421,6 +588,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         round: g.round,
         health: g.lives,
         shield: g.shield,
+        extra_shield: g.extra_shield,
         cash: g.cash,
         debt: g.debt,
         freeplay: g.freeplay,
@@ -428,11 +596,19 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         towers,
         removeables_sold: g.sold_removeables(),
         next_id: g.next_id,
+        corvus: g.corvus_save(),
+        geraldo: g.geraldo_save(),
+        projectiles: std::env::var_os("RRBTD6_NO_SAVEPROJ").is_none().then(|| g.projectiles_save()),
+        perma_brews: if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() { g.perma_brews_save() } else { Vec::new() },
+        time: g.sim_elapsed,
+        round_time: g.round_clock,
+        boss: g.boss_save(&g.bloons.iter().filter(|b| g.bloon_name(b.kind).is_some()).map(|b| b.id).collect::<Vec<_>>()).filter(|_| std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none()),
         subs: g
             .towers
             .iter()
             .filter_map(|t| {
-                let s = t.sub.as_ref()?;
+                // (Echo's Spirit is made again by the running spell.)
+                let s = t.sub.as_ref().filter(|_| !g.corvus_is_duplicate(t.id))?;
                 let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
                 cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
                 Some(SubSave {
@@ -443,6 +619,8 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                     pet: s.pet,
                     position: t.pos,
                     rotation: t.game_rot,
+                    base_rot: t.base_rot,
+                    sub_base: t.sub_base,
                     aim: t.aim,
                     target: crate::coop_game::target_code(t.target),
                     damage: t.damage,
@@ -459,6 +637,8 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                     orbit_dir: s.orbit_dir,
                     power: s.power,
                     back: s.back,
+                    remodeled: s.remodeled,
+                    path_remodeled: Some(s.path_remodeled),
                 })
             })
             .collect(),
@@ -472,7 +652,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .iter()
             .filter(|_| g.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some())
             .filter_map(|b| {
-                Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling })
+                Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) })
             })
             .collect(),
     }
@@ -489,6 +669,15 @@ const MAX_SAVED_ID: u64 = 1 << 53;
 pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     if s.next_id > MAX_SAVED_ID || s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).any(|id| id > MAX_SAVED_ID) {
         return Err("an object id is out of range".into());
+    }
+    // LoadMapSaveData's first act: Simulation.time and roundTime. RRBTD6_NO_SAVECLOCK: the new match's (0).
+    // (First: the towers and what they have running keep their ends on this clock.)
+    if s.time > 0 && std::env::var_os("RRBTD6_NO_SAVECLOCK").is_none() {
+        g.sim_elapsed = s.time;
+        if std::env::var_os("RRBTD6_NO_SAVEFLUSH").is_none() {
+            g.flush_from = s.time;
+        }
+        g.round_clock = s.round_time;
     }
     g.freeplay_seed = s.freeplay_seed;
     g.cash = 1e12;
@@ -540,8 +729,14 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 }
             }
         }
+        g.towers[i].id = t.id;
+        // P-SAVEPARAGON. RRBTD6_NO_SAVEPARAGON: the tier 5 it was.
+        if let Some(p) = t.paragon.as_ref().filter(|_| std::env::var_os("RRBTD6_NO_SAVEPARAGON").is_none()) {
+            if !g.paragon_restore(i, p) {
+                return Err(format!("{} has no Paragon in this game's data", t.kind));
+            }
+        }
         let x = &mut g.towers[i];
-        x.id = t.id;
         x.invested = t.worth;
         x.damage = t.damage;
         x.cash_earned = t.cash_earned;
@@ -563,19 +758,45 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         }
         x.submerged = t.submerged;
         x.timed_muts = t.mutators.clone();
+        x.items = t.items.clone();
+        if let Some(u) = t.ultra {
+            x.ultra = u;
+            x.ultra_icon = t.ultra_icon.clone();
+        }
+        if let Some((cash, at)) = t.mopolis {
+            x.mopolis_done = true;
+            x.mopolis_cash = Some(cash);
+            x.mopolis_at = at;
+        }
+        x.unlocked_from = t.unlocked_from;
         if let Some(p) = t.patrol {
             x.patrol = p;
             x.patrol_set = true;
+        } else if x.target == crate::game::TargetMode::Patrol && std::env::var_os("RRBTD6_NO_SAVEPATROL").is_none() {
+            // P-SAVEPATROL: no points chosen (needsTargets still set): switching to the TargetType on
+            // load runs PatrolPointsSetting.OnSwitchedTo -> SetDefaultPath (VERIFIED-DECOMP 58.2
+            // @0x1811006f0, @0x181100a60). Without it the hover flew to (0, 0): recording
+            // save_patrol_between from rt 822. RRBTD6_NO_SAVEPATROL.
+            g.set_target(i, crate::game::TargetMode::Patrol);
         }
+        let x = &mut g.towers[i];
         x.hover_deploy = t.hover_deploy;
         x.regrow_link = t.regrow_link;
         x.tech_manual = t.tech_manual;
+        x.weapon_b = t.weapon_b;
         x.tech_spawn = t.tech_spawn;
         // P-SAVEROTATION. RRBTD6_NO_SAVEROTATION: the new tower's own.
         if std::env::var_os("RRBTD6_NO_SAVEROTATION").is_none() {
             x.game_rot = t.rotation;
+            x.aim_rots = t.gun_rots.iter().map(|&r| (r, 0.0)).collect();
             x.aim = t.aim;
         }
+        // (TargetSelectedPoint.SetSaveMetaData @0x18111cbd0: the point at Map.GetTerrainHeight.)
+        if let Some(p) = t.point.filter(|_| std::env::var_os("RRBTD6_NO_SAVETEXT").is_none()) {
+            let z = g.terrain_z(p);
+            g.towers[i].point_z = z;
+        }
+        let x = &mut g.towers[i];
         if x.focus != t.focus {
             g.toggle_stance(i);
         }
@@ -589,6 +810,12 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     // P-SAVESUBS: the sub-towers again under their parents (LoadMapSaveData makes each saved tower
     // with a parentTowerId as a sub-tower of it). RRBTD6_NO_SAVESUBS: none (the parents make new ones).
     if std::env::var_os("RRBTD6_NO_SAVESUBS").is_none() {
+        // P-SAVESUBID: the ids the sub-towers are first made with lie past every saved one: the second could be made
+        // with the id the first was given back, and overwrite it (_save/save_engineer_mid: sentry 775's state went to 461).
+        let ids = g.next_id;
+        if std::env::var_os("RRBTD6_NO_SAVESUBID").is_none() {
+            g.next_id = s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0).max(s.next_id).max(ids);
+        }
         for u in &s.subs {
             let Some(pi) = g.towers.iter().position(|x| x.id == u.parent) else {
                 eprintln!("saved game: sub-tower {} ({}): no parent {}", u.id, u.name, u.parent);
@@ -599,11 +826,21 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 continue;
             };
             let id0 = g.next_id;
+            // (TowerCreateParagonTower's one tower is made: not another as the parent acts.)
+            if g.tier(pi).is_some_and(|tr| tr.paragon_towers.iter().any(|p| p.name == spec.name && p.id == spec.id)) {
+                g.towers[pi].paragon_tower_made = true;
+            }
             g.spawn_sub(spec, u.position, u.parent, u.pet);
             let Some(i) = g.towers.iter().position(|x| x.id == id0) else { continue };
             let x = &mut g.towers[i];
             x.id = u.id;
             x.game_rot = u.rotation;
+            // P-SAVESUBBASE: recording _save/save_engineer_mid, W lines: sentry 461 at -166.30128 before the exit and after
+            // the continue; from 0 its shot at rt 1333 is a last digit off. RRBTD6_NO_SAVESUBBASE.
+            if std::env::var_os("RRBTD6_NO_SAVESUBBASE").is_none() {
+                x.base_rot = u.base_rot;
+                x.sub_base = u.sub_base;
+            }
             x.aim = u.aim;
             if let Some(m) = crate::coop_game::target_from_code(u.target) {
                 x.target = m;
@@ -619,6 +856,8 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 sb.age = u.age;
                 sb.rounds_left = u.rounds_left;
                 sb.path_index = u.path_index;
+                sb.remodeled = u.remodeled;
+                sb.path_remodeled = u.path_remodeled.unwrap_or(u.remodeled);
                 sb.z = u.z;
                 sb.born = u.born;
                 sb.orbit_turns = u.orbit_turns;
@@ -627,13 +866,35 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 sb.back = u.back;
             }
         }
+        if std::env::var_os("RRBTD6_NO_SAVESUBID").is_none() {
+            g.next_id = ids;
+        }
+    }
+    for (t, p) in s.towers.iter().filter_map(|t| Some((t.id, t.paragon.as_ref()?))) {
+        if let Some(i) = g.towers.iter().position(|x| x.id == t) {
+            g.paragon_restore_late(i, p);
+        }
     }
     g.next_id = g.next_id.max(s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0));
     // RRBTD6_NO_SAVESYNCID: past the towers' ids only.
     if std::env::var_os("RRBTD6_NO_SAVESYNCID").is_none() {
         g.next_id = g.next_id.max(s.next_id);
     }
+    for t in s.towers.iter().filter(|t| !t.temple.is_empty()) {
+        if let Some(i) = g.towers.iter().position(|x| x.id == t.id) {
+            g.temple_restore(i, &t.temple);
+        }
+    }
+    g.geraldo_load(&s.geraldo);
+    g.corvus_load(&s.corvus);
+    if let Some(p) = s.projectiles.as_ref().filter(|_| std::env::var_os("RRBTD6_NO_SAVEPROJ").is_none()) {
+        g.projectiles_restore(p);
+    }
+    if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() {
+        g.perma_brews_restore(&s.perma_brews);
+    }
     // Bloon.SetSaveData: each bloon on its path at its distance, with its health.
+    let mut bloon_ids = Vec::new();
     for b in &s.bloons {
         let kind = g.bloon_kind(&b.model).ok_or_else(|| format!("unknown bloon {}", b.model))?;
         g.spawn_on_unheld(kind, b.dist, b.path);
@@ -643,12 +904,30 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.camo_mut = b.camo_mut;
         x.grow_t = b.grow_t;
         x.grow_ceiling = b.grow_ceiling;
+        if let Some(r) = b.spawn_round {
+            x.spawn_round = r;
+        }
+        // P-SAVEBORN: LoadMapSaveData makes the towers before the bloons, so their Attacks process first and
+        // aim at where a loaded bloon was before its move (recording _save/save_boss_bloonarius: the Glue
+        // Gunner's rotation at rt 2085 is for the boss's spot of 2084). A tie with the Attacks' first
+        // stamp isn't older, as P-BOSSBORN. RRBTD6_NO_SAVEBORN.
+        if std::env::var_os("RRBTD6_NO_SAVEBORN").is_none() {
+            x.born = x.born.max((g.sim_elapsed + 1) * 4);
+        }
+        bloon_ids.push(x.id);
+    }
+    if std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none() {
+        match &s.boss {
+            Some(b) => g.boss_restore(b, &bloon_ids)?,
+            None => g.boss_relink(),
+        }
     }
     // Spawner.SetRound, SetHealth, SetShieldIgnoreMax, SetCash, loans.
     g.round = s.round;
     g.lives = s.health;
     g.last_set_health = s.health;
     g.shield = s.shield;
+    g.extra_shield = s.extra_shield;
     g.cash = s.cash;
     g.debt = s.debt;
     g.freeplay = s.freeplay;
@@ -694,7 +973,8 @@ pub fn write_as(root: &Path, key: &str, save: &Save) -> std::io::Result<()> {
 /// entries: map, round, mapDifficulty, modeName), read once and kept up to date by write/remove.
 static SUMMARIES: std::sync::Mutex<Option<std::collections::HashMap<String, Option<serde_json::Value>>>> = std::sync::Mutex::new(None);
 fn summary_of(s: &Save) -> serde_json::Value {
-    serde_json::json!({"map": s.map, "round": s.round, "mapDifficulty": s.map_difficulty, "modeName": s.mode_name, "own": true})
+    let elite = s.custom.as_ref().and_then(|c| c.event.as_ref()).map(|b| b.elite);
+    serde_json::json!({"map": s.map, "round": s.round, "mapDifficulty": s.map_difficulty, "modeName": s.mode_name, "own": true, "bossElite": elite})
 }
 /// A save that can't be read still has a summary (marked "unreadable", with what can be made out of
 /// it), so its Continue button shows and the player hears why it can't be continued.
@@ -747,11 +1027,13 @@ pub fn upgrade(mut value: serde_json::Value) -> Result<serde_json::Value, Unread
         return Err(Unreadable::Newer(format));
     }
     if format < 2 {
-        // 1 -> 2: the old fingerprint hashed the build's version in with the game data, so it can't
-        // be checked against this build's; it is dropped (the save loads, and restore still refuses
-        // towers or bloons the game data doesn't have). The writing build isn't known.
-        object.insert("fingerprint".into(), "".into());
+        // 1 -> 2: the writing build isn't known.
         object.insert("version".into(), "".into());
+    }
+    if format < 3 {
+        // 2 -> 3: the older fingerprints hashed the game data (format 1's the build's version too),
+        // which every update changes, so there is nothing in them to check: dropped.
+        object.insert("fingerprint".into(), "".into());
     }
     object.insert("format".into(), FORMAT.into());
     Ok(value)
@@ -766,9 +1048,9 @@ pub fn same_game(save: &Save, fingerprint: &str) -> bool {
 pub fn load_custom(root: &Path) -> Option<Save> {
     load(root, CUSTOM_KEY).filter(|s| s.custom.is_some())
 }
-/// `open` for the Custom match's slot; a save there without a setup counts as unreadable.
-pub fn open_custom(root: &Path) -> Result<Option<Save>, Unreadable> {
-    match open(root, CUSTOM_KEY)? {
+/// `open` for the Custom match's slot or a boss event's; a save there without a setup counts as unreadable.
+pub fn open_custom(root: &Path, key: &str) -> Result<Option<Save>, Unreadable> {
+    match open(root, key)? {
         Some(s) if s.custom.is_none() => Err(Unreadable::Damaged("a Custom match save without its setup".into())),
         other => Ok(other),
     }
@@ -799,28 +1081,32 @@ pub fn remove(root: &Path, map: &str) {
     set_summary(map, None);
 }
 
-/// What must match for a save to load: the game data and the profile's Monkey Knowledge (the mods
-/// are the player's choice, `mod_choice`; the RustTD6 version isn't part of it: a newer build loads
-/// an older one's saves).
-pub fn fingerprint(game_json: &str, knowledge: &[String]) -> String {
-    let mut h = blake3::Hasher::new();
-    h.update(&(game_json.len() as u64).to_le_bytes());
-    h.update(game_json.as_bytes());
+/// What must match for a save to load: the profile's Monkey Knowledge. Not the game data or the
+/// RustTD6 version (BTD6 keeps its saves across updates, and `restore` refuses a tower or bloon the
+/// data no longer has), and the mods are the player's choice, `mod_choice`.
+pub fn fingerprint(knowledge: &[String]) -> String {
     let mut k = knowledge.to_vec();
     k.sort();
-    h.update(k.join(",").as_bytes());
-    h.finalize().to_hex().to_string()
+    blake3::hash(k.join(",").as_bytes()).to_hex().to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{tests_support, TargetMode};
+    use crate::game::{tests_support, DetMath, TargetMode};
 
     fn fresh() -> Game {
         let mut g = tests_support::game();
         g.freeplay_seed = 424242;
         g
+    }
+
+    /// DefeatScreen.Open: endRound - 1 < finalRound (the index), CHIMPS alone.
+    #[test]
+    fn retry_last_round_only_past_chimps_last_round() {
+        assert!(!past_last_round(true, 98, 100) && !past_last_round(true, 99, 100));
+        assert!(past_last_round(true, 100, 100) && past_last_round(true, 140, 100));
+        assert!(!past_last_round(false, 140, 100));
     }
 
     #[test]
@@ -862,6 +1148,243 @@ mod tests {
             c.step();
         }
         assert!(c.popped > popped && (c.round > round || c.round_active));
+    }
+
+    /// A Paragon saved mid-ability: its degree, the graveyard and the Metamorphosis / Rebirth under way with the Dark
+    /// Phoenix away, and Turbo Charge's stacks; both go on to their ends.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn paragons_are_restored_mid_ability() {
+        let paragon = |g: &mut Game, id: &str, at: f32, degree: u32| {
+            let def = g.tower_defs.iter().position(|(n, _)| n == id).unwrap();
+            let t = tests_support::place_near(g, def, at);
+            g.towers[t].tiers = [5, 0, 0];
+            let pdef = g.tower_tiers[def].as_ref().unwrap().paragon.clone().unwrap();
+            g.make_paragon(t, &pdef, degree, 0, 0.0);
+            g.towers[t].id
+        };
+        for ability in ["metamorphosis", "rebirth"] {
+            let mut g = fresh();
+            // (Ability.IsReady refuses them between rounds; sandbox counts as a round, and a save doesn't keep it.)
+            g.sandbox = true;
+            let (w, b) = (paragon(&mut g, "WizardMonkey", 200.0, 47), paragon(&mut g, "BoomerangMonkey", 420.0, 100));
+            for _ in 0..5 {
+                g.step();
+            }
+            let at = |g: &Game, id: u64| g.towers.iter().position(|t| t.id == id).unwrap();
+            let (wi, bi) = (at(&g, w), at(&g, b));
+            let find = |g: &Game, t: usize, f: &dyn Fn(&crate::data::Ability) -> bool| g.tier(t).unwrap().abilities.iter().find(|a| f(a)).map(|a| a.name.clone());
+            let Some(name) = find(&g, wi, &|a| if ability == "rebirth" { a.rebirth.is_some() } else { a.metamorphosis.is_some() }) else { return };
+            let over = find(&g, bi, &|a| a.overcharge.is_some()).unwrap();
+            g.towers[wi].ability_cd.clear();
+            g.towers[bi].ability_cd.clear();
+            assert!(g.ability_on_tower_plain(wi, &name) && g.ability_on_tower_plain(bi, &over));
+            for _ in 0..30 {
+                g.step();
+            }
+            let s = snapshot(&g, "test", "Medium", None, "fp");
+            let s: Save = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            let mut c = fresh();
+            c.sandbox = true;
+            restore(&mut c, &s).unwrap();
+            assert_eq!(snapshot(&c, "test", "Medium", None, "fp"), s, "{ability}");
+            let (wi, bi) = (at(&c, w), at(&c, b));
+            assert_eq!(c.towers[wi].paragon.as_ref().unwrap().0, 47);
+            assert_eq!(c.tier(bi).unwrap().attacks[0].weapons[0].rate, g.tier(at(&g, b)).unwrap().attacks[0].weapons[0].rate);
+            let phoenix = |g: &Game| g.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| s.parent == w)).map(|t| t.suspended).collect::<Vec<_>>();
+            assert_eq!(phoenix(&c), [true], "{ability}: one Dark Phoenix, away");
+            let left = if ability == "rebirth" { c.towers[wi].pab.rebirth.as_ref().unwrap().1 } else { 60 * 200 };
+            for _ in 0..left + 2 {
+                c.step();
+                if phoenix(&c) == [false] {
+                    break;
+                }
+            }
+            assert_eq!(phoenix(&c), [false], "{ability}: back at its end");
+            for _ in 0..1800 {
+                c.step();
+            }
+            assert!(c.towers[at(&c, b)].pab.overcharge.is_none(), "the stacks run out");
+        }
+    }
+
+    /// The save as its file gives it back.
+    fn through_the_file(s: &Save) -> Save {
+        parse(&serde_json::to_vec(s).unwrap()).unwrap_or_else(|e| panic!("the save can't be read: {e:?}"))
+    }
+
+    /// The infinite and NaN numbers in a save, with what stands before each: serde_json writes them as null.
+    fn non_finite(s: &Save) -> Vec<String> {
+        let text = format!("{s:?}");
+        let mut found = Vec::new();
+        for word in ["inf", "NaN"] {
+            for (at, _) in text.match_indices(word) {
+                let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '"');
+                if edge(text[..at].chars().next_back()) && edge(text[at + word.len()..].chars().next()) {
+                    let from = text[..at].char_indices().rev().nth(40).map_or(0, |x| x.0);
+                    found.push(text[from..at + word.len()].to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    /// A match in round 60 with every tower at tier 5 of `path` (or its Paragon: path 3), BADs on the track, 900 frames in, then
+    /// every ability pressed and 45 frames more.
+    fn busy(path: usize) -> Game {
+        let mut g = fresh();
+        g.sandbox = true;
+        let mut d = 60.0;
+        // (The True Sun God sacrifices the towers around it: one of each class, for what it makes from them, then the rest.)
+        let mut defs: Vec<usize> = Vec::new();
+        for name in ["DartMonkey", "SniperMonkey", "WizardMonkey", "SpikeFactory"].iter().filter(|_| path == 0).chain(&["SuperMonkey"]) {
+            defs.extend(g.tower_defs.iter().position(|(id, _)| id == name));
+        }
+        let first = *defs.last().unwrap();
+        defs.extend((0..g.tower_defs.len()).filter(|&d| d != first));
+        for def in defs {
+            if g.hero_def(def).is_some() || (path == 3 && g.tower_tiers[def].as_ref().is_none_or(|t| t.paragon.is_none())) {
+                continue;
+            }
+            // (Unchecked, as a load places them: water towers too.)
+            let c = g.track.pos(d);
+            if !g.place_at(def, [c[0], c[1] + 30.0], false) {
+                continue;
+            }
+            d += 25.0;
+            let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
+            if path == 3 {
+                g.towers[t].tiers = [5, 0, 0];
+                let pdef = g.tower_tiers[def].as_ref().unwrap().paragon.clone().unwrap();
+                g.make_paragon(t, &pdef, 60, 0, 0.0);
+            } else {
+                let id = g.towers[t].id;
+                for _ in 0..5 {
+                    if let Some(t) = g.towers.iter().position(|t| t.id == id) {
+                        g.upgrade(t, path);
+                    }
+                }
+            }
+        }
+        let made = g.towers.iter().filter(|t| t.sub.is_none()).count();
+        g.round = 60;
+        g.start_round();
+        // (Sandbox rounds send nothing: bloons for the towers to fight, then some they don't pop at once, to be saved too.)
+        let send = |g: &mut Game| {
+            for n in 0..12 {
+                for model in ["Bad", "CeramicFortified"] {
+                    let kind = g.bloon_kind(model).unwrap();
+                    g.spawn_on_unheld(kind, 20.0 + 20.0 * n as f32, 0);
+                }
+            }
+        };
+        send(&mut g);
+        for _ in 0..900 {
+            g.step();
+        }
+        send(&mut g);
+        for _ in 0..15 {
+            g.step();
+        }
+        let owners: Vec<u64> = g.towers.iter().filter(|t| t.sub.is_none()).map(|t| t.id).collect();
+        for id in owners {
+            let at = |g: &Game| g.towers.iter().position(|t| t.id == id);
+            let names: Vec<String> = at(&g).and_then(|t| g.tier(t)).map(|t| t.abilities.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+            for n in names {
+                if let Some(t) = at(&g) {
+                    g.ability_on_tower_plain(t, &n);
+                }
+            }
+        }
+        for _ in 0..45 {
+            g.step();
+        }
+        // (The Paragons leave no bloon.)
+        assert!(made >= 14 && !g.game_over && (path == 3 || !g.bloons.is_empty()) && !g.projectiles.is_empty(), "path {path}: {made} towers, {} bloons", g.bloons.len());
+        g
+    }
+
+    /// Every permanent sub-tower (JSON has no infinity: their `frames_left` was a null no save could be read back with),
+    /// and any other number a save can't hold. The match plays on, the sub-towers staying.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn saves_hold_only_numbers_json_can_and_permanent_sub_towers_stay() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for path in 0..4 {
+            let g = busy(path);
+            let s = snapshot(&g, "test", "Medium", None, "fp");
+            let odd: Vec<String> = non_finite(&s).into_iter().filter(|x| !x.ends_with("frames_left: inf")).collect();
+            assert!(odd.is_empty(), "path {path}: {odd:?}");
+            let stay: Vec<&SubSave> = s.subs.iter().filter(|x| x.frames_left.is_infinite()).collect();
+            let text = serde_json::to_string(&s).unwrap();
+            // (Such a file as earlier versions wrote it, too: null.)
+            assert_eq!(text.matches("\"frames_left\":null").count(), stay.len());
+            let back = through_the_file(&s);
+            assert!(serde_json::to_value(&back).unwrap() == serde_json::to_value(&s).unwrap(), "path {path}: the save changed");
+            let mut c = fresh();
+            c.sandbox = true;
+            restore(&mut c, &back).unwrap();
+            for x in &stay {
+                let sub = c.towers.iter().find(|t| t.id == x.id).and_then(|t| t.sub.as_ref()).unwrap_or_else(|| panic!("{} is gone", x.name));
+                assert!(sub.frames_left.is_infinite(), "{}", x.name);
+                let parent = s.towers.iter().find(|t| t.id == x.parent).map_or("", |t| t.kind.as_str());
+                kinds.insert(format!("{parent} {}", x.name));
+            }
+            for _ in 0..600 {
+                c.step();
+            }
+            for x in &stay {
+                assert!(c.towers.iter().any(|t| t.id == x.id), "path {path}: {} left", x.name);
+            }
+        }
+        for (tower, part) in [("WizardMonkey", "DarkPhoenix"), ("WizardMonkey", "PermaPhoenix"), ("HeliPilot", "Comanche"), ("BeastHandler", "")] {
+            assert!(kinds.iter().any(|k| k.starts_with(tower) && k.contains(part)), "no {tower} {part} among {kinds:?}");
+        }
+    }
+
+    /// What a load sets from the match's clock is right at any clock: the same save with the match 100000 frames older plays
+    /// on the same, frame by frame.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_loaded_match_plays_the_same_at_any_clock() {
+        let state = |g: &Game| {
+            let towers: Vec<_> = g.towers.iter().map(|t| {
+                let mut cd: Vec<_> = t.ability_cd.iter().map(|(k, v)| (k.clone(), v.to_bits())).collect();
+                cd.sort();
+                (t.id, t.shots, t.suspended, t.damage, t.temp.len(), cd, t.sub.as_ref().map(|s| s.frames_left.to_bits()))
+            }).collect();
+            let shots: Vec<_> = g.projectiles.iter().map(|p| (p.uid, p.pos.map(f32::to_bits), p.frames_left.to_bits())).collect();
+            let bloons: Vec<_> = g.bloons.iter().map(|b| (b.id, b.dist.to_bits(), b.hp)).collect();
+            (g.cash.to_bits(), g.lives.to_bits(), towers, bloons, shots)
+        };
+        for path in 0..4 {
+            let g = busy(path);
+            let s = snapshot(&g, "test", "Medium", None, "fp");
+            let mut later = s.clone();
+            later.time += 100_000;
+            let load = |s: &Save| {
+                let mut c = fresh();
+                c.sandbox = true;
+                restore(&mut c, &through_the_file(s)).unwrap();
+                c.start_round();
+                c
+            };
+            let (mut a, mut b) = (load(&s), load(&later));
+            for f in 0..1800 {
+                let (x, y) = (state(&a), state(&b));
+                if x != y {
+                    let t = x.2.iter().zip(&y.2).find(|(p, q)| p != q).map(|(p, q)| {
+                        (a.towers.iter().find(|t| t.id == p.0).map(|t| a.tower_defs[t.def].0.clone()), format!("{p:?} / {q:?}"))
+                    });
+                    let shot = x.4.iter().zip(&y.4).find(|(p, q)| p != q).map(|(p, _)| {
+                        a.projectiles.iter().find(|q| q.uid == p.0).map(|q| (q.spec.pid.clone(), a.towers.iter().find(|t| t.id == q.owner).map(|t| a.tower_defs[t.def].0.clone())))
+                    });
+                    panic!("path {path}, frame {f}: the older match plays differently: tower {t:?}, shot {shot:?}, bloons {}, shots {} / {}", x.3 != y.3, x.4.len(), y.4.len());
+                }
+                a.step();
+                b.step();
+            }
+        }
     }
 
     #[test]
@@ -933,7 +1456,7 @@ mod tests {
             rules: rrbtd6_coop::Challenge { cash: 500, lives: 20, ..Default::default() },
             mode: "Medium".into(),
             map: "custommap:abcdefg".into(),
-            mods: vec!["mod-a".into(), "mod-b".into()],
+            mods: vec!["mod-a".into(), "mod-b".into()], event: None,
         }
     }
 
@@ -1000,11 +1523,76 @@ mod tests {
         std::fs::read(file(root, key)).ok()
     }
 
+    /// Continue keeps what a match has earned: a Sun Temple's sacrifices, Geraldo's items on a
+    /// tower and his shop, permanent Ultraboosts and a Monkeyopolis's cash.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn continue_keeps_temples_items_boosts_and_the_shop() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+        let json = std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let new = || Game::new(crate::game_data_with(root, &json, Some("Geraldo"), "MonkeyMeadow", false, false));
+        let mut g = new();
+        g.cash = 1e9;
+        let def = |g: &Game, n: &str| g.tower_defs.iter().position(|(x, _)| x == n).unwrap();
+        let near = |g: &Game, d: usize, at: [f32; 2]| {
+            (6..120)
+                .flat_map(|r| (0..24).map(move |k| {
+                    let a = k as f32 / 24.0 * std::f32::consts::TAU;
+                    [at[0] + r as f32 * a.cos(), at[1] + r as f32 * a.sin()]
+                }))
+                .find(|&p| g.can_place(d, p))
+                .unwrap()
+        };
+        let (su, dart, hero) = (def(&g, "SuperMonkey"), def(&g, "DartMonkey"), def(&g, "Geraldo"));
+        let c = near(&g, su, g.track.pos(300.0));
+        assert!(g.place(su, c));
+        for _ in 0..3 {
+            assert!(g.upgrade(0, 0));
+        }
+        for d in [dart, dart, hero] {
+            let p = near(&g, d, c);
+            assert!(g.place(d, p));
+        }
+        // (Enough spent on them for every group they can give.)
+        g.towers[1].invested = 60000.0;
+        assert!(g.upgrade(0, 0), "the Sun Temple");
+        let temple = g.temple_save(0);
+        assert!(!temple.is_empty(), "the darts were sacrificed");
+        assert_eq!(g.tower_defs[g.towers[1].def].0, "Geraldo", "the sacrificed darts are gone");
+        g.towers[1].items = vec![(0, 3)];
+        g.towers[1].ultra = (4, 0.96, 1.015);
+        g.towers[0].mopolis_done = true;
+        g.towers[0].mopolis_cash = Some(37.5);
+        let mut shop = g.geraldo_save();
+        assert!(!shop.is_empty(), "Geraldo stocked his shop");
+        shop[0].stock[0].0 = 0;
+        shop[0].restocked = true;
+        g.geraldo_load(&shop);
+        let s = through_the_file(&snapshot(&g, "MonkeyMeadow", "Medium", Some("Geraldo"), "fp"));
+        let mut back = new();
+        restore(&mut back, &s).unwrap();
+        assert_eq!(back.temple_save(0), temple);
+        assert_eq!(back.geraldo_save(), shop);
+        assert_eq!(back.towers[1].items, vec![(0, 3)]);
+        assert_eq!(back.towers[1].ultra, (4, 0.96, 1.015));
+        assert_eq!((back.towers[0].mopolis_done, back.towers[0].mopolis_cash), (true, Some(37.5)));
+        let tier = |g: &Game| g.towers[0].temple.as_ref().map(|(_, t)| (t.attacks.len(), t.supports.len(), t.range));
+        assert_eq!(tier(&back), tier(&g));
+    }
+
+    /// SerializationUtils.Serialize(float): "0.###".
+    #[test]
+    fn behaviours_floats_are_kept_to_three_decimals() {
+        for (x, y) in [(-102.478043f32, -102.478f32), (0.0005, 0.001), (-0.0004, 0.0), (179.76027, 179.76), (1234567.8, 1234568.0), (40.0, 40.0), (2.6665, 2.667)] {
+            assert_eq!(super::meta_float(x), y, "{x}");
+        }
+    }
+
     #[test]
     fn a_format_1_save_is_converted_and_keeps_everything() {
         let s = parse(FORMAT_1_SAVE.as_bytes()).expect("an older save loads");
         assert_eq!((s.format, s.version.as_str(), s.fingerprint.as_str()), (FORMAT, "", ""));
-        assert!(same_game(&s, &fingerprint("{}", &[])), "an older build's save isn't refused for its version");
+        assert!(same_game(&s, &fingerprint(&["x".into()])), "an older save isn't refused for the game data or build it was made with");
         assert_eq!((s.map.as_str(), s.mode.as_str(), s.hero.as_deref(), s.round), ("MonkeyMeadow", "Medium", Some("Quincy"), 12));
         assert_eq!((s.health, s.cash), (150.0, 845.5));
         assert_eq!(s.mods.mods, vec!["mod-a".to_owned()]);
@@ -1020,13 +1608,16 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_is_the_game_data_and_knowledge_only() {
-        let a = fingerprint("{\"towers\":1}", &["b".into(), "a".into()]);
-        assert_eq!(a, fingerprint("{\"towers\":1}", &["a".into(), "b".into()]));
-        assert_ne!(a, fingerprint("{\"towers\":2}", &["a".into(), "b".into()]));
-        assert_ne!(a, fingerprint("{\"towers\":1}", &["a".into()]));
+    fn the_fingerprint_is_the_knowledge_only() {
+        let a = fingerprint(&["b".into(), "a".into()]);
+        assert_eq!(a, fingerprint(&["a".into(), "b".into()]));
+        assert_ne!(a, fingerprint(&["a".into()]));
         let mut s = plain_save("x");
         s.fingerprint = a.clone();
+        // A format 2 save's fingerprint (it hashed the game data) is dropped as it loads.
+        s.format = 2;
+        assert_eq!(parse(&serde_json::to_vec(&s).unwrap()).unwrap().fingerprint, "");
+        s.format = FORMAT;
         assert!(same_game(&s, &a) && !same_game(&s, "other"));
     }
 
@@ -1077,14 +1668,14 @@ mod tests {
     #[test]
     fn a_custom_slot_save_without_its_setup_is_unreadable() {
         let root = crate::save_file::tests::folder("custom-slot");
-        assert_eq!(open_custom(&root), Ok(None));
+        assert_eq!(open_custom(&root, CUSTOM_KEY), Ok(None));
         let s = plain_save("Logs");
         write_as(&root, CUSTOM_KEY, &s).unwrap();
-        assert!(matches!(open_custom(&root), Err(Unreadable::Damaged(_))));
+        assert!(matches!(open_custom(&root, CUSTOM_KEY), Err(Unreadable::Damaged(_))));
         let mut with = s.clone();
         with.custom = Some(custom_setup());
         write_as(&root, CUSTOM_KEY, &with).unwrap();
-        assert_eq!(open_custom(&root), Ok(Some(with)));
+        assert_eq!(open_custom(&root, CUSTOM_KEY), Ok(Some(with)));
         remove(&root, CUSTOM_KEY);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -19,37 +19,83 @@ pub struct Target {
     pub option: bool,
     /// A slider's handle.
     pub slider: bool,
+    /// The button it lies on (all of it): a heart on a card, a switch on a row. The hand stops at the card; X goes on to it.
+    pub card: Option<Rect>,
+    /// An arrow that turns the page: back -1, on 1, no such arrow 0.
+    pub page: i8,
+    /// One of the names that may be only a picture without a button under it (raw.rs).
+    pub picture: bool,
 }
 
 impl Target {
     #[cfg(test)]
-    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0, option: false, slider: false } }
+    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0, option: false, slider: false, card: None, page: 0, picture: false } }
 }
 
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
     static SEEN: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
+    static WINDOW: Cell<Vec2> = const { Cell::new(Vec2::ZERO) };
+    static CARD: Cell<Option<Rect>> = const { Cell::new(None) };
+    /// RRBTD6_AUTOTEST_STOPS: what isn't a stop though it's named like one, this frame and the one before.
+    static LEFT_OUT: RefCell<[Vec<Rect>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
+
+/// While this lives, what is drawn lies on the button that was drawn before it.
+pub struct OnCard(Option<Rect>);
+impl Drop for OnCard { fn drop(&mut self) { CARD.set(self.0); } }
+
+/// `whole` is a button and its children come next: they're parts of it. (The outermost, and nothing as large as a
+/// panel: a popup's background that closes it isn't a card.)
+pub fn on_card(whole: Rect) -> OnCard {
+    let before = CARD.get();
+    if before.is_none() && a_card(whole) { CARD.set(Some(whole)); }
+    OnCard(before)
+}
+pub fn a_card(whole: Rect) -> bool { let w = WINDOW.get(); whole.w > 0.0 && whole.w * whole.h < 0.35 * w.x * w.y }
+/// What is drawn while this lives is nowhere to go: the game's JewelBar, a console's buttons, stacked where nobody sees them.
+pub fn nowhere() -> OnCard { OnCard(CARD.replace(Some(NOWHERE))) }
+const NOWHERE: Rect = Rect::new(0.0, 0.0, -1.0, -1.0);
+
+fn left_out(shown: Rect) {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("RRBTD6_AUTOTEST_STOPS").is_some());
+    if *ON && shown.w >= 8.0 && shown.h >= 8.0 { LEFT_OUT.with_borrow_mut(|l| l[0].push(shown)); }
+}
+/// Automatic runs: the places left out of the last frame's stops.
+pub fn what_was_left_out() -> Vec<Rect> { LEFT_OUT.with_borrow(|l| l[1].clone()) }
 
 /// Whether anybody wants to know: the one check without a controller.
 pub fn watching() -> bool { ON.get() }
 
 /// This button is on the screen: the part of it that shows, all of it, and its name or path.
-pub fn seen(shown: Rect, whole: Rect, name: &str) { if ON.get() { add(shown, whole, None, name); } }
+#[cfg(test)]
+pub fn seen(shown: Rect, whole: Rect, name: &str) { asked(shown, whole, name, None); }
+/// The same with the button it lies on.
+pub fn asked(shown: Rect, whole: Rect, name: &str, card: Option<Rect>) { if ON.get() { add(shown, whole, None, name, card); } }
 
 /// The same as it's drawn, when its place in a list is known as well.
-pub fn drawn(shown: Rect, whole: Rect, list: Option<Rect>, name: &str) { add(shown, whole, Some(list), name); }
+pub fn drawn(shown: Rect, whole: Rect, list: Option<Rect>, name: &str) {
+    if CARD.get() == Some(NOWHERE) { return; }
+    if CARD.get().is_some() && super::raw::picture_on_a_button(name) { left_out(shown); return; }
+    add(shown, whole, Some(list), name, CARD.get());
+}
 
 const MOST: usize = 20_000;
 
-fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str) {
+fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str, card: Option<Rect>) {
     // (Lists scroll with the right stick; their scrollbars would only be in the way.)
     if name.contains("Scrollbar") { return; }
+    let last = name.rsplit('/').next().unwrap_or(name);
+    // (Nor the game's own places for a controller's buttons, which aren't shown.)
+    if name.split('/').any(|n| n == "JewelBar") || matches!(last, "PrevTabBtn" | "NextTabBtn" | "PrevSubTabBtn" | "NextSubTabBtn") { return; }
+    // (Nor the dots that say which page it is: LB, RB and the page's edge turn it.)
+    if last.strip_prefix("Pip").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) { left_out(shown); return; }
+    let page = if ["PageLeftBtn", "PreviousPageBtn"].iter().any(|n| name.contains(n)) { -1 } else if ["PageRightBtn", "NextPageBtn"].iter().any(|n| name.contains(n)) { 1 } else { 0 };
     let close = matches!(name.rsplit('/').next(), Some("CancelButton" | "CloseButton" | "Close" | "Cancel" | "CloseBtn" | "CancelBtn"));
     // (FNV-1a. `turn` makes it one of a kind.)
     let id = if drawn.is_some() { name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) } else { 0 };
     // (More than any screen has: whoever is drawing has stopped starting frames, as a loading screen might.)
-    SEEN.with_borrow_mut(|s| if s.len() < MOST { s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")) }) });
+    SEEN.with_borrow_mut(|s| if s.len() < MOST { s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")), card, page, picture: super::raw::picture_by_itself(last) }) });
 }
 
 #[cfg(test)]
@@ -61,10 +107,17 @@ pub fn curtain() { if ON.get() { SEEN.with_borrow_mut(Vec::clear); } }
 /// An option of an open dropdown's list (TMP_Dropdown: "Option" and its number).
 fn option(name: &str) -> bool { name.rsplit('/').next().and_then(|n| n.strip_prefix("Option")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) }
 
+/// The last frame's buttons without the parts of cards.
+#[cfg(test)]
+pub fn turn(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>) { turn_all(on, size, into, away, &mut Vec::new()); }
+
 /// The last frame's buttons, once each, and whether to go on collecting. `away`: those that are
-/// further up or down in a list, out of sight.
-pub fn turn(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>) {
+/// further up or down in a list, out of sight. `parts`: those that lie on one of the buttons.
+pub fn turn_all(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>, parts: &mut Vec<Target>) {
     ON.set(on);
+    WINDOW.set(size);
+    CARD.set(None);
+    parts.clear();
     into.clear();
     away.clear();
     let mut names = std::collections::HashMap::<u64, u64>::new();
@@ -88,6 +141,10 @@ pub fn turn(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>
             match into.iter_mut().find(|o| o.rect.center().distance_squared(at) < 36.0) {
                 Some(same) => {
                     same.close |= t.close;
+                    same.picture &= t.picture;
+                    if t.page != 0 { same.page = t.page; }
+                    // (Asked for by its path and drawn: one is the card itself, or both are on it.)
+                    if t.card.is_none() { same.card = None; }
                     if same.id == 0 && t.id != 0 { (same.id, same.whole, same.list) = (t.id, t.whole, t.list); }
                 }
                 None if fits => into.push(t),
@@ -95,7 +152,24 @@ pub fn turn(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>
             }
         }
     });
+    // (A badge with no button under it.)
+    into.retain(|t| !t.picture || t.rect.h >= 0.1 * size.y);
+    // (On a button that isn't one now, as a locked one: a stop of its own.)
+    let cards: Vec<Rect> = into.iter().chain(away.iter()).filter(|t| t.card.is_none()).map(|t| t.whole).collect();
+    let on = |t: &mut Target| t.card.take_if(|c| !cards.iter().any(|o| same_place(*o, *c)));
+    for t in into.iter_mut().chain(away.iter_mut()) { on(t); }
+    away.retain(|t| t.card.is_none());
+    parts.extend(into.extract_if(.., |t| t.card.is_some()));
+    // (As large as its card: what the card itself does, asked for over a little more or less.)
+    parts.retain(|t| t.card.is_some_and(|c| t.rect.w * t.rect.h < 0.8 * c.w * c.h));
+    parts.sort_by(|a, b| {
+        let row = |t: &Target| t.rect.center().y;
+        if (row(a) - row(b)).abs() > 0.5 * a.rect.h.min(b.rect.h) { row(a).total_cmp(&row(b)) } else { a.rect.x.total_cmp(&b.rect.x) }
+    });
 }
+
+/// The same button's rects, as it's drawn and as it's asked for.
+pub fn same_place(a: Rect, b: Rect) -> bool { a.center().distance_squared(b.center()) < 36.0 }
 
 /// Whether scrolling this list up or down could show that button.
 fn in_reach(whole: Rect, list: Rect) -> bool {
@@ -114,6 +188,16 @@ pub fn rest(targets: &[Target], t: &Target, size: Vec2) -> Vec2 {
     let (r, c) = (t.rect, t.rect.center());
     let low = (r.h * 0.3).min(size.y * 0.05);
     [low, low * 0.5, 0.0, -low].into_iter().map(|y| c + Vec2::new(0.0, y)).find(|at| on(targets, *at) == Some(r)).unwrap_or(c)
+}
+
+/// The same on a card that has small buttons: beside them too, for A is the card there.
+pub fn rest_clear(targets: &[Target], parts: &[Target], t: &Target, size: Vec2) -> Vec2 {
+    if t.card.is_some() { return t.rect.center(); }
+    let at = rest(targets, t, size);
+    let clear = |at: &Vec2| !parts.iter().any(|p| p.card.is_some_and(|c| same_place(c, t.whole)) && p.rect.contains(*at));
+    if clear(&at) { return at; }
+    let (r, c) = (t.rect, t.rect.center());
+    [0.0, -0.25, 0.25, -0.4, 0.4].into_iter().flat_map(|x| [0.2, 0.0, -0.2, 0.4, -0.4].map(|y| c + Vec2::new(x * r.w, y * r.h))).find(|p| clear(p) && on(targets, *p) == Some(r)).unwrap_or(at)
 }
 
 /// The button under this point (the smallest, where one lies on another).

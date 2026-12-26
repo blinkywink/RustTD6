@@ -9,7 +9,7 @@ _model = None
 def release():
     if _model is not None:
         _model._envs.clear()
-        for name in ("parts", "verts", "idxs", "vnormals", "vcolors"):
+        for name in ("parts", "verts", "idxs", "vnormals", "vcolors", "vhulls"):
             getattr(_model, name).clear()
         _model.tex_cache.clear()
         getattr(_model, "shader_done", {}).clear()

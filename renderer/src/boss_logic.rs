@@ -16,7 +16,7 @@ use std::path::Path;
 /// BossGameData.DefaultSpawnRounds: round indices, so rounds 40, 60, 80, 100 and 120.
 pub const DEFAULT_SPAWN_ROUNDS: [i32; 5] = [39, 59, 79, 99, 119];
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct BossTier {
     pub family: String,
     pub elite: bool,
@@ -51,10 +51,13 @@ pub fn load(root: &Path) -> HashMap<String, BossTier> {
 
 /// A bloon a boss's behaviours spawn (Tombstone*, Undead*, MiniLych*, DreadRockBloon*): its
 /// behaviour models, by the game's type and field names (game.json has its stats).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct Minion {
     #[serde(rename = "baseId", default)]
     pub base_id: Option<String>,
+    /// The display prefab (a models/extra folder), display only.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -68,7 +71,7 @@ pub fn load_minions(root: &Path) -> HashMap<String, Minion> {
 
 /// A UnityEngine.AnimationCurve as game/anim_curves.json has it (tools/assets/export_anim_curves.py):
 /// keys [time, value, inSlope, outSlope] (none weighted), pre / post wrap modes (2 = clamp).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct AnimCurve {
     pub keys: Vec<[f32; 4]>,
     #[serde(default)]
@@ -124,7 +127,7 @@ impl AnimCurve {
 }
 
 /// AnimCurveData: an id's position curves and scale.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct AnimCurveData {
     pub x: AnimCurve,
     pub y: AnimCurve,
@@ -161,8 +164,15 @@ pub fn must_be_defeated_by(spawn_rounds: &[i32], current_tier: usize) -> Option<
     }
 }
 
+/// BossBloonManager.BloonDestroyed (@0x18128e860): the boss of this tier (1-based) was the last one
+/// before the end (its spawn rounds below end_index, Simulation.GetEndRound: the end round - 1), so
+/// checkForVictory is set.
+pub fn last_tier(spawn_rounds: &[i32], end_index: i32, tier: u32) -> bool {
+    tier as usize == spawn_rounds.iter().filter(|&&r| r < end_index).count()
+}
+
 /// HealthPercentTrigger's state on one boss.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rrbtd6_snap::Snap)]
 pub struct HealthTrigger {
     percentages: Vec<f32>,
     pub action_ids: Vec<String>,
@@ -175,6 +185,12 @@ pub struct HealthTrigger {
 }
 
 impl HealthTrigger {
+    /// BossUI.ShowSkulls (@0x180eb7770): the bar's skull fractions are the percentageValues of
+    /// the first HealthPercentTrigger whose model isn't repeatFirst.
+    pub fn skull_values(&self) -> Option<&[f32]> {
+        (!self.repeat_first).then_some(&self.percentages[..])
+    }
+
     pub fn new(model: &Value, max_health: i32) -> Self {
         let list = |key: &str| model[key].as_array().cloned().unwrap_or_default();
         HealthTrigger {
@@ -186,6 +202,39 @@ impl HealthTrigger {
             max: max_health,
             skull: 0,
         }
+    }
+
+    /// HealthPercentTrigger's lowestHealth and currentSkull (GetSaveMetaData 58.1 @0x181352590).
+    pub fn saved(&self) -> (i32, usize) {
+        (self.lowest, self.skull)
+    }
+
+    pub fn load(&mut self, (lowest, skull): (i32, usize)) {
+        (self.lowest, self.skull) = (lowest, skull);
+    }
+
+    /// The skulls it has left; None for one that repeats its first.
+    pub fn skulls_left(&self) -> Option<i32> {
+        (!self.repeat_first).then(|| self.percentages.len() as i32 - self.skull as i32)
+    }
+
+    /// HealthPercentTrigger.GetDamageUntilNextSkull(useNextIfZero) (VERIFIED-DECOMP 58.2 @0x181352050).
+    pub fn damage_until_next(&self, health: i32) -> i32 {
+        let max = self.max as f32;
+        if !self.repeat_first {
+            let low = self.lowest as f32 / max;
+            return self.percentages.iter().filter(|&&p| p <= low).map(|&p| health - (max * p) as i32).find(|&d| d >= 1).unwrap_or(999_999_999);
+        }
+        let Some(&step) = self.percentages.first() else { return 999_999_999 };
+        let mut k = 1.0 / step - 1.0;
+        while k >= 0.0 {
+            let d = health - (k * step * max) as i32;
+            if d >= 1 {
+                return d;
+            }
+            k += -1.0;
+        }
+        999_999_999
     }
 
     /// HealthPercentTrigger.GetModifiedDamage (VERIFIED-DISASM, 58.2 @0x1813522e0, same code as the 58.1
@@ -415,6 +464,16 @@ mod tests {
     }
 
     #[test]
+    fn the_last_tier_before_the_end_round_wins() {
+        let rounds = [39, 59, 79, 99, 119];
+        assert!(last_tier(&rounds, 139, 5));
+        assert!(!last_tier(&rounds, 139, 4));
+        // (Hard ends at 80: tiers on rounds 39, 59 and 79 only.)
+        assert!(last_tier(&rounds, 79, 2));
+        assert!(!last_tier(&rounds, 79, 3));
+    }
+
+    #[test]
     fn every_action_runs_at_a_threshold_and_a_wait_finishes_later() {
         let mut script = BossScript::new(boss(json!([
             {"type":"HealthPercentTriggerModel","percentageValues":[0.5],"actionIds":["On","Later"]},
@@ -553,6 +612,7 @@ mod tests {
 
     /// The real export, when it's there: every tier parses, every trigger's actions exist.
     #[test]
+    #[cfg_attr(not(rrbtd6_models), ignore = "needs local_extracted/models (run setup)")]
     fn exported_bosses_are_usable() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         let bosses = load(&root);

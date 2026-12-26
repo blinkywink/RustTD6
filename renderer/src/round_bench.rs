@@ -53,7 +53,7 @@ pub fn setup(game:&mut Game,round:usize,degree:u32){
         eprintln!("round-bench: crowd of {placed} towers");
     }
     game.round=round-1;game.round_active=false;game.won=false;game.game_over=false;
-    game.place_fx.clear();game.upgrade_fx.clear();
+    game.place_fx.clear();game.hit_fx.clear();game.upgrade_fx.clear();
     eprintln!("round-bench: round {round}, {count} paragons, degree {degree}, freeplay seed 12345; no abilities automated");
 }
 

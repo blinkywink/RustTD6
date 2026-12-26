@@ -53,7 +53,7 @@ fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
         saw_bloons|=!a.bloons.is_empty();saw_projectiles|=!a.projectiles.is_empty();
         assert_eq!(observations(&a),observations(&b),"Replica divergence at frame {number}");
         // Renderers consume effects at different times. Those must not alter combat.
-        a.pops.clear();a.sfx.clear();a.tracers.clear();a.bursts.clear();a.cash_pops.clear();
+        a.pops.clear();a.sfx.clear();a.tracers.clear();a.bursts.clear();a.cash_pops.clear();a.text_fx.clear();
     }
     assert!(saw_bloons&&saw_projectiles&&a.popped>0,"Replay must exercise real combat");
 }
@@ -90,6 +90,11 @@ fn a_long_three_player_match_never_diverges(){
     ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
     let (mut ra,mut rb)=(Replica::new(all_slots.clone()).unwrap(),Replica::new(all_slots.clone()).unwrap());
     ra.prepare(&mut ga).unwrap();rb.prepare(&mut gb).unwrap();
+    // A saved state (saved_state.rs), eight times over the match: loaded by a game that played none of
+    // it, which plays on beside the others until the next one, its every byte the same each frame.
+    ra.start=Some(Box::new(ga.clone()));
+    let known=crate::saved_state::known(&ra).unwrap();
+    let mut loaded:Option<(Game,Replica,rrbtd6_snap::Known)>=None;
     // Places that take a tower: probed on a scratch game around the track.
     let kinds:Vec<String>=ga.shop.iter().filter(|s|!s.hero).map(|s|s.id.clone()).collect();
     let probe=tests_support::game();
@@ -143,11 +148,18 @@ fn a_long_three_player_match_never_diverges(){
         let res_b=rb.apply(&mut gb,&guest).unwrap();
         assert_eq!(res_a,res_b,"accepted actions differ at frame {number}");
         history.push(serde_json::to_vec(&host).unwrap());
+        if let Some((g,r,k))=&mut loaded{
+            assert_eq!(r.apply(g,&guest).unwrap(),res_a,"the loaded state's accepted actions differ at frame {number}");
+            if crate::saved_state::bytes(g,r,k).unwrap()!=crate::saved_state::bytes(&ga,&ra,&known).unwrap(){
+                panic!("the loaded state differs at frame {number}: game {:?}, replica {:?}",rrbtd6_snap::differences(g,&ga,k,&known),rrbtd6_snap::differences(r,&ra,k,&known));
+            }
+            g.pops.clear();g.sfx.clear();g.tracers.clear();g.bursts.clear();g.cash_pops.clear();g.text_fx.clear();
+        }
         if number==frames/2{
             // A rejoin: a new game and Replica replay the whole match so far from the wire frames.
             let mut gc=soak_game();gc.freeplay_seed=1234567;
             let mut rc=Replica::new(all_slots.clone()).unwrap();rc.prepare(&mut gc).unwrap();
-            for bytes in &history{let f:Frame=serde_json::from_slice(bytes).unwrap();rc.apply(&mut gc,&f).unwrap();gc.pops.clear();gc.sfx.clear();gc.tracers.clear();gc.bursts.clear();gc.cash_pops.clear();}
+            for bytes in &history{let f:Frame=serde_json::from_slice(bytes).unwrap();rc.apply(&mut gc,&f).unwrap();gc.pops.clear();gc.sfx.clear();gc.tracers.clear();gc.bursts.clear();gc.cash_pops.clear();gc.text_fx.clear();}
             assert_eq!(rc.digest(&gc),ra.digest(&ga),"the rejoining replay differs at frame {number}");
             assert_eq!(observations(&gc),observations(&ga),"the rejoining replay's combat differs at frame {number}");
             rejoined=Some((gc,rc));
@@ -155,7 +167,7 @@ fn a_long_three_player_match_never_diverges(){
             let f:Frame=serde_json::from_slice(history.last().unwrap()).unwrap();
             assert_eq!(rc.apply(gc,&f).unwrap(),res_a,"the rejoined player accepted other actions at frame {number}");
             assert_eq!(rc.digest(gc),ra.digest(&ga),"the rejoined player diverged at frame {number}");
-            gc.pops.clear();gc.sfx.clear();gc.tracers.clear();gc.bursts.clear();gc.cash_pops.clear();
+            gc.pops.clear();gc.sfx.clear();gc.tracers.clear();gc.bursts.clear();gc.cash_pops.clear();gc.text_fx.clear();
         }
         accepted+=res_a.iter().filter(|x|**x).count();placed+=ga.towers.len().saturating_sub(before);
         if ra.digest(&ga)!=rb.digest(&gb){
@@ -172,9 +184,56 @@ fn a_long_three_player_match_never_diverges(){
         }
         assert_eq!(ra.digest(&ga),rb.digest(&gb),"replica divergence at frame {number} (round {})",ga.round);
         assert_eq!(observations(&ga),observations(&gb),"combat divergence at frame {number}");
-        for g in [&mut ga,&mut gb]{g.pops.clear();g.sfx.clear();g.tracers.clear();g.bursts.clear();g.cash_pops.clear();}
+        for g in [&mut ga,&mut gb]{g.pops.clear();g.sfx.clear();g.tracers.clear();g.bursts.clear();g.cash_pops.clear();g.text_fx.clear();}
+        if number%(frames/8).max(1)==(frames/16).max(1){
+            let saved=crate::saved_state::save(&ga,&ra,&known).unwrap();
+            let mut g=soak_game();g.freeplay_seed=1234567;
+            // (Another player: their own hero in the shop.)
+            if let Some(h)=g.heroes.last().map(|h|h.id.clone()){g.coop_local_hero(&h);}
+            let shop=g.shop.iter().map(|s|s.id.clone()).collect::<Vec<_>>();
+            let mut r=Replica::new(all_slots.clone()).unwrap();r.prepare(&mut g).unwrap();r.start=Some(Box::new(g.clone()));
+            let k=crate::saved_state::known(&r).unwrap();
+            crate::saved_state::load(&saved,&k,&mut g,&mut r).unwrap();
+            assert_eq!((r.frame,r.digest(&g)),(number,ra.digest(&ga)));
+            assert!(r.start.is_some()&&g.shop.iter().map(|s|&s.id).eq(&shop),"this player's own fields stay");
+            loaded=Some((g,r,k));
+        }
         if ga.game_over&&(ga.won||!ga.continue_enabled()){break;}
     }
     assert!(placed>=10&&accepted>=100&&ga.popped>0,"the match must exercise real play: placed {placed}, accepted {accepted}");
     assert!(frames<4||rejoined.is_some(),"the match must reach the rejoin");
 }
+
+/// A Custom match's boss in a co-op room: the host picks it in the rules editor (Challenge::boss),
+/// each guest builds its boss game from the room as the host sent it, and the boss round plays
+/// alike on both (combat state compared every frame, as the replay test above; the boss out).
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn a_boss_the_host_picks_plays_alike_on_every_guest(){
+    use rrbtd6_coop::{Challenge,ChallengeBoss,Room,Settings};
+    let root=std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted"));
+    let rules=Challenge{boss:Some(ChallengeBoss{family:"Bloonarius".into(),elite:true,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec()}),..Default::default()};
+    let room=Room{revision:1,settings:Settings{challenge:Some(rules),..Default::default()},players:Vec::new(),mods:Vec::new()};
+    let guest_room:Room=serde_json::from_slice(&serde_json::to_vec(&room).unwrap()).unwrap();
+    let boss=|r:&Room|crate::boss_event::from_rules(&root,r.settings.challenge.as_ref().unwrap()).expect("the data has Bloonarius");
+    let (mut a,mut b)=(tests_support::game(),tests_support::game());
+    // (Game::new seeds freeplay_seed from the clock; a match gives every player MatchStart.seed.)
+    a.freeplay_seed=1234567;b.freeplay_seed=1234567;
+    a.boss_game=Some(boss(&room));b.boss_game=Some(boss(&guest_room));
+    let dart=a.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
+    // (A valid spot found on a third game, then placed alike on both, as a Place action does.)
+    let mut probe=tests_support::game();let t=tests_support::place_near(&mut probe,dart,180.0);let at=probe.towers[t].pos;
+    assert!(a.place(dart,at)&&b.place(dart,at));
+    for g in [&mut a,&mut b]{g.cash=1e6;g.lives=1e6;g.round=39;g.start_round();}
+    let mut boss_out=0;
+    for frame in 1..=900{
+        for g in [&mut a,&mut b]{for _ in 0..STEPS_PER_FRAME{g.step();}}
+        assert_eq!(observations(&a),observations(&b),"host and guest differ at frame {frame}");
+        assert_eq!(a.coop_digest(),b.coop_digest(),"host and guest digests differ at frame {frame}");
+        assert_eq!(a.boss_status(),b.boss_status(),"boss differs at frame {frame}");
+        if a.boss_status().is_some(){boss_out+=1;}
+        a.pops.clear();a.sfx.clear();a.tracers.clear();a.bursts.clear();a.cash_pops.clear();a.text_fx.clear();
+    }
+    assert!(boss_out>0,"the boss came out on round 40");
+}
+

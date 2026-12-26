@@ -575,7 +575,7 @@ Known, low priority: the scarf on Ace 0-3-1 / 1-3-0, Ezili's totem and the Infer
 - [ ] Press G with a Skywarden selected to switch to Focus stance: bigger range, slightly slower, long arrows. G again switches back. (The game has an on-screen stance button; that isn't drawn yet.)
 - [ ] It speeds up the longer it keeps hitting bloons (+5% per 10 pops, up to 20 times) and loses that after 2 s without hits.
 - [ ] Middle path (Storm's Pulse and up): arcs land on the target and burst; the burst gets bigger the further the arc flew.
-- [ ] Not done yet (don't report): Chilled, Galvanized, Windlash and Heat effects, lightning rods, Winter's Mercy, the range-sharing aura.
+- [ ] Not done yet (don't report): Chilled, Galvanized, Windlash and Heat effects, lightning rods, the range-sharing aura.
 
 ## Beast Handler and Monkey Fan Club (Claude, forked session)
 

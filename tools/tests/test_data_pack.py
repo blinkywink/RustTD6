@@ -12,14 +12,17 @@ import data_pack  # noqa: E402
 class DataPackTests(unittest.TestCase):
     def test_numbers_and_text_travel_art_and_player_files_do_not(self):
         data = ["game/game.json", "decoded/values.json.zst", "game/game_mk.key", "display_plans/Powers.json",
-                "game_model/sim_model.bytes", "ui/runtime/music.json", "text/en.json", "maps/logs/map.json",
+                "game_model/mod_editor/towers/Adora.json", "text/Spanish (LATAM).xml",
+                "game_model/sim_model.bytes", "ui/runtime/music.json", "text/languages.json", "maps/logs/map.json",
                 "maps/logs/mechanics.json", "ui/prefabs/x.json"]
         art = ["models/X/tex.png", "models/X/tex.bct.zst", "models/X/verts.bin.zst", "models/X/motion.json.zst",
                "audio/a.ogg", "shaders/s.json", "fonts/f.json", "effects/X/mesh_Geo1", "models/X/anim_q.bin.wz",
                "models/X/meta.json", "effects/X/effect.json.zst", "sprites/_borders.json", "maps/logs/binds.json",
                "catalog_sprites.json", "cab_index.json", "all_container_paths.json"]
         private = ["settings.json", "local-profile.json", "online/x.json", "cache/x.json", "assets_version.json",
-                   "game_version.json", ".extract_state.json", "instance.json", "tower-xp.json"]
+                   "game_version.json", ".extract_state.json", "instance.json", "tower-xp.json",
+                   "saved-games/Cubism.json", "tower-xp.backup.json", "settings.backup.json", "coop-rejoin.json",
+                   "custom_presets.json", "ui-methods.jsonl", "models_old/a.json"]
         for rel in data:
             self.assertTrue(data_pack.is_data(rel), rel)
         for rel in art + private:
@@ -36,7 +39,7 @@ class DataPackTests(unittest.TestCase):
                                        "models/M/t.png": "art-src", "models/M/meta.json": "meta-src"}),
                                 (dst, {"game/game.json": "theirs", "ui/runtime/u.json": "old",
                                        "models/M/t.png": "art-dst", "models/M/meta.json": "meta-dst",
-                                       "game/extra.json": "new-tower", "catalog_sprites.json": "index",
+                                       "display_plans/NewTower.json": "new-tower", "catalog_sprites.json": "index",
                                        "settings.json": "mine"})):
                 for rel, text in files.items():
                     (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -48,9 +51,128 @@ class DataPackTests(unittest.TestCase):
             self.assertFalse((dst / "ui/runtime/u.json").exists())
             self.assertEqual((dst / "models/M/t.png").read_text(), "art-dst")
             self.assertEqual((dst / "models/M/meta.json").read_text(), "meta-dst")
-            self.assertFalse((dst / "game/extra.json").exists())
+            self.assertFalse((dst / "display_plans/NewTower.json").exists())
             self.assertEqual((dst / "catalog_sprites.json").read_text(), "index")
             self.assertEqual((dst / "settings.json").read_text(), "mine")
+
+    def test_a_pack_never_holds_saves_backups_or_dumps(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest("zstandard")
+        stray = ("coop-rejoin.json", "saved-games/treestump.json", "settings.backup.json", "tower-xp.backup.json",
+                 "custom_presets.json", "ui-methods.jsonl", "wallet-bank.txt", "models_old/a.json")
+        with tempfile.TemporaryDirectory() as t:
+            src, pack = Path(t, "src"), Path(t, "p.tar.zst")
+            for rel in stray + ("game/game.json",):
+                (src / rel).parent.mkdir(parents=True, exist_ok=True)
+                (src / rel).write_text("x")
+            data_pack.build(src, pack)
+            self.assertEqual(data_pack.check(pack), [])
+            dst = Path(t, "dst")
+            self.assertEqual(data_pack.apply(pack, dst), 2)  # game.json, the art list
+            manifest = json.loads((dst / "relink_manifest.json").read_text())
+            self.assertEqual(manifest["files"], {})
+            for name in ("game/dump.txt", "ui/runtime/a.backup.json"):
+                (src / name).parent.mkdir(parents=True, exist_ok=True)
+                (src / name).write_text("x")
+                with self.assertRaises(SystemExit, msg=name):
+                    data_pack.build(src, pack)
+                (src / name).unlink()
+            # A pack made some other way is refused too.
+            import tarfile
+            with open(pack, "wb") as raw, zstandard.ZstdCompressor().stream_writer(raw) as z, \
+                    tarfile.open(fileobj=z, mode="w|") as tar:
+                tar.add(src / "coop-rejoin.json", arcname="coop-rejoin.json")
+            self.assertEqual(data_pack.check(pack), ["coop-rejoin.json"])
+
+    def strays(self, t, names):
+        path = Path(t, "strays.json")
+        digest = hashlib.sha256(b"shipped").hexdigest()
+        path.write_text(json.dumps({name: [digest] for name in names}))
+        return path
+
+    def test_shipped_strays_move_aside_or_go_and_the_players_own_files_stay(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t, "install/local_extracted")
+            (root / "saved-games").mkdir(parents=True)
+            for rel in ("saved-games/treestump.json", "settings.backup.json", "coop-rejoin.json", "wallet.txt"):
+                (root / rel).write_text("shipped")
+            (root / "custom_presets.json").write_text("the player's own")
+            keep = data_pack.STRAYS
+            data_pack.STRAYS = self.strays(t, ["saved-games/treestump.json", "settings.backup.json",
+                                               "coop-rejoin.json", "wallet.txt", "custom_presets.json"])
+            try:
+                self.assertEqual(data_pack.remove_shipped(root), (2, 2))  # ticket and dump; save and backup
+            finally:
+                data_pack.STRAYS = keep
+            aside = data_pack.aside_folder(root.resolve())
+            self.assertEqual(aside.parent, root.resolve().parent)
+            for rel in ("saved-games/treestump.json", "settings.backup.json"):
+                self.assertEqual((aside / rel).read_text(), "shipped", rel)
+                self.assertFalse((root / rel).exists(), rel)
+            self.assertFalse((root / "coop-rejoin.json").exists())
+            self.assertEqual((root / "custom_presets.json").read_text(), "the player's own")
+            # A staged update's moved files go beside the install, which outlives the staging.
+            staged = Path(t, "install/update/payload/local_extracted")
+            self.assertEqual(data_pack.aside_folder(staged).parent, Path(t, "install"))
+        shipped = json.loads(data_pack.STRAYS.read_text())
+        for name in ("coop-rejoin.json", "saved-games/treestump.json", "settings.backup.json", "tower-xp.backup.json",
+                     "custom_presets.json"):
+            self.assertIn(name, shipped)
+            self.assertFalse(data_pack.is_data(name), name)
+
+    def test_nothing_is_taken_from_a_checkout_or_a_linked_folder(self):
+        with tempfile.TemporaryDirectory() as t:
+            keep = data_pack.STRAYS
+            data_pack.STRAYS = self.strays(t, ["coop-rejoin.json", "custom_presets.json"])
+            try:
+                for mark in (".git", "Cargo.toml"):
+                    root = Path(t, mark.strip("."), "local_extracted")
+                    root.mkdir(parents=True)
+                    (root.parent / mark).write_text("")
+                    (root / "coop-rejoin.json").write_text("shipped")
+                    (root / "custom_presets.json").write_text("shipped")
+                    self.assertEqual(data_pack.remove_shipped(root), (0, 0))
+                    self.assertTrue((root / "coop-rejoin.json").exists())
+                real = Path(t, "real")
+                real.mkdir()
+                (real / "custom_presets.json").write_text("shipped")
+                link = Path(t, "linked/local_extracted")
+                link.parent.mkdir()
+                try:
+                    link.symlink_to(real, target_is_directory=True)
+                except OSError:  # (Windows without developer mode: a junction)
+                    import _winapi
+                    _winapi.CreateJunction(str(real), str(link))
+                self.assertEqual(data_pack.remove_shipped(link), (0, 0))
+                self.assertTrue((real / "custom_presets.json").exists())
+            finally:
+                data_pack.STRAYS = keep
+
+    def test_applying_an_old_pack_never_overwrites_the_players_files(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest("zstandard")
+        import tarfile
+        own = ("settings.json", "settings.backup.json", "custom_presets.json", "tower-xp.backup.json",
+               "saved-games/treestump.json", "coop-rejoin.json")
+        with tempfile.TemporaryDirectory() as t:
+            src, dst, pack = Path(t, "src"), Path(t, "dst"), Path(t, "old.tar.zst")
+            for root, text in ((src, "the packer's"), (dst, "mine")):
+                for rel in own:
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(text)
+            manifest = src / "relink_manifest.json"
+            manifest.write_text(json.dumps({"files": {rel: "0" * 24 for rel in own}}))
+            with open(pack, "wb") as raw, zstandard.ZstdCompressor().stream_writer(raw) as z, \
+                    tarfile.open(fileobj=z, mode="w|") as tar:
+                for rel in own + ("relink_manifest.json",):
+                    tar.add(src / rel, arcname=rel)
+            data_pack.apply(pack, dst)
+            for rel in own:
+                self.assertEqual((dst / rel).read_text(), "mine", rel)
 
     def test_relink_finds_renamed_or_moved_art_and_reports_the_rest(self):
         try:

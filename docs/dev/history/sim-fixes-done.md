@@ -488,7 +488,8 @@ took the MOAB's front circle; the game aims at the centre. Root bucc 45 -> 53/67
   multiplier. It now reads both from the hit bloon (`damage`, `hit_mark`) and pays
   ((raw x mark x income) x multiplier + (additive + worth)) x Thrive.
 - INFERRED: the mark's PreDegrade runs before GiveCashOnPop's (the gold reads the marked cash).
-- NOT MODELLED: the 0x20000-tag additionalCash = 0.
+- The 0x20000-tag additionalCash = 0 is P-TROJANNOEXTRA (2026-12-24, on by default, `RRBTD6_NO_TROJANNOEXTRA`; 58.2 @0x18153cd90):
+  rt_0647 rt 3867, cov_late_r107 rt 45. Not replayed yet; check cov_pair_047, rt_0365 too.
 
 ### DONE (2026-11-20): Mortar's starting point (was STAND-IN P-CLOSETRACK in init_point); dead P-ACEPATH removed
 - TargetSelectedPoint.Initialise (VERIFIED-DECOMP @0x180dec5d0), without startWithClosestTrackPoint:
@@ -680,7 +681,7 @@ CollectCashZone.Process (@0x180d09440) runs in its tower's turn (towers_phase, `
 - P-TEMPLESTAT closed (comment only): ReloadTimeTowerMutator's Mutate (@0x180c225f0) walks every WeaponModel
   descendant (GetDescendants) with rate - rate x multiplier; Sun Temple 4xx / 5xx models have no ability or
   sub-tower, so that is the clone's attack-weapon loop.
-- Still STAND-IN: ScaleProjectileModel's pop-in scale (visual, not modelled), and the cursor pickup
+- ScaleProjectileModel's pop-in scale: done 2026-12-25 (Projectile::look_scale). Still STAND-IN: the cursor pickup
   (`collect_cash`: instant within a quarter of collectRadius). NEXT (read, not ported: needs main.rs,
   which the visuals session was editing): Pickup.Process (@0x180ccf400), in the projectile's Process, only
   with an InputManager: when InputManager.cursorActive (+0x78; main.rs sets `Game.cursor` exactly then),
@@ -1224,6 +1225,373 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
 - P-BLASTACTIVE (2026-12-15, VERIFIED-DECOMP 58.2 BrickellFreezeMinesAbilityBuff.IsActive @0x18114cbd0, Ability.IsReady @0x181126900): Blast Chain is active while the tower's mutator list holds its BrickellFreezeMinesMutator, so IsReady refuses until the 15 s mutator ends (gaps_boss *_brickell_l20: the recorder's forced cast at 400, the cooldown ready at 892, ability_auto's next cast at 1300, not 892). `RRBTD6_NO_BLASTACTIVE`.
 - P-BLASTFLYING (2026-12-15, VERIFIED-DECOMP 58.2 BrickellFreezeMinesMutator.Mutate @0x1815d5e80, Mutable.AddMutator @0x181275420 applies it at once): the cast's mutator on a SeaMineSeeking already in flight multiplies its TravelStrait speed (x2 from the next frame: gaps_boss *_brickell_l20 Seeking 1107 moves 9.22, 9.22, 18.44 after the cast at 1300); a mine made from the tower's mutated model (blast_until i64::MAX, P-BLASTINHERIT) and given the mutator again in flight throws seekers at x2 twice (mine 470, made at 611, Seeking 1541 at 1646 18.44 a frame). With P-BLASTACTIVE: gaps_boss 280 -> 283 (blastapopoulos/dreadbloon/phayze_brickell_l20), bad 83 -> 84 (brickell_l20_bad), types_t62 216 -> 217 (brickell_l10_t62), more_mk 537 -> 541 (brickell_l20_mk*); nothing newly differs; bloonarius_brickell_l20 first differs at rt 2641 (was 1301). Open: lych_brickell_l20 rt 1697, MegaMineSeeking (Mega Mine made at 990 under the mutator) moves x2 in the game; Mutate's second branch (a model class not resolved, its own TravelStrait x speed multiplier, no name check) may be it. `RRBTD6_NO_BLASTFLYING`.
 - P-ABTBGLUE (2026-12-15, VERIFIED-DECOMP 58.2 Mutable.ApplyMutation @0x1812758b0, AddBehaviorToBloonModel.GetMutatorForTower @0x1811ba000, FilterGlueLevel.FilterBloon @0x180f2fb40): a non-slow mutator's glueLevel (AddBehaviorToBloonModel, e.g. the Glue 500 SolverDot, glueLevel 6) raises Mutable.highestGlueLevel, so FilterGlueLevel skips the boss for later glue shots (gaps_boss *_glue_500 rt 189: BM shows no Glue, shot 520 keeps pierce 1; the clone counted only slows). Data: game_data step 37 extracts `glue` on abtb effects. gaps_boss 285 -> 289 (bloonarius/dreadbloon/lych/vortex_glue_500), bad 84 -> 85 (glue_500_bad); nothing newly differs over types_t62, more_mk, update58. `RRBTD6_NO_ABTBGLUE`.
+- P-ORBITLATEKILL (2026-12-22, `RRBTD6_NO_ORBITLATEKILL`): the Dark Dungeons light tracks a Target that something later in
+  the process list killed this frame once more (P-LATEKILLSEEK's rule); mapmech_darkdungeons_statue_adora_l20 rt 603, 609.
+- P-ORBITNONTARGET (2026-12-22, `RRBTD6_NO_ORBITNONTARGET`): its search judges a bloon newer than it targetable or not by the
+  spot before this frame's move; mapmech_darkdungeons_statue_r60_u0 rt 2462.
+- P-BLOCKUSE (2026-12-22, `RRBTD6_NO_BLOCKUSE`): an ability used directly (ability_auto) also waits for the abilities that
+  block it; hr_dandmonke_ravine_l15 / quad_l15, Warcry at 1224 and not 1188.
+- P-WARCRYLEAD (2026-12-22, VERIFIED-DECOMP 58.2 Targetting.GetTargets @0x18131ac50 -> GetGlobalBest @0x18131a3e0,
+  `RRBTD6_NO_WARCRYLEAD`): Warcry's First / Last take the global leader before going by segments (hr_dandmonke_quad_l15 rt 1324). Untested.
+- P-WARCRYROUNDEND (2026-12-22, VERIFIED-DECOMP 58.2 Warcry.OnRoundEnd @0x181257bd0, `RRBTD6_NO_WARCRYROUNDEND`): a round end with no
+  bloon left ends Warcry at once, so the abilities waiting for it come 16 frames sooner (hr_dandmonke_ravine_l15 rt 1890). Untested.
+- P-HEALORDER (2026-12-22, on, `RRBTD6_NO_HEALORDER`): DanD's heal after a leak comes a frame sooner when the leaking bloon is older
+  than his HealLeakOverTime (process order; made anew as Transform ends): hr_dandmonke_cargo_l15 rt 2234. Untested.
+- P-KCNONTARGET (2026-12-22, `RRBTD6_NO_KCNONTARGET`): a Kinetic Charge sees a newer MOAB leave an untargetable stretch a frame later
+  (process order, as P-KCORDER; hr_rosalia_quad_l15 rt 1828). Untested.
+- P-KCATTACHED (2026-12-22, VERIFIED-DECOMP 58.2 KineticChargeProjectile.AttachToBloon @0x180fe9df0, `RRBTD6_NO_KCATTACHED`): an
+  attached Kinetic Charge no longer touches bloons, so it spends no more pierce (hr_rosalia_l10_team rt 1614). Untested.
+- P-ABILTHROWCACHE (2026-12-23, VERIFIED-DECOMP Tower.UpdateThrowCache 58.2 @0x180d17790, Attack.UpdateThrowCache @0x1810d9f10;
+  `RRBTD6_NO_ABILTHROWCACHE`): a path or blocker area that changes makes the track lists of a tower's abilities again too, used or not.
+  Corrects P-ABILOLDPATHS for lists (its nearest start point stays). hr_gwendolin_cargo_l15 / hr_ezili_cargo_l15 rt 29 (the game's 12 / 18
+  draws, which the compare didn't flag), cmb1767 rt 2422, cmb1281 rt 1034 (Spike Storm's four, after the tower's own). Lead from sim-modes.
+- P-ABILOLDPATHS (2026-12-22, `RRBTD6_NO_ABILOLDPATHS`): a path the map opens doesn't join the track points of a tower's ability
+  attacks (Tower.UpdateThrowCache @0x180d17790 reaches only its own attacks). hr_gwendolin_cargo_l15 rt 613, hr_ezili_cargo_l15
+  rt 1784; the Net Trap (an own attack) does take the new path (P-PATHTHROWCACHE). Untested.
+- 2026-12-22, second evening (not replayed until the counts are added here):
+  P-ABILITYSPAWNGONE (`RRBTD6_NO_ABILITYSPAWNGONE`, VERIFIED-DECOMP CreateProjectileOnAbilityActivate.OnDestroy 58.2 @0x1811580b0): a tower
+  that goes takes the projectiles its abilities made with it (gaps_abil/dand_l20_a0_sold rt 960: Magic Barrier, Lightning Spawner).
+  P-OFFTRACKTARGET (`RRBTD6_NO_OFFTRACKTARGET`, VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0): a bloon carried off its track is never
+  nonTargetable, whatever distance it was blown back to (hr_dandmonke_quad_l15 rt 1616).
+  P-MANANONREGROW fix: a hit the armour takes counts only itself (gaps_boss/dreadbloon_corvus_l20 rt 404).
+  P-HAUNTPIERCE (`RRBTD6_NO_HAUNTPIERCE`): Haunt's explosion takes the tower's all-projectile pierce, as buffed when Haunt is thrown
+  (_corvus_hero/x_hero_corvus rt 319).
+  P-WINDHELD (`RRBTD6_NO_WINDHELD`): a wind's distance also comes off a bloon in a bird's claws, and stays (more_combo2/cmb1416 rt 393,
+  771: 11.908 and 15.152 back from the snatch's 633.5, 10 + 10 x the draw). P-PUSHHELD, the same for a knockback, is on now
+  (`RRBTD6_NO_PUSHHELD`).
+- Hero batch 3 (2026-12-23, game_data 116; NOT replayed yet when written):
+  P-NTDAMAGE (`RRBTD6_NO_NTDAMAGE`, VERIFIED-DECOMP 58.2 Damage.Collide @0x180fdca20 -> PreCheckDamageOutcome @0x1812f3d20): a projectile with
+  ignoreNonTargetable damages a nonTargetable bloon (cmb2014 rt 89: First Strike on Castle Revenge's entrance path).
+  P-SHAREDMOVE (`RRBTD6_NO_SHAREDMOVE`, VERIFIED-DECOMP Map.EndTowerMovementOnArea @0x181296600, Attack.InitTargetPathSegments @0x1810d8100): on a
+  moving platform the SharedTowerGrid keeps the segments of where the tower last stood (update58/mp_sanctuary_sub rt 741).
+  P-LAYERFILED (`RRBTD6_NO_LAYERFILED`): the kept object of a Spawner's bloon stays on its segment when an instant shot pops its layer before it
+  moved (hr_adora_l15_team rt 1223: the Ball of Light's second line of the frame).
+  P-KCBOOMNOW (`RRBTD6_NO_KCBOOMNOW`, VERIFIED-DECOMP KineticChargeProjectile.OnAttachedBloonDestroyed @0x180feb7c0): the charge explodes in the
+  hit that destroys its bloon, not at its next Process (rosalia_l10_r40 rt 751).
+  P-HEATDAMAGE (`RRBTD6_NO_HEATDAMAGE`, data 116, VERIFIED-DECOMP DamageUpMutator @0x18152fe80, DamageUpTagMutator @0x181530440): Gwendolin 17-20's
+  Heat It Up and Fire Storm also give + 1 damage (its mutator has an id of its own beside the lead / frozen one, so both stay: P-DAMAGEUPID, 2026-12-24) and + 2 on
+  Lead and DDT (hr_gwendolin_l20_team rt 1281: 17, not 16). They were never exported.
+  P-EXPIREBUFFLEN (`RRBTD6_NO_EXPIREBUFFLEN`): such a buff given late in a frame lasts its whole length (hr_gwendolin_l10_team rt 1671, not 1670).
+  P-WARCRYBORN (`RRBTD6_NO_WARCRYBORN`): the process list is in creation order and Warcry is made as Transform ends, so bloons older than that
+  move before it slashes (dand_l10_t33 rt 1190 aims at Red 531's new place, rt 1226 at Yellow 910's old one).
+  P-PARENTEXPIRE (`RRBTD6_NO_PARENTEXPIRE`, data 117, VERIFIED-DECOMP 58.2 ExpireProjectileOnParentDestroyed.Process @0x180fe26f0): Brickell's mines
+  expire once she is sold (gaps_abil/brickell_l20_a0_sold, a1_sold rt 959); the model was never exported.
+  P-DOTKIDSEEK (`RRBTD6_NO_DOTKIDSEEK`): P-DOTGONESEEK only for a bloon that leaves no child (the first child is the same object). It had cost
+  hr_psi_l5 / l10 / l20_team, found by halving the switches new since the last matching build.
+  P-DOTKIDALIVE (`RRBTD6_NO_DOTKIDALIVE`): and only for a child that outlives the hit (fullgame_chimps/fg_chimps_quad 55687).
+  P-WINDOWUNDER (`RRBTD6_NO_WINDOWUNDER`): P-WINDOWSELL not for a tower the window came over later (its own height is lower): it had cost
+  update58/mp_coveredgarden_mortar rt 4.
+  Turned on 2026-12-23 (each `RRBTD6_NO_<NAME>` now): P-POPEMITDUP, P-ZAPNEWKIDS, P-DEADLINEAGE, P-LINEFILL. Alone each gains 1 to 3 recordings; all six
+  open switches on together over 4,110 recordings, the 33 that got worse replayed switch by switch: none is due to these four. P-CDREFRACBUFF loses 19
+  (DanD, Corvus, Brickell, Etienne teams) and P-PRINCESTACKED mode_hard_magiconly_wizard_105 (rt 3484): both stay off.
+  P-BOSSTAKESLIST (`RRBTD6_NO_BOSSTAKESLIST`): a shot whose life ends on the frame an older boss's timer expires every shot is taken in that walk, in the
+  list's order, not on its own after it (gaps_boss/vortex_rosalia_l20 rt 599).
+  P-SNATCHROT (`RRBTD6_NO_SNATCHROT`, VERIFIED-DECOMP GyrfalconPattern.UpdateMovement @0x1810f92b0 / SnatchBloon @0x1810f87c0, Bloon.SetPath @0x1812f4c10):
+  the target is snatched first, its SetPath turns the family's shared circles, then GetTargets looks around it (_modes90/cmb3507 rt 1115, a seventh MOAB).
+  P-SNATCHLEAVES (now sim-knowledge's P-ALLCHILDREN, `RRBTD6_NO_ALLCHILDREN`, VERIFIED-DECOMP SpawnChildren.CreatedChildren @0x181027440): one hit is one Degrade, so childrenCreatedOut holds
+  every bloon it leaves, not the last layer's (more_combo7/cmb3964 rt 303: the Gyrfalcon's mutator spreads to 1336, 1366, 1386).
+  P-PETLOCKPATH (`RRBTD6_NO_PETLOCKPATH`, VERIFIED-DECOMP 58.2 BeastHandlerUpgradeLock.IsUpgradeBlocked @0x181029ea0): the first tier's water / track test is
+  only for the bought path's pet (gaps_midact/beast_300_cross rt 601: a 3-0-0 without water buys its Microraptor).
+  P-HOOKROPES (`RRBTD6_NO_HOOKROPES`, VERIFIED-DECOMP 58.2 MoabTakedown.SetTarget @0x180ff3b80): each rope after a Takedown hook's first takes two synced
+  random draws (ZOMG 4, BAD more), the Navarch's grapple too; recordings more_combo0/cmb0106 rt 593 (scatter off from 2200), bad/bucc_paragon_bad rt 1017.
+  P-PAUSEACTIVE (`RRBTD6_NO_PAUSEACTIVE`, data 117, VERIFIED-DECOMP 58.2 PauseAllOtherAttacks.IsActive @0x18117fc90): Big Squeeze can't be cast again for its
+  5.05 s, by force either (types_t93/pat_l10_t93 rt 400).
+  P-BONUSZERO (`RRBTD6_NO_BONUSZERO`, VERIFIED-DECOMP 58.2 Bloon.GetModifiedBloonDamage @0x1812f1a10): Embrittlement's + 1 also on a hit of 0 damage
+  (cmb2034 rt 1188: Grand Sabotage takes 1 off the embrittled MOAB).
+  P-DESTROYPROCESS (`RRBTD6_NO_DESTROYPROCESS`, VERIFIED-DECOMP 58.2 DestroyWhenCollidingWith.Process @0x180fde5e0): DanD's Net Trap counts its
+  hit list in its own Process, after the collisions and after ClearHitBloons (types_t42/dand_l10_t42 rt 108-109; also t22, t28, l20 t42, t46).
+  P-LEAKFIRST (`RRBTD6_NO_LEAKFIRST`, VERIFIED-DECOMP 58.2 Bloon.Leaked @0x1812f2f80): only a tower's first LeakDamageMultiplier is asked, so
+  Quick Thinking's never halves a leak (chinook/ch_hero_dandmonke_l20 rt 1263).
+  P-STUNPET (`RRBTD6_NO_STUNPET`, VERIFIED-DECOMP 58.2 StunTowersInRadiusAction @0x181332a10, Tower.AddMutatorIncludeSubTowers @0x180c0a1c0): a boss's
+  stun is measured from the Beast Handler's pet itself and goes on the handler and all its pets (gaps_boss/vortex_beast_050 rt 1029: 960 frames).
+  P-MAGMAEXIT (`RRBTD6_NO_MAGMAEXIT`, VERIFIED-DECOMP 58.2 MagmaPool.TowerExit @0x181064440): a sub-tower that leaves its hit tower's magma pool loses
+  the timed debuff as well (gaps_boss/blastapopoulos_adora_l20 rt 1785: the Ball of Light 30.02 away).
+  P-TAKEDOWNLOWEST (`RRBTD6_NO_TAKEDOWNLOWEST`, VERIFIED-DECOMP 58.2 GetCashForLayers @0x181307330): a Takedown pays only layers at or under the
+  bloon's lowest one: a hooked UndeadMoab $0 (gaps_boss/lych_bucc_050 rt 2408).
+  P-BIRDLEAKED (`RRBTD6_NO_BIRDLEAKED`): the Gyrfalcon's target that leaks after the bird's turn is still its target that frame
+  (more_combo7/cmb3737 rt 3480).
+  P-SNATCHPLACED (`RRBTD6_NO_SNATCHPLACED`, VERIFIED-DECOMP MoveWithAirUnit.SetAirUnit @0x180ffddd0): a snatched bloon is at the bird at
+  once, for the towers after it too (more_combo6/cmb3201 rt 1338).
+  P-SEEKGRIDSPOT (`RRBTD6_NO_SEEKGRIDSPOT`): a seeker's off-track search takes a carried bloon where it is at the shot's turn, as P-CARRYLAG
+  (cmb3604 rt 2480).
+  P-BIRDDROPSPEED (`RRBTD6_NO_BIRDDROPSPEED`): a bloon the bird lets go makes that frame's move with its knockbacks and freezes (cmb0775 rt 3273).
+  P-BLASTPETRANGE (`RRBTD6_NO_BLASTPETRANGE`): the Blastapopoulos's range cut spares the Beast Handler, not the beasts (blastapopoulos_beast_005
+  rt 67, _050 rt 94: attack ranges 55.2 and 46).
+  P-BIRDLANDSEG (`RRBTD6_NO_BIRDLANDSEG`): the bird's sweep passes a boss-thrown bloon on the frame it lands (bloonarius_beast_005 rt 1703).
+  P-VORTEXSTUNTURN (OFF: vortex_super_500 rt 1318 loses by it; `RRBTD6_VORTEXSTUNTURN=1`): Vortex's stun too counts a frame at once on a tower newer than the boss (vortex_beast_050 rt 1919).
+  P-FLIGHTOUTLIVE (`RRBTD6_NO_FLIGHTOUTLIVE`): the bloons a Bloonarius threw fly on when it is gone (bloonarius_sub_050 rt 1110).
+  P-BOSSSPAWNROT (`RRBTD6_NO_BOSSSPAWNROT`): a MOAB newer than the tombstone (or boss) that lets one out turns the family's circles after it
+  (lych_bucc_005 rt 1323).
+  P-REFLECTCONTACT (`RRBTD6_NO_REFLECTCONTACT`): Vortex's Reflect also turns the shots a contact made that frame (vortex_rosalia_l20 rt 2444).
+  P-WINDSLOT (`RRBTD6_NO_WINDSLOT`): a wind's mutator has a place in the bloon's sorted effect list, so a second Pin on a blown bloon goes in
+  behind or before the old one (fresh or old time) as in the game (cmb3509 rt 2446).
+  P-BIRDPOPEMIT (`RRBTD6_NO_BIRDPOPEMIT`): glue splats and shards of bloons the bird itself pops come out that frame (cmb2485 rt 840).
+  P-SNATCHROT (`RRBTD6_NO_SNATCHROT`, VERIFIED-DECOMP 58.2 SetPath @0x1812f4c10): a snatched MOAB turns to the path at its drop point, its family's
+  circles with it (cmb1002 rt 1849).
+  P-LINEVISIT (`RRBTD6_NO_LINEVISIT`): the Ball of Light's line looks only as many cells away as the bloon's radius spans, as every other
+  query (types_t60/adora_l10_t60 rt 1276).
+  P-KCCELLORDER (`RRBTD6_NO_KCCELLORDER`): the kinetic charge's attach pass takes the bloons of one cell in the bucket's fill order
+  (types_t60/rosalia_l20_t60 rt 1248).
+  P-CARRYBONUS (`RRBTD6_NO_CARRYBONUS`): the MoabSmack's 20 to the MOAB it carries gets that MOAB's bonus damage per hit (types_t62/dand_l20_t62
+  rt 3293).
+  P-BOOSTROUND (now P-CDREFRACBOOST, the same rule counted per mutator): an ability's boost ending renews the tower's model, so the other abilities' cooldowns are rounded as by
+  P-TONICROUND (update58/hr_silas_l10/l15/l20_team, hr_silas_quad_l15, types_t17/silas_l20_t17).
+  P-SHAREDLEAD (`RRBTD6_NO_SHAREDLEAD`; GetGlobalBest 58.2 @0x18131a3e0): a shared-range attack's leader may be a camo bloon it can't take
+  (_tice/cmb3427 rt 1067).
+  P-BITEPASSPOS (`RRBTD6_NO_BITEPASSPOS`): the Great White grabs a carried bloon its Explosion meets in the collision pass where it
+  is then, not a frame back (_modes90/cmb1748 rt 757).
+  P-ROUTEPOP (`RRBTD6_NO_ROUTEPOP`): a bloon popped on the frame it goes on to its track's next path leaves its children from its
+  place on the old one (_modes90/cmb3514 rt 782, Balance). 2026-12-23: also for a hit through several layers (that very pop takes two).
+  P-EXPIREDDRAW (`RRBTD6_NO_EXPIREDDRAW`): a sub-tower on its last frame still takes its MutatedOrder draw from an older Alchemist
+  (more_combo7/cmb3652 rt 1509).
+  P-STUNCOUNTONCE (`RRBTD6_NO_STUNCOUNTONCE`): P-STUNCOUNTTURN's frame isn't taken twice when the boss ran inside a tower's turn
+  (gaps_boss/blastapopoulos_bucc_500 rt 1685: the Carrier's planes).
+  P-FORCEFACTORY (harness, `RRBTD6_NO_FORCEFACTORY`): `# ability N` goes through the abilities in the factory's order too (dand_l20_a0_early rt 399).
+  P-SPAWNEROBJ (`RRBTD6_NO_SPAWNEROBJ`): the Spawner's bloons take the factory pool's objects before those the boss, the
+  bloons and the towers make that frame (bloonarius_sub_050 1025, a missile follows its reused Target object).
+  P-EMITROUNDROUTE (`RRBTD6_NO_EMITROUNDROUTE`): in Apopalypse the map's round splitter goes by the round being sent, not
+  the one still out (md_apopalypse_ravine 1633).
+  P-SHIELDDEGRADES (`RRBTD6_NO_SHIELDDEGRADES`, VERIFIED-DECOMP 58.2 @0x180ff7b20 / UpdateDamageResult @0x181308e40): DanD's shield
+  per pop counts numOfDegrades, without a Super Ceramic's layerCountOffset (dand_l20_t93 2255).
+  P-HELDNOROT (`RRBTD6_NO_HELDNOROT`, VERIFIED-DECOMP 58.2 Bloon.Process @0x1812f42b0): a MOAB held by a bird doesn't set its
+  family's shared rotation (cmb3560 3089).
+  P-HITBONUS (`RRBTD6_NO_HITBONUS`, VERIFIED-DECOMP 58.2 @0x1812f1020 / @0x1812f1a10): a bloon's damage boost counts for hits
+  without a projectile (bird grab, Takedown, scrapper, DamageAll, trance; cmb0020 872).
+  P-BIRDEMPTY (`RRBTD6_NO_BIRDEMPTY`, VERIFIED-DECOMP 58.2 UpdateMovement @0x1810f92b0): a bird whose last carried bloon others destroy makes
+  one more step, undived, and cools down (cmb3892 3138). P-BIRDNOLONGER (`RRBTD6_NO_BIRDNOLONGER`, UpdateTargeting @0x1810fa530): a target that
+  is no longer valid (another bird took it) makes an empty bird cool down.
+  P-SNATCHLISTED (`RRBTD6_NO_SNATCHLISTED`, VERIFIED-DECOMP 58.2 @0x1810f92b0): only the target's own siblings are left out of a grab; the
+  others were listed before their siblings' snatch (cmb3964 304).
+  P-SEEKKEEPHELD (`RRBTD6_NO_SEEKKEEPHELD`, VERIFIED-DECOMP TrackTarget.IsBloonValid 58.2 @0x18101a2d0): a seeking shot keeps a target a bird
+  has grabbed (cmb3507 1118).
+- Hero batch 2 (2026-12-22, game_data 114; build 9ae339873 with data 110h: hero list of 106 36 -> 16 differing, boss list of 102 17 -> 4;
+  P-PSIENDCAP off -> on over 416 Psi recordings 48 -> 32, none lost):
+  P-KCPIERCE (`RRBTD6_NO_KCPIERCE`, GetDescendants 58.2 @0x1810a2fc0): Rosalia's Kinetic Charge explosion takes an all-projectile
+  pierce / damage buff (hr_rosalia_l10_team rt 1616, l20_team rt 1304: 503, not 500).
+  P-BIOHACKSTUN (`RRBTD6_NO_BIOHACKSTUN`, VERIFIED-DECOMP DelayedShutoff.Process 58.2 @0x181047900, StunTower @0x181270ac0): when
+  Biohack's boost ends, the boosted towers don't fire for 120 frames (hr_benjamin_l5/l10/l15/l20_team, rt 954-1254). Ends STAND-IN
+  P-BIOHACK.
+  P-LATEKILLVALID (`RRBTD6_NO_LATEKILLVALID`, IsBloonValid 58.2 @0x18101a2d0): a Target killed later in the frame isn't kept by a bolt
+  that has just hit it itself (hr_adora_cargo_l15 rt 1244, hr_adora_ravine_l15 rt 1228).
+  P-TRACKATTACKORDER (`RRBTD6_NO_TRACKATTACKORDER`, sim-bosses) and HYPOTHESIS P-ABILLISTCACHE (`RRBTD6_NO_ABILLISTCACHE`): track lists remade in the same
+  frame go in the attacks' order, an ability's before the tower's own; a map path opening remakes Obyn's Brambles list too
+  (hr_obyngreenfoot_l5_team rt 1525 / 1751, hr_obyngreenfoot_cargo_l15 rt 30 / 1441; the shuffles were replayed from the logged draws).
+  P-SPIRITREBODY (`RRBTD6_NO_SPIRITREBODY`, VERIFIED-DECOMP HasSpellcastProjectile.OnDestroy 58.2 @0x180f9f560): a buff coming or
+  going destroys the body of Corvus's Spirit; its weapon throws a new one when its cooldown is up (hr_corvus_l5-l20_team1/2).
+  HYPOTHESIS P-RANDTSEGNOW (`RRBTD6_NO_RANDTSEGNOW`): the Bloon Trojan's random target counts the bloons by the segments of the frame's
+  start, not a move behind (mkt_heroes/benjamin_l20_mk_off and _mkHeroicVelocity_on rt 2911: the 37th of 64).
+  HYPOTHESIS P-GHOSTSPOT (`RRBTD6_NO_GHOSTSPOT`): a Bloon made in the collision pass and destroyed later that frame stays in the
+  collision grid where it was, not at its parent's cell (mk_hero/adora_l20_mk rt 958-959).
+  P-BASEFILED (`RRBTD6_NO_BASEFILED`): a bloon sent in the same frame doesn't keep Churchill's base turning, as P-BASESEEN
+  (mkt_heroes/churchill_l20_mk_off and _mkMoreSplody_on rt 35, first seen at the shell of 344).
+  P-SUBSUPPORTEND (`RRBTD6_NO_SUBSUPPORTEND`): a sub-tower with supports (Ezili's totem) that runs out still supports the others in
+  that frame (hr_ezili_l10_team / l15_team rt 3586). HYPOTHESIS P-SUPPORTMODEL (`RRBTD6_NO_SUPPORTMODEL`): Striker Jones's
+  level 6 makes his tag support global, so its mutator goes on again (hr_strikerjones_l5_team rt 1525).
+  P-CDREFRACSUPPORT (`RRBTD6_NO_CDREFRACSUPPORT`): P-CDREFRACBUFF only for a supporting tower made or gone (hr_ezili_l10_team rt 3592).
+  P-SPIRITIDLESEARCH (`RRBTD6_NO_SPIRITIDLESEARCH`, VERIFIED-DECOMP UpdateTargetingState 58.2 @0x1810c9950): Corvus's idle Spirit
+  picks its next point also in a frame it searches in (hr_corvus_cargo_l15 rt 3216, quad_l15 rt 2903, ravine_l15 rt 2433).
+  P-BARRAGECLEARED (`RRBTD6_NO_BARRAGECLEARED`, sim-bosses): the Lych's RemoveAllMutators takes Churchill's MOAB Barrage too (lych_churchill_l20 rt 747).
+  HYPOTHESIS P-BARRAGEONEEND (`RRBTD6_NO_BARRAGEONEEND`): when a tower's first barrage on a bloon runs out, its recast goes with it
+  (blastapopoulos_churchill_l20 rt 988, phayze_churchill_l20).
+  `boss_model_max` (sim-bosses): Ezili's Hex takes 5% of the Lych's raised MOAB's own 100 health (lych_ezili_l20 rt 851).
+  P-TOMBCHANCE (`RRBTD6_NO_TOMBCHANCE`, sim-bosses): a Tombstone's extra pierce is taken before the shot's own chance roll, so also when
+  that roll misses (lych_quincy_l20 rt 1210).
+  P-ADORAINVULN (`RRBTD6_NO_ADORAINVULN`): AdoraTrackTarget keeps an invulnerable Target without turning for it and lets it go at its
+  next search (blastapopoulos_adora_l20 rt 872).
+  P-MORPHRANGEBASE (`RRBTD6_NO_MORPHRANGEBASE`): the Blastapopoulos's range cut (and its magma's) is a share of the tower's own
+  tier's range, also while it is morphed (blastapopoulos_dand_l20 rt 580).
+  P-MORPHLEAPGONE (`RRBTD6_NO_MORPHLEAPGONE`): DanD's Leaping Smash under way goes with the form when he turns back
+  (hr_dandmonke_ravine_l15 rt 2072).
+  P-WARCRYOFFTRACK (`RRBTD6_NO_WARCRYOFFTRACK`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): with no targetable bloon left
+  on the track, Warcry takes the first blown-back one in the factory's list it has a clear line to (hr_dandmonke_quad_l15 rt 1335).
+  P-ROTINVULN also for the turn while a weapon is in its throw and at its release (blastapopoulos / phayze / lych_churchill_l20 rt 876 / 576 / 1282: the
+  shell leaves along the aim of the last frame before the boss's skull).
+  P-CHANGEBUFF (`RRBTD6_NO_CHANGEBUFF`): the tower's buffs also reach the projectile of ChangeProjectilePerEmit (Rosalia's Palm Blast;
+  hr_rosalia_l20_team rt 1634).
+  P-CDREFRACMOVE (`RRBTD6_NO_CDREFRACMOVE`): P-CDREFRACSUPPORT also when the tower itself moves out of or into a support's zone:
+  Corvus's Spirit Walk (hr_corvus_l10-l20_team1/2, Dark Ritual at 1781, not 1782).
+  HYPOTHESIS P-SPIRITOWNZONE (`RRBTD6_NO_SPIRITOWNZONE`): from Corvus's first recovered mana on, with Attunement (level 11+), the Spirit leaving the zone
+  of a support he has through Corvus costs him his body (hr_corvus_l15_team1 rt 350, l15_team2 356, l20_team1 349, l20_team2 350).
+  P-WARCRYFILED (`RRBTD6_NO_WARCRYFILED`): between frames Warcry's CanUseAbility doesn't see a bloon sent in that very frame, it is on no
+  path segment yet (dand_l20_t17 rt 895). P-WARCRYOFFTRACK corrected: no condition on what is left on the track (quad rt 1335).
+  P-LTREFUSED (`RRBTD6_NO_LTREFUSED`): a lightning bolt's delay runs after a hit that was refused too (phayze_dand_l20 rt 414).
+  Data (game_data 109): DanD's Battlecry damage modifier (x1.5 for 10 s) was left out by the extraction (blastapopoulos_dand_l20 rt 998).
+  P-LTBOSSUNFILED (`RRBTD6_NO_LTBOSSUNFILED`): a lightning bolt doesn't bounce to a bloon a boss threw that landed that frame
+  (bloonarius_dand_l20 rt 1642).
+  P-WARCRYOFFTRACK corrected (VERIFIED-DECOMP): the off-track part of Targetting.GetTargets (@0x18131ac50) is CollisionGrid.GetInRange
+  (cells nearest lastPosition first, then the bloon factory's list order), and BloonManager.GetTargets (@0x18130b070) passes
+  ignoreLineOfSight, so no line check: hr_dandmonke_quad_l15 rt 1335 (1281, 357 before 477), hr_dandmonke_cargo_l15 rt 1255 (852 before 377).
+  P-ROTINVULN in the broadside branch (additionalRotation: Churchill's turret) too, the one *_churchill_l20 go through.
+  P-MANANONREGROW (`RRBTD6_NO_MANANONREGROW`, VERIFIED-DECOMP 58.2 AddCorvusMana.Collide @0x180fa8dd0, GetNonRegrowDamageForLayers
+  @0x181307bd0, AddBossSkinMutator.Mutate @0x18131ce40): Corvus's mana from damage leaves out regrown layers and the layers under a
+  boss's spawn (bloonarius_corvus_l20 rt 772). The Bloonscrapper's scrap (P-SCRAPDEGRADE) reads the same field but still uses the
+  whole tally (`damage_tally`); not changed here.
+  P-OVERTIMETURN (`RRBTD6_NO_OVERTIMETURN`, VERIFIED-DECOMP EmissionOverTime.Process @0x180f2a9f0): a volley's later shots go the way
+  the tower faces by then (blastapopoulos_dand_l20 rt 1791).
+  P-LTGROWTICK (`RRBTD6_NO_LTGROWTICK`): a bolt older than the bloon it pops: the first child's fresh Grow timer runs that frame
+  already (hr_dandmonke_ravine_l15 rt 3422).
+  P-KCGRIDORDER (`RRBTD6_NO_KCGRIDORDER`): the kinetic charge's attach pass meets bloons in the collision grid's order, so one near it
+  takes a pierce before a far boss (vortex_rosalia_l20 rt 460).
+  P-BOSSWIPEAGED (`RRBTD6_NO_BOSSWIPEAGED`): shots a boss's DestroyProjectilesInRadius takes from a hit don't also end their
+  lifespan that frame (vortex_rosalia_l20 rt 2166).
+  P-REFLECTSTEER (`RRBTD6_NO_REFLECTSTEER`, VERIFIED-DECOMP TrackTarget.Process @0x18101a570): a tracking shot newer than the Vortex is
+  reflected, then turns back to its Target in its own Process (vortex_brickell_l20 rt 3546).
+  P-FLIGHTLANDZ (`RRBTD6_NO_FLIGHTLANDZ`): a boss's thrown bloon is at its track height the frame it lands (bloonarius_brickell_l20 rt 2641).
+  P-SHUTOFFLAST (`RRBTD6_NO_SHUTOFFLAST`): a biohacked tower and its sub-towers still attack in the frame the shutoff comes on, 540 after
+  the one that follows the cast (hr_benjamin_l20_team rt 2933).
+  P-LEVELROUNDLISTS (`RRBTD6_NO_LEVELROUNDLISTS`): the level a round's XP gives a hero remakes its track lists (the ability's first)
+  before the next round's start does (hr_obyngreenfoot_l5_team rt 1525, 2393).
+  P-STUNCOUNTTURN (`RRBTD6_NO_STUNCOUNTTURN`, VERIFIED-DECOMP Mutable.RemoveExpiredMutators @0x181277070): a fireball's stun is a frame
+  shorter for a tower newer than the boss (blastapopoulos_adora_l20 rt 1601).
+  On by default now: FINISHPIERCE, DEFERGONE, SHIFTSHOWLATE, WARCRYWIND, HEALLEAK, HEALORDER. Together hr_dandmonke_cargo_l15 and
+  l10/l15/l20_team match; leaving any one out loses at least one of them.
+- P-PENDINGONCE, P-LEVELLISTS (2026-12-22, `RRBTD6_NO_PENDINGONCE`, `RRBTD6_NO_LEVELLISTS`): on the first frame a track point list
+  is remade once, and a levelled hero's ability lists wait for the supports like its new attacks. The game shuffles 12, 16, 16
+  points in hr_obyngreenfoot_l10/l15/l20_team (R lines), the clone 12, 12, 16, 16, 16. Untested.
+- P-AREAONLY (2026-12-22, VERIFIED-DECOMP FilterTowerByPlaceableArea @0x180e19320, game_data 85, `RRBTD6_NO_AREAONLY`): Naval
+  Tactics at levels 3-7 has the exclusive water filter, which the exporter dropped (everything in range got it).
+  hr_admiralbrickell_l5_team rt 997. Untested.
+- **Heroes / maps batch, 2026-12-22 (game_data 89), tested rule by rule** (each switch off alone over the 32 gained recordings and
+  the 69 hero ones that still differ; replaces "Untested" in the entries of this batch). Needed by a matching recording: ABILOLDPATHS
+  ADORASUNGOD AIRMUTATOR AREAONLY BARRAGECANUSE DAMAGEDESC DEFERPLACE DOTCASCADE KCNONTARGET LASTCLUSTER LEVELLISTS MORPHKEPTCD
+  MORPHTOGGLE ORBITLATEKILL ORBITNONTARGET PENDINGONCE PLACEHOLDERDRAW POPKEEPPREV PSIENDTARGET ROSALEADTARGET SEEKTRANCECELL
+  SHIELDNOCAP SPAWNEDLIST SQUEEZEINVULN TOTEMRENEW TRANCELATE. Only move a first difference later: AREADAMAGE BLOCKUSE CARRYAFTER
+  DRONERANGE FACTORYORDER HAUNTLEAKMANA KCATTACHED PARENTINVULN PATHTHROWCACHE QTNOCANCEL TROJANNOWORTH WARCRYLEAD WARCRYOFFMAP
+  WARCRYROUNDEND WARCRYZ FOLLOWTOWER PRELEAKQT. No effect on any of them, so OFF (`RRBTD6_<NAME>=1`): DEFERGONE FINISHPIERCE
+  HEALLEAK HEALORDER ICEFRAGMENTS ICEKEYFREEZE KCGONEAT PIERCEINTERVAL SHIFTSHOWLATE WARCRYFIRST WARCRYWIND; and CDREFRACBUFF (loses 2).
+- P-FOLLOWTOWER (2026-12-22, VERIFIED-DECOMP 58.2 CreateProjectileOnAbilityActivate.Process @0x181158210, `RRBTD6_NO_FOLLOWTOWER`):
+  followTower projectiles (DanD's Transform's LightningSpawner) stand at the tower each frame (gaps_boss *_dand_l20 rt 1630). Untested.
+- P-PRELEAKQT (2026-12-22, harness, `RRBTD6_NO_PRELEAKQT`): forcing Quick Thinking starts no cooldown (same recordings, rt 1187). Untested.
+- P-CDREFRACBUFF (2026-12-22, OFF, `RRBTD6_CDREFRACBUFF=1` turns it on: loses hr_admiralbrickell_l20_team rt 1050 and
+  types_t17/dand_l10_t17 rt 1190): P-CDREFRAC for every buff going on or off (hr_ezili_l10_team rt 3592,
+  the Totem's at 1787: 2700 x (1805 / 2700) = 1805.0001 in f32). Untested.
+- P-TROJANNOWORTH (CHIMPS only since 2026-12-23, see P-TROJANWORTH; 2026-12-22, VERIFIED-DECOMP 58.2 DistributeCash.PostDegrade @0x181328e30, Initialise @0x181328da0, UpdatedModel
+  @0x181329130; `RRBTD6_NO_TROJANNOWORTH`): the payout model is the one kept at Initialise, a later mutator's never reaches it, so
+  Benjamin's Trojan pays no extra worth (13 kills in hr_benjamin_l10/l15/l20_team). Any other BloonWorthMutator neither.
+- P-REDUCELEAK is on by default again (2026-12-22): gaps_boss/blastapopoulos_dand_l20 rt 2375, a taunted MOAB leaks for 308, not 616.
+- P-INTVBOSSLAND (2026-12-22, `RRBTD6_NO_INTVBOSSLAND`): a Ball Lightning / LightningSpawner finds a bloon a boss threw only the
+  frame after it lands (bloonarius_dand_l20 rt 1664).
+- P-BASENEXTFILED (2026-12-22, `RRBTD6_NO_BASENEXTFILED`): Churchill's base sees a bloon sent or landed in the frame before its turn
+  (phayze_churchill_l20 rt 761).
+- P-ROSARANGEBUFF (2026-12-22, `RRBTD6_NO_ROSARANGEBUFF`): Rosalia's flight looks for a bloon within her buffed range, not the
+  model's 50 (blastapopoulos_rosalia_l20 rt 1600; the shots first differ at 1621).
+- P-WARCRYTUNNEL (2026-12-22, `RRBTD6_NO_WARCRYTUNNEL`; VERIFIED-DECOMP Targetting.GetGlobalBest @0x18131a3e0 / GetTargets @0x18131ac50):
+  Warcry passes over bloons on a covered stretch (nonTargetable) and ends with only those left (hr_dandmonke_quad_l15 rt 1369).
+- P-LTGROWCOPY (2026-12-22, `RRBTD6_NO_LTGROWCOPY`): a copy made by a bolt older than its parent grows a frame after it
+  (hr_dandmonke_ravine_l15 rt 3422; the 40 regrowths of rt 3415-3424 all fit).
+- P-DRAINLONGARM (2026-12-22, `RRBTD6_NO_DRAINLONGARM`): the Lych's drain leaves Adora's Long Arm of Light (ignoredBuffs); the clone
+  took its range (lych_adora_l20 rt 2075).
+- P-ZONEOUTORDER (2026-12-22, `RRBTD6_NO_ZONEOUTORDER`; VERIFIED-DECOMP Zoned.Process 58.1 @0x1829b7710): drones and helis coming
+  back into each other's range in one frame are listed in the order they left it (vortex_etienne_l20 rt 1665, 1 ulp).
+- P-HELISTUN (2026-12-22, `RRBTD6_NO_HELISTUN`; HeliMovement.Process 58.2 @0x1810581b0): a stunned heli or drone hangs still, its
+  velocity kept (blastapopoulos_etienne_l20 rt 2237-2325).
+- P-BOSSLANDCANCEL (2026-12-22, `RRBTD6_NO_BOSSLANDCANCEL`): P-WINDENDCANCEL for a bloon a boss threw that landed in the last frame
+  (bloonarius_corvus_l20: Soul Harvest cast at rt 771 and 2661, the clone's a frame early; the Spirit 0.01 slow from 771).
+- P-ALTEMITLATE (2026-12-22, `RRBTD6_NO_ALTEMITLATE`, VERIFIED-DECOMP AlternateProjectile.GetEmission): an alternate's volley comes
+  after a boss made before the alternate's first use; the Vortex's 5 s pulse misses that frame's shot (vortex_dand_l20 rt 2700).
+- P-LINECELLSTART (2026-12-22, `RRBTD6_NO_LINECELLSTART`): the Ball of Light's line meets a bloon by the cell it began the frame
+  in, also one older than the Ball that has moved already (bloonarius_adora_l20 rt 1243; a scan of 140 recordings: 0 of 45 met
+  by the new cell alone).
+- P-LINEUNPLACED (2026-12-22, HYPOTHESIS, `RRBTD6_NO_LINEUNPLACED`; newly matches hr_adora_l20_team): the Ball of Light's line doesn't meet a bloon an
+  instant shot's pop made that frame (not moved yet), narrowing P-LINENEW. update58/hr_adora_l15_team rt 1223.
+- P-SEEKLATEKILL (2026-12-22, `RRBTD6_NO_SEEKLATEKILL`; with P-EXPIREBUFFLATE and P-LINEUNPLACED off / on: hr_adora_l20_team newly matches, none lost): a TrackTarget shot turns for a Target that a tower newer than
+  the shot destroyed the same frame (process order, as P-LATEKILLSEEK's search). update58/hr_adora_l20_team rt 1190.
+- P-EXPIREBUFFLATE (2026-12-22, `RRBTD6_NO_EXPIREBUFFLATE`; tested with P-SEEKLATEKILL): HeatItUpDamageBuff.Expired (58.2 @0x180fe6680) runs in the
+  projectile's own Process, after the towers': the towers' mutators count from the next frame (the clone ends it in the pass before
+  the towers). update58/hr_gwendolin_l10/l15/l20_team: expired at rt 1191, the planes' catch-up step at 1192, off at 1671.
+- P-AIRMUTATOR (2026-12-22, `RRBTD6_NO_AIRMUTATOR`; as P-OCAIRRESET; HYPOTHESIS that any change of the combined buffs is a
+  mutator put on or off): a PathMovement plane re-picks its path supplier (one catch-up step) whenever its tower's buffs
+  change. update58/hr_{benjamin,gwendolin,ezili}_l15/l20_team, the 5-0-0's planes. Untested.
+- P-DRONERANGE (2026-12-22, now P-DRONEPARENTRANGE, `RRBTD6_NO_DRONEPARENTRANGE`, the same rule from two sessions; VERIFIED-DECOMP DroneIdle.IdleMove @0x180d1d670,
+  PursuitSettingCustom.FinalTweakToPursuitDestination @0x180dd0700 read parentTower.towerModel.range): Etienne's drones roam
+  and pursue within his buffed range. update58/hr_etienne_l5/l10/l15/l20_team from rt 150-215. Untested.
+- P-POPKEEPPREV (2026-12-22, `RRBTD6_NO_POPKEEPPREV`; the first child is the popped Bloon object, SpawnChildren.CreatedChildren):
+  a bloon a tower pops after its move keeps its frame-start spot (`prev_dist`, `prev`) for what looked before it moved.
+  update58/hr_adora_cargo_l15 rt 1189. Untested.
+- P-ADORASUNGOD (2026-12-22, `RRBTD6_NO_ADORASUNGOD`; VERIFIED-DECOMP 58.2 LongArmOfLightMutator.Mutate @0x1815e17d0,
+  AdoraTrackTargetModel.Clone @0x1815091e0, AdoraSunGodTransformation.CheckTransformation @0x18100bb30): beside a 5-x-x Super
+  Monkey, Long Arm's bolts slow to 4 x 70 a second, not 2 x (the transformation's mutator clones the model after Long
+  Arm's, which doubled minimumSpeed twice). update58/hr_adora_l10/l15/l20_team; 140 without one. Other mutators sorted
+  after Long Arm's would do the same (none proven yet). Untested.
+- P-PARENTINVULN (2026-12-22, `RRBTD6_NO_PARENTINVULN`; VERIFIED-DECOMP 58.2 FilterParentTowerRange.Process @0x180f316d0 ->
+  Attack.GetVisibleTargets -> Targetting.GetTargets @0x18131ac50): Etienne's drones don't count a bloon in an entrance / exit
+  stretch (IsInvulnerable) as in his sight. update58/hr_etienne_quad_l15 rt 722. Untested.
+- P-HAUNTLEAKMANA (2026-12-22, `RRBTD6_NO_HAUNTLEAKMANA`; VERIFIED-DECOMP 58.2 CorvusManager.OnBloonDestroyEvent @0x1812d9750):
+  a haunted bloon that leaks takes hauntedBloonMana with it; the clone kept it for the next one, so Corvus had too much mana and,
+  through Attunement, a Spirit 0.01 a frame too fast. update58/hr_corvus_quad_l15 rt 1159. Untested.
+- P-KCGONEAT (2026-12-24, VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0, its constructor @0x180d06610; `RRBTD6_NO_KCGONEAT`): a flying Kinetic Charge
+  whose Target is destroyed heads for where that was when the flight began (lastBloonPosition is only set in a copy). The first version, its last layer's place, was wrong.
+- P-DOTCASCADE (2026-12-22, VERIFIED-DECOMP 58.2 AddBehaviorToBloon.Collide @0x180fa6400, Mutable.AddMutator @0x181275420, model +0x73;
+  `RRBTD6_NO_DOTCASCADE`; data game_data 85 `dot_cascade`): a burn put on again renews the old one only with cascadeMutators (Laser
+  Shock, Meteor, Phantom Fire), else it stacks (Gwendolin, Ezili, acid ...). Replaces the guess P-DOTSAMEMODEL where the data has the
+  field (hr_gwendolin_quad_l15 rt 1249). Untested.
+- P-SQUEEZEINVULN (2026-12-22, VERIFIED-DECOMP 58.2 DelayBloonChildrenSpawning.Collide @0x180fdd4b0, its Mutator.Mutate @0x180fedab0,
+  Projectile.IsCollisionValid @0x180fb2dc0, `RRBTD6_NO_SQUEEZEINVULN`): bloons held by Pat's Big Squeeze are invulnerable for its 228
+  frames: no damage, no pierce, no Target (hr_patfusty_quad_l15 rt 493; also types_t62/pat_l10 rt 419, types_t60/pat_l20). Untested.
+- P-ROSALEADTARGET (2026-12-22, VERIFIED-DECOMP 58.2 Path.FindBestBloon @0x1812adca0, `RRBTD6_NO_ROSALEADTARGET`): the leader
+  Rosalia flies after is the furthest bloon that can be targeted; one that can't isn't a leader (hr_rosalia_quad_l15 rt 1488). Untested.
+- P-AREADAMAGE (2026-12-22, `RRBTD6_NO_AREADAMAGE`): P-DAMAGEDESC's rule for the projectile CreateProjectilesInArea makes
+  (Rosalia's ScatterExplosion under the True Sun God's +1: hr_rosalia_l10_team rt 1290, l20_team rt 1282). Untested.
+- P-WARCRYZ (2026-12-22, `RRBTD6_NO_WARCRYZ`): Warcry's slash also moves up or down along its 3D direction, so raised ground stops
+  it where the game's does (hr_dandmonke_ravine_l15 rt 1862). Untested.
+- P-QTNOCANCEL (2026-12-22, `RRBTD6_NO_QTNOCANCEL`): DanD's Quick Thinking doesn't stop leaks from costing lives, though its
+  model has a 6 s AbilityCancelLeak: nothing in the 58.2 decompile reaches it, and in hr_dandmonke_quad_l15 (rt 1201, 1228, 1233)
+  leaks cost the full lives. One recording; the other DanD ones have no leak in those 6 s that costs lives. Untested.
+- P-HEALLEAK (2026-12-22, VERIFIED-DECOMP HealLeakOverTime OnLeak @0x1810551c0, Process @0x181055200, on, `RRBTD6_NO_HEALLEAK`,
+  data game_data 82 `heal_leak`): DanD from level 14, in his own form, gets 1 life back every 60 frames after a leak, up to the
+  lives it cost and 100 (hr_dandmonke_{cargo,quad,ravine}_l15). Whether it counts in his lives-gained stat isn't read. Untested.
+- P-DEFERGONE (2026-12-22, on, `RRBTD6_NO_DEFERGONE`): an Attack waiting for its place in the process list whose tower changes
+  model first is dropped; the Attack that takes its place acts from the next frame (hr_dandmonke_l15_team rt 1777). Untested.
+- P-WARCRYFIRST (2026-12-22, OFF, `RRBTD6_WARCRYFIRST=1` turns it on): Warcry's First goes by the path segments' distance left until the leak
+  (the order MoabShoveZone's GetTarget already uses), not PercThroughMap; matters where paths split
+  (hr_dandmonke_ravine_l15 rt 1335). From the recording; only the call chain is read in the decompile. Untested.
+- P-WARCRYOFFMAP (2026-12-22, VERIFIED-DECOMP Warcry.GetTarget @0x181257120, `RRBTD6_NO_WARCRYOFFMAP`): Warcry also takes
+  a bloon that isn't on the map yet (types_t17/dand_l20_t17 rt 895, hr_dandmonke_l20_team rt 892). Untested.
+- P-SHIFTSHOWLATE (2026-12-22, from recordings, on, `RRBTD6_NO_SHIFTSHOWLATE`): after LeapingSmash DanD acts again a frame later than
+- P-SHIFTSHOWLATE (2026-12-22, from recordings, on since a2f113b30, `RRBTD6_NO_SHIFTSHOWLATE`): after LeapingSmash DanD acts again a frame later than
+  P-DARKSHIFTHIDE had it: 78 frames from the use to the first throw in eight recordings, never 77. Aim: hr_dandmonke_l15_team
+  rt 671. Untested.
+- P-FACTORYORDER (2026-12-22, test harness only, `RRBTD6_NO_FACTORYORDER`): ability_auto tries the abilities in the Ability
+  factory's order (creation; a dead entry's place taken by the last one ~30 frames later), as GetAllAbilities @0x1807d9280
+  lists them. Aim: hr_dandmonke_{ravine,quad}_l15 rt 1224 (Warcry before LeapingSmash). The ascending removal is from these
+  recordings, not the decompile. Untested.
+- P-SPAWNEDLIST (2026-12-22, VERIFIED-DECOMP CreateProjectileOnAbilityActivate.IsActive @0x181158060, Process @0x181158210,
+  `RRBTD6_NO_SPAWNEDLIST`): an ability stays active through the frame its last spawned projectile ends (DanD's Magic Barrier
+  goes off again a frame after the old one is gone, not in the same one). Aim: hr_dandmonke_{l5,l10}_team rt 2398, cargo_l15
+  958 and 1678. Untested.
+- P-MORPHTOGGLE (2026-12-22, VERIFIED-DECOMP MorphTower.Activate @0x181173be0, FinishActivation @0x181174510,
+  `RRBTD6_NO_MORPHTOGGLE`): DanD's Transform used in the form pauses him for the delay, then he is himself again. Before,
+  the clone kept the form for good. Aim: hr_dandmonke_l10_team rt 1609, l20_team 1605 and every hr_dandmonke past 1596.
+  The form's own delay isn't exported: the base model's 180 is used (recordings: 181 frames both times). Tested: l5_team, l10_team and cargo_l15 without bloon differences.
+- P-LASTCLUSTER (2026-12-22, `RRBTD6_NO_LASTCLUSTER`): Rosalia's grenade hitting on its last frame of life still retargets
+  and makes its Clusters (the clone counts the frame down before the collision, the game's Age after it). Aim:
+  hr_rosalia_cargo_l15 rt 1298-1299: MATCH; hr_rosalia_l20_team 714 -> 1282.
+- P-DAMAGEDESC (2026-12-22, VERIFIED-DECOMP DamageSupport MutatorTower.Mutate @0x18104d790, `RRBTD6_NO_DAMAGEDESC`): the support's
+  increase goes on every DamageModel under the tower, so also on the projectiles `desc_pierce` serves (Psi's resonance,
+  leaps, Darkshift's finish, ability projectiles). Aim: hr_psi_l20_team rt 1602 (MOAB 82 -> 71, clone 72): MATCH. The
+  mutator's second loop (an int at +0x44 of another model type) is not looked at.
+- P-DEFERPLACE repair (2026-12-22, same switch): a waiting Attack whose tower changed model meanwhile (DanD's Net Trap, gone as
+  Transform ends; MoabSmack has its place in the list) isn't run early: the new one comes after everything older. Without this
+  hr_dandmonke_l20_team differed from rt 578. Untested.
+- P-CARRYAFTER (2026-12-22, `RRBTD6_NO_CARRYAFTER`): the MoabSmack's extra 20 asks the Moabs tag of the bloon after its own
+  damage, so a popped MOAB's Ceramic doesn't take it; hr_dandmonke_quad_l15 rt 597.
+- P-FINISHPIERCE (2026-12-22, on, `RRBTD6_NO_FINISHPIERCE`): an all-projectile pierce buff also reaches LeapingSmash's landing
+  Explosion (as P-PIERCEDESC); hr_dandmonke_l15_team / l10_team rt 610. Not Warcry's slash (l15_team rt 1190: 30, unbuffed).
+- P-WARCRYWIND (2026-12-22, HYPOTHESIS for the order among them, on, `RRBTD6_NO_WARCRYWIND`): Warcry also slashes at bloons being blown back once no others are
+  left (BloonManager.GetTargets lists them last); hr_dandmonke_cargo_l15 rt 1255.
+- P-SHAREDTHROWCACHE (2026-12-22, off by default since it doesn't fix its recording, on with `RRBTD6_SHAREDTHROWCACHE`): suspending or unsuspending a tower, or opening a path, also
+  finds its shared-range segments again (Attack.UpdateThrowCache); mapmech_polyphemus_suspend_lid_late_r45 rt 10781.
+- P-TOTEMRENEW (2026-12-22, `RRBTD6_NO_TOTEMRENEW`): an upgraded Mermonkey's Trance Totem goes and a new one is made at its spot
+  the next frame; mapmech_luminouscove_cave_upgraded_r40 (throw times only).
+- P-SHIELDNOCAP (2026-12-22, `RRBTD6_NO_SHIELDNOCAP`): a leak the Mana Shield takes whole doesn't set health, so no cap at
+  maxHealth; mapmech_darkdungeons_statue_mk_r40_u2 rt 1496. That recording also needs Monkey Knowledge data built after
+  TrackTargetOrOrbitTower was exported: the Mac's shared game/mk is from 2026-12-10, ~/rrbtd6-regress-mkdata's is current.
+- Harness: SimRecorder sets a tower's point at the start or after an upgrade, never when a late tower is placed; the test
+  now does the same (mapmech_frozenover_mortar_late_r5).
+- P-PLACEHOLDERDRAW (2026-12-22, `RRBTD6_NO_PLACEHOLDERDRAW`): the placeholder tower a CreateTowerAction holds its spot with takes a syncedRandom draw in each Alchemist brew pick (TargetFriendly's MutatedOrder over all towers); mapmech_frozenover_buffs_r20 rt 3514-3561. Not done: Support Chinook's placeholder (same call, no recording).
+- P-SEEKTRANCECELL (HYPOTHESIS, 2026-12-22, `RRBTD6_NO_SEEKTRANCECELL`): a TrackTarget shot's new target among tranced bloons goes by the cell each is in now (P-TRANCECELL's rule for towers); the last difference of Luminous Cove's cave_r40 / chimps / door_only / upgraded (with RRBTD6_TRANCELATE=1), rt 4730. Untested.
+- P-PSIENDTARGET (2026-12-22, `RRBTD6_NO_PSIENDTARGET`): a bloon whose Psi hold runs out this frame stays untargetable until its queued damage lands (the game destroys it inside its own Process, @0x18135edb0); hr_psi_l15_team rt 328, a Temple plane.
+- P-MORPHKEPTCD (2026-12-22, `RRBTD6_NO_MORPHKEPTCD`): on a morph frame only the linked abilities (Teleport/LeapingSmash, Battlecry/Warcry) take the uncounted cooldown; Magic Barrier and QuickThinking count on (QuickThinking at rt 1187 in all 7 DanD recordings read that have it). Corrects that part of P-MORPHLINKPRE.
 - P-WARCRY (2026-12-15, VERIFIED-DECOMP 58.2 Warcry.Activate @0x181256e80, Process @0x181258240, ProcessAttack @0x181257c90, CanUseAbility @0x181256f80, IsActive @0x180f9a970): DanD's Warcry (WarcryModel, data step 37) hides the tower and every attackIntervalFrames throws a WarcryProjectile through the target (First/Last/Strong/Close, unlimited range) from (target - n x travel x 0.5), n the normalised step from the last end point, for maxDurationFrames. With the morph-frame cooldown rule (P-MORPHCDTICK, merged 2026-12-15 into the recorder session's P-MORPHLINKPRE as one rule: abilities and their behaviours are RootObjects processed in creation order (RootObject.Create @0x181279bf0, add_process @0x181281750), so MorphTowerModel.UpdateMutatorAndSaveAbilityData @0x1815e43f0 saves an ability later than the morph's before its Ability.Process tick @0x181127a00 and a new linked ability first runs next frame; Warcry's AB at 892) and P-PRELEAKUSED (VERIFIED-DECOMP Ability.Activate @0x1811248c0 needs IsReady @0x181126900, which refuses a forced activation while IsActive: the harness's forcing re-arms only abilities it used; Magic Barrier at 957): gaps_boss bloonarius_dand_l20 first differs at rt 1188 (was 894), Magic Barrier pierce 40 vs 30 after Quick Thinking at 1187. No set changes. Open: Quick Thinking's pierce buff on live barriers; BlockAbilityDuringAbilityModel (Warcry <-> Transform/LeapingSmash) not modelled. `RRBTD6_NO_WARCRY`, `RRBTD6_NO_MORPHCDTICK`, `RRBTD6_NO_PRELEAKUSED`.
 - P-BLOCKDURING (2026-12-15, VERIFIED-DECOMP 58.2 BlockAbilityDuringAbility.CanUseAbility @0x18114ab50): an ability with BlockAbilityDuringAbilityModel can't be used while an ability of the same tower whose displayName is in abilityNames IsActive (DanD's morphed tier: Transform and LeapingSmash wait out Warcry, Warcry waits out LeapingSmash; gaps_boss *_dand_l20 both at 1613 as Warcry ends). Data: game_data step 38 extracts `block_during`. No set changes yet (dand_l20 first differs earlier, rt 1188). `RRBTD6_NO_BLOCKDURING`.
 - P-BOSSTIMERINV (2026-12-15, VERIFIED-DECOMP 58.2 SpawnDeathAnim.Process @0x181363040, OnSpawn @0x181362f30): the entrance's isInvunerable clears in SpawnDeathAnim.Process once endSpawnAnimTime is reached, and SpawnDeathAnim (behaviour 5) comes before the TimeTriggers (17 on Blastapopoulos) in the boss's behaviours, so a TimeTrigger sees it cleared that frame, one before the projectiles' collision check does. Blastapopoulos's 2 s RemoveAllDot runs at 181, 301, ... (gaps_boss blastapopoulos_glue_500: the boss's SolverDot gone at 301, the Glue 500's next shot at 302). gaps_boss 289 -> 290; nothing newly differs over bad, types_t62, more_mk, update58. `RRBTD6_NO_BOSSTIMERINV`.
@@ -1327,7 +1695,7 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   types_buff_t28/scrapper_000_a200_t28 rt 38: an acid-dipped 0-0-0's damage-less Base / Suction shots take Lead 465
   (first diff rt 39 -> 205). 79 sets 14015 -> 14015, nothing newly differs. NOT the immune-buff (DamageTypeSupport
   @0x18104cbc0) side: the same clear there newly differed about 190 (hero / mortar / wizard), so those buffs reach
-  the filter by another route; open.
+  the filter by another route; open. (2026-12-21: they reach it after all, P-FILTERIMMUNE below: nothing newly differs now.)
 - P-SCRAPPASS (2026-12-18, VERIFIED-DECOMP; RRBTD6_NO_SCRAPPASS): AddToScrapperModel's collisionPass is -1 (all 59 in
   the 58.2 data; DamageModel 0), so AddToScrapper.Collide's isScrapMode branch (58.2 @0x180fa9490) runs before the shot's
   damage: camo / regrow strip (P-SCRAPSTRIP), then for an id containing "Lead" (BloonType.IsLead @0x1814b9930,
@@ -1478,5 +1846,5807 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   (BananaPeelLimitProjectile), so a held peel attack draws no track point; its point list is still made
   (bfp_pro_top: the 23-point shuffle at the upgrade, no draws 36-45).
   OPEN: bfp_pro_top from rt 2404 (Robo Farmer upgrade at 2400, a projectile 0.76 off near the Pro);
-  bfp_pro_bureau from rt 485 (a stationary projectile made at a different spot near the Pro, cash -20 at 548);
+  bfp_pro_bureau from rt 485: P-REGROWSPOT;
   pro_lakepro_path0/1/2 only a last-bit dart spawn x at rt 1364 (54.241985 vs 54.24199, eject offset rounding).
+
+### GAPS_BOSS batch (2026-12-21): gaps_boss + boss + bad 424 -> see HANDOFF. Details in the code comments (grep the P-NAME); each off with RRBTD6_NO_<NAME>.
+- Boss side (game/bosses.rs): P-PHAYZEREDIRECT (RedirectBloonSpawnAction: rounds spawn at the Phayze's origin), P-BOSSDASH (DashForwardsAction @0x18136bb80), P-BLASTROCKS (CreatePropsOnBloonAction @0x1813132c0), P-BLASTFIREBALL (FireballAction, @0x181315c40 / @0x1813152b0), P-SETIMMUNEMOD (tower-set immunity tests the modified damage), P-BOSSVICTORY (last tier dead: no more rounds), P-LYCHLEAKEXIT, P-BOSSSPAWNORDER (a frame's boss spawns in behaviour order), P-BOSSSPAWNZONE (HYPOTHESIS: Spirit of the Forest zones take a boss spawn a frame later), P-ROCKLATE (Dreadbloon's first rock when the hit came after the Spawner), P-REFLECTPATH (a FollowPath shot reflected keeps its path step), P-ARMOURTALLY (armour loss counts as damage dealt: RecieveDamage @0x1812f43d0, Corvus's mana).
+- P-SQUEEZEINV (@0x180cb75e0 / @0x180fedab0): a Big Squeeze's bloons are invulnerable while held, from the frame after the hit.
+- Abilities: P-FINDDEPLOY (FindDeploymentLocation @0x181166dd0 / @0x181166aa0; data `find_deploy`), P-RECASTTARGET (@0x1811293d0), P-STUNABILITY (@0x181270ac0: a stunned tower's cooldowns stand), P-BARRAGECANUSE (@0x181171fc0), P-PRELEAKQT (harness), P-TONICROUND (@0x181127ef0), P-MORPHKEPT, P-BLOCKDURINGUSE (P-BLOCKDURING on the use itself: DanD's LeapingSmash waits out Warcry), P-WINDENDCANCEL (a bloon landed this frame is on no segment for cancelIfNoTargets; Path.Process @0x180f6fe60).
+- Shots / attacks: P-SLOWIMMUNE (Slow.Collide @0x181004cf0, BloonModel.isImmuneToSlow; data `isImmuneToSlow`), P-CLEAREDSHOT, P-LEADPROP (DoesApplyBonus @0x18152eb80: tag bonuses see Lead / Camo / Grow properties, so DDTs and lead-immune bosses), P-FIXEDRANGE (range buffs skip fixedRange attacks), P-FREEZEKIDIMM, P-SEEKWIND (a homing shot older than its target's MoveWithWind turns for the spot before that frame's step).
+- Bloonscrapper: P-SCRAPSTALE, P-SCRAPDEGRADE (AddToScrapper.OnBloonDegrade @0x180fa9dc0), P-HOVERMINRANGE (the hover destination's filter has the attack's minimum range).
+- Heroes: P-SPIRITINV (Corvus's Spirit lets an invulnerable target go: UpdateTargetingState @0x180d97cb0), P-SPIRITBOSS (its body remade in the frame a boss destroyed it), P-KCATTACHED (Rosalia's attached Kinetic Charge touches nothing: AttachToBloon @0x180cc3f80 clears canCollideWithBloons).
+- Second half, bosses: P-BOSSGONEHIT / P-BOSSGONEKIDS (a shot the boss it hit destroyed meets nothing more; its children expire with it), P-DASHEXPIRE (DashForwardsAction.PreCollision @0x181365a30), P-BOSSINTURN (the boss's behaviours run right after it, before newer attacks), P-REFLECTEXPIRY, P-BOSSLANDBOUNCE, P-TOMBUNFILED (a bloon born this frame isn't on a segment), P-BOSSSPEEDAFFL (the bosses' own speed mutators are no affliction), P-BOSSSUNSTACK (an armour hit destroys nothing), P-COOLZONESTART.
+- Lych: P-LYCHGROW (FilterWithTags @0x180f32800, "Grow" while regrowEnabled), P-HEARTSTOP (GrowBlock.Attatched @0x1813509a0: regrowPauseCount), P-LYCHLATEPOP, P-LYCHABSORB, P-TOMBCHANCE (IncreasePierceConsumption after IsCollisionValid's draw), P-MOABFILTER (FilterMoab @0x180f30810 reads isMoab, not the tag), P-MORPHSPEED (a shrunk undead takes the Red's speed).
+- Blastapopoulos: P-MAGMACOOLDOWN (MagmaMutator @0x181574a50), P-STUNTRACK (TrackTargetSupplier.UpdatedModel @0x180e09ed0: stuns and area changes remake the lists); P-ROCKLATE also covers a tower made after the rocks.
+- Heroes: P-WRATHMODEL (UpdateBloonCounts @0x180fcb840 adds the model's total leak damage; was P-ACTIVERBE), P-LTINVULN, P-ACTDROPPED, P-TOTEMAGAIN, P-LONGARMMIN (LongArmOfLightMutator @0x1815e17d0), P-MOABFREEZESLOT, P-RIMETAGS (SilasApplyRime's mutator @0x181541880: class by tags).
+- Towers: P-EXHAUSTFIRST, P-CPOEPAFTER (data `after_damage`), P-SCRAPABILITY (ScrapToCash.Activate @0x18118b660), P-EFFECTSPAWN, P-SHARDBRACKET (BloonManager.GetTargets @0x18130b070: Close by path segments), P-WINTERSMERCY (WintersMercyTowerBuff @0x180e2dd90 / @0x180e2e080 / @0x180e2e140, mutator @0x1814f3f50; data `winters_mercy`), P-PUSHBASEID (PushBack.MultiplierForBaseId @0x180ffa0b0), P-DOTKILLEMIT (a bloon its DoT destroys emits no Sticky Bomb splash; INFERRED, 23 of 23 recorded cases).
+- Third part, Blastapopoulos: P-OVERHEAT (OverheatTrigger.PerformHeatActions @0x181373550, StunTower @0x181374150: 240 frames, abilities +600 up to twice their cooldown), P-OVERHEATBURN (OverheatMutator.Mutate @0x1814dede0: travelling shots live 12 frames and make nothing), P-ABILITYHEAT, P-MAGMAEND, P-BOSSRANGELAST, P-STUNOFFTRACK, P-BOSSPMSWITCH, P-DRONEPARENTRANGE.
+- Third part, bosses: P-LEADINV and P-HOVERINV and P-VISINV (an invulnerable bloon is no lead, hover spot or sight as of the frame's start), P-BASEBOSS (Path.FindBestBloon @0x1812a6ce0), P-DRONEUNFILED, P-BOSSLASHPLACE, P-NORODS (@0x181139cf0), P-RETARGETDIR, P-CONTACTDRAWS, HYPOTHESES P-DYINGROUND and P-CHILLNEW.
+- Third part, Phayze throws: P-MTBWIND, P-MTBZONE, P-MTBSEEK, P-WINDOFFTRACK (Wind.Collide @0x18101ddd0) and P-GYROFFTRACK (offTrackCount > 0 is refused), P-THROWRECAMO, P-KCTARGETCAMO (@0x180feb1d0).
+- Third part, Bloonscrapper: P-SCRAPDRAWS (AddScrap @0x18102b4e0, SpawnFromBloon @0x18102a980: three synced draws), P-SCRAPPOOL and P-SCRAPPOOLDEAD (destroyed behaviours reused before Process drops them), P-SCRAPAFTERBOSS, P-SCRAPUNFILED.
+- Third part, towers: P-GRAVEENTER, P-GRAVERANGE (NecromancerZone.GetRange @0x18107bb20), P-TOMBREFUSED, P-ACTFOLLOW (@0x181158210), P-SUNFIRST.
+- Fourth part: P-MORPHBACK (DanD's Transform used while transformed pauses 180 frames, then turns the hero back: MorphTower.Activate @0x180e3e900 removingMutator, Process @0x180e412e0), P-ROTINVULN (Attack.HasValidTarget 58.2 @0x1810d80f0 false on an invulnerable Target: no turn), P-INVULNCOLL and P-KCNONTARGET (Projectile.IsCollisionValid 58.2 @0x180fb2dc0 refuses an invulnerable bloon whatever ignoreNonTargetable), P-KCFLYCLEAR (StartFlyingTowardsTarget @0x180cc6270 empties collidedWith), P-RIMEMOABKIDS (SilasApplyRime.Collide @0x1810020b0 after a MOAB pop), P-ATTACKISMOAB, P-WARCRYINV, P-DOTKILLEMIT not on a boss. P-TOTEMAGAIN backed: Mutable.AddMutator (@0x181275420) returns early only for an isUnique mutator, the totem supports aren't.
+- Data: game.json needs `find_deploy`, `isImmuneToSlow`, `after_damage`, `shield_dmg`, `life_dmg` and attacks' `filter_moab` (build_game_data.py, game_data 98); without them those rules do nothing.
+- Fifth part: P-MINILYCHTURN (lych_beast_005 2393, lych_corvus_l20 2405) and P-FLIGHTTURN (bloonarius_etienne_l20 2945): with the boss's behaviours run in an attack's turn, the MiniLychs' own behaviours and the spawns' flights wait for their bloon's turn; P-VICTORYLASTSPAWN (bloonarius_dartling_500 2549): the Spawner's bloon due in the frame the last boss goes still comes; crash fix `emit_done` (vortex_adora_l20 1088): shots a boss trigger destroys during a weapon's emission leave the list after it.
+- Sixth part: P-ROUNDBOSSEMIT (Spawner.IsRoundOver @0x1812b3a30, lambda @0x180aa67f0: isCustomBossEmission emissions don't hold a round; dreadbloon_ninja_005 1255, engineer_500 3407, rosalia_l20 3308); P-EFFECTSPAWN moved after the frame's spawns, it never found its bloon (bloonarius_sub_050 905, dreadbloon_sub_050 1924); P-MORPHOVERTIME (the weapons back from DanD's Transform have new EmissionOverTimes; dreadbloon_dand_l20 1861, dand_l20_bad 1814).
+- Seventh part: P-EXTRASHIELD + P-SHIELDDMG (ProjectileCreateShieldOnPop fills Simulation.ExtraShield @0x180ff7b20 without any knowledge; DamageModifierForManaShield @0x180fd9eb0: + 1% damage a point; DanD 19-20, *_dand_l20 after 1794), P-LIFEDMG (DamageModifierForLifeBelowMax @0x180fd9d20, the Masqued Macaque below 102 lives; no recording has so few), TakeDamage's ExtraShield after the shield (@0x180bfbe40); P-SCRAPPOOL now through the factory's own list (Factory.Flush's order; scrapper_000/100/200 newly differed); P-MOABFREEZESLOT counts the Ice Monkey's freeze (silas_l12/13/15_r60 newly differed); the vortex_adora_l20 crash: shots a reflect took were removed inside a weapon's emission by the instant pass.
+- Eighth part: P-LASTRETARGET (a grenade's last-frame hit that finds a next target still makes its Clusters; phayze_rosalia_l20 2513, bloonarius_rosalia_l20 1578), P-DASHPOINT
+  (P-DASHEXPIRE takes shots aimed at a point too: phayze_dartling_050 591, phayze_mortar_005 2316), P-ATTACKISMOAB for the attack's own FilterMoab (lych_alch_050 751: no Unstable Concoction at a Tombstone), P-ORBITSTUN
+  (Orbit.Process @0x180d6da00; blastapopoulos_boomerang_500 3313), P-INSTANTINV (Target.IsValid @0x180d06b60 is false on an invulnerable bloon; blastapopoulos_desperado_050 651), P-FOVBLOONPOS (FilterEmission @0x180f9b410 aims at the bloon's Position, not a circle; vortex_bucc_005 1202).
+- P-WRATHNODM (2026-12-22; RRBTD6_NO_WRATHNODM; 336 DanD recordings off/on: five change, four of them with fewer frames differing, none lost): Damage.Collide (VERIFIED-DECOMP 58.2 @0x180fdca20) reads the damage modifiers, so a shot without a DamageModel gets no wrath damage: DanD's TauntProjectile (dreadbloon_dand_l20 2392, vortex_dand_l20 2352, phayze_dand_l20 2357).
+- P-SCRAPCOPYOBJ (2026-12-22; RRBTD6_NO_SCRAPCOPYOBJ): the copies PostDegrade lists take a behaviour object from the factory's pool too (P-SCRAPPOOL counted only AddToScrapper's; no recording changes). P-SCRAPKIDLISTED is kept on the P-SCRAPPOOL objects; pubsync's `ScrapFact` went for them.
+- P-SCRAPFLUSHCOUNT (2026-12-22; RRBTD6_NO_SCRAPFLUSHCOUNT): a popped hold's entry still counts for the capacity in the Flush's own frame, until Bloonscrapper.Process drops it (more_combo4/cmb2113 rt 1076).
+- Merging pubsync's hero batch (2026-12-22): the same finds twice, one copy kept: P-MORPHKEPTCD (was P-MORPHKEPT), P-SPAWNEDLIST / P-FOLLOWTOWER (P-ACTDROPPED / P-ACTFOLLOW), P-MORPHTOGGLE (P-MORPHBACK's Transform back; P-MORPHOVERTIME kept), P-LASTCLUSTER (P-LASTRETARGET), P-BLOCKUSE (P-BLOCKDURINGUSE), P-KCATTACHED.
+- Merging pubsync (2026-12-22): P-WARCRYOFFMAP is gone (Warcry taking a bloon before the map's edge: it cost dand_l20_a1_moab / _a1_sold and one more DanD recording and gained none; lych_dand_l20 1568 needs another cause); P-BOSSGONEKIDS is pubsync's P-BOSSGONELATE (every destroyed shot stays listed until a sweep; `emit_done` still sweeps as each weapon's shot ends, vortex_adora_l20); P-FREEZEKIDIMM is pubsync's P-FREEZECASCADE; P-PUSHZONE is gone (pubsync's P-ZONEPOPKEEP covers vortex_scrapper_005, and it cost scrapper_005_doublehp / _reverse); P-RECASTTARGET and P-FINDDEPLOY are pubsync's; the shield / life multipliers go into P-DMGSUM's product; P-SCRAPABILITY became pubsync's P-SCRAPCASHAB, P-WRATHMODEL its P-WRATHRBE / P-WRATHLAZY, P-GRAVERANGE its P-NECRORANGE, P-SHARDBRACKET its P-CHILLBRACKET; its HYPOTHESIS P-TONICLATE and
+  P-GRAVEPREV gave way to P-TONICROUND and P-GRAVEENTER, its ScrapFact (off by default) to P-SCRAPPOOL.
+
+### DONE Reverse-mode PreGamePrep and activated paths, acid-pool height, United In Our Differences (2026-12-21)
+- **P-PREPREVERSE** (VERIFIED-DECOMP PreGamePrep.OnMatchReady @0x180e75480 -> Map.GetTrackEndPoints
+  @0x18129aac0; `RRBTD6_NO_PREPREVERSE`): in a Reverse mode the Pre-Game Prep spikes use the map's own path
+  list, every path turned round (the inactive ones too), filtered as forward (hidden and inactive, PathBoss,
+  an exit teleporter, leak < 0 out). more_combo4/cmb2228 (Dark Castle Reverse): four piles at the forward
+  Path1-4 starts less 9, not five at the map edge; MATCH.
+- **P-REVACTIVATE** (`RRBTD6_NO_REVACTIVATE`): a path the map logic activates during a Reverse game is turned
+  round with the same `reverse_map_path` as at load (distances, speeds, flags, spawn/leak rebuilt), not just
+  its points. cmb2279 (Bloonarius Prime Reverse): first difference rt 1 -> 26.
+- **P-ACIDSEGZ** (VERIFIED-DECOMP TargetTrackOrDefaultAcidPool's GetTargets MoveNext @0x181136290 calls
+  PathSegment.ToVector3; `RRBTD6_NO_ACIDSEGZ`): the acid-pool fallback point's height is the segment's
+  pointHeight (track height + 2, P-SEGZ), not a flat 2. cmb2161 (Karts N Darts, track at -1.67): the potion's
+  ArriveAtTarget time 0.1233 s, not 0.1221.
+- **P-UNITED** (VERIFIED-DECOMP RateMultiplierPerTower: PerformAction @0x181264990, CheckAllTowers
+  @0x181263c90, IsValidTower @0x181264770, ApplyMutators @0x181263a50, UpdateMutators @0x181264d20,
+  FindCurrentMutator @0x181264340, RateMutator.Mutate @0x181265050; `RRBTD6_NO_UNITED`): the 58.0 knowledge
+  United In Our Differences (Support idx 22). One tower per TowerModel.baseId is "unique" (not sub-towers or
+  power towers; heroes and Paragons count); with any second tower of a base id (disableOnDuplicate) nobody
+  has the mutator, else each unique tower's every weapon rate / (1 + min(count, 25) x 0.01). Values from
+  mk_sim's AddSimBehaviorToSimModModel.models (build_game_data.py now exports them; game data built before
+  that falls back to 58.2's 0.01 / 25 / true). cmb2279: the Wall of Fire every 257 frames (4.365 / 1.02).
+  NOT ported yet (same 58 knowledge batch, models in decoded objects 74697-74705): ExplosiveEntry (lone
+  0-0-0 Mortar: IncreaseTowersFireRate -0.5 / pierce -0.75), MakeASplash (SupportStackingProjectileSize),
+  TheEarlyBird (Beast Handler x-x-3 discount, one charge), Philosoraptors, LaserBeamSharks.
+## Hero and Druid buffs that were never exported, map secrets, Kinetic Charge order (2026-12-21, sim-heroes-maps)
+
+- Hero / Druid supports whose model types the exporter ignored (tools/assets/hero_supports.py, used by
+  build_game_data.py; all VERIFIED-DECOMP 58.2 unless said):
+  - (Striker Jones's three, P-JONESRATE / P-JONESRADIUS / P-BOMBEXPERT, are the modes / Overclock batch's port; they are
+    also the "Bomb 4-2-0 pierce 11.25 vs 9" of hr_strikerjones_l10/15/20_team rt 283, not Artillery Command.)
+  - P-ICEFRAGMENTS (RRBTD6_NO_ICEFRAGMENTS): Silas level 2+ gives Ice Monkeys in range SilasIceFragments: each emission adds
+    one fragment to the first open orbit (3 each at 20 / 30 / 40, by tower tier and iceFragmentLevel), one turn in 360 /
+    (distance x 2 pi / 60) frames; TrackManuallyGivenTarget flies it there. The path of the four fragments in x_int_h_silas12
+    fits the formula (index 0 at 90 degrees, the angle counted from the frame after placement). Game::ice_fragments.
+    OPEN: SetStunned's caller isn't read.
+  - P-REDUCELEAK (RRBTD6_NO_REDUCELEAK): Bloon.Leaked @0x1812f2f80 multiplies the lives lost by each ReduceLeakDamage on the
+    bloon (0.5 in every model: DanD's Taunt, level 8+), at least 1. No recording checked yet.
+  - P-PYRO (RRBTD6_NO_PYRO): PyrotechnicsSupport @0x1810ae070, filter @0x180e1e330: Gwendolin 5+ (10%; 20% from 18),
+    Mortar 0-0-3+, Wizard 0-3-0+, Tack 4-0-0+: rate x (1 - p), radius + radius x p.
+  - P-SILASFREEZE (RRBTD6_NO_SILASFREEZE): FreezeDurationSupport @0x181067640: Silas 5+ freeze lifespans x 1.5 (x 2.5 at
+    20). The buff icon shows on every tier of the towers that can freeze, not only those that do.
+  - P-OBYNGLOBAL (RRBTD6_NO_OBYNGLOBAL): ObynGlobalSupport.CheckTower @0x18107d840: Druid 0-3-0+ / Skywarden 3-0-0+
+    range x 1.4 (level 5); Druid 3-0-0+ / Skywarden 0-3-0+ radius x 1.2, Tornado weapon and those Skywardens' rate x
+    0.85 (9); Magic towers' ability cooldown speed + 0.05 (12).
+  - P-EZILINECRO (RRBTD6_NO_EZILINECRO): NecromancerPierceMutator @0x18157a270: Ezili 11+, Wizards in range.
+  - P-POPLUST (RRBTD6_NO_POPLUST): PoplustMutator @0x1810a9630, GetStacks @0x1810a9bd0: Druid 0-0-4+ on the other
+    Druids in range, up to 5 stacks of rate / 1.15, pierce x 1.15.
+  - P-BANKHACKCASH (RRBTD6_NO_BANKHACKCASH): BananaCashIncreaseSupport @0x1810129b0: Benjamin 5+ (0.05; 0.12 from 9),
+    Banana Farms x-3-x+ (Banks included): added to the CashModel's bonusMultiplier. Cash only, so no recording shows it.
+- P-LIFEPIERCE (RRBTD6_NO_LIFEPIERCE): PierceFromLivesGained.ProjectilesCreated (VERIFIED-DECOMP 58.2 @0x180fb0130):
+  Druid x-2-x+, + 1% pierce per life above those when it was placed (100 lives at most, 40 for the vines), the
+  fractions carried from shot to shot.
+- P-RANGEDAMAGE (RRBTD6_NO_RANGEDAMAGE): TowerRangeDamageBuff.Process (VERIFIED-DECOMP 58.2 @0x1810e3f80), Mutate
+  @0x1815a3930: Skywarden 5-x-x, damage + 1 per whole 10 of range above 58 (Focus stance alone gives + 1), at most 19.
+- P-WINTERSMERCY (RRBTD6_NO_WINTERSMERCY): WintersMercyTowerBuff (VERIFIED-DECOMP 58.2 Process @0x180e2e080,
+  OnBloonDestroy @0x180e2dd90, Mutate @0x1814f3f50): Skywarden x-x-5, damage + 1 per 3 frozen bloons in range (the last
+  tier stays when the zone empties), + 1 for 6 s per 3 frozen bloons it destroys (8 at most). HYPOTHESIS: the zone is
+  read as the tower's turn starts and counts from the next frame. Only a projectile's kills are counted.
+- P-LIFEREGEN (RRBTD6_NO_LIFEREGEN): LifeRegen.RegenLives @0x1810610b0 on round end: Benjamin 4+, 5 lives up to the
+  starting lives; 14+, 10 up to 100 over.
+- P-SUPPORTRANGE (RRBTD6_NO_SUPPORTRANGE): Support.CalculateSupportRange @0x1810cf670 reads the tower's current
+  (buffed) range unless isCustomRadius.
+- P-COSTLIVESCAP (RRBTD6_NO_COSTLIVESCAP): an ability's lives cost leaves at most the maximum health (ezili_l20).
+- P-STATUEONCE (RRBTD6_NO_STATUEONCE): the Dark Dungeons statue can't be bought again once activated.
+- INFERRED P-BREWSTATUE (RRBTD6_NO_BREWSTATUE): an Alchemist never brews the Dark Dungeons statue (FilterTower
+  @0x1810ecff0 skips isSubTower; that the statue is one is inferred).
+- P-MAPPROJHIT (RRBTD6_NO_MAPPROJHIT): OnProjectileHitTrigger (VERIFIED-DECOMP 58.2 Init @0x1812c8490, OnHit
+  @0x1812c8700). Each projectile whose ChipMapBasedObjectModel.chipTag matches counts once as it enters the circle
+  (game.json projectile `chip`, map.json logic "ProjHit"). Frozen Over's cave: Mortar explosions, "ChipCaveMonkey".
+- P-CREATETOWER (RRBTD6_NO_CREATETOWER): CreateTowerActionSimBehavior.PerformAction (@0x18124ac50) / Process
+  (@0x18124b230). The spot is picked when it triggers and the tower comes delayFrames later (48 on Frozen Over). Its
+  placeholder holds the spot till then.
+- P-ENCRYPTEDEGG (RRBTD6_NO_ENCRYPTEDEGG): EncryptedTrigger.OnTowerSacrificed (@0x1812bd1c0) and
+  MonkeyTemple.Process (@0x181071df0): one sacrifice per themed area, the temple in the middle is sold and
+  SpookyCreature placed.
+- P-KCORDER (RRBTD6_NO_KCORDER): a Kinetic Charge reads a bloon newer than itself where the last frame left it
+  (creation order). hr_rosalia_ravine_l15 rt 1711.
+- NOT A BUG: hr_psi_{quad,cargo,ravine}_l15 are recordings of the older build, where FilterWithTags.CantTargetMoab
+  kept Psi 14-19 from targeting a lone MOAB. Re-record on 58.2.
+- **TYPE sets with a Village / Alchemist (2026-12-21), types_buff_t20/28/33/62:** each alone, nothing newly differs.
+  P-EXPIRYTICK (RRBTD6_NO_EXPIRYTICK): a DamageOverTime whose mutator runs out on the frame a tick is due still
+  ticks; +12 of 32 (ace_000 / boomerang_020 / glue_002 / heli_000 / heli_020 / mortar_000 / mortar_020 / sky_200 /
+  sniper_200 / tack_020 _a200) and _tsky sky_200_a200_t62.
+  P-CASCADECHARGE (RRBTD6_NO_CASCADECHARGE, VERIFIED-DECOMP Bloon.AddMutator 58.2 @0x1812eec30): a mutator the
+  cascade puts on childrenCreatedOut has no charge entry, so the copies don't lose it by layers; ice_000/002_a200_t28,
+  ice_200_a200_t20/t62; 160 ice recordings: 857 of 914 copies stay frozen through their next hit. OPEN: copies taken
+  from an already frozen parent (6 keep, 4 lose), mkt_primary/ice_005_mk_off + _mkBigCryoBlast_on rt 2411.
+  P-ARRIVEDOT (RRBTD6_NO_ARRIVEDOT, VERIFIED-DECOMP ArriveAtTarget.OnBloonDestroyEvent @0x180facb50 -> SetTarget
+  @0x180fad7e0): an arriving shot whose older target has a DoT tick due acts after that tick; dart_200_a200_t20/28/33,
+  sniper_002_a200_t20/28, wizard_200_a200_t20.
+  P-PINMODEL (RRBTD6_NO_PINMODEL): a SlowOnPop stun from another tower model (a brew on or off since) replaces the
+  old one; engineer_002_a200_t20/28/62.
+  P-FILTERIMMUNE (RRBTD6_NO_FILTERIMMUNE, VERIFIED-DECOMP DamageTypeSupport Mutate @0x18104cbc0): the immunity mask
+  also reaches a FilterBloonIfDamageType's own damageModel; scrapper_000_v030_t28.
+  P-BREWMODEL (RRBTD6_NO_BREWMODEL, VERIFIED-DECOMP Mutable.AddMutator @0x181275420 -> ApplyMutation): a brew going on or
+  off works rateFrames out again; matches the W lines of desperado_200_a200 but makes no recording match by itself yet.
+  RULED OUT, removed: P-WLDEFER (Windlash's Wind waits for the next ApplyMutation: changes nothing on 8 Windlash
+  checks) and P-WLCOPYVALID (a copy near the entrance stays re-blowable: gains sky_400_t20, sky_502_t62, loses
+  sky_300_t20, sky_400, sky_400_t33, sky_420_close, sky_500_t62, sky_502_t33).
+- **P-CDREFRAC (2026-12-21), VERIFIED-DECOMP 58.2, 10 newly match (alch_050_mk*), none newly differ** over ice, alch,
+  mk*, more_mk, mkt_magic / primary / military (RRBTD6_NO_CDREFRAC): Ability.UpdatedModel (@0x181127ef0) sets
+  cooldownTimeRemaining = cooldownFrames x (cooldownTimeRemaining / cooldownFrames) in f32 whenever the tower's model
+  updates, before that frame's Ability.Process count (@0x181127a00). 1201 / 2400 x 2400 = 1201.0001, one more frame of
+  cooldown (mkt_magic/alch_050_mk_off: Total Transformation's casts 2401 frames apart). Done for the ability's own range
+  / display mutators running out; other timed mutators don't re-fraction yet.
+- **DISPROVED P-LASTDEGRADEKIDS (2026-12-21, removed):** "a mutator added after the damage reaches only the children of
+  the hit bloon's LAST degrade". One level deep it lost 32 recordings, recursive 56 (ice, mermonkey, dartling_300/400,
+  sauda), gaining none. Why: one hit is ONE Bloon.Degrade (@0x1812f0160): damageResult already lists every bloon left,
+  and SpawnChildren.CreatedChildren (@0x181027440) makes them all in one loop, so childrenCreatedOut (+0x1a8), which
+  Bloon.AddMutator (@0x1812eec30) cascades to, has every child of the hit.
+- **Modes / Overclock / abilities batch (2026-12-21, game_data 55; all VERIFIED-DECOMP 58.2, each rule off with RRBTD6_NO_<name>):**
+  more_modes 322 -> 327/405, overclock 205 -> 218/246, gaps_abil 428 -> 436/473; 26 newly match, none newly differ.
+  P-ULTRALINEAR: OverclockPermanentMutator.Mutate (@0x1815e87f0): rate x (1 - (1 - rateModifier) x stacks), a
+  Village's range x ((villageRangeModifier - 1) x stacks + 1): linear in the stacks, not a power (ub_stack_*, ub_k_stack_*).
+  P-OCFARMCOUNT: on a BananaFarm OverclockMutator.Mutate (@0x1815e7350) sets EmissionsPerRoundFilterModel.count =
+  Ceiling((1 / rateModifier) x count), the permanent one Ceiling(count x 1 / (1 - (1 - rateModifier) x stacks)) (oc_farm_*).
+  P-TURBORADIUS: TurboMutator.Mutate (@0x1811a0bf0): projectileRadiusScaleBonus on every ProjectileModel's radius
+  (Bombardment 0.15; gaps_abil mortar_040_a0_*, tack_040_a0_*). P-GOLDPASS: AddBehaviorToBloonModel_DesperadoGiveCash
+  has collisionPass 1: the mark goes on after the damage, so the marking hit's own pop pays nothing extra
+  (more_modes desperado_050 x 4). P-LOANCASHMOD: ImfLoan.Activate (@0x181169b80) pays through Simulation.AddCash, so
+  Half Cash halves it; the debt stays whole (farm_050_halfcash). Striker Jones's three supports were never exported:
+  P-JONESRATE (RateSupportExplosive @0x1810a2d70), P-JONESRADIUS (ProjectileRadiusSupport @0x1810a2540), P-BOMBEXPERT
+  (RateSupportBombExpert @0x1810a2850, no filter: every tower in his range gets range + 5 %, pierce x 1.25;
+  oc_hero_strikerjones, ub_hero_strikerjones). Data without a rebuild: tools/rec/patch_{turbo_radius,gold_pass,jones_supports}.py.
+
+  Checking an exporter change without touching the shared data: a folder with junctions to local_extracted's `data`, `maps`,
+  `sprites`, `bloon_displays`, `game_model` ..., copies of its top-level .json files and `game/*.json`; unpack
+  `decoded/named/objects.jsonl`, `containers.json` and `values.json` (patch_gz_buff.read_text) into another and run
+  `RRBTD6_DECODED=<that> python -I tools/assets/build_game_data.py <folder> tutorial <last int32 of game_model/sim_model.bytes>`:
+  16 s, the whole game.json.
+- **58.x simulation-behaviour knowledge (2026-12-21), VERIFIED-DECOMP 58.2, not yet checked by a recording** (the
+  play_mk*_on recordings match with and without them: no Mortar alone, Mermonkey or Beast Handler in them). The items'
+  AddSimBehaviorToSimModModel (Mutate @0x18160c3a0) models come from game.json mk_sim `models`; without them (older
+  exports) nothing changes. P-EARLYBIRD (RRBTD6_NO_EARLYBIRD): the first x-x-3 Beast Handler costs 300 less, taken off
+  the scaled cost before the discounts (GetDiscount @0x18126c2f0, GetTowerUpgradeCost @0x180e35df0; a charge goes on
+  any such upgrade, @0x18126c570). P-PHILOSORAPTOR (RRBTD6_NO_PHILOSORAPTOR): Microraptors' weapon rate x (1 - 0.1 x
+  min(n, 3)), n = handlers with an unmerged Microraptor, all of one tier or none (CheckTowers @0x181253c40, Mutate
+  @0x1813e7310, exclusive). P-EXPLOSIVEENTRY (RRBTD6_NO_EXPLOSIVEENTRY): a 0-0-0 Mortar with no other tower but heroes
+  (FilterInLoneTower @0x180e172e0) has rate x 0.5, pierce x 0.25 (@0x18156ef10 / @0x18157e060). P-MAKESPLASH
+  (RRBTD6_NO_MAKESPLASH): each x-x-2+ Mermonkey adds, to every such Mermonkey's projectiles, 3% of the radii of all its
+  projectiles with that name, up to 10 stacks (@0x1810baa00: 0-0-3's radius 1 and 28 both get 0.87 a stack).
+  P-LASERSHARKS (RRBTD6_NO_LASERSHARKS): a 3+-x-x handler's Piranha pet's ThrashingProjectileExplosion emits
+  LaserBeamSharkProjectile (pierce 5, radius 4, random direction) on damage (@0x181256970).
+  NEEDS recordings with the item on: a lone Mortar; two and three 0-2-0 handlers, then one at 0-3-0; an x-x-3 handler
+  bought twice; two 0-0-3 Mermonkeys; a 3-0-0 handler.
+  WAITING FOR THE EXPORTER (game_data step 56, sim-combo2: mk_sim `models` with its nested lists). Unit test:
+  sim_behavior_knowledge (hand-made models).
+
+## Hero teams, Silas through Ice Monkeys (2026-12-22, sim-heroes-maps)
+
+- P-LEVELATTACKS (RRBTD6_NO_LEVELATTACKS), VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels @0x1812735f0: an Attack a hero's
+  levels add before the first frame is a new one at the end of the process list, after the other towers' Supports: it has
+  their mutators on frame 1 (the True Sun God's +3 pierce: update58 hr_{silas,dandmonke,obyngreenfoot,etienne}_l*_team rt 1).
+- P-PIERCEDESC2 (RRBTD6_NO_PIERCEDESC2): PierceSupport's GetDescendants also reaches SwapProjectile's other projectile
+  (Flight Boost), CreateProjectilesInArea's (Scatter Missile) and SwordCharge's.
+- P-SHAREDEMIT (RRBTD6_NO_SHAREDEMIT), VERIFIED-DECOMP EmitFromSharedTowers.Emit @0x180f2ef30: Silas 6+ throws from the
+  nearest to his target of himself and every Ice Monkey, at that tower's Position. P-SHAREDTYPE (RRBTD6_NO_SHAREDTYPE),
+  TargetFirstSharedRange.GetTargets @0x1811153e0: only Silas's and Ice Monkeys' entries of the shared grid count for him.
+  Data: attacks' shared_type, weapons' shared_emit (build_game_data.py). x_int_h_silas8 rt 116, x_int_h_silas12 rt 193.
+- Harness: a late-placed tower's target / point / camo / flip settings are applied when it is placed
+  (mapmech_frozenover_mortar_late_r5 crashed). P-REDUCELEAK's 0.5^n uses DetMath, not the platform's powi.
+- P-ATSHOTZ (RRBTD6_NO_ATSHOTZ), VERIFIED-DECOMP Emission.BaseEmit @0x180f2dd80, CreateProjectileOnContact.Collide
+  @0x180fc89d0: what a hit makes where the shot is starts at least at its bloon's height (less the kind's own), as what is
+  made at the bloon does. mapmech_luminouscove_cave_two_t5_r40 rt 2178.
+  2026-12-22: only the spawn point; a passOnDirectionToContact shot's direction is still from the parent's own height
+  (hr_admiralbrickell_cargo_l15 rt 1894, which the first version broke).
+- P-NECRORANGE (RRBTD6_NO_NECRORANGE), VERIFIED-DECOMP NecromancerZone.GetRange @0x18107bb20, OnBloonDegrade @0x18107beb0:
+  the graveyard's zone follows the Wizard's buffed attack range. update58 md_deflation_cargo rt 136.
+- P-SYPHONROUTE (RRBTD6_NO_SYPHONROUTE), VERIFIED-DECOMP Syphon.OnBloonCreate @0x180d9f650 (a downgrade after the Spawner
+  placed the bloon): the map's splitter and its before-spawn events see the bloon as sent. hr_benjamin_cargo_l15 rt 1709: a
+  MOAB sent as a Ceramic takes Cargo's MOAB track.
+- P-GROWBLOCKKIDS (2026-12-21, VERIFIED by recordings; RRBTD6_NO_GROWBLOCKKIDS), follows P-GROWBLOCKKEPT: which popped
+  children keep the parent's GrowBlock for good. (1) Only a GrowBlock already on the parent as the frame starts is copied:
+  the zone puts its own on after the frame's projectile hits (types_buff_t62/dartling_000_v020_t62: Black 5610, hit at
+  rt 2441 on the frame it enters, has GrowBlock from 2442; its copy 5643 has none and regrows at 2661). (2) In a hit of
+  several layers a copy's own first child is that copy, copied GrowBlock and all (mortar_000_v020_t62: Rainbow 3678 popped
+  two layers at 2554, Black 3719 never regrows). BM lines of 8 recordings: parent 0 blocks before / 1 after -> child 0;
+  parent n before -> child n or n + 1 (the zone's own). Gain: types_buff_t62 209 -> 241/258 (32 newly match: ace, beast,
+  bomb, boomerang, dartling, druid, mortar, ninja, super, wizard with a 0-2-0 / 0-3-0 Village); types_buff_t20 / t28 / t33
+  unchanged; nothing newly differs.
+- **P-FULLTRAPLIMIT (2026-12-22), VERIFIED-DECOMP 58.2, 29 newly match, none newly differ** over all 912 engineer
+  recordings (710 -> 739; build 9943c8ce2, off/on). LimitProjectile.FilterEmission (@0x180fa15f0): after the EatBloon
+  and WallOfTrees loops a last loop also counts every projectile the tower emitted whose model id is projectileId or
+  "Full" (literal 0x18570e2b8): the filled Bloon Trap, which lies there 300 frames. Each try at the limit sets
+  limitEmissionUntilTime = now + delayInFrames, so the next trap comes the full delay after the full one is gone, the
+  frame it expires included (the tower runs before the newer projectile: `full_start`). mkt_support/engineer_004_mk_off:
+  full trap gone at rt 1538, next throw 1705 (+167); engineer_005_mk_off 2510 -> 2635 (+125). The clone left full traps
+  out (004) or was a frame early (005). `limit_out`. RRBTD6_NO_FULLTRAPLIMIT.
+- P-BARRAGECANUSE (RRBTD6_NO_BARRAGECANUSE), VERIFIED-DECOMP MoabBarrage.CanUseAbility @0x181171fc0: Churchill's MOAB Barrage
+  can't be used without a MOAB-class bloon that isn't invulnerable. hr_captainchurchill_{cargo,quad,ravine}_l15 (ready at 1188,
+  used at 1709 in the game; the clone wasted it).
+- P-TRANCELATE (RRBTD6_NO_TRANCELATE), HYPOTHESIS: a tranced bloon moves in its MermonkeyTrance's own place in the process
+  list, not with the bloon, so towers' attacks older than the trance see it where the frame began (mapmech_luminouscove cave_r40).
+- P-ICEKEYFREEZE (RRBTD6_NO_ICEKEYFREEZE), VERIFIED-DECOMP DamageModifierForBloonState.IsCheckPassed @0x180fd8f20: state "Ice" is
+  looked up by mutator id, so Silas's "Silas:Regular:Freeze" doesn't count (silasfreeze_l5_mermonkey040_r40).
+- **Model fields the exporter never read, leads 15-28 (2026-12-22), VERIFIED-DECOMP 58.2.** Unit test:
+  unread_fields_15_28. New fields: game_data step 61 (without a rebuild: tools/rec/patch_retarget_paragon.py); with
+  older data each rule but the first does nothing.
+  P-TAKEDOWNCANCEL (RRBTD6_NO_TAKEDOWNCANCEL): the MOAB / ZOMG Takedown and the Navarch's need a MOAB-class bloon that
+  isn't grappled (ActivateAttack.CanUseAbility @0x181129f80, TargetGrapplable.FilterBloon @0x181116400); else the use
+  is refused, forced or not, and the cooldown doesn't start (Ability.Activate @0x1811248c0).
+  P-FRAMESBEFORERETARGET (RRBTD6_NO_FRAMESBEFORERETARGET): a ready weapon whose attack found no target looks again
+  only framesBeforeRetarget frames on (Weapon.Process @0x180f41f80, Attack.ClearTarget @0x1810d5a80): Obyn's Totem
+  attack 60, DanD's Net Trap 3. This is the "next flush" wait P-TRACKPATHS stood in for; the path list is the current
+  round's from its OnRoundSet (@0x1810db570). A full SubTowerFilter (5 Totems) stops before the search, so no draws.
+  P-MAXROUNDTIMER (RRBTD6_NO_MAXROUNDTIMER): Supply Drop, Ammo Swap, Support Drop, IMF Loan, Monkey-Nomics and Soul
+  Harvest can't be used once 10800 frames of the round have run (Ability.IsReady @0x181126900), except in sandbox.
+  P-FLAGPARAGON (RRBTD6_NO_FLAGPARAGON): the Navarch's second flagship buff, rate x 0.85, on the other paragons on
+  water and the Ace's, not their sub-towers (TowerFilter @0x180f9d8e0, CanBuff @0x180f9cfc0, TowerEnter @0x180f9d780).
+  P-OCPARAGON (RRBTD6_NO_OCPARAGON): the Master Builder's Overclock may pick a paragon (900 frames), and the towers
+  within 30 of the picked one get it too, 1800 frames, while they stay in (Overclock.Activate @0x18117e390, IsBanned
+  @0x18117efe0, AddZoneMutator @0x18117ea50, RemoveZoneMutator @0x18117f530, ProcessZone @0x18117f4e0). The
+  zone is a root of its own at the end of the process list (RootObject.add_process @0x181281750), so towers older than
+  the activation get and lose the boost a frame later than newer ones; it ends without taking the boost back, also when
+  the Master Builder is sold (Overclock.OnDestroy @0x18117f4b0) or the picked tower goes.
+- 2026-12-22, later: P-ICEFRAGMENTS, P-BARRAGECANUSE, P-ICEKEYFREEZE and P-TRANCELATE (still a HYPOTHESIS) are on by default (`RRBTD6_NO_<NAME>` turns each off): 333 hero-team / update58 and 389 `_tsky` / `sky` / `hero_maps2` / `mermonkey` / `wizard` recordings, 6 newly match, none newly differ; P-TRANCELATE takes the Luminous Cove cave recordings from thousands of differing frames to 13. P-REDUCELEAK and P-ARTILLERYCMD changed nothing there and stay off. (P-ARTILLERYCMD is on since 2026-12-24: cov_pair_044.) The line below is the earlier state.
+- P-GROWBLOCKKIDS (2026-12-21, VERIFIED by recordings; RRBTD6_NO_GROWBLOCKKIDS), follows P-GROWBLOCKKEPT: which popped
+  children keep the parent's GrowBlock for good. (1) Only a GrowBlock already on the parent as the frame starts is copied:
+  the zone puts its own on after the frame's projectile hits (types_buff_t62/dartling_000_v020_t62: Black 5610, hit at
+  rt 2441 on the frame it enters, has GrowBlock from 2442; its copy 5643 has none and regrows at 2661). (2) In a hit of
+  several layers a copy's own first child is that copy, copied GrowBlock and all (mortar_000_v020_t62: Rainbow 3678 popped
+  two layers at 2554, Black 3719 never regrows). BM lines of 8 recordings: parent 0 blocks before / 1 after -> child 0;
+  parent n before -> child n or n + 1 (the zone's own). Gain: types_buff_t62 209 -> 241/258 (32 newly match: ace, beast,
+  bomb, boomerang, dartling, druid, mortar, ninja, super, wizard with a 0-2-0 / 0-3-0 Village); types_buff_t20 / t28 / t33
+  unchanged; nothing newly differs.
+- **P-FULLTRAPLIMIT (2026-12-22), VERIFIED-DECOMP 58.2, 29 newly match, none newly differ** over all 912 engineer
+  recordings (710 -> 739; build 9943c8ce2, off/on). LimitProjectile.FilterEmission (@0x180fa15f0): after the EatBloon
+  and WallOfTrees loops a last loop also counts every projectile the tower emitted whose model id is projectileId or
+  "Full" (literal 0x18570e2b8): the filled Bloon Trap, which lies there 300 frames. Each try at the limit sets
+  limitEmissionUntilTime = now + delayInFrames, so the next trap comes the full delay after the full one is gone, the
+  frame it expires included (the tower runs before the newer projectile: `full_start`). mkt_support/engineer_004_mk_off:
+  full trap gone at rt 1538, next throw 1705 (+167); engineer_005_mk_off 2510 -> 2635 (+125). The clone left full traps
+  out (004) or was a frame early (005). `limit_out`. RRBTD6_NO_FULLTRAPLIMIT.
+- P-CORVUSSPELLS (2026-12-22, VERIFIED-DECOMP 58.2, no recording casts a spell; RRBTD6_NO_CORVUSSPELLS: none can be
+  cast; game_data 79): Corvus's 16 spells, `renderer/src/game/corvus.rs`; the interface, the spell table and the
+  manager's rules are in docs/dev/research/corvus-spells.md. Mana, drain, cooldowns, recovery and absorption are per
+  Corvus (`Game.corvus`); CorvusManager.Process runs before the bloons, Echo's deferred cast, Aggression on a new body and
+  Trample in Corvus's own turn. Seen in the decompile and kept: Haste's turning bonus is never read (TrackTowards
+  @0x1810c8ff0); a leak Soul Barrier takes in full doesn't give a used-up shield back (@0x181300930); a loaded save has
+  the running spells' timings but not their projectiles, and Trample comes back on cooldown (@0x1812dc250).
+- 2026-12-22: P-REDUCELEAK, P-ICEFRAGMENTS, P-ARTILLERYCMD (on since 2026-12-24), P-BARRAGECANUSE, P-TRANCELATE, P-ICEKEYFREEZE are off by default until their
+  own runs lose nothing; RRBTD6_<NAME>=1 turns one on (instead of RRBTD6_NO_<NAME>).
+- 2026-12-22: P-DEFERPLACE (RRBTD6_NO_DEFERPLACE): a tower's newer Attack that waits for older towers' ones acts before the
+  first newer tower, not after all (hr_psi_l*_team: before the Temple's planes). P-PATHTHROWCACHE (RRBTD6_NO_PATHTHROWCACHE,
+  VERIFIED-DECOMP PathActiveAction.PerformAction @0x1812c8860): opening or closing a path remakes every TargetTrack point list
+  (hr_dandmonke_cargo_l15: the Net Trap on Cargo's PathSpecial).
+- 2026-12-22: P-PIERCEINTERVAL (RRBTD6_NO_PIERCEINTERVAL): an all-projectile pierce support also reaches the projectile an (2026-12-22: a tower's own shots get it from the combo rules' P-INTERVALBUFF; mine is kept only in desc_pierce, both together gave the 5-0-0 Mermonkey 56 for 53.)
+  interval behaviour makes (Luminous Cove recordings: the 5-0-0 Mermonkey's Explosion 53).
+- 2026-12-22: P-SWAPWEAPON (VERIFIED-DECOMP 58.2): Rosalia's weapon switch, SwapProjectile.OnTsmThemeAction @0x180fb99a0
+  (isProjectileBActive, lastWeaponSwapAt; no cost, the weapon's cooldown runs on), GetProjectile @0x180fb9610 and EmitPosition
+  @0x180fb9270 (B's model and eject), ProjectilesCreated @0x180fba060 (emitBoth: the other one follows). Tower.weapon_b,
+  Game::swap_weapon / has_weapon_swap / weapon_swap_fade (the button waits 120 frames, TSMThemeRosalia @0x180eeafe0),
+  TowerChange::SwapWeapon (co-op 35), saved, in the digest. Button and grenade display not done. Other OnTsmThemeAction uses
+  still missing: Rosalia's Pursuit on/off (@0x1810b6070), the Sniper's Ammo Swap toggle (@0x1811a02b0), Desperado's
+  prioritiseMarked (@0x181112f90), Magus Perfectus's drain toggle (@0x181065bd0), Bloonscrapper's deposit (@0x18102c710).
+- P-DESTROYEMITDMG (2026-12-22, VERIFIED-DECOMP AddBehaviorToBloon.Collide @0x180fa6400, applyOnlyIfDamaged +0x78;
+  RRBTD6_NO_DESTROYEMITDMG): Desperado 0-0-5's Shrapnel leaves no DesertPhantomFireExplode on a Lead. Data step 62
+  (`only_if_damaged` on destroy_emit; patch_data62.py). Off / on over the 1829 Desperado recordings (every set;
+  copies in _desperado_all counted too), in a build with this session's other rules: 1327 -> 1341 match, none lost:
+  desperado_005_mkhalf0 / 1 / 2 / mkown (more_mk), _doublehp, _impop, _halfcash (more_modes; halfcash also needs
+  P-LEAKCASHMOD).
+- P-NOREFRESHSLOW (2026-12-22, VERIFIED-DECOMP; RRBTD6_NO_NOREFRESHSLOW): SlowModel.get_Mutator (@0x18154c000) puts
+  dontRefreshDuration on its mutator, with which Mutable.AddMutator (@0x181275420) returns at once when the bloon has the
+  id. So such a slow is never put on twice (it was a second one, holding the bloon longer). Touches Skywarden's Stun:Weak
+  (Ground Zero) and Chilled, and MOAB Press's stun. On / off over the 1111 Skywarden recordings (sky, _tsky,
+  sky_050_mk_off included) and the x-x-5 Boomerangs: newly match sky_050_mk_off, sky_250_t44, more_modes/sky_050_halfcash
+  and _impop; six more differ later (sky_052_t93 306 -> 2780, sky_050_t93 240 -> 1333); nothing newly differs.
+- P-LEAKCASHMOD (2026-12-22, VERIFIED-DECOMP ModifyAllCashModModel.Mutate @0x181489920; RRBTD6_NO_LEAKCASHMOD): the
+  mode's cash modifier also scales Vigilante's bloonLeakValueModifier, cut to a whole number, on top of the bloon's own
+  cash. Off / on over every Half Cash recording with a Desperado (3; the only ones it can touch): newly matches
+  more_modes/desperado_005_halfcash (with P-DESTROYEMITDMG), nothing newly differs.
+- P-SHINOBISTICKY (2026-12-22; RRBTD6_NO_SHINOBISTICKY): Shinobi Tactics reaches bloon-carried projectiles. (VERIFIED-DECOMP) Shinobi Tactics' pierce share also applies to the projectile an AddBehaviorToBloonModel leaves on a
+  bloon (Ascended Shadow's Sticky Bomb explosion 10 -> 10.8). oc/ub_paragon_ninja.
+- P-RECASTTARGET (2026-12-22; RRBTD6_NO_RECASTTARGET): A recast ability keeps this frame's target. (VERIFIED-DECOMP ActivateAttack.Activate @0x1811293d0): it runs Weapon.Process, not Attack.Process, so the target found
+  earlier this frame is kept and nothing is drawn. spike_050 x5 (rt 1022).
+- P-DEADLEAD (2026-12-22; RRBTD6_NO_DEADLEAD): A dead leading bloon isn't replaced this frame. (VERIFIED-DECOMP BloonManager.GetGlobalBest @0x18130aac0): once the frame's best bloon is destroyed it gives nothing, and
+  Targetting falls back to the brackets. oc_census, ub_census go further (with the parked P-RETARGETTIE).
+- P-ZONEPOPKEEP (2026-12-22; RRBTD6_NO_ZONEPOPKEEP): A popped MOAB's first child is out of the slow zone. (VERIFIED-DECOMP SpawnChildren.CreatedChildren @0x181027440 RemoveAllMutators, SlowBloonsZone.BloonEnter @0x180d91960):
+  it stays unslowed until it leaves and enters again; the other children enter as usual. scrapper_005 x5 (2 match).
+- P-PAUSECLEAR (2026-12-22; RRBTD6_NO_PAUSECLEAR): A full Bloonscrapper drops its target. (VERIFIED-DECOMP SetMainAttackPaused @0x18102cea0): pausing calls ClearTarget on every Attack. scrapper_500 (4 match).
+- P-LOANDEBTMOD (2026-12-22; RRBTD6_NO_LOANDEBTMOD): The mode's cash modifier scales the IMF debt too. (VERIFIED-DECOMP, same function: ImfLoanModel.amount, which AddLoan takes). No recording repays under Half Cash yet;
+  farm_050 x5 still match. Co-op loans unchanged.
+- P-GALVSTUNKEEP (2026-12-22; RRBTD6_NO_GALVSTUNKEEP): Galvanized's stun outlasts a MOAB's pop. (VERIFIED-DECOMP Galvanized.Initialise @0x180cbfb40): its SlowMutator has dontRemoveOnBloonDegrade. In every recorded case
+  (4 of 4) the Ceramic keeps it. sky_050_doublehp rt 3277.
+- P-ZONESPAWNORDER (2026-12-22; RRBTD6_NO_ZONESPAWNORDER): Spirit of the Forest's zones take the round's new bloons zone by zone. (VERIFIED-DECOMP Zoned's queue, 58.1 base Process @0x1828be8d0): of bloons spawned the same frame all get the Far zone's
+  damage over time, then the Middle's, then the Close's, before what that frame's pops copy, and they tick in that order.
+  more_modes/druid_050_doublehp, _impop match, _abr rt 235 -> 2298; _halfcash is off for one frame (237).
+- P-TAKEAIM (2026-12-22; RRBTD6_NO_TAKEAIM): Take Aim sees camo, narrows spread, clears immunities. (VERIFIED-DECOMP TakeAimMutator.Mutate @0x181603020): camo filters off, emission spreads x spreadModifier,
+  immunitiesGranted taken off the damage models. takeaim_030/040 dart, sniper, sub. Data: `take_aim`.
+- P-SCRAPCOOLDOWN (2026-12-22; RRBTD6_NO_SCRAPCOOLDOWN): Overfilled scrap speeds the ability cooldown. (VERIFIED-DECOMP BloonscrapperAbilityBehavior.ModifyAbilityCooldownScale @0x18114c4d0). NO RECORDING SHOWS IT YET:
+  scrapper_050 x5 collect too little scrap to overfill without P-SCRAPDEGRADE (bosses session); recheck once that is in.
+  Data: `scrap_cooldown`.
+- P-FINDDEPLOY (2026-12-22; RRBTD6_NO_FINDDEPLOY): Where Special Poperations puts its Marine. (VERIFIED-DECOMP FindDeploymentLocation.FindValidLocation @0x181166e10, CanUseAbility @0x181166dd0): the heli's spot if
+  the Marine can stand there, else rings of ceil(i x 2 pi) points, i x pointDistance out, clockwise from straight up;
+  nowhere: the ability is refused. heli_050 x5 (4 match, abr rt 500 -> 2267). Data: `find_deploy`.
+
+### DONE MORE_COMBO4-7 clusters, second batch (2026-12-22)
+Each rule has its own `RRBTD6_NO_<NAME>` switch; the text is the code comment (renderer/src/game.rs, map_logic.rs). Rules marked OFF need their own switch set.
+- **P-AREABASEFIRST**: P-AREABASEFIRST: Map.areas keeps the BaseArea (height 0) last; the clone keeps it at
+  index 0 and searches it last, so a created area of height 0 or more goes after it, not in front of it
+  (recording more_combo4/cmb2829, OneTwoTree: with a LandPlot in front, the base area, unplaceable, came
+  before "Land - Bottom" (2) and refused every Sentry spot there; the game's first lands at (-105.98,
+  98.54)).
+- **P-BIRDBEST**: P-BIRDBEST: as filed at the frame's start, so one this frame's grab took (or popped) still
+  holds the place and no other gets it (recording cmb2432 rt 740: Red 306 and Blue 368, the leaders, are
+  snatched; the next target is 407, the first in the list of the furthest segment, not 345 ahead of it
+  there).
+- **P-BIRDNEXTSEEN**: P-BIRDNEXTSEEN: its distance as the bird's Process sees it, a bloon listed after the
+  bird not moved yet (as `can_all`; recordings cmb2485 rt 375: Yellow 528 at 565.39 before its move to
+  567.06, short of the segment's 567, and cmb2300 rt 1841: White 1281, 895.15 / 896.19 for 896: the bird
+  carries what it has).
+- **P-BIRDPOPMOVED**: P-BIRDPOPMOVED: and has moved (cseq order): one the bird only hits pops from where it
+  is now, its first child not moving again (recording more_combo4..7/cmb2655 rt 185: Purple 252, 454.5 ->
+  456.6875, leaves Pinks at 456.6875 and 8.6 behind). A snatched one's dist is the bird's already. INFERRED.
+- **P-CHILLBRACKET**: P-CHILLBRACKET (VERIFIED-DECOMP 58.2 EmitIceShrapnel @0x180fb96a0:
+  BloonManager.GetTargets (shrapnelRange, Close, the projectile's position, shrapnelCount, ShrapnelFilter)):
+  the segments nearest first, each one's bloons in list order; a MOAB-class one also by its collision
+  circles from the segments within range + 40 (recording cmb2353 rt 622: a shard at a ZOMG 313.8 away for
+  300); then the off-track ones.
+- **P-CHILLKEEP**: INFERRED P-CHILLKEEP: past the hit that put it on, no later pop takes it off (BM lines of
+  more_combo4-7's Skywardens: 206 of 206 pops of a bloon with ChilledSlow keep it, 52 of them 2 or 3 layers
+  at once; cmb2848 rt 197). A MOAB-class bloon's as before.
+- **P-COMORTARATED**: VERIFIED-DECOMP P-COMORTARATED: the 58.0 Monkey Knowledge ability Comortarated Strike,
+  on every Mortar: ComortaratedStrike.Activate (@0x181156950) -> ComortaratedStrikeSimBehavior.OnActivate
+  (@0x181249350) sets the target point of each TargetSelectedPoint of every tower of baseId MortarMonkey,
+  whoever owns it, to the ability's selectedPoint (ApplyCustomInputData @0x181156aa0; (0, 0) if none was
+  given, as ability_auto uses it: recordings cmb2178, cmb2637, cmb2579).
+- **P-CREATEDSTAMP**: P-CREATEDSTAMP: a TowerCreateTowerModel tower (the 0-5-0 Phoenix) is in the process
+  list from its parent's Process the frame before it first acts (TowerCreateTower.Process 58.2
+  @0x1810e22c0), so a bloon the Spawner makes on its first acting frame comes after it (recording cmb2649 rt
+  2-9: Phoenix 165 aims where Red 186 was before each move; wizard_050_mkown's Lead 463, sent the frame the
+  Phoenix is made, comes before it).
+- **P-DEFERORDER**: P-DEFERORDER: the process list runs in creation order (Simulation.Simulate), so an
+  attack newer than one already waiting waits too (recording cmb2782 rt 3594: the summoned Phoenix, made at
+  3592, acted before the 0-5-0's own, deferred behind the Spike Factory, which then aimed at Rainbow 16738
+  after its move). Only the Phoenix: Etienne's drones break (cmb3402, cmb3673).
+- **P-DMGEVEN**: VERIFIED-DECOMP P-DMGEVEN: Damage.Collide (58.2 @0x180fdca20) rounds (damage + additions) x
+  multipliers half to even (0x180f8dd90) before Bloon.Damage: recording more_combo5/cmb2461, a 0-5-0
+  Mermonkey's SplitProjectile on a frozen Ceramic, 15 + 7.5, takes 22 each of 17 times.
+- **P-FRESHLEAK**: P-FRESHLEAK: the leak check is in Bloon.Process (VERIFIED-DECOMP @0x180fb5be0), which a
+  bloon made this frame hasn't had: a popped MOAB's further children placed past the exit stay a frame, only
+  its first child (the MOAB's own object) goes at once (recordings cmb2020 rt 3332, cmb2032 rt 2884).
+- **P-GRABCOSTPOST**: VERIFIED-DECOMP P-GRABCOSTPOST: SnatchBloon (58.2 @0x1810f87c0) and DamageBloon
+  (@0x1810f49e0) return GetPierceUsage of the bloon's model after the damage, so one the grab pops costs
+  what it became; the others' test keeps the target's model from before it (recording cmb2124 rt 1496: a Bfb
+  of 86 popped to a Moab, 15 not 30, leaves room to fly on and take a sixth at 1497).
+- **P-GRAVEPREV**: HYPOTHESIS P-GRAVEPREV (NecromancerZone.BloonEnter 58.2 @0x18107ba00 subscribes to
+  OnBloonDegrade): the zone's Process sees the bloon before that frame's move, so one that came into range
+  with its last move isn't heard yet, a Prince of Darkness's too (recording cmb2134: 1170 popped at rt 927
+  at 79.17 from the Wizard, 80.83 the frame before, and 3534 / 3609 at 79.80, 80.52 before, leave the pool
+  one short at 980 / 2690 / 2870; those at under 80 both frames all count).
+- **P-GROWTOEMPTY**: The frames a bloon model's Grow counts (none: no Grow behaviour). VERIFIED-DECOMP
+  P-GROWTOEMPTY (58.2 Grow.Process @0x181350df0): a GrowModel with an empty growToId (PurpleRegrow,
+  LeadRegrow, CeramicRegrow) has its growCeilingLayerNumber and its child / parent colours like any other
+  (only the growing itself stops at growTo ""), so its children grow back to it: recording cmb2163,
+  PurpleRegrowCamo 4045 popped to Pink at rt 1520 is Purple again at 1699.
+- **P-HOOKZ**: P-HOOKZ: made at the tower's Position + the turned eject, its z too (recordings cmb2626 /
+  cmb2657, Ravine: hooks at z 24, so a tower z of 20.5 where the clone has the water's 0: NOT SOLVED there).
+- **P-INSTANTPOPEMIT**: P-INSTANTPOPEMIT: so do an instant shot's (its damage comes before its later
+  behaviours): recording more_combo4/cmb2767 rt 159, a Druid x-3-x's vine pops a brittle Green, whose three
+  Shards are made before the vine's own Projectile (and hit first the next frame).
+- **P-INTERVALBUFF**: P-INTERVALBUFF: the mutators walk every ProjectileModel under the tower, a
+  CreateProjectileOnInterval's too (recording more_combo5/cmb2877 rt 905: a 3-1-0 Mermonkey's bubble thrown
+  at 896 under Call to Arms, pierce 6 for 3, makes an Explosion of 40.5 for 20.25). What only the shot
+  itself gets here stays with it.
+- **P-INTVGRID**: VERIFIED-DECOMP P-OFFTRACKGRID: it is CollisionGrid.GetInRange's test (P-INTVGRID,
+  CollisionState.MoveNext 58.2 @0x182ac0880): the query's own cell or a cell inside its box counts whatever
+  the distance (RRBTD6_NO_OFFTRACKGRID). P-OFFTRACKCIRCLE: then one of a MOAB's circles must be within range
+  + its radius too (recording more_combo5/ cmb2498 rt 505-507: a tranced MOAB 78.9 / 76.5 from a range-60
+  Desperado, its front circle 77.2 / 75.0 - 14.7, isn't shot until 73.2).
+- **P-KNOCKNEWEST**: P-KNOCKNEWEST: of several KnockbackMutators (one id) only the first in the mutator list
+  mutates, the newest: recording more_combo5/cmb2804 rt 3323, a Pink going back at 4x its speed from a 5-x-x
+  dart takes a Dartling x-x-3 hit (3x) and goes on at 3x with both on it.
+- **P-LEADCACHE**: P-LEADCACHE (VERIFIED-DECOMP 58.2 PathManager.Process @0x1812abd80 -> Path.Process
+  @0x1812af4b0, FindGlobalBest @0x1812a9ea0; Targetting.GetGlobalBest @0x18131a3e0): the leaders are worked
+  out once a frame, after the CollisionChecker; one destroyed since gives no leader at all, and the
+  segments' lists decide (recording cmb2561 rt 2983: a Sniper pops the leader before a Sentry's turn, which
+  takes Pink 6402, first in its segment's list, not Red 6917 a little ahead).
+- **P-LEAKPREVPOS**: P-LEAKPREVPOS (VERIFIED-DECOMP 58.2 Bloon.Process @0x1812f42b0): distanceTraveled moves
+  on, then the leak check goes to Leaked before Position is set, so it is destroyed where the frame began
+  (recording cmb2417 rt 2619: a potion whose Black leaked is retargeted to its spot at 2618).
+- **P-LTCELLIN**: OFF (breaks a recording that matched; RRBTD6_LTCELLIN=1 turns it on, open-issues.md).
+  HYPOTHESIS P-LTCELLIN: one that has come into the cell since the grid was filled is behind those filed
+  there (its old cell's slot says nothing here): recording cmb2894 rt 152, split 1151 takes Green 1028
+  (filed in the cell) and not Green 672, come in from 147.81 to 148.75 that frame.
+- **P-LTUNMOVEROT**: P-LTUNMOVEROT: Bloon.Process (VERIFIED-DECOMP @0x180fb5be0) turns prevRot toward the
+  path once a frame, in its move: a move taken back takes its turn back too (recording cmb2811 rt 127: MOAB
+  253, hit by an older GalvanizedProjectile, turned twice, and its family's shared circle offsets with it).
+- **P-MARKERDIR**: P-MARKERDIR (VERIFIED-DECOMP 58.2 EmissionWithOffsets.Emit @0x180f3d350): with
+  rotateProjectileWithTower the direction is set to the tower's (the AirUnit's) rotation after BaseEmit has
+  run OnEmit, so only the shot's rotation is the one to the bloon, each from its own marker (recording
+  cmb2158 rt 2: a 3-1-0 Ace's two Anti-Moab Missiles at rotation -95.8 / -98.8, D 1 0 along the plane).
+- **P-MOABCLOSEFREE**: P-MOABCLOSEFREE (from the recordings): P-ROTMAIN's pause is wrong. The
+  MoabCloseAttack throws on while the main attack is paused: recording more_combo4/cmb2904, MOAB 437 held
+  357..393 and 1137 413..574, the main attack silent, the MoabCloseAttack every 15 frames from 350 to 995 at
+  the free MOABs; on scrapper_400 / _500 the one MOAB about is the held one, which its FilterMutatedTarget
+  refuses.
+- **P-MORPHBACK**: P-MORPHBACK (the rule from the recordings; the code path not read): it is itself again
+  1200 frames on with its weapons new, and throws from the next frame (recording more_combo4/cmb2264: a
+  Skywarden transformed at 793, its last laser at 1991, none at 1993 when its own weapon shows again, that
+  throws at 1994; alch_050, alch_052 back at 1320 from 120).
+- **P-MTPCANUSE**: VERIFIED-DECOMP P-MTPCANUSE: MarkedToPop.CanUseAbility (58.2 @0x181170a90): not without a
+  valid Attack.GetTarget of its marking or its execution attack (recording cmb2468: the Ceramic at x -158
+  from rt 892, the ability used at 899 as it crosses -150).
+- **P-NODMSTATE**: P-NODMSTATE (VERIFIED-DECOMP Damage.Collide @0x180cb6b50, as the tag modifiers below): a
+  shot without a DamageModel has no DamageModifiers either: recording cmb2960 rt 125, Dartling 2-3-0's
+  rocket itself (only its Blast damages) does nothing to a Blue with LaserShock1 on it, not its state
+  modifier's 1.
+- **P-OCEANSCHOSEN**: VERIFIED-DECOMP P-OCEANSCHOSEN: the 58.0 Monkey Knowledge The Oceans Chosen
+  (AddBehaviorToTowerWithFilters: FilterInBaseTowerId Mermonkey, FilterInTowerByCount @0x180e179c0, at most
+  1 on the map) puts TheOceansChosenBehavior on the only Mermonkey, whose FreezeDurationMutator
+  (@0x1814f0750) makes every FreezeModel's lifespan (l + additive) + (l + additive) x multiplier (58.2: 0,
+  0.5; recording more_combo5/cmb2594 rt 138: 90 frames, not 60). INFERRED: read as the hit lands, not when
+  the projectile was made. Its 10% upgrade discount isn't ported.
+- **P-OFFTRACKCIRCLE**: VERIFIED-DECOMP P-OFFTRACKGRID: it is CollisionGrid.GetInRange's test (P-INTVGRID,
+  CollisionState.MoveNext 58.2 @0x182ac0880): the query's own cell or a cell inside its box counts whatever
+  the distance (RRBTD6_NO_OFFTRACKGRID). P-OFFTRACKCIRCLE: then one of a MOAB's circles must be within range
+  + its radius too (recording more_combo5/ cmb2498 rt 505-507: a tranced MOAB 78.9 / 76.5 from a range-60
+  Desperado, its front circle 77.2 / 75.0 - 14.7, isn't shot until 73.2).
+- **P-OFFTRACKGRID**: OFF (breaks a recording that matched; RRBTD6_OFFTRACKGRID=1 turns it on, open-
+  issues.md). VERIFIED-DECOMP P-OFFTRACKGRID: it is CollisionGrid.GetInRange's test (P-INTVGRID,
+  CollisionState.MoveNext 58.2 @0x182ac0880): the query's own cell or a cell inside its box counts whatever
+  the distance (RRBTD6_NO_OFFTRACKGRID). P-OFFTRACKCIRCLE: then one of a MOAB's circles must be within range
+  + its radius too (recording more_combo5/ cmb2498 rt 505-507: a tranced MOAB 78.9 / 76.5 from a range-60
+  Desperado, its front circle 77.2 / 75.0 - 14.7, isn't shot until 73.2).
+- **P-PETSLOTID**: P-PETSLOTID: a pet another of the new pets is by its id isn't up for the first one that
+  has no slot (recordings cmb2787 rt 873 / cmb2778 rt 1934: a 0-0-2 / 0-0-5 handler buys 0-1-x, whose
+  Microraptor, listed first, took the Gyrfalcon's slot; the game's bird 597 stays as it is, its
+  GyrfalconPattern state with it).
+- **P-PINOTHER**: INFERRED P-PINOTHER: a SlowOnPop mutator belongs to its model, and an Engineer 3-0-2+'s
+  sentries pin with their own model's: a pin over the other's is told apart by Mutable.RemoveMutator, so the
+  old entry's empty charge takes the old one off and the new one stays (recordings more_combo5/cmb2543 rt
+  554 / 575, more_combo4/cmb2444). Told here by the owner: a sentry (or one gone since) against a placed
+  tower, or towers of other tiers.
+- **P-POINTRAISE**: P-POINTRAISE (VERIFIED-DECOMP Emission.BaseEmit @0x180f2dd80): the emit point is raised
+  to the Target's height, less a bloon's own base height (`emit_height`) and less nothing for a point;
+  RandomTargetSpread.Emit (@0x180c4b720) runs it with the Target before the spread (recording cmb2459 rt 1:
+  on Adora's Temple a Cleansing Foam ejected at 11.3 starts at 17.9, its track point's height, timed to the
+  terrain's 57.5 where it lands). Not an ability's own attacks (cmb3379).
+- **P-PTINFOID**: Path.CalcPointInfo (VERIFIED-DECOMP 58.2 @0x1812aca50): a cache cell of Path.pointInfos
+  names its point only when the segment's first point has an id (a PointSource) or either end has settings
+  of its own (PointInfo.HasExtraSettings @0x1814513e0); else it is -1. (P-PTINFOID; RRBTD6_NO_PTINFOID. No
+  ids exported: every cell names its point.)
+- **P-RANDPOSAREAS**: P-RANDPOSAREAS: RandomPosition.OnAreasChanged (VERIFIED-DECOMP 58.2 @0x1811081b0, on
+  Map.OnAreasChanged from CreateArea, DestroyArea @0x181295230): the spots are worked out again at its next
+  Process.
+- **P-RANDPOSDIRTY**: VERIFIED-DECOMP P-RANDPOSDIRTY: RandomPosition.OnTowerCreated (58.2 @0x1811083d0) sets
+  needsToCalcPositions only for a tower whose TowerModel.footprint has doesntBlockTowerPlacement off, so an
+  Engineer's own Sentries don't: his spots stay those of the last blocking tower placed, a Sentry's own spot
+  among them (recording more_combo5/cmb2722 rt 601: the second Sentry goes to the first list's third spot),
+  and stay where he was when Geared turns him (cmb2942 rt 601, cmb2994 rt 1201).
+- **P-SCRAPCASHAB**: VERIFIED-DECOMP P-SCRAPCASHAB: ScrapToCash.Activate (58.2 @0x18118b660):
+  scrapToCashValue x the tower's scrap x cashMultiplier, the scrap to 0 (recordings more_combo4/cmb2419,
+  cmb2795 rt 1485: +83, +214). The ability model has that behaviour alone.
+- **P-SCRAPDEGRADE**: VERIFIED-DECOMP P-SCRAPDEGRADE: AddToScrapper.OnBloonDegrade (58.2 @0x180fa9dc0;
+  subscribed by Initialise @0x180fa9a30 with giveScrapOnDamage off), for every Bloon.Damage of projectile
+  `p` that pops a layer: with isScrapMode, AddScrap(scrapPerLayer x damageResult.nonRegrowDamage) (recording
+  cmb2452 rt 210: the 0-3-0's suction pops two Zebras, three synced draws each).
+- **P-SCRAPKIDLISTED**: VERIFIED-DECOMP P-SCRAPKIDLISTED: PostDegrade asks Bloonscrapper.HasBehavior (58.2
+  @0x18102bea0) first: a copy whose new behaviour is a reused object the scrapper still lists (P-SCRAPSTALE)
+  is passed over, no HasRoom and no second entry; it stays held, targetScrapper left from the object's last
+  hold and its counts reset (OnDestroy @0x181300210, Initialise @0x1812f8da0). Recording more_combo4/cmb2113
+  rt 492: Ceramic 2317's 15 copies, 14 held and one blown out, not 13.
+- **P-SCRAPKIDS**: VERIFIED-DECOMP P-SCRAPKIDS: ScrapperBloonBehavior.PostDegrade (@0x181300260) runs in
+  every Bloon.Degrade, whatever hit the held bloon, not only the scrapper's shred: the copies join its
+  scrapper's list at once (recording more_combo4/cmb2279 rt 338: Zebra 648 on its way to the scrapper,
+  popped by a Wizard, its three new Pinks go on from there together).
+- **P-SCRAPSTALE**: on since 2026-12-22 (RRBTD6_NO_SCRAPSTALE): the 60-frame flush clears the object, no reuse needed.
+  Factory<ScrapperBloonBehavior>: its objects by number, each one's bloon (by id), and the pool ([0, fp) in
+  use, the rest free, taken in order) as `wlf_pool`. P-SCRAPSTALE: a tower's bloonsInScrapper holds
+  behaviours, and one destroyed with its MOAB's pop stays listed (ScrapperBloonBehavior.OnDestroy
+  @0x181300210 touches no list, Bloonscrapper.Process @0x18102c820 drops only one whose bloon is gone, and
+  the first child is the MOAB's bloon object): HasRoom (@0x18102bfd0) refuses that bloon and counts the
+  entry until, after the next 60-frame flush, a new hold takes the object (recording more_combo4/cmb2113:
+  Ceramic 704, popped held at rt 129, is refused at 136 and 148; 2062, popped at 472, is taken again at 486,
+  after 2335 and 2317). VERIFIED-DECOMP; the reuse from the recordings.
+- **P-SCRAPTURN**: Bloonscrapper.Process: listed before the tower's Attack. P-SCRAPTURN: each in its own
+  tower's turn (towers_phase), an older tower acting first (recording more_combo7/cmb2146 rt 1034: the older
+  Super Monkey's three shots draw their six numbers, then the Scrapper's two let-go Yellows their winds).
+  RRBTD6_NO_SCRAPTURN (HYPOTHESIS P-SCRAPFIRST): all of them before the towers act.
+- **P-SEEKROUNDTIME**: P-SEEKROUNDTIME (VERIFIED-DECOMP 58.2 TrackTarget.Process @0x18101a570): the clock is
+  Simulation.roundTime, so the look its own hit asks for (Collide @0x181019bc0 sets lastTargetSearchElapsed
+  = 0) isn't due before roundTime 5 (recording cmb2436 rt 4: a shuriken that hit its Blue at 4 still turns
+  for the Red left of it, and lets go at 5).
+- **P-SEEKWINDPREV**: P-SEEKWINDPREV: a bloon carried by a MoveWithWind attached after projectile `cseq` was
+  made: the behaviour's Process comes later in the process list, so the projectile's TrackTarget sees the
+  bloon where the frame began, as with a later MermonkeyTrance (recordings cmb2199 rt 39, a Wizard's bolt
+  older than the wind on its Red flies straight at the spot before the blow; cmb2060 rt 47, a shuriken turns
+  0.442, not 1.030).
+- **P-SHARDBUFF**: P-SHARDBUFF: a tower mutator walks every ProjectileModel under the tower, the Chilled
+  shards' (and the ones a hit in a state emits) too, as the pierce multiplier's `px` (recording
+  more_combo4/cmb2656 rt 331, a 2-0-3 Skywarden under Acidic Mixture Dip: its IceShard does 3 + 1 to a
+  CeramicRegrow, the next one 3 + 1 + 3).
+- **P-SHREDFOLLOW**: P-SHREDFOLLOW: UpdateProjectile's TransformBehavior.SetParent (VERIFIED-DECOMP 58.2
+  @0x18102d200): it goes where the tower goes, a frame behind an area's turn, which comes after the towers
+  (recording cmb2769 rt 3120 on Geared: projectile 92 follows the scrapper on the gear).
+- **P-SOLDSPLIT**: HYPOTHESIS P-SOLDSPLIT: a tower sold since has no rotation left, so its arcs start from 0
+  (recording cmb2563 rt 2219: the Ultra-Juggernaut of a Dart Monkey sold at 2196, rotation -30.02, splits at
+  exactly -150, -90, ... 180, -120, ...).
+- **P-STRONGOFF**: P-STRONGOFF (VERIFIED-DISASM TargetStrong.GetTarget @0xe0dfa0: over
+  Attack.GetVisibleTargets, the first with a strictly higher danger; Targetting.GetTargets' list ends with
+  the off-track ones, whatever the segments gave): Strong takes a carried bloon over a weaker one on the
+  track. Each hand's supplier has its own list (TargetRightHand @0x181120490), so the search is inside the
+  hand loop (recording cmb2515 rt 2366: Robo Monkey's Strong hand at the carried Blue, First at the Red on
+  the track; both at the Red before).
+- **P-THROWDROP**: P-THROWDROP (VERIFIED-DISASM Weapon.Process @0x180c50670: ClearTarget, then FindTarget,
+  each time the rate has passed, a throw still in its animation or not): a throw whose attack then finds
+  nothing has no Target left and leaves along the tower's facing (recording cmb2716 rt 1803-1808: the Fan
+  Club's rate is under its animation; AT -1 from 1803, the last shot of the ability at -135.10, not at the
+  MOAB gone out of range).
+- **P-TONICLATE**: HYPOTHESIS P-TONICLATE: the Alchemist's Tonics (IncreaseRange with an ActivateAttack that
+  turns the tower's own attacks off; no other ability has both) run one frame late, all but the range: the
+  cooldown and the attack's lifespan end a frame later (every recording with two uses, 23 of them: used at
+  793 and again at 3194, 2401 frames; the last Transformed Attack throw at 1993, its range back to 45 that
+  frame). Adora's Long Arm (range alone) recasts at exactly 2700. The game's cause isn't found (open-
+  issues.md).
+- **P-TRANCEDOT**: VERIFIED-DECOMP P-TRANCEDOT: TranceBloon.DetonateDamageOverTime (58.2 @0x18101ab70; at
+  the end of every Collide on a bloon its fakeDamage can hurt, tranced already or not): each damage-over-
+  time mutator of the bloon (not StickyBomb, MasterSticky, StickyBombSplash), its ticks left ((elapsed %
+  intervalFrames + frames left) / intervalFrames, in ints) x its damage, maxDotDamage at most, dealt at once
+  with no immunity; it goes, and every Glue mutator but a Linger one (recording more_combo6/cmb2650 rt 171,
+  266: a 0-1-5's acid with 261 frames left takes a YellowRegrow 3 layers as the Totem trances it).
+- **P-UNITEDDRONE**: P-UNITEDDRONE: Etienne's drones take his mutator: DroneSupport.SyncMutators (58.2
+  @0x18104bbf0) copies the parent's, at each spawn and each change of his model, which this one is.
+  Recordings more_combo4/cmb2211, cmb2951, three base ids out: the drones' rate 32 frames = 0.55 s / 1.03,
+  not 33; the UCAV's unchanged.
+- **P-VISFILTER**: VERIFIED-DECOMP P-VISFILTER: GetVisibleTargets (58.2 @0x1810d7db0) and GetVisibleTarget
+  (@0x1810d7a40) take the attack's filterTarget, so Desperado's Marked To Pop attacks leave out the bloons
+  marked (or executed) already, the one just shot with them (its lineage goes in as the shot is made, before
+  CalcRateFrames; recording cmb2931: marks at 893 and 898, 12 / (1.5 x 1.6) = 5 frames with one bloon left;
+  the clone counted both, 6).
+- **P-VISINVSEG**: VERIFIED-DECOMP P-VISINVSEG: <GetVisibleInRangePathSegments>d__34.MoveNext (58.2
+  @0x1810e9f10) passes over a bloonsInvulnerable segment (+0x3c) whatever the attack takes (recording
+  cmb2034, KartsNDarts: the Caltrops' 22 points, not the clone's 28 with the tunnel's six; rt_0058's 18 of
+  20).
+- **P-VISINVULN**: P-VISINVULN (VERIFIED-DECOMP 58.2 Attack.GetVisibleTargets @0x1810d0ea0 /
+  GetVisibleTarget @0x1810d0b30 -> Targetting.GetTargets @0x18131ac50): one whose IsInvulnerable (vtable
+  0x778) is set isn't a visible target, on a listed segment or not; the flag as its last Process left it
+  (one listed after the tower hasn't moved yet): recording cmb2380 rt 83, the Standoff counts 2, not the
+  Ceramic at 9.40 inside SpaPits' entrance (segment 7-14 is listed).
+- **P-VISSPAWNED**: P-VISSPAWNED: one the Spawner emitted in an earlier frame is on its segment since (its
+  SetPath), though it hasn't moved yet: recording cmb2880 rt 9, the revolver's rate from the Rainbow sent at
+  8, 45.43 away: 72 / (1.4543 x 2.2) = 22.50, 23 frames (cmb2007 rt 2: 24).
+- **P-WINDCOPYZ**: P-WINDCOPYZ: a pop's copy blown before its first move is where the pop put it, its path
+  point's z included (Bloon.SetPath, VERIFIED-DECOMP @0x180fd5050, sets the whole Position), so MoveWithWind
+  (3D, @0x1813535c0) also makes up the height to the spot it is blown to (recording cmb2808 rt 2201, Adora's
+  Temple: Pink 1375 goes from z 35.9 down 0.1 a frame, 1.8201 across, not 1.8229).
+- **P-WINDENDSPEND**: P-WINDENDSPEND: a Windlash Wind still waiting (P-WLNESTED) on a bloon a WindModel
+  blows goes with that wind (they share the id "Wind", and RemoveMutatorsById takes both): it never pushes
+  later (recording more_combo4/cmb2105: Ceramic 887, Wind listed since 1301, a second one from a Wind Vacuum
+  at 1373, both gone at 1393; not pushed as its glue ends at 1433).
+- **P-WINDPENDING**: VERIFIED-DECOMP P-WINDPENDING: Knockback.Collide (58.2 @0x180ff0160) returns too for a
+  bloon IsMutatedBy the Wind mutator, one still waiting to be applied included (recordings
+  more_combo4/cmb2219 rt 565: Ceramic 1546, Wind listed since 557 and walking on, hit by a Sun Avatar and
+  not knocked back; cmb2177 rt 315).
+- **P-WLNESTED**: P-WLNESTED: Attatched runs inside the lash mutator's own ApplyMutation, and
+  Mutable.AddMutator (VERIFIED-DECOMP 58.2 @0x181275420) skips ApplyMutation while activeMutation (+0x6c) is
+  set: the Wind is listed but its MoveWithWind (the draw and the push) comes when the bloon's mutators are
+  next applied: this hit's degrade, a mutator added or gone, the lash's own end (recordings sky_510 rt 825,
+  a Ceramic left with 1 health isn't pushed until popped at 841; sky_500 rt 1199, at the lash's end).
+- **P-WLPRENOW**: P-WLPRENOW: that push comes before this hit's damage, so its children are placed behind
+  where it left the bloon (recording more_combo4/cmb2918 rt 313: Ceramic 917 at 475.74, Wind listed since
+  222, pushed 12.69 to 463.05 by a lash hit that pops it; its copy 1172 from 8.6 behind that).
+- **P-WLPREONCE**: P-WLPREONCE: only this hit's children are placed before the push (P-WLPRE); a later hit
+  of the same frame places its own from where the push left the bloon (recording more_combo4/cmb2507 rt 626:
+  Ceramic 453 at 540.56 pushed 14.10 as the third arrow pops it, Rainbow 1045 from 540.56; the next arrow's
+  White, Black and White from 526.46).
+- **P-WRATHBOSS**: VERIFIED-DECOMP P-WRATHBOSS: UpdateBloonCounts adds a boss's BloonModel.maxHealth (+0xb8)
+  to lastCachedRbe (not its leak damage), and DamageModifierWrath.GetDamageAdditive (@0x180fdb900) reads
+  that count with bosses (GetTotalRbeOfActiveBloons(true) @0x18130b8f0). Recordings pending/gaps_boss/
+  *_druid_005: the bolts at the MOAB deal 9 (4 + Lych's 14000 / 3000) at rt 84.
+- **P-WRATHLAZY**: BloonManager.UpdateBloonCounts (VERIFIED-DECOMP 58.2 @0x18130bbf0): every bloon adds its
+  model's GetTotalLeakDamage, whatever damage it has taken (P-WRATHRBE; recording cmb2387 rt 813: the
+  Druid's bolts deal 22, eight MOABs' missing health put the clone a stack lower). It counts at most once a
+  frame (lastBloonCountUpdateFrame), at the first GetTotalRbe of the frame, i.e. as the frame's first Wrath
+  shot hits, after the pops before it (P-WRATHLAZY). RRBTD6_NO_WRATHRBE /
+- **P-WRATHRBE**: BloonManager.UpdateBloonCounts (VERIFIED-DECOMP 58.2 @0x18130bbf0): every bloon adds its
+  model's GetTotalLeakDamage, whatever damage it has taken (P-WRATHRBE; recording cmb2387 rt 813: the
+  Druid's bolts deal 22, eight MOABs' missing health put the clone a stack lower). It counts at most once a
+  frame (lastBloonCountUpdateFrame), at the first GetTotalRbe of the frame, i.e. as the frame's first Wrath
+  shot hits, after the pops before it (P-WRATHLAZY). RRBTD6_NO_WRATHRBE /
+- **P-ZERORAGE**: VERIFIED-DECOMP P-ZERORAGE: a DamageModel of damage 0 still runs Bloon.ExecuteDamageTask
+  (@0x1812f1020) -> RecieveDamage -> Tower.OnBloonDamaged -> DamageBasedAttackSpeed.OnBloonDamaged
+  (@0x181045600), which sets timeOfLastDamage whatever the damage: the stacks' idle time starts again
+  (recording more_combo4/cmb2098: a Skywarden's WindVacuum, damage 0, on Ceramics at rt 726 keeps the
+  59-frame rate at 812, 134 frames after its last damage).
+- **P-ZONESLOT**: HYPOTHESIS P-ZONESLOT: `mutator_slot` counting the bloon's zone slows (ArcticWind...),
+  which are timed mutators of the game's list too but aren't in `effects`; taken as the list's last ones, of
+  priority 1 (recording more_combo5/cmb2644 rt 233: [Freeze, Stun, Permafrost, ArcticWind], the new Pin goes
+  in at 2, behind the old one, which the pop's deplete takes; the clone had it at 1).
+- **P-SPIRITSPAWNRING (2026-12-22), VERIFIED-RECORDING, INFERRED order, Druid set 778 -> 787 of 996, none newly differ**
+  (RRBTD6_NO_SPIRITSPAWNRING): a bloon the round sends is checked against the Spirit of the Forest zones as they ran that
+  frame, before SpiritOfTheForest.Process (@0x180d94c20) grows a ring; the clone, which makes the bloon after the towers'
+  turn, used the grown radius. types_xpath_t*/druid_052_t*: a bloon sent at rt 1 enters at 2 (9 of 9), later ones the
+  frame they are sent (4369 of 4369).
+- **P-INTVLISTORDER (2026-12-22), VERIFIED-DECOMP 58.2, Druid set 750 -> 759 of 996, none newly differ**
+  (RRBTD6_NO_INTVLISTORDER; replaces P-OFFCELL's guess "the last filed first"): Ball Lightning's interval bolt takes
+  carried bloons as P-LTCELLFILE does: by the BloonGrid cell they started the frame in (refill @0x182abf670 on the
+  CollisionChecker's turn), then by place in the bloon list. more_mk/druid_400_mkhalf0 rt 584: Pinks 2571 / 1442 / 2799
+  in one cell, the bolt takes 2571.
+- **P-WLCOPYENTER (2026-12-22), VERIFIED-DECOMP check, INFERRED order, Skywarden set 69 -> 79 of 114, none newly differ**
+  (RRBTD6_NO_WLCOPYENTER): IsBloonValidForPushback (@0x1812f28a0) refuses a bloon within 10 past its path's first on-map
+  segment, so a copy made there has windActive off and is pushed windInterval (30 frames) later. The lash asks after the
+  copy's own push when a Wind is before the lash in the hit bloon's mutator list (it was already carried at that lash
+  hit, which puts the new lash last), else before the push. types_t42/sky_500_t42 rt 741: copies left at 196.87 active,
+  at 195.06 not; more_mk/sky_400_mkhalf0: Black 2941. (P-WLCOPYVALID, always after the push, lost recordings.)
+- **P-LTCELLFILE (2026-12-22), VERIFIED-DECOMP 58.2** (RRBTD6_NO_LTCELLFILE), all 996 Druid recordings (build 3022ffee4):
+  679 -> 690, none newly differ. Targetting.GetTargets (@0x18131ac50) walks the BloonGrid (MoveNext @0x182ac0880), which is
+  refilled (@0x182abf670) in the bloon list's order on the CollisionChecker's turn: a lightning bolt picks among carried
+  bloons by the cell each started the frame in, then its list place (mkt_magic/druid_300_mk_off, types_t44/druid_300_t44).
+- **P-FREEZEREMOVAL + P-FREEZECASCADE (2026-12-22), VERIFIED-DECOMP 58.2** (RRBTD6_NO_FREEZEREMOVAL, RRBTD6_NO_FREEZECASCADE,
+  only together), 1922 Ice / Mermonkey / Silas recordings (build 3022ffee4): 1431 -> 1461, none newly differ. REMOVAL (found by
+  sim-combo2): FreezeImmunityRemoval.PostDegrade (@0x18132c950) takes the freeze off a child its damageModel can't hurt, once
+  per hit on the bloons Bloon.Degrade (@0x1812f0160) leaves, not on the layers the hit goes through (cmb2209, cmb3357).
+  CASCADE: Freeze.Collide (@0x180fe4020) tests immunity on the hit bloon only, Bloon.AddMutator (@0x1812eec30) freezes every
+  bloon of childrenCreatedOut untested, Mutate (@0x181537f40) holds it whatever its properties (types_t44/ice_004_t44).
+### P-NOSUBRANGE (2026-12-22, VERIFIED-DECOMP 58.2 RangeSupport.AddMutator @0x1810b09d0, RRBTD6_NO_NOSUBRANGE)
+A RangeSupportModel with excludeAddToSubtower (all 37 Skywarden 1-x-x+ models' +3 range) goes on with Tower.AddMutator, not
+AddMutatorIncludeSubTowers: sentries, pets and drones don't get it through their parent. Exported as a support's
+`not_subs` (game_data step 60; nothing without it). Off/on: sky, _tsky, more_combo2, more_combo5 (1,239 recordings): no recording changes.
+
+### P-DMGSUM (2026-12-22, VERIFIED-DECOMP 58.2 Damage.Collide @0x180fdca20, RRBTD6_NO_DMGSUM)
+A shot's damage modifiers are summed before they multiply: round((damage + additives) x multipliers), nearest with halves to
+even (@0x180f8dd90), then the crit roll (@0x180fb34b0), then the bloon's own modifiers (GetModifiedBloonDamage @0x1812f1a10:
+brittle, haunt, Desperado mark), whose fraction is rounded with a synced draw (ExecuteDamageTask @0x1812f1020). This closes
+OPEN P-DMGROUND: the fractions "the game's doesn't have" were rounded away before the bloon. Scrap projectiles keep
+P-SCRAPDRAW. Off/on over every tower and hero set, _tsky, types_t17 / t60 / t93 (2,073 recordings): desperado_040_t93 and
+mermonkey_050_t93 now MATCH, none lost. On more_combo0-7, bad, moab, combo, paragon,
+t5_maps (4,119) cmb3516_ice_dart_desperado_engineer too, none lost.
+
+### P-DMGCAP (2026-12-22, VERIFIED-DECOMP 58.2 DamageModel.CapDamage @0x18152ced0, RRBTD6_NO_DMGCAP)
+maxDamage over 0 caps the summed damage (Ice x-x-4+ icicles 6, Glue Gunner x-x-5 globs 1); applyOverMaxDamage additives go on
+top; ignoreDamageMultipliers leaves the multipliers out. Exported as `max_damage`, `ignore_mults` and the modifiers' `over`
+(game_data step 60). Needs P-DMGSUM. Off/on: ice, glue, mermonkey, overclock, types_buff_t28 / t62, types_t33 (1,244): no recording changes.
+
+### P-ENDSHARES (2026-12-22, VERIFIED-DECOMP 58.2 LineProjectileEmission.Emit @0x180f35860, RRBTD6_NO_ENDSHARES)
+With endProjectileSharesPierce (Dartling 4-x-x, the green paragon sentry) the projectile at the line's end is made after the
+line's hits, with the pierce the line has left; a line whose pierce ran out makes none and uses no id. Exported as
+`line_end_shares` (game_data step 60). Off/on: dartling, engineer, glue, paragon, types_t93, types_xpath_t60 / t93 (719): no recording changes; more_combo0-7
+and bad: cmb3861_village_dartling_sub now MATCHES, none lost.
+
+### P-BRITTLEKEEP (2026-12-22, VERIFIED-DECOMP 58.2 AddBonusDamagePerHitToBloonModel.get_mutator @0x181508030, RRBTD6_NO_BRITTLEKEEP)
+dontRemoveOnBloonDegrade reaches the mutator: Glue Storm's +2 on Glue Gunner 1-4-0, 2-4-0, 1-5-0, 2-5-0 stays through the
+bloon's layers. Exported as the brittle effect's `keep_on_degrade` (game_data step 60). Off/on: the same sets as P-ENDSHARES: no recording changes.
+
+### P-RAWRATE (2026-12-22, VERIFIED-DECOMP 58.2 CreateProjectileOnInterval.OnEmit @0x180fcb370, RRBTD6_NO_RAWRATE)
+isBuffedByRate with useRawWeaponRate (Mermonkey 3-x-x+ tentacles, 9 frames): intervalFrames = (int)(min(1, the emitting
+weapon's buffed rate) x 9), so it changes only once buffs bring the 1.5 s under 1. Exported as `raw_rate` (game_data step
+60). Off/on: the same sets as P-DMGCAP: no recording changes; unproven by a recording (oc_mermonkey_500, the one
+with Overclock, never meets a bloon).
+- P-ROUNDBLOONFLUSH (2026-12-22, VERIFIED-DECOMP FactoryFactory.Flush 58.2 @0x1812e0580, called with force by Spawner.CheckForRoundEnd @0x1812b1a70): the round's end flushes the bloon factory as well, so the next round's first bloon takes the last one's object (more_modes/super_500_impop rt 2540). RRBTD6_NO_ROUNDBLOONFLUSH.
+- P-PERDISTTOWER (2026-12-22, VERIFIED-DECOMP CreateDistanceProjectileOnExhaustFraction.CheckFraction 58.2 @0x180fc38a0): the behaviour looks its tower up only once (+0x80) and keeps it through the pool, so a reused one measures from the tower that first used it (gaps_abil/sky_050_a0_twin rt 70). RRBTD6_NO_PERDISTTOWER.
+- P-FREEZEUNIMMUNE (2026-12-22, VERIFIED-DECOMP DamageTypeSupport Mutate @0x18104cbc0 masks every DamageModel; FreezeModel.damageModel +0x50): a Village's immunity strip reaches the freeze's own immunities too (overclock/oc_census rt 5767). RRBTD6_NO_FREEZEUNIMMUNE.
+- P-TARGETREUSED (2026-12-22): a throw's Target holds the bloon's factory object, so when a new bloon (this frame's spawn included) has taken it, the shot aims at the new one (from recordings: more_modes/super_500 rt 2540, PT lines). VERIFIED-DECOMP: such a Target isn't valid (Target.get_IsValid 58.2 @0x180d06b60 compares the object's id with the one it stored) and RotateToTarget.ApplyRotation (@0x18110ce60) returns without a valid target, so a tower that turns keeps its facing and the shot leaves along it (more_modes/mermonkey_500_abr rt 1137, -57.750317). RRBTD6_NO_TARGETREUSED.
+- P-UNMADELAYER (2026-12-22, VERIFIED-DECOMP Bloon.Degrade 58.2 @0x1812f0160 -> SpawnChildren.CreatedChildren @0x181027440; RRBTD6_NO_UNMADELAYER): why some recordings matched only without P-TARGETREUSED (update58/druid_510 rt 3014): the bloon never took the object there. CreatedChildren gets only the children the damage result leaves, so a layer a hit pops through is never made: it takes no factory object and doesn't count in createdSinceLastFlush, which is what the round end's forced flush keeps of the pool. With nothing made since the last flush the pool empties and the next round's first bloon is a new object. The same for children blockSpawnChildren keeps from being made (update58/beast_015 rt 339, a Ceramic eaten whole). Shown by the factory lines (BF) of helipilot_040_mk_bf: in all 3206 frames without a flush createdSinceLastFlush rises by exactly the bloons that turn up, and in its 19 skipped-layer pops (a Blue popped through its Red, rt 1909, 1942...) it rises by none for the skipped layer. On build 7d588dfb4 druid_510 matches without the rule too.
+- P-TARGETREUSED, what an invalid Target does (2026-12-22, VERIFIED-DECOMP RotateToTargetAttackOffset.ApplyRotation 58.2 @0x18110c560 -> Attack.HasValidTarget @0x1810d80f0): a reused Target is as invalid as a dead one, so the attack stays at its start rotation (mermonkey/mermonkey_500 rt 1423, mermonkey_520: -67.5, not at the new Black). The same test in Instant.SetTarget / Process (@0x180fe8060 / @0x180fe79d0: the shot stays put, or goes with destroyIfInvalid) and ArriveAtTarget.SetTarget (@0x180fad7e0: perc 1); Weapon.Emit (@0x180f50450) uses storedTargetPosition instead with storeTargetOnAnimationStart. The seeker half (super_500_t60, sub_005, cmb2663: the shot aims at the new bloon but flies straight until its next look) is P-SEEKREUSED.
+- P-TARGETREUSED, InstantDamage and the Wererabbit (2026-12-22, decompile, nothing built): neither emission tests Target.IsValid. InstantDamageEmission.Emit (58.2 @0x180f33870) puts the shot on Target.Position and Process (@0x180f33bc0) collides it with Target.bloon if that isn't null, so a reused Target means the new bloon is hit; InstantDamageEmissionBehavior (@0x180f33630 / @0x180f33720) the same; WererabbitEmission.Emit (@0x180f442e0, our "AtTarget") only passes the Target on. The clone does that for a shot that isn't Instant. OPEN: for an Instant one with that emission (only the sub's 0-3-0+ missile holds its throw, 0.05 s) the clone gives it the dead bloon's id, so it hits nothing where the decompile says it hits the new bloon. No recording shows such a throw: of 382 sub / Beast Handler / Brickell ones none emits at a reused Target. types_t93/super_500_t93 (rt 2295) isn't this: shot 28302, thrown long before, hits ZOMG 29000 and turns to 28990 from another spot.
+- P-POOLBACK removed (2026-12-22): a bloon made and popped for good in one frame gave its object back at once. RootObject.Destroy (58.2 @0x181280ca0) only marks it destroyed and calls OnDestroy; the object is free from the next Factory flush. The recordings it came from (sub_250, sub_052) match without it since P-UNMADELAYER.
+- P-ONLYMOABS (2026-12-22, VERIFIED-DECOMP Projectile.HasValidBloonCollision 58.2 @0x180fb2770, PathManager.Process @0x1812abd80, Path.Process @0x1812af4b0): a shot that can't hit MOABs checks no collisions in a frame after which only MOAB-class bloons were left on the paths, so a Ceramic popped from the only MOAB is met a frame later (heli_050 rt 2916, 10 recordings; HP lines: about 2,900 Downdraft / MOAB pairs, one exception on a last frame). Replaces the parked P-MOABFILED guess. The same test for onlyHitMoab (hasMoabs) and cantHitCamo (onlyHasCamo) isn't ported. RRBTD6_NO_ONLYMOABS.
+- P-SEEKPREPOS (2026-12-22, VERIFIED-DECOMP TrackTarget.Process 58.2 @0x18101a570 -> GetNewTarget @0x181019de0): a TrackTarget listed before the TravelStrait looks for its new target from the projectile's spot before this frame's move (oc/ub_hero_benjamin rt 1567). RRBTD6_NO_SEEKPREPOS.
+- P-RETARGETTIE (2026-12-22, VERIFIED-DECOMP RetargetOnContact.Retarget 58.2 @0x180ffdfe0, process order as P-OCLASTTICK): a bloon made in the shot's own frame but before it has already moved when the shot bounces (oc/ub/bloodsac/takeaim census rt 1670). RRBTD6_NO_RETARGETTIE.
+- P-BOUNCELEAKED (2026-12-22, VERIFIED-DECOMP order, RetargetOnContact.Process 58.2 @0x180ffdf80): a bloon newer than the shot that leaks this frame is still there for its bounce, as P-SEEKLEAKED (sniper_050 halfcash / impop / doublehp rt 1140). RRBTD6_NO_BOUNCELEAKED.
+- P-GRIDSTEP (2026-12-22, INFERRED from CollisionGrid's buckets holding the bloon objects): the game grid (`ggrid`) is kept in step with bloons that leak, pop or are made outside the projectile phase too; before, the next frame's process-time lookups (a lightning bounce's carried candidates) read shifted slots (mkt_magic/druid_300_mk_off rt 1702, LightningProj 6012 takes 5855 before 5432). RRBTD6_NO_GRIDSTEP.
+- P-REBOUNDFIRST (2026-12-22, VERIFIED model order; MapBorderRebound.Process 58.2 @0x180ff2060): the Superstorm's (Druid 5-x-x) MapBorderRebound is listed before its TravelStrait and CreateProjectileOnInterval, so a Ball Lightning thrown in the frame it crosses the map's edge still goes by the old Direction (more_modes/druid_500 halfcash / impop / doublehp rt 994). RRBTD6_NO_REBOUNDFIRST.
+- P-HOVERMINRANGE (2026-12-22; RRBTD6_NO_HOVERMINRANGE): A Bloonscrapper's hover doesn't fly at a bloon within 20 of the tower. (VERIFIED-DECOMP AttackMinimumRange.FilterTarget @0x1810d5460 in the hover's BloonFilter; BloonManager.GetTarget @0x18130ada0: with the leader refused, the segments' lists decide.) Recordings scrapper_005_impop rt 3031, scrapper_005_abr rt 2716.
+- P-SCRAPDECAY (2026-12-22; RRBTD6_NO_SCRAPDECAY): Overfilled scrap fades by 10 a second, not 10 a frame. (VERIFIED-DECOMP Bloonscrapper.Process @0x18102c820 takes overfillDecayPerFrame, +0x9c; the model's 10 is overfillDecayPerSecond, +0xa0.) scrapper_050 x5 rt 902-1260: the scrap stays overfilled, so P-SCRAPCOOLDOWN speeds ScrapCash up (paid 1998.1671 scrap).
+- P-INTVWINDEND, P-SEEKWINDEND (2026-12-22; RRBTD6_NO_<NAME>): A bloon just set down from a blow-back can't be picked by a Ball Lightning or a seeking tornado until the next frame. (VERIFIED-DECOMP Path.Process @0x1812af4b0 files the segments at the frame's start, without off-track bloons; offTrackCount is 0 again for the grid pass.) druid_400_mk* rt 2961, druid_500_halfcash / _impop rt 3196.
+- P-SCRAPPRELOAD (2026-12-22; RRBTD6_NO_SCRAPPRELOAD): The Bloonscrapper 0-5-0's scrap shot passes its scrap on to its explosion and magma. (VERIFIED-DECOMP ScrapMutator.Mutate @0x181001000: preloadedScrap of every ScrapProjectileModel below; before, both got 0 as the shot had spent it.) scrapper_050_a1_moab / _sold rt 928, _twin rt 914.
+- P-ZAPNEWKIDS (2026-12-22; RRBTD6_NO_ZAPNEWKIDS): The Skywarden's Thunder Charge zap also hits bloons popped out in the same frame, where their pop put them. (VERIFIED-RECORDING more_modes/sky_050_reverse rt 978.)
+- P-PSIENDCAP (2026-12-22; RRBTD6_NO_PSIENDCAP): Once the round has sent everything and Psi holds every bloon left, each hold lasts at most 3 more seconds. (VERIFIED-DECOMP PsiEffect.CheckEndOfRoundCap @0x180ff9340.) gaps_abil/psi_l20 x8, rt 261.
+- P-SCRAPEVEN (2026-12-22; RRBTD6_NO_SCRAPEVEN): The Bloonscrapper's scrap explosion and magma round their damage half to even, with no synced draw (Damage.Collide, as P-DMGEVEN). The ScrapProjectile itself keeps P-SCRAPDRAW. scrapper_050_a1_twin rt 933, _sold rt 1382.
+
+### P-CANDBYID (2026-12-22, VERIFIED-DECOMP 58.2 Projectile.CollideBloons @0x180fb4690; replaces remap_moved / P-REMAPALL)
+"a bloon listed twice in collision candidates" was a test-only assert in `remap_moved`; the loop already looked every candidate
+up by id, so a normal build neither stopped nor hit the wrong bloon. The bloons are listed twice on purpose: GetInLine
+yields one at every sample of a line that meets it (P-LINEDUPS; the Dartling's lines), and Projectile.FilterBloon refuses the
+ones already hit. Candidates are now found by id only (`candidate_slot`, unit test
+`collision_candidates_follow_their_bloons`). No switch: results are the same as before.
+- P-AUTOWAIT (2026-12-22; RRBTD6_NO_AUTOWAIT): Carpet of Spikes' own Spike Storm waits for a storm already running and goes off as it ends, instead of skipping 15 s. (VERIFIED-DECOMP ActivateAbilityAfterInterval.Process @0x1810076f0.) gaps_abil/spike_050_a0_early / _moab / _twin.
+
+### Full games: seekers, Leak Danger, temple ranges, shots off the grid (2026-12-22, fullgame_hard: 8 -> 34 of 80)
+The first four landed as 834000d67. Off/on of the four together over ninja, tack, super, super_probe, sniper, sub, wizard, ace, dartling, combo,
+types_xpath_t33 and more_combo7: +cmb3778, none lost. The full-game gains come from comparing successive builds.
+- P-SEEKUNPLACED (VERIFIED-DECOMP 58.2 GetNewTarget @0x181019de0, Path.Process @0x1812af4b0; RRBTD6_NO_SEEKUNPLACED): a seeker's new
+  target comes from the segments' lists, which don't have the bloons an instant shot's pop made this frame. chutes, hedge, skates.
+- P-DANGERBEST (VERIFIED-DECOMP 58.2 FindGlobalBest @0x1812a9ea0, PercThroughMap @0x1812f3bc0, GetRate @0x180c7bd00;
+  RRBTD6_NO_DANGERBEST): Leak Danger's rate reads PathManager's First bloon, and its share of the map through the routers.
+- P-TEMPLERANGE (HYPOTHESIS from recorded ATR ranges; RRBTD6_NO_TEMPLERANGE): the temple's added attacks have the temple's own
+  range, not the data's 65; where the game sets it isn't found. With P-DANGERBEST: darkdungeons, mesa, ravine.
+- P-SEEKSAMEFRAME (VERIFIED-DECOMP, process list in creation order; RRBTD6_NO_SEEKSAMEFRAME): TrackTarget sees a bloon made after the
+  shot in the same frame where it was before that frame's move. +20 games.
+- P-SEEKREUSED (VERIFIED-DECOMP 58.2 Target.IsValid @0x180d06b60; RRBTD6_NO_SEEKREUSED): a shot thrown at a dead bloon whose object a new
+  bloon has taken aims at the new one (P-TARGETREUSED), but its Target stays invalid (IsValid compares the id it stored), so a seeker
+  flies straight until its next look. Pool order seen there (fg_hard_partyparade): Blue dies at rt 3042, and Green 43072, made later, is
+  where the throws at 3044 aim: the dead bloon's object went to it. Which freed object a new bloon takes in general is not worked out here.
+- P-OFFGRID (VERIFIED-DECOMP CollisionState.MoveNext 58.2 @0x182ac0880; RRBTD6_NO_OFFGRID): the bloon grid covers x -202..198 (40 cells)
+  and y -168..162 (33). A bloon outside sits in a far bucket, so an instant shot with a Target doesn't meet it there
+  (fg_hard_polyphemus rt 124066, fg_hard_streambed rt 121818).
+- P-VINESHARED (2026-12-22; RRBTD6_NO_VINESHARED): two Spirit of the Forest druids' zones share their mutator ids: a bloon entering the second one's zone keeps the DoT it has (its beat), and leaving either zone removes every mutator of that id. (VERIFIED-DECOMP DamageOverTimeZone.BloonEnter 58.2 @0x18102dba0, BloonExit @0x181046290.) gaps_abil/druid_050_a0/a1_twin rt 93.
+- P-ZAPNORODS (2026-12-22; now P-NORODS, the same rule from the boss batch, RRBTD6_NO_NORODS): with no live rod Thunder Charge's zapCooldown stays run out, so the first rod is zapped on the frame it is placed. (VERIFIED-DECOMP ActivateLightningRodZap.Process 58.2 @0x181139cf0.) gaps_abil/sky_050_a0_early rt 48.
+- P-MINEPARENT (2026-12-22, game_data 106, `tower_bound`; RRBTD6_NO_MINEPARENT): Brickell's sea and mega mines expire with her when she is sold. (VERIFIED-DECOMP ExpireProjectileOnParentDestroyed.Process 58.2 @0x180fe26f0.) gaps_abil/brickell_l20_a0/a1_sold rt 959.
+- P-DEFERTIE (2026-12-22; RRBTD6_NO_DEFERTIE): P-DEFERORDER for Phoenixes made on the same frame too: the first Wizard's acts first (process list in creation order). gaps_abil/wizard_050_a0_twin rt 301.
+- P-ALTKEEP (2026-12-22, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, AlternateProjectile.UpdatedModel @0x180f8e8b0; RRBTD6_NO_ALTKEEP): replaces hypothesis P-ALTRESET: an upgrade keeps the shot count of an AlternateProjectile the new model has too (same name); only a new one starts at 0. gaps_midact/ninja_003_cross rt 946.
+- P-BLITZORDER (2026-12-22, VERIFIED-DECOMP AbilityDamageAll.Activate 58.2 @0x181122d10; RRBTD6_NO_BLITZORDER): Bomb Blitz damages the bloons in the bloon factory's list order (the frame's cash is an f32 sum). more_modes/bomb_005_reverse rt 1189.
+- P-VINECASCADE = P-ZONECASCADE (theirs kept, 2026-12-22, VERIFIED-DECOMP Bloon.AddMutator 58.2 @0x1812eec30; RRBTD6_NO_VINECASCADE): a bloon entering a Spirit of the Forest zone passes the mutator to every other bloon its last pop made (childrenCreatedOut), in the zone or not. more_modes/druid_050_abr rt 2991.
+- P-PETLOCKPATH (2026-12-22, VERIFIED-DECOMP BeastHandlerUpgradeLock.IsUpgradeBlocked 58.2 @0x181029ea0; RRBTD6_NO_PETLOCKPATH): a Beast Handler's crosspath upgrade asks for water / track only for the bought path's own beast. gaps_midact/beast_300_cross rt 601.
+- P-RODMGRPOOL (2026-12-22, VERIFIED-DECOMP LightningRodEmit.Collide 58.2 @0x180fede90, Initialise @0x180fee810, OnDestroy @0x180fee980; RRBTD6_NO_RODMGRPOOL): a lightning rod is filed with the LightningRodManager its blast's pooled LightningRodEmit first cached (never cleared), so with two Skywardens a rod can belong to the other's manager. The pool is last-in-first-out, filled at the projectile factory's flush (trim as Factory`1.Flush, HYPOTHESIS for the behaviour's own pool). gaps_abil/sky_050_a0_twin rt 73.
+- P-WLWINDLIST (2026-12-22, VERIFIED-RECORDING more_modes/sky_500_abr rt 38-108; RRBTD6_NO_WLWINDLIST): Windlash copies: the Wind the lash found on the parent still stands before the lash in the copies' lists after the lash's own Wind has joined it, so P-WLCOPYENTER asks after the copy's push. Skywarden recordings' BM lines: a copy lists its mutators in the reverse of the parent's order (Lash, Wind -> Wind, Wind, Lash, 99 of 99; Wind, Lash -> Lash, Wind(, Wind), 746 of 746).
+- P-GHOSTTOWER (2026-12-22, VERIFIED-DECOMP: the bloon grid's own process 58.2 @0x181b48e30, added by CollisionChecker.MakeGrids @0x181271a80, refills it @0x182abf670 with the bloons not destroyed on the checker's turn; RRBTD6_NO_GHOSTTOWER): a bloon a tower's instant shot kills is still in the grid the next frame's collisions use, as one that dies in its own process was; when that frame flushes the factory, the new bloon that takes its object is hit there at once. overclock/oc_sub_sniper_crate rt 6351.
+
+### DONE MORE_COMBO4-7, second batch (2026-12-22, claude/sim-combo2)
+Each has its switch RRBTD6_NO_<NAME>; the code comment at P-<NAME> holds the full reasoning. D = VERIFIED-DECOMP (58.2),
+H = HYPOTHESIS (fits its recordings, no decompiled path found), else read off the recordings with the process order known.
+
+Bloon state
+- D P-ZONEORDER: a zone's slow (SlowBloonsZone) has a place in the bloon's sorted mutator list (Mutable.mutators,
+  SortedListLite Add @0x1825c0700, probe @0x180181fa0, equal priority at index len/2), so a timed slow can sit ahead of it
+  or behind. cmb2298, 3293, 3477. Replaces the first try "zone first", which was wrong.
+- D P-ZONEKEEP (@0x1815ac680, CopyMutatorsFrom @0x181275fb0): a child keeps the zone slows it was made inside. P-ZONEWIND (= P-WINDZONE, sim-types'):
+  zones slow wind-carried bloons too. P-HOVERZONEEARLY (cmb3653 rt 539).
+- D P-CHILLRADIUSKEEP (@0x180fbada0; cmb2411), P-CHILLFROZEN (immune_bypass, game_data 107; cmb2824, 2656),
+  P-KIDSONCE (cmb2700), P-CAMOBLOCK (camo_block, game_data 107; @0x1810307c0, @0x18156bb20; cmb3291).
+- D P-OFFTRACKSPEED (@0x1812f42b0; cmb3351), P-WLBEFOREMOVE (cmb3383), P-KNOCKMOVED (cmb2177), P-WINDTRANCE (cmb2639).
+- P-HELDMUTATED: "Wind" and "chipping_mutator" count for FilterMutatedTarget (cmb2110).
+Bloonscrapper
+- (P-SCRAPSTALE / P-SCRAPPOOL and the factory: sim-bosses' version, this batch's own was dropped in the merge.) P-SCRAPTRANCE (cmb2855), D P-SHREDTRUNC (@0x1815591c0; cmb3577, 2188),
+  D P-HOVERMINRANGE (@0x1810d5460; cmb2426), D P-HOVERBASEID (@0x18105ca00 compares baseId: RainbowRegrow, BfbFortified ...
+  boost the hover; cmb3748, 2393).
+Targeting
+- H P-ACIDFIRST: an upgrade that brings the Alchemist's acid pool supplier makes its points that step but throws none
+  (cmb3906 rt 221); not in a tower's first steps, where the game throws at once (Alchemist x-x-3+ from rt 1).
+- D P-SEEKONTRACK (Path.Process @0x1812af4b0 files only offTrackCount 0; cmb3621), H P-SEEKTRANCECELL (cmb2639),
+  D P-GYROFFTRACK (@0x1810fa9e0; cmb3604), P-DRONELEADCACHE (GetGlobalBest @0x18131a3e0; cmb3322, 3736),
+  D P-CAMOTARGET (camo_if_target, game_data 107; @0x180f294d0; cmb2737), D P-PTRCLOSE (@0x18110b270; cmb3523),
+  D P-NOTARGETBOTH (@0x1812ad2a0; cmb3756), D P-PATHTHROWCACHE (@0x18128fb80, @0x181134800; cmb3916),
+  P-UPGRADETRACK (cmb3241).
+Shots
+- D P-HOOKRAISE (BaseEmit @0x180f2dd80; cmb2626, 2657), D P-BREWTOWERZ (same; cmb3559), H P-LINEZROUND (cmb3202),
+  P-CARRYLAG (cmb3225, 3024, 2098), D P-BIRDHITPREV (@0x180facb50; cmb3631), P-BIRDSEQ (cmb2754),
+  P-DEFERTURN (cmb3803; since the merge with pubsync the same thing is P-DEFERPLACE, its switch RRBTD6_NO_DEFERPLACE).
+  P-BIRDHITPREV changes only what the destroy event reads; moving the bloon itself misplaced its first child
+  (cmb3751 rt 350, cmb2376, cmb2300).
+- P-HELDPOP: a bloon a bird carries stays off the track through its pop (cmb3190 rt 287). P-ARRIVEPASS: an
+  ArriveAtTarget shot that is due expires after the whole collision pass, so a kill later in the pass can still
+  retime it (cmb3305 rt 381). H P-UNITEDPET: a Beast Handler's beasts share United In Our Differences, an Engineer's
+  sentries don't (cmb2050, 3157, 2014, 2595; cmb0161). P-GALVREADY: each galvanized stage is a new behaviour with no
+  chain cooldown (cmb2811 rt 171).
+- P-INTVMROT: CreateProjectileOnInterval's look for a target turns a MOAB's circles by the rotation the bloons listed
+  before the projectile left on the family (cmb2948 rt 566, 640: a Druid's Ball Lightning).
+- D P-CONTACTARCROT (ArcEmission.GetDirection @0x180c37590): a contact's ring starts at the tower's rotation - angle / 2, a
+  full circle too, so random lifespans go to the right directions (cmb3618).
+Map, placement, cash
+- D P-WINDING (@0x1812626f0, @0x18125f650; cmb2526), P-CREATEKEEPZ (Map.CreateArea moves no towers: Covered Garden's
+  windows; cmb3687, 2640), D P-RANDPOSINACTIVE (@0x1812ab500; cmb3057, 3708, 2829), H P-RANDPOSPLATFORM (cmb0940, 1031),
+  D P-PETPROCESS (@0x180d00340; cmb3803, 3612, 3631), D P-BOUNTYCITY (@0x1810796d0; cmb3817).
+- D P-AREATAKES (Map.CanPlace @0x181290f00 -> CanHaveTowerSize @0x18128fe80; map_mechanics 30, map.json areas' "takes"):
+  an area can take some tower sizes, sets or names only. 17 maps, One Two Tree's plots (one class each) and Encrypted's,
+  High Finance, Midnight Mansion, Mesa ... The clone let any tower stand there, for the player too. cmb2611. Not done: the
+  same filters on a custom map's own props (custom_maps.rs).
+- Harness only: P-PLACEDZ (cmb3473), P-STARTWROTPTR (@0x18110fb90; cmb3073; a gear at half a quarter turn, cmb0602).
+Necromancer Wizards (x-x-5)
+- D P-GRAVELAYERS: layerCountOffsets are no part of what the graveyard gathers (Super Ceramic 9, not 95; Bfb 149, not
+  1525; cmb3066 rt 922, cmb3978 rt 1543). D P-NECROSTL (Path.DistanceToPointSTL @0x1812adad0): undead start between the
+  path's spawn and leak distances (cmb3907 rt 3245). P-NECROANY: an untargetable bloon alone starts no wave (cmb3799).
+- D P-PRINCECHECK (PrinceOfDarknessEmission.Emit @0x180f3ad70): the Prince's own undead take RBE without a new look at the
+  damage and rate stacks (cmb3066 rt 923).
+- D P-ROTONTHROW (RotateToTargetModel.rotateOnlyOnThrow, game_data 115, tools/rec/patch_rot_on_throw.py): such an attack turns its
+  tower at the throw's start and at the release only, not on every wind-up frame (cmb3272, cmb1688 rt 1805: the Alchemist's Shrink).
+- D P-MORPHDAMAGE, second part: a MOAB the shrink destroys whole costs the splash its pierce like any hit (cmb3688 rt 634, cmb0719
+  rt 1844, cmb2656 rt 2443).
+- D P-BRITTLEPRIO (@0x181508030): AddBonusDamagePerHitToBloonModel's mutators have priority 0, all others 1 (freezes 5), so they stand
+  last in the bloon's list and shift the place of every new one (cmb2919 rt 3245: a popped Green's splat before its shards).
+- D P-HELDNOROT (@0x1812f42b0): a bloon off its track (in a Gyrfalcon's claws) has no SetRotation, so the family's shared circles keep
+  the last walking bloon's rotation (cmb2346 rt 2467).
+- P-BRITTLEDUP: Embrittlement / Super Brittle / the taunt (cascadeMutators false) and their property effect go in as a second timed
+  mutator, only the first of an id counts (cmb2919's BM lines).
+- P-POPEMITORDER: shards and splats of a popped bloon come out in the order their behaviours were put on, not the mutator list's
+  (cmb2919 rt 3243, two bloons with either order).
+- D P-PRINCEBUCKETS (@0x180f3ad70): the Prince's pierce leaves every round's graveyard store that holds more than it, not
+  only the oldest (cmb2590 rt 2124).
+- D P-ACIDMODEL (@0x1810da040, @0x181134800): a model change (Etienne's UAV's camo sight) shuffles the Alchemist's own track
+  points again (cmb3272, cmb1688 rt 3).
+- D P-PRINCESTACKED (@0x1810abca0, @0x1812703c0, @0x18154fbb0, @0x18154fc90): the zombie buff only multiplies
+  lifespanFrames; every mutator after it clones the model, which works them out from lifespan again, and the model
+  comparison doesn't look at them. So a rate stack (100 RBE) ends the undead's longer life at once, the Prince's own
+  weapon's only when its damage changes (300 RBE), and it stays so (cmb3443 rt 712, cmb1623, wizard_005_t46).
+- P-PUSHHELD: a bomb's PushBack also moves back the track distance of a bloon in a bird's claws (cmb2346 rt 1933).
+- P-DEADLINEAGE: copies keep their parent's layers also when the parent's own object is destroyed; replaces P-DEADCOPIES (cmb2461
+  rt 2255, mortar_250's BL lines).
+- D P-INSTANTNOOFF (= P-INSTANTNOCIRCLE) (@0x180fe79d0): an instant shot whose target is gone goes to the bloon's own last spot, without the circle
+  offset it was aimed with (cmb2066 rt 1430).
+- P-MORPHDAMAGE: the Bloon Master's shrink adds the bloon's bonusDamagePerHit (an embrittled MOAB is destroyed whole, paying
+  its 64 Reds; cmb0719), and a DamageOverTime due that frame ticks on the new Red (OnDestroy @0x181324270 runs CheckTick;
+  cmb2656, cmb3688). OPEN: why its Rubber to Gold pays nothing on top.
+- P-ARRIVETURN: a potion arriving as an older tower's own turn kills its target bursts that frame (cmb3236 rt 747).
+- D P-NECROLAZY (@0x1810fd170, b__0 @0x181104cd0): the Necromancer attack's second weapon of a frame raises its undead on the
+  next path when no bloon is on the way (cmb3978 rt 2983).
+- D P-POPEMITDUP (@0x180fa6400, @0x181275420): an EmitOnPop mutator (GlueDegradeSplat, Ice shards) over one of its id is a
+  second TimedMutator, the first in the list acts (cmb3818 rt 834, cmb2919 rt 2591).
+- P-HELDCELL: a bloon a bird carries is filed in the BloonGrid at its frame-start spot (cmb2067 rt 858).
+- H P-ZONEKEEPHOVER: a child made this frame is tested against the hover's zone where the hover moved to (cmb1493 rt 676).
+- P-SEEKCARRY: a seeking shot turns for a target a scrapper or bird took after the shot was made where that was a frame
+  ago (cmb3924 rt 3143). P-SEEKLEAKLOOK: a target that leaves this frame after the shot's turn is kept by a look too
+  (cmb3250 rt 1881). P-SEEKDOTPOS (= P-DOTGONESEEK, sim-fullgame'): so is one its own damage over time destroys that frame (cmb3777 rt 2170).
+- **TYPE sets with a Village / Alchemist, second batch (2026-12-22):** off / on of the 16 switches (build fed376439, data 79d):
+  types_buff_t20 252 -> 257, t28 245 -> 257, t33 253 -> 257, t62 245 -> 257 of 258, mkt_primary 164 -> 168/174, more_combo5
+  415 -> 418/493, cmb0895; 41 newly match, nothing newly differs (ice, mermonkey, druid, scrapper, ninja, heli, glue, engineer,
+  alch, desperado, bad, 120 of more_combo0 / 1).
+  P-SECONDARYTYPE (RRBTD6_NO_SECONDARYTYPE, VERIFIED-DECOMP DamageTypeSupport Mutate 58.2 @0x18104cbc0, acid dip
+  @0x181504640: every GetDescendants<DamageModel> of the tower model): a MultiEmissionModel's secondary projectile gets
+  the damage-type buff and the dip; scrapper_002_v030_t28 rt 25 (SuctionProjectile takes Lead 462).
+  P-SHREDTYPE (RRBTD6_NO_SHREDTYPE): the Bloonscrapper's shredHit projectile too; the same recording, rt 95.
+  P-BIRDTYPE (RRBTD6_NO_BIRDTYPE): a Beast Handler bird's attack filter too; beast_002_v030_t28 rt 59 (Lead 459).
+  P-BREWSPENT (RRBTD6_NO_BREWSPENT), corrects P-BREWMODEL: a brew gone with its last shot changed the model before that
+  shot's own CalcRateFrames, so the rate is not worked out again a frame later; desperado_200_a200_t20 rt 242 / 280.
+  P-BREWREMAKE (RRBTD6_NO_BREWREMAKE, VERIFIED-DECOMP Bloonscrapper.UpdatedModel @0x18102d2f0 -> UpdateProjectile
+  @0x18102d200): a brew landing (once the projectiles have run) or running out (after the shot's projectiles) remakes the
+  standing shredHit projectile; scrapper_000_a200_t20 rt 19 / 294 (PO lines).
+  P-SCRAPDOT (RRBTD6_NO_SCRAPDOT): a DoT put on before the bloon's scrapper hold ticks before the hold moves it;
+  scrapper_000_a200_t33 rt 390. P-WINDDOT (RRBTD6_NO_WINDDOT): the same for a younger MoveWithWind carry; rt 2335.
+  P-UNFILTERLIST (RRBTD6_NO_UNFILTERLIST, VERIFIED-DECOMP SupportRemoveFilterOutTagModel / disableWhenSupportMutatorIDs):
+  a x-3-0 Village (or Striker Jones) switches off only the FilterOutTags that list its mutator (Mermonkey 4-x-x Lead,
+  Mortar x-x-2+ burn), not an attack's Moabs filter; scrapper_000_v030_t62 rt 244 aims at Purple 1008, not the MOAB.
+  P-SHREDIMMUNE (RRBTD6_NO_SHREDIMMUNE, VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30, Bloonscrapper.Process
+  @0x18102c820): a shred on a bloon immune to it destroys the standing projectile, the next Process makes another;
+  scrapper_002_a200_t28 rt 364.
+  P-GROWBLOCKLIST (RRBTD6_NO_GROWBLOCKLIST, VERIFIED from the recordings types_buff_t28/62 engineer_002_v020, S lines): a
+  GrowBlock is a mutator in the bloon's list, so it moves where the next one is inserted.
+  P-SHREDCOPY (RRBTD6_NO_SHREDCOPY, VERIFIED-DECOMP CollisionChecker 58.2): BloonGrid is filed anew (@0x182abf670) only by a
+  handler (@0x181b48e30) on the checker's own process event, once a frame; that it runs right after the collision pass is
+  INFERRED from the order the handlers are added in. The copies a shred makes later in that frame miss the next
+  pass (`shred_new`); scrapper_002_a200_t20 rt 149, scrapper_000_a200_t20 rt 2960.
+  P-TOWERGRID (RRBTD6_NO_TOWERGRID, the same decompile; replaces the hypothesis P-HELDCELL and covers P-TRANCECELL /
+  P-WINDCELL): a tower's search among off-track bloons has the cells they were in as this frame began, not the frame
+  before; scrapper_002_a200_t28 rt 146 (held 464, not its copy 548), more_combo5/cmb2874.
+  P-BREWLATE (RRBTD6_NO_BREWLATE), corrects P-BREWMODEL and P-BREWREMAKE: a potion lands in its own Process, after the
+  tower's turn and the bloons' moves, so the rate (BloonDistanceRateBonus, Standoff, Vagrant) comes from where the bloons
+  went (W lines of desperado_200_a200_t62: 44, 66, 65, 64, 67 at rt 19, 619, 1219, 1819, 2419) and the
+  scrapper's standing projectile is remade after its shred (scrapper_002_a200_t62 rt 1819: 5426 hits, then 6661).
+  P-FREEZEBYPASS (RRBTD6_NO_FREEZEBYPASS, VERIFIED-DECOMP, the Mutate of P-FREEZEUNIMMUNE): the damage-type buff
+  reaches an effect's parentDamageModel too. No recording depends on it alone.
+  P-STALECHARGE (RRBTD6_NO_STALECHARGE, VERIFIED-DECOMP Bloon.AddMutatorForNumLayers 58.2 @0x1812ee900,
+  DepleteMutatorsForNumLayers @0x1812f0aa0, ResetMutatorChargeCountForId @0x1812f49a0, RemovedMutator @0x1812f48c0,
+  CopyMutatorsFromBloon @0x1812ef650, OnDestroy @0x1812f3810): `ObjCharges` keeps every chargedMutators entry of a pooled
+  bloon object in order. An entry put on after the bloon was destroyed stays for the next bloon in the object. A
+  refresh puts the first entry of the id back to that entry's own count; a pop lowers all, and one at 0 removes only the
+  very mutator it was made for (ice_052 rt 2793: the 1-layer pulse's entry runs out under the 180-frame freeze,
+  which stays). A second TimedMutator of an id has its own entry (cmb2697 rt 1096).
+  Of two TimedMutators of one mutator, RemoveMutator (@0x181277250) takes the first listed (cmb2787 rt 937, 943). A copy's own leftovers sit out the
+  hit that makes it (cmb0895 rt 3179).
+  P-CASCADEKEEP (RRBTD6_NO_CASCADEKEEP, the same decompile): a copy that has the mutator without an entry gets none by
+  cascade; ice_200_a200_t28 rt 765 (Permafrost stays on 837).
+  Off, HYPOTHESIS P-BREWAIRRESET (RRBTD6_BREWAIRRESET=1): a dip going on or off makes the plane pick its path again;
+  ace_020_a200_t20 still differs from rt 506, with more frames differing when it is on (22, 11 without).
+- P-ROTONTHROW (2026-12-22, VERIFIED-DECOMP RotateToTarget.Process 58.2 @0x18110d630; RRBTD6_NO_ROTONTHROW; game_data 106 `rotate_on_throw`): with RotateToTargetModel.rotateOnlyOnThrow (Caltrops, Wall of Fire, Rubber to Gold, Shrink Potion, Unstable Concoction x-4-x+, Scrap Attack, the Bomb Paragon) the tower turns only as a throw starts and as it releases, not in between. overclock/ub_alch_005 rt 3126.
+
+- P-STRONGLASTSEG (2026-12-22, clone key fix; VERIFIED-DISASM order TargetStrong.GetTarget @0xe0dfa0; RRBTD6_NO_STRONGLASTSEG): Strong keeps the path's leader first on the last segment too, whose centre is
+  past the leak (until_leak < 0 outscored the leader's bonus). more_modes/alch_005_reverse rt 3001; it only showed with P-ROTONTHROW.
+
+- P-RODMGRLIST (2026-12-22, VERIFIED-RECORDING: sky_050_a0_twin now matches; Factory`1.Flush 58.2 per type; RRBTD6_NO_RODMGRLIST): the pooled LightningRodEmit behaviours are flushed over their own factory list, not the projectile list. gaps_abil/sky_050_a0_twin rt 393.
+
+- P-WLCOPYWIND (2026-12-22, VERIFIED-RECORDING, BM lines; RRBTD6_NO_WLCOPYWIND): a copy of a carried bloon that a lash hit is pushed by the lash's Wind (10 - 20), the first in its list, not by the older vacuum's (20 - 40). more_modes/sky_500_abr rt 211.
+
+- P-WLFIRSTWIND (2026-12-22, VERIFIED-RECORDING, BM / WM lines; RRBTD6_NO_WLFIRSTWIND): a bloon the vacuum's Wind carries goes on at the lash's speed once a lash hits it: the lash's Wind is listed first. more_modes/sky_500_reverse rt 1074.
+
+- P-WLWAITWIND (2026-12-22, VERIFIED-RECORDING, BM / WM lines; RRBTD6_NO_WLWAITWIND): a WindModel hit on a bloon whose lash Wind is still waiting (P-WLNESTED) pushes and carries by the lash's Wind when that is listed first (an even number of other mutators). types_t46/sky_400, sky_500, sky_502, sky_520, types_t60/sky_520, more_modes/sky_500_abr rt 473.
+
+- P-SPIRITUPGRADE = P-UPGRADEZONE (theirs kept, 2026-12-22, VERIFIED-RECORDING; RRBTD6_NO_SPIRITUPGRADE): a Druid upgraded to x-5-x in a round has its vine zones run after the bloons already out have moved. gaps_midact/druid_030_up2 rt 934.
+
+- P-EJECTUNFILED (2026-12-24, `RRBTD6_NO_EJECTUNFILED`; VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): a bloon a Bloonscrapper blows out goes from its hold into the wind with offTrackCount up throughout,
+  so it is on no track segment in that collision pass either and a bouncing shot takes a filed one first (_toplevel/rt_0486 rt 3494: Red 14466, 12 off, not Blue 14154, 4 off).
+- P-HEXBOOST (2026-12-24, `RRBTD6_NO_HEXBOOST`; VERIFIED-DECOMP HoverMovement.OnBloonDestroy 58.2 @0x18105cbe0): a MOAB that Ezili's hex finishes whole speeds the Bloonscrapper's hover up as any destroyed bloon
+  (_toplevel/rt_0416 rt 3070: + 5 %, seen in the blasts at 3073).
+- Evidence for P-MORPHSTAMP to P-CAMOCLONEKIDS (build 71ad22d7c, data 148; 213 recordings, off -> on): _zz_c47f 91 -> 91/100, _zz_c47e 101 -> 101/110, _zz_lost9 1 -> 2/3, newly differ none. Whole recordings that now match: _toplevel/rt_0486,
+  cov_economy/cov_cash_04 (103734 frames), cov_knowledge/cov_mkcash_07 (90950, with its mask's file made by the new exporter). rt_0416 first differs at rt 3454 (was 2607). Against a build of pubsync 0637460ba (fe62ae2b5), 439 recordings: cmb2072, cmb2215, cmb2737 newly match, none lost.
+- Merge of 2026-12-24 (sim-combo2 with pubsync 0637460ba), rules both sides had found: P-SPEEDSLOWLIFE stands for P-SLOWCOPY (that took every speed support, so a Village's too, whose loaded maxDistance stays);
+  P-GLUEMUTR for P-SLOWMUTR and P-STORMMUTR (glue only); P-MODELFILTERS for P-SINGLEFREE; P-RANDPOSZ for P-RANDPOSHEIGHT; P-BOUNCELINEZ for P-RETARGETZ; P-ZAPTIE's check count for P-ZAPSAMPLE;
+  P-PHOENIXNOAREA (cited) for P-PHXNOAREA; P-YOUNGCIRCLE (cited, every weapon) for P-YOUNGHELIAIM.
+- P-THRIVETOWERS (2026-12-24, `RRBTD6_NO_THRIVETOWERS`; VERIFIED-DECOMP ThriveMutator.Mutate 58.2 @0x181281d20, Thrive.Activate @0x180f42a60): while Thrive runs every tower's model earns more: CashModel.minimum / maximum,
+  GiveCashOnPopModel's two amounts and PerRoundCashBonusTowerModel.cashPerRound x ThriveModel.cashScale (1.25; 1.3 with Supa Thrive), EatBloonModel.rbeCashMultiplier (m - 1) x it + 1. A Monkeyopolis's own cash per crate
+  is not raised unless it was made after the Thrive (a newer mutator of one priority acts first). No recording has such a tower under Thrive: wanted, Farm 0-0-0 / 0-3-0 / 5-0-0, Buccaneer 0-0-3, Engineer 0-0-4 (trap), Alchemist 0-0-4.
+- P-LINESAMPLE (2026-12-24, as P-ZAPTIE's check count, CollisionGrid.GetInLine 58.2 @0x182abfb70 and a stable OrderBy; `RRBTD6_NO_LINESAMPLE`): a tower's plain line takes bloons equally far in the order its samples met them.
+- P-PREEMPTDESC (2026-12-24, `RRBTD6_NO_PREEMPTDESC`; VERIFIED-DECOMP PreEmptiveStrikeLauncher.Launch, CallToArmsMutator.Mutate 58.2 @0x181274ad0):
+  a Submarine x-5-x's Pre-emptive Strike emits the launcher model's own projectile, so Homeland Defense (pierce x 2) and the other mutators of every
+  ProjectileModel change it (_toplevel/rt_0570 rt 948, rt_0099 rt 1026: blast pierce 200). The Paragon's Final Strike by the same code; Call to Arms
+  itself never reaches a Paragon (P-CTAPARAGON, now in `desc_pierce` too).
+- P-DESTROYTICKBONUS and P-POPTICKBONUS are one rule found twice; with both, a MOAB pop's last burn tick had its bonus twice (rt_0111 rt 970,
+  46 for 48). At a MOAB's pop only P-POPTICKBONUS counts now (the mutators still on, in the order they go).
+- P-TIMEDMUTCLOCK (2026-12-24, `RRBTD6_NO_TIMEDMUTCLOCK`; as P-MUTROUNDTIME, Mutable.RemoveExpiredMutators 58.2 @0x181277070): the buffs a tower gets
+  from an expiring projectile (Gwendolin's Heat It Up, Firestorm) count on roundTime. Replaces P-EXPIREBUFFLEN, a frame too many wherever
+  no held frame fell in the buff (rt_0113, rt_0157, rt_0535, rt_0631 rt 1671; hr_gwendolin_l10_team and rt_0142 have one).
+- P-EXPIRECARRYLAG (2026-12-24, `RRBTD6_NO_EXPIRECARRYLAG`; as P-INSTANTWIND): an Instant shot's expire projectile goes where its carried bloon
+  was at the shot's own Process (rt_0274 rt 460).
+- P-RANDTBEST (2026-12-24, `RRBTD6_NO_RANDTBEST`; Targetting.GetTargets 58.2 @0x18131ac50): RandomTarget (Bloon Trojan) draws from the leader,
+  then the segments' bloons, then the off-track ones (rt_0675 rt 983, rt_0618 rt 814).
+- P-CHILLSLOT (2026-12-24, `RRBTD6_NO_CHILLSLOT`; SortedListLite.Add 58.2 @0x1825c0700): a Skywarden's Chilled counts in the mutator list, so a
+  second stun can go in behind the first and outlast the pop (_toplevel/rt_0303 rt 2060).
+- P-PINMUTR (over the unique branch too, beside P-PINMODEL; 2026-12-24, `RRBTD6_NO_PINMUTR`; Bloon.RemovedMutator 58.2 @0x1812f48c0 compares the object): a buffed Engineer's pin (more layers)
+  is another mutator than its plain one (_toplevel/rt_0647 rt 2410).
+- P-CARRYLATEDEATH (2026-12-24, `RRBTD6_NO_CARRYLATEDEATH`; CarryProjectile.OnDestroy, as P-CARRYDESTROY): an Icicle whose bloon a hit destroys
+  after the Icicle's own turn (lightning as it arrives) is gone in that frame (_toplevel/rt_0434 rt 4316).
+- P-SECONDARYDAMAGE (2026-12-24, `RRBTD6_NO_SECONDARYDAMAGE`; VERIFIED-DECOMP DamageMutator.Mutate 58.2 @0x1815a0130, BeserkerBrewMutator.Mutate
+  @0x1811bf5d0, every DamageModel under the tower): Biohack's and a brew's damage also go on a MultiEmission's secondary projectile (a
+  Bloonscrapper's SuctionProjectile 3 -> 5, _toplevel/rt_0618 rt 602).
+- P-DESTROYTICKHP (2026-12-24, `RRBTD6_NO_DESTROYTICKHP`; VERIFIED-DECOMP Bloon.UpdatedModel 58.2 @0x1812f6220): a DamageOverTime that goes with its
+  mutator (a zone left, run out, taken off by a hit) ticks once more inside UpdatedModel, between the read of the old maxHealth and the rescale of the
+  health, so a layer bared by that tick has (int)(health / old x new): a Ceramic popped to a Black leaves a Black of 0 (_toplevel/rt_0637 rt 332).
+- P-PCTFLOAT (2026-12-24, `RRBTD6_NO_PCTFLOAT`; VERIFIED-DISASM DamagePercentOfMax.GetDamageAdditive 58.2 @0x180fdba90): Grand Sabotage's 25 % isn't cut to
+  a whole number (Ghidra writes a float return as `(uint)`); Damage.Collide rounds the sum half to even. A Bfb of 854 has 640 left (_toplevel/rt_0190,
+  rt_0618 rt 1898), a Moab of 1050 still 788.
+- P-CAMOCLONEKIDS (now P-CAMOCLONE, the same rule; 2026-12-24, `RRBTD6_NO_CAMOCLONE`; VERIFIED-DECOMP EmissionCamoIfTargetIsCamo.ProjectileModelMod 58.2 @0x180f294d0): a Submarine x-2-x's shot at a shown camo bloon is a clone with every FilterInvisible of its
+  descendants off, so what it leaves hits camo too (_toplevel/rt_0416 rt 3231, the Ballistic Missile's explosion).
+- P-YOUNGCIRCLE (2026-12-22, VERIFIED-RECORDING, ATP / HM lines; RRBTD6_NO_YOUNGCIRCLE): a Heli's new weapon that takes a MOAB by its front collision circle aims at the circle, not the centre. gaps_midact/heli_200_up2 rt 928.
+
+- P-HOVERSLOWSLOT (VERIFIED-DECOMP Mutable.AddMutator's insert / ApplyMutation 58.2 @0x1812758b0; off until replayed: RRBTD6_HOVERSLOWSLOT=1): the
+  0-0-4 / 0-0-5 Bloonscrapper hover's zone slow has its own place in the bloon's mutator list; on a MOAB, whose hit slow of the same id
+  is x1, it slows only from in front of it. scrapper/scrapper_004 rt 546.
+- P-PAUSECLEARHELD (VERIFIED-DECOMP SetMainAttackPaused 58.2 @0x18102cea0; RRBTD6_NO_PAUSECLEARHELD): a full Bloonscrapper drops the
+  MoabCloseAttack's Target too, so it stops turning to the held MOAB. scrapper/scrapper_400 rt 80.
+- P-SCRAPKILLALL (VERIFIED-DISASM ScrapProjectile.Collide 58.2 @0x181001340; RRBTD6_NO_SCRAPKILLALL): the 0-5-0's magma kills a bloon at
+  100 health or less with its children (distributed, blocker overridden). _scrapper_582/scrapper_150 rt 145.
+- P-SEEKLEAKKEEP (off until replayed: RRBTD6_SEEKLEAKKEEP=1): a homing shot's look on the frame its newer Target leaks keeps it and turns once more
+  (process order). gaps_stack/wizardmonkey_homeland rt 1095.
+- P-CAMOBLOCK (VERIFIED-DECOMP CamoBlockZone 58.2 @0x181030500 / @0x1810307c0, RemoveCamoMutator @0x18156bb20; off until replayed: RRBTD6_CAMOBLOCK=1;
+  game_data 111 `camo_block`): ten Skywarden models switch the camo of bloons in the tower's range off while they are there; leaving
+  or entering also re-applies the bloon's mutators (P-WLNESTED). more_modes/sky_500_abr rt 1286. Its overlay isn't drawn yet, and
+  the "Camo" tag the mutator takes off isn't modelled. P-WLCOPYOFCOPY's marker was cleared before it was read; fixed.
+- P-UCAVNOUAV (VERIFIED-DECOMP UCAV.CanUseAbility 58.2 @0x1811a20d0; RRBTD6_NO_UCAVNOUAV): Etienne's UCAV can't be called before the
+  UAV is out. gaps_abil/etienne_l20_a1_early rt 1.
+- P-SHREDUNSEEN (VERIFIED-RECORDING; as P-SHREDCOPY / P-VISUNPLACED; RRBTD6_NO_SHREDUNSEEN): the children a Bloonscrapper's shred
+  puts on the track can't be its target that same frame. more_modes/scrapper_500_abr rt 2428.
+- P-EMPTYNOTARGET (VERIFIED-DECOMP Weapon.Process 58.2 @0x180f52080, ClearTarget @0x1810d5a80; RRBTD6_NO_EMPTYNOTARGET): a clip-emptying
+  shot leaves its attack's hadValidTarget off, so the Desperado's pistol goes on. more_modes/desperado_005_reverse rt 3081.
+- P-SPREADFROMZ (VERIFIED-RECORDING, P lines' z; RRBTD6_NO_SPREADFROMZ): what a Supply Drop crate scatters starts 2 above the ground
+  the crate lies on and lands 2 above its own point's, timed over that 3D way. overclock/ub_paragon_sniper, oc_paragon_sniper rt 4198.
+- P-DECKZ (VERIFIED-RECORDING, W rotations; RRBTD6_NO_DECKZ): a tower on another tower's area (Lake, ship's deck) stands at
+  the area's height for its aim. powers_pro/pro_lakepro_path0/1/2 rt 1364.
+- P-ARRIVEPASS (order as P-ARRIVEDOT / P-ARRIVENOW; RRBTD6_NO_ARRIVEPASS): a potion due on its bloon the frame a later shot
+  of the same collision pass pops it is retimed and flies on. gaps_stack/ninjamonkey_drumsbrew rt 2159.
+- P-YOUNGHELD (VERIFIED-RECORDING, ATP / HM lines; RRBTD6_NO_YOUNGHELD): the Target a Heli's new weapon finds is the attack's,
+  its circle offset kept, and turns the heli on the frames no weapon looks. gaps_midact/heli_200_up2 rt 952.
+- P-WLWAITCOPY (VERIFIED-RECORDING; RRBTD6_NO_WLWAITCOPY): a later hit's copies of a bloon P-WLWAITWIND pushed are pushed by
+  the WindModel's Wind (20 - 40, twice the speed), first in their reversed list. types_t46/sky_400 rt 1938.
+- P-WLCOPYOFCOPY (VERIFIED-RECORDING, BM lines; RRBTD6_NO_WLCOPYOFCOPY): the copies of a carried Windlash copy (list Lash,
+  Wind, Wind) have the reverse list, Wind first, and stay inactive within 10 of the entry. types_t46/sky_500 rt 536.
+- P-WLFIRSTGONE (VERIFIED-RECORDING, BM / WM lines; RRBTD6_NO_WLFIRSTGONE): P-WLFIRSTWIND also when the bloon had an
+  earlier lash whose own Wind has ended since (windActive stays on). more_modes/sky_500_abr rt 212.
+- P-HOVERZONETURN (RRBTD6_NO_HOVERZONETURN): the 0-0-3+ Bloonscrapper's slow zone, for bloons that move within the
+  towers' turns (older than a later tower's attack), is where the hover is once it has moved this frame
+  (_etchk_rec cmb3653 rt 538, cmb3949 rt 993).
+- P-LEAKRATENOW (RRBTD6_NO_LEAKRATENOW): Elite Defender's Retaliation (and the Sniper paragon's) works its new rate
+  out inside Bloon.Leaked, the leaking bloon still targets[First] and past the exit, so its danger is just over 1
+  (LeakDangerAttackSpeed.GetRate 58.2 @0x180c7bd00; oc_paragon_sniper rt 5912 `Q leak 1.875 0.8986768`, 54 frames,
+  clone 55 off the next bloon).
+- P-TRACKLATE (2026-12-22, VERIFIED-RECORDING, R lines; RRBTD6_NO_TRACKLATE): an attack newer than a later tower's remakes its track point list in its own late turn, after that tower's draws. powers_pro/bfp_pro_top rt 2397 (seen as the wrong peel spot at 2404).
+
+- P-REGROWSPOT (2026-12-22, VERIFIED-DECOMP ArriveAtTarget.SetTarget 58.2 @0x180fad7e0, an invalid Target starts at perc 1; RRBTD6_NO_REGROWSPOT): the banana a RegrowBananaSkin gives back lies where the skin was. powers_pro/bfp_pro_bureau rt 487.
+
+- P-TRACKINTURN (2026-12-22, VERIFIED-RECORDING, R lines; RRBTD6_NO_TRACKINTURN): a second attack's track point list (a Ninja's Caltrops) is remade in that attack's own turn, after the earlier attacks' shots of the frame. gaps_stack/ninjamonkey_brew rt 980.
+
+- P-RARCEQUAL (2026-12-22, VERIFIED-DECOMP ArcEmissionModel.IsEqualAfterReferenceCheck 58.2 @0x18159f980, Entity.AddBehaviorsOrUpdateModels @0x1812735f0; RRBTD6_NO_RARCEQUAL): a RandomArc weapon emission
+  with angle 0 keeps its full randomAngle under a spread buff (Take Aim, power zones): the equality test ignores randomAngle, so the emission isn't updated. overclock/takeaim_030_super + 040 rt 2777 (Super Monkey, 8 degrees).
+- P-CREATEDALL (2026-12-22, VERIFIED-DECOMP Bloon.Degrade 58.2 @0x1812f0160; RRBTD6_NO_CREATEDALL): childrenCreatedOut holds every bloon a hit leaves, however many layers down (the clone kept the last layer's only), so
+  P-VINECASCADE and P-SNATCHSIB reach all the siblings. more_modes/druid_050_abr rt 2990 (16 Greens of one CeramicFortified).
+- P-WLREENTER (2026-12-22, VERIFIED-DECOMP Bloon.IsBloonValidForPushback 58.2 @0x1812f28a0; RRBTD6_NO_WLREENTER): a Windlash copy still carried within 10 of the path's entry when its interval runs out is refused again, not marked
+  active; it is pushed the first frame past the entry. more_modes/sky_500_abr rt 93.
+- **Full games on one spot, second batch (fullgame_hard, 2026-12-22, claude/sim-fullgame):** each with RRBTD6_NO_<NAME>.
+  - P-PATHTHROWCACHE (VERIFIED-DECOMP 58.2 Map.UpdateActivePaths @0x1812a0580, PathActiveAction @0x1812c8860, Map.BlockersChanged
+    @0x18128fb80, TrackTargetSupplier.ThrowCacheUpdated @0x181134800): a path switched on or off, or an area with blockers made or
+    destroyed, makes every tower's track points again and shuffles them. quarry, onetwotree match; first difference in
+    midnightmansion 2138 -> 48496, shipcapture 1010 -> 85655, sunsetgulch 47874 -> 75291, cargo 45594 -> 123892, workshop 45802 -> 56888.
+  - P-STUNABILITY (VERIFIED-DECOMP BehaviorMutator.StunTower 58.2 @0x181270ac0, Ability.IsReady @0x181126900, Ability.Process
+    @0x181127a00): a tower Glacial Trail froze can't use abilities and their cooldowns stand still. glacialtrail 15588 -> 16723.
+  - (P-KILLNOOBJ was the same fact as P-UNMADELAYER; dropped.)
+  - P-EARLYSPAWNUNSEEN (VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): a spawn made during the towers is on no segment yet, so no
+    tower sees it that frame. fourcircles, blons rt 17078.
+  - P-UNTILLEAKALL (VERIFIED-DECOMP Splitter.get_MaxDistUntilLeak 58.2 @0x1812a2610): the distance to the leak runs over closed paths
+    too. ancientportal 7421 -> 69588.
+  - P-AREASELLAIR (VERIFIED-DECOMP Map.DestroyArea 58.2 @0x181295230): an area that goes sells the towers placed on it (their
+    AreaPlacedOn), not planes flying over.
+  - P-PLANENOAREA (HYPOTHESIS, geared rt 1004): a temple's planes stand on no area, so the gear doesn't carry them.
+  - P-PLANEZONES (HYPOTHESIS, geared rt 1175, 2097): a plane that enters or leaves a support zone takes a catch-up step, also
+    when its temple is still inside (the temple's share of that zone stays on the plane: ATR 12999999 kept at rt 1175). geared 1175 ->
+    3137 or later.
+  - P-LOSTNOCIRCLE (VERIFIED-DECOMP Target's constructor 58.2 @0x180d06950, GetPosition @0x180d063e0): a Target caches the bloon's own
+    position, without the MOAB circle's offset, and returns that once the bloon is destroyed. blons rt 71698, fourcircles rt 75962.
+  - P-GLACIALPLANE (HYPOTHESIS, glacialtrail rt 12695): the planes pick their path again a frame later when the freeze comes than when it goes.
+  - P-INSTANTLASTPROJ (VERIFIED-DECOMP, corrects P-INSTANTDOUBLE): InstantDamageEmission keeps one `proj` (+0x78), the last made.
+  - P-INSTANTNOCIRCLE (VERIFIED-DECOMP Instant.Process 58.2 @0x180fe79d0): an instant shot stays on the bloon's own spot.
+  - P-FREEZETRACK (VERIFIED-DECOMP): the freeze mutator going on or off is a model change, so the track points are made again.
+  - P-EDGECELL, P-WRAPCELL (VERIFIED-DECOMP CollisionState.MoveNext 58.2 @0x182ac0880): the collision query's cells in the first
+    row and column, and past the row's end. firingrange 122517.
+  - P-OFFGRIDNONE (HYPOTHESIS): a bloon whose bucket index is off either end of the grid is in no bucket. moonlanding 112789,
+    cargo 123892, quietstreet 112848, scrapyard 123589, waterpark 102746.
+  - P-DOTGONESEEK, P-NEWBORNZ (sunkencolumns 123588), P-WINDNONTARGET (protecttheyacht 65554), P-IDLEREADY (the harness's round
+    between two frames): HYPOTHESIS, in the code's comments.
+  - P-RAYSPAWN, P-RAYCOPY (HYPOTHESIS; geared 15653, adorastemple 28394, underground 47914): the Ray of Doom's line sees bloons
+    spawned, and pop copies made, on an earlier frame. P-RAYDAMAGE (VERIFIED-DECOMP DamageSupport.MutatorTower.Mutate 58.2
+    @0x18104d790): the True Sun God's +1 is on its projectileInitialHitModel too (141 / 161 a hit). adorastemple 71064, quad 49694.
+  - P-IGNOREAREA (VERIFIED-DECOMP TowerModel.ignoreAreaChanges +0x131, Map.DestroyArea @0x181295230): erosion 71467.
+  - P-EXPIRESORT (corrects P-EXPIREORDER): the shots that expire before a newer tower's turn go in creation order, not in the
+    projectile list's. mushroomgrotto 302.
+  - P-SNAPCELL, tried and REMOVED: filing a first child held further on than its parent at the held spot for the next pass moves
+    towncentre 103085, offthecoast 113243 and candyfalls 88036 on, but ends ~40 other full games earlier (carved 70467, ascent
+    71029, balance 76113: 47.25 cash short), also when only for pops in a tower's turn.
+  - P-WINDOWSELL: Covered Garden's window sells a tower it held up when the ground left under it is lower, too wide or not.
+    It concerns only towers whose AreaPlacedOn is the window (Map.DestroyArea 58.2 @0x181295230). update58/mp_coveredgarden_mortar's
+    Mortar was put on the Bench before this round's window came; the replay filed it under the window. P-PLACEDAREAOF
+    (harness) files a start tower under the area of its `# placedarea` height.
+    coveredgarden 2044.
+  - P-ROUNDENDSTAGED (VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180c0c130: UpdateStagedCash before CheckForRoundEnd): the last
+    frame's pops are paid before the round end sells their tower. erosion 71467.
+  - P-TOWERGHOST (CollisionGrid.Fill @0x182abf670 leaves out the destroyed): a bloon a tower's shot destroys is still in the
+    next pass's grid; after a factory flush the first new bloon takes its object and its place. sanctuary 79552.
+  - P-COPYUNSEEN, the same as P-AIMUNPLACED and dropped for it (Path.Process 58.2 @0x1812af4b0 files a bloon on its segment): a copy popped off in a
+    tower's turn is no target for the later towers of that frame. bazaar 78054 and 106302 (matches).
+  - P-UNTILSPAWNALL (VERIFIED-DECOMP Path / Splitter.get_MaxDistUntilSpawn 58.2 @0x1812b0270, @0x1812a26b0): the longest way in
+    counts inactive paths too; Leak Danger's missed frames. workshop 56888 (matches).
+  - P-SPINDROP (VERIFIED-DECOMP RotateAreaAction.Process @0x180f8d720): the frame a finished turn leaves the list nothing turns.
+    geared 48104 -> 96804.
+  - P-FILLSPAN: a bucket's largestCellSpan is of the bloons as filed, before the towers' pops: towncentre 103085,
+    offthecoast 113243, candyfalls 88036 (what P-SNAPCELL was after).
+  - The order these share: collision pass, then CollisionGrid.Fill, then the towers' turn, then the bloons' moves.
+
+P-DRONEPARENTRANGE (2026-12-22, recorder; RRBTD6_NO_DRONEPARENTRANGE): DroneIdle.IdleMove @0x180d1d670, DroneIdle.Process
+@0x180d1dfd0 and PursuitSettingCustom.FinalTweakToPursuitDestination @0x180dd0700 read the parent's Tower.towerModel
+(+0x1a0) range (+0x5c): the live, mutated model, so a Village's range buff counts. Clone used the base tier range.
+Recording _etchk_rec/cmb0218_village_druid_etienne rt 219: idle spot at radius 7 + (66 - 7) x 0.1124, not (60 - 7).
+Off/on (4ffb342db): _etchk_rec 14 -> 15/52 (newly match cmb0218, newly differ none); etienne 3/3, heli 27/27, hero_levels 285/285.
+
+Boss batch 2 (2026-12-22, sim-bosses). a2f113b30 on data 103 against 31af58853 on 98, 397 recordings (all dand, 150 ice): 5 newly match
+(dreadbloon_dand_l20, dand_l20_bad, dand_l20_t20 / t22 / t28), none newly differ. The rules below marked (new) came after that build.
+- P-BONUSFILTER (RRBTD6_NO_BONUSFILTER, data): AddBonusDamagePerHitToBloon's own filter (`not_tags`, `not_mutated`).
+- P-LTREFUSED (new, RRBTD6_NO_LTREFUSED): a lightning bolt's Target that it can't hit still counts as its hit.
+- P-OVERTIMEBORN (new, RRBTD6_NO_OVERTIMEBORN): a boss's DestroyProjectilesInRadius, run in its own Process, misses the shots made that
+  frame by an EmissionOverTime younger than the boss (vortex_dand_l20 rt 2700).
+- P-ATTACKREBORN (new, RRBTD6_NO_ATTACKREBORN): an Attack a model change drops is a new object when a later model brings it back, last in
+  the process list (lych_dand_l20 rt 3013, back from the Transform at 2994).
+  Corrected 2026-12-23: the new model's attacks are made with the change, not at their first run: the Engineer Paragon's nailguns wait out
+  120 frames and still come before what was thrown since the purchase (update58/engineer_paragon_inv1_r40 rt 181).
+- P-TOMBCHANCE (extended): IncreasePierceConsumption.PreCollision @0x181353e30 comes before the shot's own FilterWithChance draw, so a bloon
+  that draw refuses has taken the pierce all the same (lych_quincy_l20 rt 1209: 9999981 -> 9899982, no hit).
+- P-DASHDEADTGT (new, RRBTD6_NO_DASHDEADTGT): P-DASHEXPIRE counts a dead bloon as the shot's Target (phayze_spike_500 rt 674).
+- P-TRACKINTURN (new, RRBTD6_NO_TRACKINTURN): each track list of a tower is remade as its own attack processes, between the attacks' throws,
+  not all before them (blastapopoulos_spike_050 rt 1173, phayze_spike_050 rt 998).
+- P-INVULNTARGET (RRBTD6_NO_INVULNTARGET), VERIFIED-DECOMP Attack.HasValidTarget 58.2 @0x1810d80f0: false for an
+  invulnerable bloon, so a tower doesn't turn to an invulnerable boss during a throw nor at its release
+  (blastapopoulos_churchill_l20 867-876, phayze_churchill_l20 567-576).
+- P-MAGMASLOWLIFE (RRBTD6_NO_MAGMASLOWLIFE), INFERRED from MagmaMutator.Mutate copying the model after the boss's RangeMutator:
+  a TravelStraitSlowdown shot thrown in the magma goes the RangeMutator's shorter maxDistance
+  (blastapopoulos_dartling_005 from 789 on: 14 frames x 8.667 = 121.3, 130 before).
+- P-FANBOSSRANGE (RRBTD6_NO_FANBOSSRANGE), from the recording: the Fan Club's range loses base range x 8% too
+  (blastapopoulos_dart_050 rt 1089: ATR 37.44 = 40 - 32 x 0.08).
+- P-BARRAGECLEARED (RRBTD6_NO_BARRAGECLEARED): RemoveAllMutatorsAction and the boss's death take Churchill's MOAB Barrage
+  off (id "MoabBarrage"; lych_churchill_l20 rt 507: BM 462 loses it with the first skull).
+- P-OVERHEATNEWTOWER (RRBTD6_NO_OVERHEATNEWTOWER), VERIFIED-DECOMP OverheatTrigger.OnTowerCreated @0x1813797c0: a tower or sentry made
+  while the Blastapopoulos is overheated is stunned 240 frames (blastapopoulos_engineer_500, sentries of 1650 / 1950 / 2257 / 2560).
+- P-WILLDAMAGEHEAT (RRBTD6_NO_WILLDAMAGEHEAT), VERIFIED-DECOMP Bloon.WillDamageBloon @0x1812f66c0 runs GetModifiedBloonDamage and so
+  OverheatTrigger's heat once more: a hit whose collide behaviour asks it (RemoveBloonModifiers cleanseOnlyIfDamaged, PushBack and
+  AddBehaviorToBloon applyOnlyIfDamaged, Windlash, Chilled) heats the Blastapopoulos twice (blastapopoulos_druid_005: 32%, not 13%,
+  at the skull of 1253). Not yet: LightningRodEmit asks it too.
+- P-ABSORBZERO (RRBTD6_NO_ABSORBZERO): the Lych's drain takes Absolute Zero's rate buff (buffsAlwaysRemoved) off for good (lych_ice_050 902, 2342).
+- P-GAPSTOPS (RRBTD6_NO_GAPSTOPS), VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30: the first bloon refused in
+  CreateProjectileOnExhaustPierce's gap ends the shot's collisions of that frame (lych_dartling_050 2836).
+- P-STUNACTIVE (RRBTD6_NO_STUNACTIVE), VERIFIED-DECOMP BehaviorMutator.StunTower 58.2 @0x181270ac0: a stun or freeze holds the
+  weapons of a running ability's attacks too (vortex_dartling_050 2841).
+- P-BOSSDOTGONE (RRBTD6_NO_BOSSDOTGONE), VERIFIED-DECOMP DamageOverTime.OnDestroy 58.2 @0x181003f90: a boss action that clears
+  a DamageOverTime deals its tick due that frame first (lych_dartling_500 1000).
+- P-UNDEADMAX (RRBTD6_NO_UNDEADMAX), VERIFIED-DECOMP Hex.Process 58.2 @0x181353270: the Hex and DamagePercentOfMax read the
+  undead MOABs' overridden maxHealth (lych_ezili_l20 851).
+- P-BOSSDESTROYFIRST (RRBTD6_NO_BOSSDESTROYFIRST), process-list order: a shot whose life ends on the frame the Vortex's 5 s
+  blast goes off, made after the boss, expires from where it began the frame (vortex_alch_005 300).
+- P-MTBNOTFILED (RRBTD6_NO_MTBNOTFILED), VERIFIED-DECOMP Path.Process @0x180f6fe60 (offTrackCount 0 only): a bloon the Phayze
+  pulls in is on no path segment, only the grid pass finds it (phayze_super_005 1443).
+- P-BOSSEMITPATH (new, RRBTD6_NO_BOSSEMITPATH; code only, the boss recordings' maps have one path): a boss action's Spawner
+  emissions take their path by their place in the AddEmissions list (Dreadbloon's opening pack: rock k takes path k), through
+  the map's splitter like the round's; before, always the first path. Spawner.AddEmissions 58.2 @0x1812b14c0, SpawnInitialPack @0x181377950.
+- P-TRACKATTACKORDER (new, RRBTD6_NO_TRACKATTACKORDER): a tower's shuffled track lists are remade in its attacks' order, an ability's at
+  its place among them (Obyn: Brambles, then Totem), not in the order they were first made (gaps_boss/blastapopoulos_obyn_l20 rt 1, 1441).
+- P-TAKEDOWNPLACED (new, RRBTD6_NO_TAKEDOWNPLACED): MOAB Takedown can't be used on a bloon its path hasn't filed yet (gaps_boss/lych_bucc_050
+  rt 2402). The comparison test no longer calls a hook's 9999999 pierce a difference (blastapopoulos_bucc_050).
+- P-KCGRIDORDER (new, RRBTD6_NO_KCGRIDORDER): the pass that attaches Rosalia's Kinetic Charge meets the bloons in the grid's cell order,
+  not list order (gaps_boss/vortex_rosalia_l20 rt 460).
+- P-LTMTBPREV (new, RRBTD6_NO_LTMTBPREV), RECORDING: a lightning bolt hits a bloon on its way to the Phayze (MoveToBoss made after
+  the bolt) where it stood before this frame's step (gaps_boss/phayze_druid_500 rt 1469).
+- P-REFLECTARRIVE (new, RRBTD6_NO_REFLECTARRIVE), VERIFIED-DECOMP (ArriveAtTarget.Process @0x180fa6580 reads no Direction): the Vortex's
+  reflection leaves a lobbed spike on its arc; the clone held it for a frame (gaps_boss/vortex_spike_050 rt 2764).
+- P-TRACKINTURN also on the frame a stun runs out (gaps_boss/blastapopoulos_spike_050 rt 1173).
+- P-REFLECTPATHROT (RRBTD6_NO_REFLECTPATHROT), RECORDING: the Vortex's reflection leaves a FollowPath shot's Rotation, so its
+  path (vortex_boomerang_005 1551).
+- P-MORPHHEALTH (RRBTD6_NO_MORPHHEALTH), VERIFIED-DECOMP Bloon.UpdatedModel @0x180fb7b40: a shrunk undead MOAB's health scales
+  to the Red's, 0 (lych_alch_005 1268).
+- P-ARMOURDOTPROPS (RRBTD6_NO_ARMOURDOTPROPS), VERIFIED-DECOMP PreCheckDamageOutcome @0x1812f3d20: a damage-over-time tick on an
+  armoured boss tests the armour's properties, not the Dreadbloon's Lead (dreadbloon_druid_050 2073).
+- P-DOTZONEKEPT (RRBTD6_NO_DOTZONEKEPT), VERIFIED-DECOMP 58.1 RemoveDamageOverTime @0x18131de20 + RECORDING: the Blastapopoulos's
+  RemoveAllDotAction leaves the zones' mutators (blastapopoulos_druid_050 181).
+- P-STUNRELEASE (RRBTD6_NO_STUNRELEASE), VERIFIED-DECOMP Weapon.Process @0x180f41f80: a stun keeps new throws from starting; one
+  winding up still leaves (blastapopoulos_dart_050 1945, _dartling_005 2698).
+- P-SPLASHAFTERSKULL (RRBTD6_NO_SPLASHAFTERSKULL), RECORDING: a sticky bomb's explosion comes after its damage tick, so the Vortex
+  skull that tick sets off doesn't sweep it away (vortex_ninja_005 544).
+- P-INVULNTARGET also for a cannon's release on a turning base (the three *_churchill_l20); P-WILLDAMAGEHEAT also for a
+  RemoveBloonModifiers with every cleanse off (0-0-5 Druid thorns; blastapopoulos_druid_005 1300).
+- **Late bloon types, types_t42 / t44 / t46 / t60 / t62 / t93 (2026-12-22, sim-types; every rule off with RRBTD6_NO_<name>;
+  VERIFIED-DECOMP 58.2 unless marked):**
+  P-WINDZONE: MoveWithWind.Process @0x18135a620 (scrapper_003_t62 rt 81).
+  P-WLCOPYLIST: a copy's Windlash behaviour in the game's list order (sky_400_t42 rt 573).
+  P-CLIPCLEAR: Weapon.Process @0x180f52080 / Attack.ClearTarget @0x1810d5a80 (desperado_003_t44 rt 622).
+  P-AUTOROUNDEND (recording harness only): Simulation.Simulate @0x180bf99d0, Ability.IsReady @0x181126900: when the
+  recorder's automatic ability use stops at the round's end (bomb_005_t42 / t44).
+  P-PSIENDCAP is on by default. P-OFFTRACKSCREEN: FilterOutOffscreen @0x180c3f5c0 for a bloon off the track (psi_l10_t42).
+  P-PREFTAG: TargetFirstWithPreference.GetTarget @0x181115720: Psi's third attack takes the first Moab, then the first
+  Ceramic, before the first of the others (psi_l20_t60 rt 2135, t62 rt 2289).
+  P-RIMESLOT: Silas's Rime and freezes go in at the mutator list's priority slot (freeze 5, others 1; the BM lines).
+  P-MOABFREEZESLOT: so does a second freeze on a MOAB; one with cascadeMutators refreshes (silas_l20_t62 rt 400).
+  P-HEXLIST: a bloon that leaves goes out of Ezili's hex lists (ezili_l10 / l20 t60, t62, l10 t93).
+  P-BARRAGECANUSE is on by default (MoabBarrage.CanUseAbility @0x181171fc0): 183 Churchill recordings, 7 newly match, none lost.
+  P-SQUEEZEFORT: BigSqueezeFortifiedEffect.Collide @0x180fadd60: Pat's Big Squeeze takes the Fortified off the first
+  Fortified bloon it meets. P-UNSTABLEFORT: UnstableConcoctionSplash.PreDegrade @0x1813793d0: both damages double on
+  a Fortified MOAB (alch_040_t93, alchemist_030_t93).
+  P-EFFHEALTH: GetModifiedTotalLeakDamage @0x1812f1d70 -> GetEffectiveHealth @0x180faf9f0: Wall of Trees counts maxHealth
+  with the descendants', not leak damage (obyn_l20_t93 rt 817). P-EATHEALTH: so does the Bloon Trap's
+  EatBloon.Collide @0x180fdf570 (engineer_005_t93 rt 353).
+  P-SCRAPSTRIPMOAB: AddToScrapper.Collide @0x180fa9490 takes Camo / Regrow off MOAB-class bloons too (scrapper_030 / 040 t93).
+  P-MAIMLATE: SlowMaimMoab.Collide @0x181004220 is collisionPass 1: it maims the MOABs the shot's damage left of a BFB, for
+  the MOAB time (sniper_400_t60 rt 2422, sniper_500_t93 rt 3300).
+  P-FOVBLOONPOS: FilterTargetAngleFilter.FilterEmission @0x180f9b410: the direction to the bloon's own Position, not to the
+  MOAB circle the Target is on (bucc_300_t93 rt 2617). `DBGFOV=1` prints each look.
+  P-ZONEORDER (from the recordings, process order): a made tower's slow zone starts and ends in its tower's place in the
+  process list: bloons newer than it one frame sooner at the start, older ones one frame longer at the end (Obyn's totem).
+  P-SPAWNROTMOVED (process order): a bloon older than the tower has moved, and turned, before the tower looks at the MOAB
+  circles the Spawner turned (engineer_300_t93, engineer_500_t93 rt 1200).
+  P-VAGRANTOWN: each Desperado weapon counts the bloons of its own zone for Vagrant's rate (desperado_003_t93, 005_t93, 004_t62).
+  P-MTPOWNID: FilterMarkedToPop.AddLineage @0x180f304c0 adds the bloon's own id only (desperado_040_t42, 040_t46).
+  P-CONTACTCRIT: CreateProjectileOnContact's projectile has its shot's crit roll (desperado_050_t93 rt 429, x6 Explosion).
+  P-SUNSIB: The Blazing Sun's burn goes on to the bloon's childrenCreatedOut, as P-SNATCHSIB (desperado_500_t93 rt 519).
+  P-FULLELAPSED: the full Bloon Trap ages by the simulation's clock (Age.get_OwnerAge @0x180fac3f0, useRoundTime false),
+  the open one by round time (engineer_004_t46 rt 750).
+  P-SHOVELEAD: MoabShoveZone's GetTarget @0x18130ada0 / GetTargets @0x18130b070: the leader (GetGlobalBest) first when it is in
+  range, then the brackets (heli_004_t60, 004_t93, 005_t93).
+  P-CHARGETHROUGH (P-STALECHARGE): a layer the hit goes on through passes no leftover chargedMutators to its copies
+  (more_combo7/cmb3552_alch_ice_mermonkey rt 1062). `DBGCHARGE=1` prints the leftovers.
+  P-STARTCLOCK (recording harness only): the clock is set before the round starts, for P-EMITABS's f32 sum (ace_003_t44).
+  P-RIMESLOT gave way to sim-knowledge's P-IGNSLOT in the merge.
+  Second batch (same switches):
+  P-BREWPLANE: see its comment in game.rs. P-OVERTIMETURN (OFF, gains nothing; RRBTD6_OVERTIMETURN=1): likewise.
+  P-HELDCIRCLE: a held aim offset uses the circle's own offset, not aim - position (last-digit heli shots: heli_005_bad, heli_003_t62).
+  P-SPOTSMOVED (Tower.UpdateThrowLocation @0x180d17960): a tower a map platform moved works its random spots out again (cmb0940, cmb1031).
+  P-AIMUNPLACED (Path.AddBloon @0x1812ac8b0 only from Path.Process): bloons made since are on no segment for later attacks (desperado_003_t42).
+  P-SHOVECAMOLEAD (MoabShoveZone @0x180d3bb00): the global leader counts camo bloons (heli_004_t93 rt 1363).
+  P-RATEDIST: a buff change works BloonDistanceRateBonus and Standoff out again (update58/desperado_302, 103).
+  P-PINSENTRY (INFERRED): 4-x-x's four Sentries are separate models for SlowOnPop (update58/engineer_402 rt 2157).
+  P-MTPFALLTHROUGH (MarkedToPop.Process @0x180e3c0b0): an execution with nothing marked ends the frame it starts (cmb3995 rt 1018).
+  P-GROWCEILFRESH (Grow.Process @0x181350df0): the regrow ceiling is set by the first Process, so a bloon popped in its first frame
+  grows back only to what it was popped to (cmb0855 rt 189, cmb2356 rt 2244, cmb3418 rt 181).
+  P-DESTROYZ: CreateProjectileOnTowerDestroy fires at the tower's height, for the blast's line of sight (cmb3448 rt 3150).
+  P-MORPHBORN (alch_050_t62, alch_050_t93): a tower's own Attacks are new as Total Transformation ends, after older bloons in the process list (cmb1140 rt 1993).
+  P-VAGRANTIGNORE (VagrantWeaponBehavior.Filter @0x180fbd0d0): Vagrants don't count each other as towers nearby (cmb3588 rt 527).
+  P-KNOCKIDS (KnockbackModel.mutationId): the first knockback of each id slows, in list order (cmb3588 rt 2576: Highway and Nomad, -5x).
+  P-TOGGLESYNC (ToggeableAbilityBehavior.Activate @0x18119fd00): using Supply Drop, forced too, restarts the synced cooldowns
+  (sniper_050_bad: auto-cast at 5519, not 5400).
+  P-AIMUNPLACED only holds in the frame the bloon is made, and not for the Spawner's (cmb0855, cmb1082, churchill_l10_t60).
+  Off/on of the 24 up to P-KNOCKIDS on 1f3251dc9 (data 102): _zz_mix1, the six late types sets, update58: 32 newly match, none newly differ.
+Third batch (2026-12-22, sim-types; each RRBTD6_NO_<NAME>, checked on 93a9a09ac, data 107):
+  P-VISFILED: a pop's child is in the target lists from the frame after it is made (types_t93/desperado_500_t93, gaps_boss/lych_desperado_500).
+  P-MORPHSPOTS (RandomPosition.Initialise @0x180dd2fa0): as Total Transformation ends, a tower's random spots are drawn anew
+  (more_combo2/cmb1140 rt 1992: 200 draws). The comparer no longer counts a throw made in the frame a tower is transformed (cmb1140 rt 3193).
+  P-VIGCLIP (BurstWeaponBehavior.Process): a second shell made ready by Vigilante's faster rate has no point set yet and is aimed at
+  a bloon (more_combo4/cmb2439 rt 1886).
+  P-VAGRANTTOWN (VERIFIED-DECOMP, VagrantWeaponBehavior.towerZone, GetTowerRange @0x180cb6b40): each Vagrant weapon counts the towers in
+  its own attack's range (more_combo7/cmb3687 rt 2264: the shotgun isn't slowed as Vigilante's range ends; replayed on 8cce2a930).
+  P-LINEKIDS (VERIFIED-DECOMP, the grid's Process @0x182abf670 files every live bloon; GetInLine @0x182abfb70): a line shot meets a pop's children of the frame before, as P-LINESPAWN does for the
+  Spawner's (more_combo2/cmb1082 rt 1003). No change in 40 Adora, Dartling 0-5-x and Desperado 0-5-x recordings.
+  Unit test regrow_grows_back_to_its_ceiling: the test was wrong, not P-GROWCEILFRESH (Grow.Process @0x181350df0 sets the ceiling on its first Process).
+P-HEROABILITYCARRY (2026-12-22, recorder; RRBTD6_NO_HEROABILITYCARRY): a hero's level-up (Hero.UpgradeToLevel / XP level-up ->
+Tower.UpdatedModel) goes through Ability.UpdatedModel @0x181127ef0 like a bought upgrade: each kept ability's remaining cooldown
+is carried as a fraction of the new cooldownFrames. Clone only added missing abilities. Recording _etchk_rec/cmb0907 (Empowered
+Heroes starts Etienne at 3, # herolevel 11): Drone Swarm at rt 1089 = 3300 x 0.33, not 1386 = 4200 x 0.33.
+Off/on (2ed60bb59): _etchk_rec 17 -> 18/52 (newly match cmb0907, newly differ none); etienne 3/3, hero_levels 285/285, hero_maps_mk 6/6,
+hero_maps_mk2 9/9, mk_hero 50/52, mkt_heroes 40/44 unchanged.
+## Druid zones, Silas, Ice, Mermonkey batch (2026-12-22, sim-knowledge)
+
+Off/on on build 41d23d21a (data 98) unless said otherwise; none newly differ in any of the runs. Each has `RRBTD6_NO_<NAME>`.
+
+- Fourth batch (2026-12-23, sim-types), each behind `RRBTD6_NO_<NAME>`; build and replay state in HANDOFF:
+  - P-WINDUNFILED (VERIFIED-DECOMP MoveWithWind.Attatched 58.2 @0x18135a3e0, Path.Process files only offTrackCount 0): a bounce
+    doesn't find a wind-carried bloon on its segment (cmb3596).
+  - P-ONLYCAMO (VERIFIED-DECOMP HasValidBloonCollision @0x180fb2770): the camo half of P-ONLYMOABS (cmb0073 rt 1636). Until 2026-12-23
+    it asked the thrower's camo sight, not the shot's own filter, and lost ~50 recordings with spikes or camo rounds (64ea6692b).
+  - P-VISOFFGRID (VERIFIED-DECOMP Targetting.GetTargets @0x18131ac50): the distance bonus's nearest visible bloon, among
+    off-track ones, goes by the grid query's cells (cmb3469 rt 3445).
+  - P-RANDPOSGONE (VERIFIED-DECOMP RandomPosition.OnTowerDestroyed = OnTowerCreated @0x1811083d0): a blocking tower going has
+    the Sentry spots worked out again (cmb2010 rt 2566).
+  - P-BOUNCEGRID (VERIFIED-DECOMP, as P-TOWERGRID): a bounce in the shot's own Process sees this frame's cells (cmb3436 rt 213).
+  - P-COMANCHELATE (VERIFIED-DECOMP ComancheDefence.Process @0x180d0bdf0): looks for its bloon after the collision pass
+    (cmb1817 rt 255).
+  - P-INSTANTDOT (as P-INSTANTBOLT): the same for a Target killed by the tick of a DamageOverTime older than the shot (cmb3975 rt 348, found by
+    sim-combo2; not replayed yet).
+  - P-ELITEORIGKIDS (VERIFIED-DECOMP TargetEliteTargetting.Sort @0x180de19d0, GetOriginalBloonModel): from round 81 on the Elite Sniper and
+    Psi's Attack2 still count a bloon's children as before the change, so Super Ceramics go before MOABs (cmb0112 rt 1000). Not
+    replayed yet; needs Sniper x-5-x and Psi in rounds over 80.
+  - P-TARGETFRAMESTART (VERIFIED-DECOMP BloonManager.GetTarget -> Targetting.GetGlobalBest): a First / Last target asked for by a projectile or a
+    behaviour goes by the distances at the frame's start (bad/sniper_paragon_bad rt 575). Not replayed yet.
+  - P-VAGRANTTOWNSHOT (VERIFIED-DECOMP VagrantWeaponBehavior.GetRateTowers @0x180cb6930): a Vagrant's shot takes its rate from the towers its zone
+    held at its last Process, not those in a range that has just changed (cmb2488 rt 3240). Not replayed yet.
+  - P-EMITWILLDAMAGE (VERIFIED-DECOMP EmitOnDamage.Collide -> Bloon.WillDamageBloon @0x1812f66c0): no Shrapnel from an armoured Dreadbloon for a
+    shot its Lead stops (gaps_boss/dreadbloon_sniper_050 rt 191). Not replayed yet.
+  - P-SPAWNROTCLOSE: GetClosestTarget turns a MOAB's circles by the family's shared rotation, which the Spawner has
+    already set that step when a second one is sent (more_combo5/cmb2684 rt 890, the Glaive Lord's Orbit, O lines).
+    The attacks' targeting did this already (mrot_target). Not replayed yet.
+  - P-STORMACTIVE: a round's end takes an ability's attacks off (RemoveProcess) but leaves createdAt, so
+    ActivateAttack.IsActive (58.2 @0x18112a5c0) holds for the whole lifespan and the ability can't be used before it
+    ends (more_combo7/cmb3734: storm of 902 cut at 944, the next at 1022, ours at 990). Not replayed yet.
+  - P-TOWERSTAMP (taken out 2026-12-23: sim-bosses' correction of P-ATTACKREBORN covers all ten recordings): P-ATTACKREBORN made the whole tower newer when its oldest Attack went (a Paragon purchase), so
+    update58/engineer_paragon_auto_r40 and _hi_r40 stopped matching at rt 182; the tower keeps its age. Both match with
+    P-ATTACKREBORN off; gaps_boss/lych_dand_l20 needs it on. Not replayed yet.
+  - P-BLASTPMSWITCH: when the Blastapopoulos's overheat, fireballs and death make a plane pick its path again
+    (gaps_boss/blastapopoulos_ace_005 rt 1390). Not replayed yet.
+  - P-LYCHFINALRUSH: the hit that leaves the Lych no health makes its tombstones rush (gaps_boss/lych_ace_005 rt 2552).
+    Not replayed yet.
+  - P-ADORADIR: a tracking dart whose Target is gone takes its own heading back after the Vortex's reflection
+    (gaps_boss/vortex_ace_005 rt 1942). Not replayed yet.
+  - P-VAGRANTBOSSSPAWN: a boss's spawn doesn't count for the Vagrant's shot of the frame it is made in
+    (gaps_boss/bloonarius_desperado_005 rt 1915). Not replayed yet.
+  - P-RANDSPEEDKEPT: a shot's random speed (Desperado's shotgun and Shrapnel) stays when the Vortex reflects it or it turns
+    (gaps_boss/vortex_desperado_005 rt 2781). Not replayed yet.
+  - P-NEGLIVES (VERIFIED-DECOMP Simulation.TakeDamage @0x180bfbe40): lives go below 0 after the defeat. The last difference left in the 30
+    full140 freeplay games (each has only its last 1-26 frames' lives differing with P-FREEPLAYIDLE on). Not replayed yet.
+  - P-LTOFFTRACK (VERIFIED-DECOMP Path.Process @0x1812af4b0): a lightning bolt's next Target can be any off-track bloon (a bird's, a
+    Mermonkey's, a Bloonscrapper's), found by position as the wind-carried ones are (cmb0812 rt 1714). Not replayed yet; needs
+    lightning Druids beside Beast Handler x-x-5, Mermonkey, Bloonscrapper, and gaps_boss.
+  - P-TRACKERCARRY (process-list order, as P-SEEKWINDPREV / P-SEEKCARRY): Neva-Miss, Adora, Silas, the statue's light and Rosalia's
+    charge turn for a carried Target's spot of a frame ago when its carrier is newer than the shot (cmb1303 rt 112). Not replayed
+    yet; needs Ace x-x-3, Adora, Silas and Rosalia beside Druid, Ninja, Mermonkey, Bloonscrapper and Beast Handler.
+  - P-LTUNMOVESPEED: a bloon newer than the lightning bolt that hits it makes its move after the hit at the track speed of where it
+    stands, not of where the clone had already moved it (cmb0480 rt 716, Lost Crevasse). Not replayed yet; needs lightning Druids on
+    maps with speed zones.
+  - P-WINDCOPYPATH (VERIFIED-DECOMP MoveWithWind.Attatched @0x18135a3e0, Path.DistanceToPath @0x1812ad580): a carried bloon's copy blown
+    past the path's start stops at 0 or goes on along the entry router's path (cmb2361 rt 2399). Not replayed yet; needs Ninja, Druid
+    and Heli wind sets, on maps with several paths too.
+  - P-INSTANTTIE (VERIFIED-DECOMP Instant.Process @0x180fe79d0): an instant shot on a bloon made in its own frame but after it takes the
+    bloon's spot before the move (cmb0551 rt 2202, a bounced bullet). Not replayed yet.
+  - P-LIGHTNINGSTEPS: while a lightning bolt older than the frame was out, AdoraTrackTarget (Neva-Miss, Adora), Silas's shots, the
+    Spirit of Corvus's sync, Rosalia's charges and the area spawns weren't stepped at all (cmb1303 rt 110). Not replayed yet; needs
+    every set with a lightning Druid beside an Ace x-x-3, Adora, Silas, Corvus or Rosalia.
+  - P-SEEKGRID (VERIFIED-DECOMP grid Process @0x182abf670): a homing shot's grid search has every off-track bloon where the frame began,
+    Bloonscrapper-held ones too (cmb3746 rt 2836). Not replayed yet; needs Bloonscrapper, Druid and Mermonkey sets in its off/on.
+  - P-DOTPOPROT: a damage-over-time tick that pops a MOAB-class bloon leaves the shared circle rotation to those newer than the DoT
+    bloons that moved that frame (cmb2418 rt 1038, the Engineer's aim). Not replayed yet; needs Fire / Druid / glue sets in its off/on.
+  - P-AIMTRANCEEND, P-AIMWINDEND (VERIFIED-DECOMP Path.Process @0x1812af4b0): a bloon whose trance or wind ended this frame is no target
+    for a tower that frame (cmb0266 rt 2050, a Sentry). Not replayed yet; needs Mermonkey, Druid and Ninja sets in its off/on.
+  - P-WRAPBLOCKER, P-WRAPCELLRIGHT (the game's own blocker buckets, .map dumps of every map): a grid cell's index is y x 40 + x and only
+    the index is checked, so a blocker circle (or a bloon) past the right edge is filed in the next row's first columns. With it the
+    clone's blocker cells equal the game's on every dumped map but those whose areas change in play. cmb1114 rt 733, cmb2109 rt 584. Not replayed yet.
+  - P-MTPPRESPAWN (as P-PRESPAWN): Marked to Pop, asked between frames, doesn't see the next frame's spawns (_corvus_hero/cmb0498
+    rt 1987; not replayed yet).
+  - P-BOUNCECARRIED (process-list order, as P-CARRYLAG): a bounce turns from a carried bloon's spot of a frame ago when its carrier is
+    newer than the shot (_corvus_hero/cmb2988 rt 963; not replayed yet).
+  - P-BIRDDROPCELL (grid filled after the collision pass): a bloon the bird drops is still filed where it was carried (_corvus_hero/cmb1307
+    rt 1980; not replayed yet).
+  - P-INSTANTBOLT (VERIFIED-DECOMP Instant.Process @0x180fe79d0, process-list order): an instant shot whose bloon an older lightning
+    bolt destroys this frame stays on its last spot (cmb0812 rt 470; not replayed yet; destroyIfInvalid shots not covered).
+  - P-RATESEGS (VERIFIED-DECOMP Attack.UpdatedModel @0x1810da040, GetVisibleTargets @0x1810d7db0): a buff change works Standoff and
+    BloonDistanceRateBonus out over the path segments of the range before it (cmb3559 rt 1282; not replayed yet).
+  - P-SHOVELEADMOAB (VERIFIED-DECOMP GetGlobalBest @0x18131a3e0): MoabShoveZone's leader is also reached by its MOAB circles
+    (cmb0958 rt 694, found by sim-combo2).
+  - P-PLACEDREFUSED (harness): the recorded placement heights count with a refused start tower too (cmb3559; 286 of
+    more_combo0-7 have a refused tower and one on raised ground).
+- P-ZONECASCADE (VERIFIED-DECOMP, Bloon.AddMutator 58.2 @0x1812eec30): a bloon entering a Spirit of the Forest zone gives the zone's
+  mutator to every other bloon in its childrenCreatedOut, and theirs, wherever they are.
+- P-STRIPTICK (VERIFIED-DECOMP): a vine mutator that a MOAB-class pop strips doesn't hand its lastTick on. P-UPGRADEZONE (VERIFIED-DECOMP): zones
+  made by an upgrade to x-5-x come after the bloons already out in the process list. The three: `_simk_druid` 804 -> 810/962
+  (8f9727c91, data 95h: cmb0028, cmb0672, cmb1348, druid_050_t93, druid_052_t93, gaps_midact/druid_030_up2).
+- P-SEEKTRANCEEND (VERIFIED-DECOMP): a seeking trident passes by a bloon whose trance ended this frame. `_simk_merm` 118 -> 122/287
+  (8f9727c91: cmb1368, mermonkey_005_t93, mermonkey_205_t20, mermonkey_025_t93).
+- P-FREEZEZONES (VERIFIED-DECOMP): a pop's freeze removal also takes SlowBloonsZone mutators with a freeze key (Arctic Wind), and the zone
+  doesn't put them back until the bloon has left. Ice +3 (ice_050_t46, ice_052_t46, ice_250_t46).
+- P-ZONEROUNDTIME (VERIFIED-DECOMP, ActivateTowerSupportZone.Process 58.2 @0x181145d80): an ability's support zone lasts on the round
+  clock, not counted on a held frame. P-ZONEOWNEND: it ends on its own tower in the same frame as on the others. Ice +2
+  (ice_052_t17, ice_052_t20); pat 3/3 stays.
+- P-DESCIMMUNE (VERIFIED-DECOMP, ChangeDamageTypeMutator.Mutate 58.2 @0x181156030, ChangeDamageType.Activate @0x181156320): a damage-type
+  change is written into every DamageModel the tower holds, so also those of its abilities' projectiles. Silas +7.
+- P-RIMEIMMUNE (VERIFIED-DECOMP, SilasApplyRime.Collide 58.2 @0x1810020b0): a bloon immune to the shot after the damage gets no
+  explosion, freeze or Rime. Silas +1 (silas_l10_t42).
+- P-RIMEREFRESH (VERIFIED-DISASM, Mutable.AddMutator): a freeze put on again gets its own lifespan back, not the new one's. Silas +1
+  (silas_l10_t28).
+- P-IGNSLOT: Silas's zone mutator (WhiteResist) counts in the sorted mutator list's binary search, RemoveBloonProperty and the rime
+  freeze go in at their slot, and that freeze has priority 5 on a MOAB too. Silas +4, Jones 171/192 unchanged.
+- P-MOABFREEZECASCADE: the second freeze of P-MOABFREEZEDUP only for freezes without cascadeMutators (all ~2200 cascading ones on a MOAB
+  in the ice and silas recordings refresh). Silas +1 (silas_l20_t62).
+- P-BURIALDESC: Frozen Burial's walls take the tower's pierce and damage-type mutators, as Frozen Cascade's blast. No whole recording
+  gained; update58/hr_silas_l20_team's first difference moves from rt 1516 (wall pierce 63) to 1553.
+- P-RIMECUTALL: a damage-type change frees the Rime explosion of its own Lead immunity too (silas_l20_t93 rt 838, 20 to a DDT twice).
+- P-POPRINGROT (VERIFIED-DECOMP, EmitOnPop.PreDegrade 58.2 @0x18132bef0): rings emitted by a pop start at rotation 0, a MOAB's too
+  (ice_520_t62 rt 235).
+- P-WLCOPYNEST is written but off (`RRBTD6_WLCOPYNEST`): 0 gained of `_simk_sky` 80/114 and `_simk_skyc` 318/445.
+  - P-VIGLOOKRANGE (recording Q lines): as Vigilante starts, Standoff counts the targets in the new range (combo/combo4_quincy rt 1031: six within
+    55.6, 1.1). P-VAGRANTTOWN's own-zone tower count was right there; the two errors had cancelled out. Not replayed yet.
+  - P-ELITEOFF (recording ES lines): Elite sorts the off-track bloons in with those on the track, as P-STRONGOFF does for Strong
+    (more_combo4/cmb2355 rt 1322: a Ceramic in a Tornado over the Bfb). Not replayed yet.
+  - P-PODPREVZ (VERIFIED-DECOMP Emission.BaseEmit 58.2 @0x180f2dd80; recording ATP / P lines): the point a TargetSelectedPointOrDefault
+    keeps once its bloon is gone (P-PODPREV) has the bloon's height, and no bloon to take the model's base off, so an ability's
+    ball too starts there: more_combo7/cmb3684 rt 898, the Mermonkey 1-5-0's Snowstorm balls at z 44, over Ravine's 20-high
+    LandBlocking areas (at 24 while the bloon lives). Not replayed yet.
+  - P-AREAHIERARCHY (tools/assets/export_map.py, VERIFIED-DECOMP MapLoader.GatherMapAreasAndBlockers 58.2 @0x18180e920, the same
+    GetComponentsInChildren as GatherMapPaths): an Area on an inactive object is no area. Of the maps with a .map dump
+    this drops three areas: Enchanted Glade's "TreeRightNonplace (2)" (14 blocker circles) and "TestMushroomPlacement", Tricky
+    Tracks' "Area". 40 recordings on those two maps, 12b633888, data 110j with the areas out: 34 -> 36 match (cmb0554, cmb1258),
+    none lost. Needs a data step (rounds_maps bump). RRBTD6_NO_AREAHIERARCHY at export. Still different from the dumps: Midnight
+    Mansion's Blocker-MagicFireLeft / Right (17 circles) are in the game's grid though isDisabled; One Two Tree has one circle more.
+- P-PAUSEACTIVE: PauseAllOtherAttacks.IsActive (58.2 @0x18117fc90) keeps the ability active for its lifespan, so Ability.IsReady refuses even Activate(true) (types_t93/pat_l10_t93 rt 400: Big Squeeze, 5.05 s). New data field `pause_all` (build_game_data.py): needs a data step. RRBTD6_NO_PAUSEACTIVE. Not replayed yet.
+- P-CARRYOWNLAYER: a copy's carried projectiles (icicles) get the copy's own layerId in collidedWith, not the popped bloon's (SpawnChildren.CreatedChildren 58.2 @0x181362320, Bloon.Initialise @0x1812f2300), so they can hit its siblings (more_combo/cmb2375 rt 365). RRBTD6_NO_CARRYOWNLAYER. Not replayed yet.
+- P-COPYTOTAL: a copied bloon's mutators of every kind (not only freezes) refresh to the time they had left when copied (Mutable.CopyMutatorsFrom 58.2 @0x181275fb0; ~13,000 'M add' lines on copies in more_combo: glue, DamageBoost, burns, laser shock, permafrost; cmb2022 rt 2926). RRBTD6_NO_COPYTOTAL. Not replayed yet.
+- P-TRANCEWINDCOPY: a copy of a tranced, wind-carried bloon runs the Trance first and the wind after it (its mutator list's order), 0.9 a frame off the orbit; it also holds where its parent was hit for a frame (more_combo0/cmb0005 rt 2714-2716, B / BM / WM lines). RRBTD6_NO_TRANCEWINDCOPY. Not replayed yet.
+
+## Boss saves and the rest of GAPS_BOSS (2026-12-23, claude/sim-bosses)
+
+- P-BOSSSAVE (RRBTD6_NO_BOSSSAVE): boss events and custom boss matches save and continue, between bosses and in mid-fight, with the
+  game's own per-behaviour list (research/saved-games.md "Boss games"); each boss family has its own slot. Tests: game/bosses/save/tests.rs.
+- P-SAVEFLUSH (VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0, RRBTD6_NO_SAVEFLUSH): `elapsedSinceFlush` isn't saved, so a
+  loaded game's 60-frame factory flushes count from the load. Recordings _save/*: list order after Continue.
+- Harness: P-SAVESTARTIDLE's idle frame only in a boss game; the 20 other _save recordings start the round as the save loads.
+- P-STUNFIRSTVOLLEY (HYPOTHESIS, RRBTD6_NO_STUNFIRSTVOLLEY): the tower whose own ability overheats a Blastapopoulos still throws one
+  volley before its stun (gaps_boss/blastapopoulos_spike_050 rt 2871).
+- P-SAVESUBID (our own bug, RRBTD6_NO_SAVESUBID): a loaded sub-tower's first id could equal one given back before, so the next
+  overwrote it (_save/save_engineer_*).
+- P-ACTIVATELISTS (from the recorded draws, RRBTD6_NO_ACTIVATELISTS): attacks an ability starts this frame make their track lists
+  together, before the first throw (cmb0493 rt 903, a Spike Factory bought to 0-5-0).
+- P-SAVEPATROL (2026-12-23, VERIFIED-DECOMP 58.2, its recording matches on 2c1e150d0; RRBTD6_NO_SAVEPATROL): a Bloonscrapper saved with the
+  "Patrol Points" TargetType and no points chosen gets its default ones again on load (OnSwitchedTo @0x1811006f0 ->
+  SetDefaultPath @0x181100a60); the clone's loader set the TargetType without that, and the hover flew to (0, 0).
+  Recordings save_patrol_between (first difference rt 908, hover target wrong from 822) and save_patrol_mid.
+- P-REFLECTADORA (2026-12-23, VERIFIED-DECOMP AdoraTrackTarget.UpdateRotation @0x180c85340, its recording matches on 2c1e150d0;
+  RRBTD6_NO_REFLECTADORA): without a valid Target the shot's Direction goes back to its movementDirection each Process, so the
+  Vortex's reflect lasts one step and comes again the next frame (gaps_boss/vortex_ace_005 rt 1943).
+- P-REFLECTCONTACT (2026-12-23, from the recorded draws, its recording matches on 2c1e150d0; RRBTD6_NO_REFLECTCONTACT): shots a hit makes in
+  the collision pass are reflected that very frame (gaps_boss/vortex_rosalia_l20 rt 2444: the Clusters' two draws).
+- P-ACTIVEPASTROUND (2026-12-23, VERIFIED-DECOMP ActivateAttack.IsActive @0x18112a5c0; matches on 4cee83f2b;
+  RRBTD6_NO_ACTIVEPASTROUND): a Spike Storm cut by the round's end stays active till its 2 s are over, so Carpet of Spikes' next
+  one waits (cmb3728 rt 990, cmb0493 rt 1013). Lead from sim-combo2.
+- P-LINESTUNNED (2026-12-23, VERIFIED-DECOMP LineProjectileEmission.Emit @0x180f35860; matches on 4cee83f2b;
+  RRBTD6_NO_LINESTUNNED): a line shot (Ray of Doom, Plasma) whose throw ends while the tower is stunned makes nothing
+  (blastapopoulos_dartling_500 rt 1552).
+- P-ACIDTHROWCACHE (2026-12-23, VERIFIED-DECOMP ThrowCacheUpdated @0x181134800; matches on 4cee83f2b;
+  RRBTD6_NO_ACIDTHROWCACHE): a path the map opens remakes the Alchemist's acid list too (cmb1081 rt 3326, Sunset Gulch).
+  Lead from sim-heroes-maps.
+- P-HOVERSTUN (2026-12-23, VERIFIED-DECOMP HoverMovement.Process @0x18105ced0, the flag's name INFERRED; matches on 4cee83f2b; RRBTD6_NO_HOVERSTUN): a stunned Bloonscrapper's hover stays where it is (blastapopoulos_scrapper_005 rt 3504).
+- P-MAGMAROUNDTIME (2026-12-23, HYPOTHESIS from recordings; matches on 4cee83f2b; RRBTD6_NO_MAGMAROUNDTIME): the fireball's
+  15 s debuff counts on the round clock, so it stays while that is held (blastapopoulos_super_500, step 1711).
+- P-AUTOLATE (2026-12-23, HYPOTHESIS from recordings; its recording matches on 081fbda34; RRBTD6_NO_AUTOLATE): Carpet of Spikes bought mid-round
+  starts its own storms after the older towers' turns of that frame (cmb0493 rt 903, 1023).
+- P-BOSSDESTROYTARGET (2026-12-23, from the recording and P-BOSSDESTROYUNMOVED's rule; matches on 156a9637d; RRBTD6_NO_BOSSDESTROYTARGET): a
+  missile the Vortex's timed blast takes explodes where its target began the frame (vortex_sub_050 rt 2100).
+- P-BOSSDRONESYNC (2026-12-23, HYPOTHESIS, the sync itself VERIFIED-DECOMP; matches on 156a9637d; RRBTD6_NO_BOSSDRONESYNC): a boss's stun
+  or fireball on Etienne changes his model, so his swarm drones lose his own range bonus (blastapopoulos_etienne_l20 rt 2347).
+- P-BOSSDESTROYAGED (2026-12-23, VERIFIED-RECORDING vortex_rosalia_l20; RRBTD6_NO_BOSSDESTROYAGED): a shot newer than the boss and due to
+  end the frame of its timed blast makes its child in list order among the blast's others (vortex_rosalia_l20 rt 601).
+- P-SPAWNOBJFIRST (kept as P-SPAWNEROBJ) (2026-12-23, HYPOTHESIS; bloonarius_sub_050's first difference 1025 -> 1110 with it, wide sets not run; RRBTD6_NO_SPAWNOBJFIRST): the round's bloons take their pooled objects at the
+  Spawner's place in the frame, before the bloons towers and bosses make (bloonarius_sub_050 rt 1025). P-TARGETREUSED looks among those objects too (super_500_doublehp rt 2541, takeaim_030_super rt 3087).
+- P-REFLECTSPEED (2026-12-23, VERIFIED-RECORDING vortex_desperado_005; RRBTD6_NO_REFLECTSPEED): a shot the Vortex reflects keeps its
+  emission's random speed (vortex_desperado_005 rt 2782).
+- P-CENTRALTIER (2026-12-23, VERIFIED-DECOMP TestTower @0x180ceaa80, @0x180d07140; recording matches; RRBTD6_NO_CENTRALTIER): Banana Central's
+  x1.25 is for 4-x-x farms only, the Central Market's x1.1 for x-x-3+ Buccaneers (vis_bananafarm_t5p rt 3).
+- P-AUTOLATEOWN (2026-12-23, VERIFIED-RECORDING from cmb3490's R lines at rt 479; matches on 0010445ae, 34 of 34 Carpet of Spikes recordings; RRBTD6_NO_AUTOLATEOWN): Carpet of Spikes bought
+  mid-round also starts its storm after its own older attack's turn: own list, own throw, the storm's four lists, its volley (P-AUTOLATE
+  only waited for later towers). Lead from sim-modes.
+- P-FIRSTFLY (2026-12-23, recordings spike_052_t17 / t20 match on c16f231ed; RRBTD6_NO_FIRSTFLY): the rt-1 Spike Storm's spikes start their
+  flight count next frame, as their lifetime does.
+- P-PICKUPAFTERHIT (2026-12-23): dropped, the same find as pubsync's P-PICKUPAFTER (kept). Its recordings: cmb3251, cmb2335, cmb0923, cmb2365.
+- P-FLIGHTZ (2026-12-23, VERIFIED-DECOMP MoveWithAnimator.Initialise @0x1813599b0 / Process @0x181359cc0; vis_boss_bloonarius matches on a8b4fd95d; RRBTD6_NO_FLIGHTZ):
+  a bloon a boss throws has its curve's height in flight (boss height + curvePosY); P-REUSEDLIFT read 0 there (vis_boss_bloonarius rt 677).
+- (P-OBJLIFT, vis_boss_bloonarius rt 677, is P-REUSEDLIFT: dropped, its second place, shots expiring in the collision pass, added there.)
+- P-FLIGHTORPHAN (kept as P-FLIGHTOUTLIVE) (2026-12-23, VERIFIED-RECORDING, bloonarius_sub_050 matches; RRBTD6_NO_FLIGHTORPHAN): bloons a boss threw fly on and land after
+  it dies (bloonarius_sub_050 rt 1110).
+- P-AUTOFIRST (2026-12-23, from the recording; spike_052_t46 matches on 436ceab9e; RRBTD6_NO_AUTOFIRST): the first volley of an ability that goes off by
+  itself (Carpet of Spikes' Spike Storm) comes before the tower's own attack that frame (types_xpath_t46/spike_052_t46 rt 1802).
+- P-UCAVMAGMA (2026-12-23, VERIFIED-DECOMP UCAV.Activate @0x1811a1af0 / Deactivate @0x1811a29c0, the length INFERRED;
+  RRBTD6_NO_UCAVMAGMA): the UCAV or UAV made while Etienne has a fireball's debuff gets its own copy, the full 15 s again
+  (blastapopoulos_etienne_l20, matches on 3a0590e58 but for the plane; made at 2834, slowed past 3137). The stun would be copied too; not modelled, no recording shows it.
+- P-UCAVSUPPORTPICK (2026-12-23, HYPOTHESIS from the same recording, rt 2239 and 2327; matches on 156a9637d; RRBTD6_NO_UCAVSUPPORTPICK): the UCAV's
+  plane finds its path once more 2 frames after the fireball and a frame after the stun, as its own support goes off and on.
+- P-RESTUNPLANE, P-BOSSGONEPLANE (2026-12-23, from recordings, HYPOTHESES, its recording matches on 081fbda34; RRBTD6_NO_<NAME>): a fireball on a
+  tower the overheat stuns moves its own plane no step (blastapopoulos_ace_005 rt 1432), a sub-tower's at the hit and 90 frames on
+  (super_500 808, 897); the boss's end does it a
+  frame later on towers older than it (ace_005 rt 3405). P-MAGMAEXIT now goes by the pool's last zone pass (adora_l20 rt 1786).
+- P-MORPHZEROHP (2026-12-23, VERIFIED-DECOMP MorphBloon.Collide @0x180ff4a00 and data: no DamageModel; its recording matches on 081fbda34;
+  RRBTD6_NO_MORPHZEROHP): the shrink's own 0-damage hit no longer kills a Red of 0 health (lych_alch_005 rt 1268).
+- P-SLOWBURN (2026-12-23, VERIFIED-DECOMP OverheatMutator.Mutate @0x1814dede0: GetChild<TravelStraitModel>, which
+  TravelStraitSlowdownModel extends; its recording matches on 081fbda34; RRBTD6_NO_SLOWBURN): the overheat burns the Buckshot's and the
+  Skywarden's shots too (blastapopoulos_dartling_005 rt 2710).
+- P-OVERHEATPLANE (2026-12-23, VERIFIED-DECOMP OverheatTrigger.InitialiseZone @0x181379120 / TowerEnter @0x18137a580, its recording matches on
+  2c1e150d0; RRBTD6_NO_OVERHEATPLANE): the overheat's mutator makes planes find their path again 2 frames after it starts and when it
+  ends (blastapopoulos_ace_005 rt 1390, 2590; super_500 rt 789).
+- P-MAGMAEXIT (2026-12-23, VERIFIED-DECOMP MagmaPool.TowerExit @0x181064440, its recording matches on 2c1e150d0; RRBTD6_NO_MAGMAEXIT): a sub-tower
+  that leaves its tower's magma pool loses the slowdown until it is back in (blastapopoulos_adora_l20 rt 1785).
+- P-PUSHNOBOSS (2026-12-23, VERIFIED-DECOMP PushBack.Collide @0x180ff9d30, its recording matches on 2c1e150d0; RRBTD6_NO_PUSHNOBOSS): a push asks no
+  WillDamageBloon of a boss, so the Blastapopoulos isn't heated by it (blastapopoulos_scrapper_005 rt 2222).
+- P-FIREBALLSUBS (2026-12-23, VERIFIED-DECOMP Tower.AddMutatorIncludeSubTowers @0x180d23bb0, its recording matches on 2c1e150d0;
+  RRBTD6_NO_FIREBALLSUBS): the Blastapopoulos's fireball stuns Etienne's drones with him (blastapopoulos_etienne_l20 rt 2236).
+- P-MTBWINDSTEP (2026-12-23, RECORDING, its recording matches on 2c1e150d0; RRBTD6_NO_MTBWINDSTEP): a bloon with both the Phayze's MoveToBoss and a
+  Wind makes both behaviours' steps each frame (gaps_boss/phayze_sky_500 rt 2940).
+- P-TAKEDOWNLOWEST (2026-12-23, VERIFIED-DECOMP GetCashForLayers @0x180fe5ba0, its recording matches on 2c1e150d0; RRBTD6_NO_TAKEDOWNLOWEST): a
+  takedown hook pays only layers up to the bloon's lowestLayerNumber, so nothing for a tombstone's UndeadMoab (lych_bucc_050 rt 2407).
+- P-LYCHFINALRUSH (2026-12-23, VERIFIED-DECOMP LychBossSuperScript.Damage @0x18135ac20, TombstoneSpawner.FinalRush @0x181363800,
+  its recording matches on 2c1e150d0; RRBTD6_NO_LYCHFINALRUSH): the hit that takes the Lych to 0 sets every tombstone rushing (gaps_boss/
+  lych_ace_005 rt 2554, 2560, 2566).
+- P-STUNCOUNTONCE (2026-12-23, its recording matches on 2c1e150d0; RRBTD6_NO_STUNCOUNTONCE): P-STUNCOUNTTURN's frame isn't taken off a tower
+  whose turn is still to come when the boss runs inside another's (blastapopoulos_super_500 rt 556, the second plane).
+- P-SACRIFICEBORN (from the recorded order, RRBTD6_NO_SACRIFICEBORN; the second half of the P-ATTACKREBORN correction): the shot of a sentry
+  given up in a Paragon purchase is made in the frame that processes it, after the Paragon's new Attacks (engineer_paragon_r40 rt 181).
+- P-MAGMAZONE (HYPOTHESIS, RRBTD6_NO_MAGMAZONE): a fireball's magma pool coming on and going off empties the hit tower's damage zones
+  for a frame, and they take no bloon while it is stunned (gaps_boss/blastapopoulos_druid_050 rt 2277..2365 and 3176).
+- P-STUNARMOUR (VERIFIED-DECOMP Galvanized.Stun @0x180cc0270 + ExecuteDamageTask @0x1812f1020, RRBTD6_NO_STUNARMOUR): stunDamage on armour
+  gets the projectile's tag modifiers (gaps_boss/dreadbloon_sky_050: 100 + 9).
+- P-EMITROUND (VERIFIED-DECOMP Spawner.AddEmissions @0x1812b14c0 / Process @0x1812b3e60, RRBTD6_NO_EMITROUND): emissions a boss queued
+  in an earlier round go before the new round's own on a shared frame (gaps_boss/dreadbloon_ninja_005 rt 1295).
+- P-SAVETEXT (VERIFIED-DECOMP SerializationUtils.Serialize(float) 58.2 @0x180bed500, RRBTD6_NO_SAVETEXT): a behaviour's floats are saved as
+  "0.###" text: target points, patrol points, the hover, a RotateToPointer's rotation (then set as the tower's), Bank cash, a boss's dash end,
+  rocks, fireballs, heat. A loaded target point takes the terrain's height (TargetSelectedPoint.SetSaveMetaData @0x18111cbd0).
+- P-APOPROUNDS (`RRBTD6_NO_APOPROUNDS`, VERIFIED-DECOMP Spawner.CheckForRoundEnd 58.2 @0x1812b1a70, Simulation.RoundEnd @0x180bf7d60):
+  Apopalypse asks every round out whether it's over, so a later one can end first and the round counter then skips it
+  (_save/save_apop_many_*: +146 at rt 2184, +145 at 2407, round 44 -> 46; the clone paid both at 2407/2408 and saved a frame late).
+- P-SAVESUBBASE (`RRBTD6_NO_SAVESUBBASE`, recording _save/save_engineer_mid): a saved sentry keeps its Tower.Rotation.
+- P-SAVEBORN (`RRBTD6_NO_SAVEBORN`, recordings _save/save_boss_*, as P-BOSSBORN): loaded bloons are newer than the towers' attacks.
+- P-DOTSKIP (`RRBTD6_NO_DOTSKIP`, INFERRED from recordings, code read: RemoveAllDotAction.RemoveDamageOverTime 58.2 @0x18131de20):
+  the Blastapopoulos's 2 s DoT removal removes inside its walk of the mutators, so the one right behind a removed one stays
+  (_save/save_boss_blastapopoulos rt 301: Dot:Mortar goes, CorrosiveDot stays, so the Glue Gunner doesn't throw again; 15 of 15).
+- P-FILTERMINIBOSS (FilterBadImmunity.FilterBloon 58.2 @0x180e320d0's second GetBehavior, INFERRED MinibossImmunityModel;
+  RRBTD6_NO_FILTERMINIBOSS): the 5-0-0 Bloonscrapper doesn't hold a MiniLych (gaps_boss/lych_scrapper_500 rt 1011).
+- **P-WRAPBLOCKER** (VERIFIED-DECOMP, CollisionState.MoveNext 58.2 @0x182ac0880; RRBTD6_NO_WRAPBLOCKER): a map blocker beside the 40 x 33 grid is
+  filed at y x 40 + x, so across the map, and stops what is in that very cell. more_combo4/cmb2109 rt 584 (DarkPath): shrapnel in cell (2, 29) goes by
+  CliffNonPlace2's r 5.02 circle at column 42 of row 28. Maps with such circles of r >= 5: ancientportal, cornfield, darkpath, enchantedglade,
+  glacialtrail, luminouscove, midnightmansion, sulfursprings.
+- **P-AREAACTIVE** (VERIFIED-DECOMP, MapLoader.GatherMapAreasAndBlockers 58.2 @0x18180e920; exporter switch RRBTD6_NO_AREAACTIVE, map_mechanics 31): areas
+  under an inactive GameObject don't exist in the game. Enchanted Glade: "TreeRightNonplace (2)" and "TestMushroomPlacement"; Tricky Tracks: the
+  Halloween patch's Area. more_combo2/cmb1258 matches; more_combo7/cmb3502 moves from rt 678 to 1122.
+- **P-HOVERLEADSEG** (from a recording; RRBTD6_NO_LEADSEGNOW, sim-modes' P-LEADSEGNOW since the merge of 12-23): a Bloonscrapper hover tests its leader by the segment it is on
+  at the frame's start, not a move behind. cmb3363 rt 986 (was put down to WINDZONE / ZONEWIND, which are the same rule).
+- P-NECROBUFFS (VERIFIED-DECOMP, NecromancerEmission.Emit 58.2 @0x180f38ba0, PrinceOfDarknessEmission.Emit @0x180f3ad70): the
+  undead are made from the weapon's projectile as the tower's mutators left it, so flat pierce and damage buffs are on them;
+  the Prince's shot pays its whole pierce from the graveyard. md_halfcash_cargo rt 137 (6, was 3), md_reverse_ravine rt 905 (7, was 4).
+  The graveyard's own damage is among those buffs, so it isn't added a second time (cmb3460, cmb3443).
+- P-SHREDPIERCE (VERIFIED-DECOMP, Bloonscrapper.UpdateProjectile 58.2 @0x18102d200): the standing shredHit projectile is made with
+  the tower's buffs (type and damage were already so): pierce 3 beside a temple with support sacrifices, cmb0753 rt 1.
+- **P-SNATCHPOS** (VERIFIED-DECOMP, SnatchBloon 58.2 @0x1810f87c0 -> MoveWithAirUnit.SetAirUnit; RRBTD6_NO_SNATCHPOS): the Gyrfalcon's
+  prey is at the bird before its damage lands, so a Necromancer measures its range to there. cmb1623 rt 63.
+- **P-TRANCEDOTORDER** (from recordings, as P-SCRAPDOT / P-WINDDOT; RRBTD6_NO_TRANCEDOTORDER): a damage-over-time listed before a
+  bloon's Trance ticks before the Trance moves it, one listed behind it after; the copies it leaves show it. cmb0239 rt 612.
+- **P-KNOCKONCE** (from recordings; RRBTD6_NO_KNOCKONCE): a hit that pops a bloon through several layers puts one knockback on it, not
+  one a layer; it showed once another tower's knockback had to go ahead of it. cmb3598 rt 589.
+- **P-LINEFRESH** (HYPOTHESIS; OFF, RRBTD6_LINEFRESH): a placed tower's line (Dartling, Desperado) doesn't meet a copy made by the same
+  frame's collision pass, which isn't in the BloonGrid yet. cmb0569 rt 2170. An ability's tower (Ball of Light) stays as it was.
+- **P-WINDCOPYROUTE** (from recordings, as P-KNOCKROUTE; RRBTD6_NO_WINDCOPYROUTE): a blown bloon's copy whose own wind takes it behind
+  its path's start is put on the path before, as the bloon itself is. cmb2433 rt 847 (DarkCastle).
+- **P-TRANCEDOTONCE** (from recordings, addition to P-TRANCEDOT; RRBTD6_NO_TRANCEDOTONCE): a Trance deals a bloon's damage-over-time
+  mutators once per id; the first takes the others of its id away. cmb2650 rt 988.
+- **P-ACIDMOVED** (VERIFIED-DECOMP, Tower.UpdateThrowLocation 58.2 @0x180d17960; RRBTD6_NO_ACIDMOVED): on Sanctuary an Alchemist's
+  acid pool points are shuffled twice in each of the two frames a platform ends its move, and twice at the start (that one
+  INFERRED). cmb2982 rt 6, 59, 60. Other TrackTargetSupplier attacks on platforms aren't done.
+- **P-BIRDPOPEMIT** (from recordings; OFF, RRBTD6_BIRDPOPEMIT): a glue splat or shards from a bloon a Gyrfalcon's damage pops come
+  out that frame, as with every other pop. cmb2485 rt 840.
+- **P-EXPIRYEMIT** (from recordings, with Mutable.RemoveExpiredMutators 58.2 @0x181277070; RRBTD6_NO_EXPIRYEMIT): mutators that
+  run out together go in list order, so a glue splat listed behind the DamageOverTime still comes from its last tick. cmb2215 rt 1129.
+- **P-SEEKMROT** (from recordings, as P-INTVMROT; RRBTD6_NO_SEEKMROT): a seeking shot's look measures a MOAB's circles with the
+  family's shared rotation at the shot's own Process, not the frame's last. cmb3594 rt 1059.
+- **Total Transformation** (x-5-x Alchemist; all from recordings): the model changes at the activation and again at the end, each
+  time with new behaviours. **P-MORPHCLEAR** (OFF, RRBTD6_MORPHCLEAR): a throw an older tower began that frame is dropped, cmb3721
+  rt 3194. (The Engineer's sentry spots shuffled again at the end, cmb1140 rt 1992: P-MORPHSPOTS above.)
+  **P-MORPHRAGE** (RRBTD6_NO_MORPHRAGE):
+  damage-based attack speed starts again from none at the end, cmb2264 rt 1994. **P-MORPHWATERRANGE**
+  (RRBTD6_NO_MORPHWATERRANGE): a Mermonkey's range on water stays while transformed, cmb1349 rt 1113.
+  Not reproduced: cmb0758 rt 3193, where the new model destroys a Dark Knight's Darkshift, and with it the reused object of its
+  old appear effect, by then a Sun Avatar shot (Darkshift.OnDestroy 58.2 @0x18115a500).
+- (P-CIRCLEZONE is gone since: P-PHXZONEPOS, on.) P-ARRIVELEAK, P-BIRDPOPEMIT, P-CIRCLEZONE, P-LINEFRESH and P-MORPHCLEAR are OFF: on data 122-k124b the recordings each names
+  have the same first differences with and without it (cmb1200, 3648, 2485, 2649, 0569, 3721), so nothing shows them right yet.
+- P-ZONEMEETSTOP and P-LTOFFCIRCLE, P-CHILLCOPY (this branch) went with the merge: pubsync's P-ZONEFROZEN / P-ZONESTOPPED,
+  P-LTMOABCIRCLE and P-COPYOWNLIFE are the same rules.
+- **P-BIRDDROPSPEED** (from recordings; RRBTD6_NO_BIRDDROPSPEED): a bloon a Gyrfalcon lets go moves on that frame at its
+  usual speed, freezes and knockback counted (was: its plain speed). cmb1332 rt 880. A map area's own speed isn't
+  in it yet that frame (cmb0581 rt 3468).
+- **P-FROZENPROP** (VERIFIED-DECOMP, FilterFrozenBloons.FilterBloon 58.2 @0x180f2fa00; RRBTD6_NO_FROZENPROP): attacks and shots
+  that pass over frozen bloons go by the model's Frozen property, so a frozen bloon that lost it (Glue Strike, Embrittlement)
+  is a target again. cmb3930 rt 795.
+- **P-FANALT** (VERIFIED-DECOMP, MonkeyFanClub.Mutator.Mutate 58.2 @0x18117bad0; RRBTD6_NO_FANALT): Fan Club takes the
+  every-fourth-throw extra dart (knowledge) off a fan while it lasts, and its count starts anew afterwards. cmb0206 rt 1894.
+- **P-SEEKTRANCEPREV** (TrackTarget.IsBloonValid 58.2 @0x18101a2d0 / GetClosestTarget @0x181309fb0; the order from the recording;
+  RRBTD6_NO_SEEKTRANCEPREV): a homing shot older than a bloon's trance looks for it where it was before this frame's move,
+  line of sight included. cmb1050 rt 852.
+- **P-ACIDTHROWCACHE** (VERIFIED-DECOMP, ThrowCacheUpdated 58.2 @0x181134800 on Tower.UpdateThrowCache; RRBTD6_NO_ACIDTHROWCACHE): the
+  Alchemist's acid spots on the track are shuffled again when a path or a blocker area changes, as the other track-aimed
+  towers' are (P-PATHTHROWCACHE). cmb3521 rt 2147 (OneTwoTree).
+- **P-WINDPATHFLAG** (Bloon.Process sets nonTargetable, as P-OFFTRACKTARGET; seen in cmb2433 rt 839; RRBTD6_NO_WINDPATHFLAG): a
+  bloon blown back onto an earlier path keeps the targetable flag of the path it came from until it moves; the clone read
+  its old distance on the new path and could take it for one in a tunnel.
+- **P-WINDDOTCOPY** (HYPOTHESIS from cmb1706 rt 2794; RRBTD6_NO_WINDDOTCOPY): a blown child that was copied with its wind and its
+  damage over time takes the wind's step before the tick, unlike its parent (P-WINDDOT).
+- **P-MORPHLAYERS** (depletion VERIFIED-DECOMP, SpawnChildren.CreatedChildren 58.2 @0x181027440; the count from recordings;
+  RRBTD6_NO_MORPHLAYERS): a shrink potion takes more layers off the bloon's layer-counted effects than it pops: one more for each
+  Red its other children held (Lead 9, MOAB 72, BFB 265). So a shrunk Lead loses its Permafrost at once. cmb0056 rt 3048.
+- **P-ONLYCAMO** (VERIFIED-DECOMP, Projectile.HasValidBloonCollision 58.2 @0x180fb2770, PathManager.Process @0x1812abd80; RRBTD6_NO_ONLYCAMO):
+  while only camo bloons were out after the last frame, a shot that can't see camo checks no collisions, so it misses one that
+  loses its camo during this frame (cmb2650 rt 984).
+- **P-MUTROUNDTIME** (VERIFIED-DECOMP, Mutable.RemoveExpiredMutators 58.2 @0x181277070; RRBTD6_NO_MUTROUNDTIME): the Transforming
+  Tonics' range and look and the transformed towers' form count on roundTime, so a round's end held during them makes them end a frame
+  later (cmb3721 rt 1993; the next use then comes at 3193, not 3192).
+- **P-MORPHCAMO** (VERIFIED-DECOMP, MorphTowerModel.MorphMutator.Mutate 58.2 @0x1815e39d0; RRBTD6_NO_MORPHCAMO): a tower whose first
+  FilterInvisibleModel is off (it sees camo) turns every one of the transformed form's off too. All affected towers have one except the
+  Ninja Monkey, whose form stays blind to camo (checked over the raw models up to tier 3). cmb0512 rt 1146 (Wizard-003).
+- **P-POOLSPENT** (from the recording, Projectile.CollideBloon destroys before AcidPool.Process; RRBTD6_NO_POOLSPENT): an acid splash
+  whose last pierce goes in its third frame is gone, no pool even on an every-fifth-shot pool. cmb0497 rt 399.
+- **P-CHILLCOPY** (VERIFIED-DECOMP, ChilledBehavior.Process 58.2 @0x180fe25b0 counts its own lifetime; RRBTD6_NO_CHILLCOPY): a child's
+  copied chill lasts the whole chilledDuration from its birth, not the parent's rest. 43 of 43 copies end 181 frames on; cmb3583 rt 2484.
+- **P-BONUSZEROBASE** (VERIFIED-DECOMP, Bloon.GetModifiedBloonDamage 58.2 @0x1812f1a10; RRBTD6_NO_ZEROBONUS, sim-modes' P-ZEROBONUS since the merge of 12-23): a bloon's flat damage
+  bonus (Glue Strike) is added to a hit whose base damage is 0 but whose modifiers give some. cmb3525 rt 921: M.A.D 0+450 takes 452 off a ZOMG.
+- **P-CIRCLEZONE** (process order; replaced by P-PHXZONEPOS, on by default): a support tower placed before a circling sub-tower (Phoenix) measures its
+  zone to where the sub-tower stood when the frame began. cmb2649 rt 2828 (seen at 2882).
+- **P-FANLOS** (Attack.UpdatedModel rebuilds the PathSegmentInRange list; RRBTD6_NO_FANLOS): a Dart Monkey under a fan club checks its
+  lines of sight from the club's eject (z 16.19, not 7). cmb3661 rt 1133.
+- **P-STARTPOINTFIRST** (TargetSelectedPoint.Process 58.2 @0x18111c5b0; RRBTD6_NO_STARTPOINTFIRST): the start track point is found in the attack's
+  first Process, weapon ready or not, so on a moving platform it is the one nearest the first place. cmb1319 rt 30.
+- **P-COPYHEIGHT** (SpawnChildren.CreatedChildren 58.2 @0x181362320; RRBTD6_NO_COPYHEIGHT): a pop's copy is at its track height at once, not at
+  0 until its first move, so an acid potion thrown at it is timed right. cmb3553 rt 961. Not a wind-carried or scrapper-held
+  bloon's, which has its height already; and again where the final list puts it (cmb2374 rt 538).
+- **P-GALVSLOT** (HYPOTHESIS, OFF; RRBTD6_GALVSLOT turns it on): Galvanized's stage mutator takes a place in the bloon's
+  mutator list, so a stun after it goes in behind. cmb2517 rt 562, but that recording then differs at 497 already (580 without). The same for a wind's is off (RRBTD6_WINDSLOT, HYPOTHESIS).
+- **P-ARRIVELEAK** (VERIFIED-DECOMP, ArriveAtTarget.OnBloonDestroyEvent 58.2 @0x180facb50 -> SetTarget @0x180fad7e0; OFF, RRBTD6_ARRIVELEAK): a
+  potion whose older bloon leaks on the frame it would arrive is retimed onto the bloon's last spot first and flies on.
+  cmb1200 rt 2081, cmb3648 rt 1650.
+- **P-BONUSWHOLEZERO** (VERIFIED-DECOMP, Damage.Collide 58.2 @0x180fdca20 and GetModifiedBloonDamage @0x1812f1a10; RRBTD6_NO_BONUSWHOLEZERO):
+  that bonus is added even when the hit's whole damage is 0: Unstable Concoction's splash takes 2 off a MOAB under Glue Strike. cmb3557 rt 954.
+- **P-ZONETIERS** (data, game_data 118; exporter switch RRBTD6_NO_ZONETIERS): Sabotage's and Grand Sabotage's zones (range; +2 vs MOABs) have a
+  FilterInTowerTiersModel besides the base id: only Ninjas with 3+ on the middle path. The exporter took that filter for passive supports
+  only. Combo cmb2560 rt 1192: a 1-0-0 Ninja's shuriken takes 1 off a BFB, the 1-5-0's 3.
+- **P-NTDAMAGE** (VERIFIED-DECOMP, Damage.Collide 58.2 @0x180fdca20 -> Bloon.PreCheckDamageOutcome @0x1812f3d20; RRBTD6_NO_NTDAMAGE): a projectile
+  with ignoreNonTargetable (Sub: torpedo and missile blasts, Pre-emptive Strike, First Strike) also damages a bloon in a map's non-targetable
+  stretch; the clone met it but dealt 0. Invulnerable bloons still take none. Combo cmb2014 (Sub 0-5-1, Castle Revenge) rt 89.
+- **P-COPYTOTAL** (VERIFIED-DECOMP, Mutable.CopyMutatorsFrom 58.2 @0x181275fb0 and AddMutator @0x181275420; RRBTD6_NO_COPYTOTAL): every
+  mutator that a pop's copy takes over has the parent's time left as its totalDuration, so a refresh gives only that back; it was limited to
+  freezes (INFERRED). In ~45 recordings: 178 refreshes of LaserShock2, Dot:Mortar, Glue and DamageBoost copies come back to the copied time;
+  each apparent "full time" one is a second TimedMutator, added without the refresh flag (both are in the BM list the next frame). Which model
+  a mutator is from is now told by its model's lifespan (`mutr`), not by `total`. Found with combo cmb2251 rt 853 / 960.
+- **P-GRABNOROT** (VERIFIED-DECOMP, Bloon.Process 58.2 @0x1812f42b0; RRBTD6_NO_GRABNOROT): a bloon that a bird grabs doesn't turn its family's shared
+  circles in the grab frame either, when it is newer than the bird's tower (P-HELDNOROT covers the frames after). more_combo4/cmb2346 rt 2467.
+- P-CAMOSAMEMODEL (VERIFIED-DECOMP, Mutable.ApplyMutation 58.2 @0x1812758b0 + Model.IsEqual @0x1813ae950 + the camo support's
+  Mutate @0x1810dbfd0): a camo support on a tower with no FilterInvisible on (every Ninja) leaves an equal model, so no UpdatedModel
+  and no reshuffle of its caltrops points (more_combo3/cmb1869 rt 4). `RRBTD6_NO_CAMOSAMEMODEL`.
+- P-SCRAPLATE (VERIFIED-DECOMP, ScrapperBloonBehavior.Process 58.2 @0x181300660): a held bloon moves in its behaviour's own place
+  of the process list, so an older sentry / drone / late attack still sees it where the frame began (cmb2110 rt 244, 771).
+  `RRBTD6_NO_SCRAPLATE`.
+- P-LEADSEGNOW (VERIFIED-DECOMP, Targetting.GetGlobalBest 58.2 @0x18131a3e0): a hover's / drone's leader counts by the segment it is on
+  as the frame starts, not a move behind (scrapper_203 rt 3343). `RRBTD6_NO_LEADSEGNOW`.
+- P-UNFILED (VERIFIED-DECOMP, BloonManager.GetTargets 58.2 @0x18130b070, PathManager.Process @0x1812abd80): asked between frames, an
+  ability with cancelIfNoTargets doesn't see a bloon made in the last frame, nor (no-MOAB attack) one that was a MOAB as it began
+  (cmb2388 rt 629, cmb3313 rt 3078, cmb1715 rt 1455). OFF by default (`RRBTD6_UNFILED` turns it on): it loses druid_050_abr rt 2298, where Vine Crush goes off at once at the last frame's Ceramics.
+- P-SCRAPKIDTICK (VERIFIED-RECORDING, the process order): the held copies a damage-over-time tick makes move the next frame, not the one
+  after (cmb0892 rt 690-691). `RRBTD6_NO_SCRAPKIDTICK`.
+- P-SCRAPAFTERBIRD (VERIFIED-RECORDING, the process order): held bloons chip after an older Gyrfalcon / Condor draws its idle timer
+  or spot (cmb2013 rt 718). `RRBTD6_NO_SCRAPAFTERBIRD`.
+- P-ZONECOUNTKEEP (VERIFIED-RECORDING, BM lines): a popped bloon's own object keeps its zones' slows in the mutator count, also while
+  stopped (cmb2644 rt 233: the second stun's slot). `RRBTD6_NO_ZONECOUNTKEEP`.
+- P-KNOCKENTRY (VERIFIED-DECOMP, Bloon.IsBloonValidForPushback 58.2 @0x1812f28a0): the knockback's 10-past-the-entry test counts only on
+  a path with a spawnDist (cmb0003 rt 241). `RRBTD6_NO_KNOCKENTRY`.
+- P-INSTANTIDLE (VERIFIED-RECORDING): an instant shot's copies sit out the frame also when a Bloonscrapper's chip popped a held bloon
+  earlier that frame (the clone's grid is out of step then and they moved at once; cmb2735 rt 3429, cmb2096 rt 1616). `RRBTD6_NO_INSTANTIDLE`.
+- P-SHOCKCOPYSPAN (VERIFIED-RECORDING, M lines; Mutable.CopyMutatorsFrom @0x180f35ac0): a pop copy's Laser Shock has the time that was
+  left as its whole lifespan, and a new hit gives it back that, not the full one (cmb3942 rt 3480, cmb2665 rt 833). `RRBTD6_NO_SHOCKCOPYSPAN`.
+- P-MOABROUT (VERIFIED-DECOMP 58.2 MoabOnlySplitter.Rout @0x1812a6c60): at a fork whose splitter is a MoabOnlySplitter (Castle Revenge and
+  Workshop in Reverse, and going back over it) MOABs take the paths marked moabOnly, the others the rest, each with its own counter, which
+  a new round doesn't start over (_modes90/cmb0508 rt 481). `RRBTD6_NO_MOABROUT`.
+- P-ZONESTOPPED (VERIFIED-RECORDING, BM lines of _modes90/cmb2644): Zoned.Run also takes stopped bloons in and out of its zone, so a
+  frozen Rainbow popped into a Zebra loses ArcticWind's place in its mutator list, and the Black after it has it again; the clone kept
+  the count from when it stopped, which put a second stun behind the old one. `RRBTD6_NO_ZONESTOPPED`.
+- P-DUPLAYERS (VERIFIED-DECOMP 58.2 DepleteMutatorsForNumLayers @0x1812f0aa0 / Mutable.RemoveMutator @0x181277250): of two mutators
+  from one model on a bloon, the first in its list goes when either's layers run out (_modes90/cmb0803 rt 2589: freezes [140, 91],
+  the older's layers are up, the 140 goes). One whose time is up takes the oldest entry
+  (Bloon.RemovedMutator @0x1812f48c0: the first), so the others keep theirs (mermonkey_050_a0_sold rt 1410). `RRBTD6_NO_DUPLAYERS`.
+- P-STRIPRAW (VERIFIED-DECOMP, AddToScrapper.Collide 58.2 @0x180fa9490): a bloon whose Camo / Regrow the suction strips gets the plain root
+  model handed to it (UpdatedModel, vcall +0x278, after UpdateRootModel), so its slows do nothing until its mutated model is another
+  (more_combo2/cmb1263 rt 100, types_t93/scrapper_050_t93 rt 763). Zones' slows not modelled. `RRBTD6_NO_STRIPRAW`.
+- P-SCRAPMINIBOSS (VERIFIED-DECOMP, MinibossImmunity.FilterMutation 58.2 @0x1813577a0): a Bloonscrapper can't hold a miniboss, the hold's
+  mutator id "Wind" being refused (gaps_boss/lych_scrapper_500 rt 1011). `RRBTD6_NO_SCRAPMINIBOSS`.
+- P-SCRAPNONREGROW (VERIFIED-DECOMP, OnBloonDegrade 58.2 @0x180fa9dc0 reads damageResult.nonRegrowDamage, counted as in P-MANANONREGROW):
+  regrown layers and those under what a boss spawned give the 0-5-0 no scrap (gaps_boss/bloonarius_scrapper_050 rt 1089: 436, not 456).
+  `RRBTD6_NO_SCRAPREGROWN` (same rule came with P-SCRAPREGROWN; one switch since the merge of 2026-12-23).
+- P-ZEROBONUS (VERIFIED-DECOMP 58.2 Bloon.GetModifiedBloonDamage @0x1812f1a10): a hit whose DamageModel deals 0 gets the bloon's bonus
+  damage per hit too: the Ninja's Sabotage takes 1 off an embrittled MOAB (_modes90/cmb2034, cmb3713 rt 1188). `RRBTD6_NO_ZEROBONUS`.
+- P-HELDNOTFILED (VERIFIED-DECOMP 58.2 Path.Process @0x1812af4b0): a bloon held by a bird, a Bloonscrapper or a Big Squeeze is on no path
+  segment, so a bounce (GetClosestTarget) only finds it with nothing on the track in reach (_modes90/cmb2252 rt 1169). `RRBTD6_NO_HELDNOTFILED`.
+- P-TRANCEDOTDUE (VERIFIED-DECOMP 58.2 TranceBloon.DetonateDamageOverTime @0x18101ab70, DamageOverTime.OnDestroy @0x181003f90): the Mermonkey
+  trance's cash-out of a damage over time removes it first, so a tick due that very frame lands as well (_modes90/cmb1838 rt 1135:
+  895 + 5). `RRBTD6_NO_TRANCEDOTDUE`.
+- P-HOVERLEADALL (VERIFIED-DECOMP 58.2 HoverMovement.Process @0x18105ced0, BloonManager.GetTarget @0x18130ada0, Targetting.GetGlobalBest
+  @0x18131a3e0): the Bloonscrapper hover's leader is the First of all bloons, camo ones too; when its filter refuses that one, the first
+  listed bloon on the furthest segment is taken (_modes90/cmb3829 rt 2641). `RRBTD6_NO_HOVERLEADALL`.
+- P-ROTMAINLAG (VERIFIED-DECOMP 58.2 RotateToTarget.ApplyRotation @0x18110ce60): the Bloonscrapper x-MoabCloseAttack's shot (3-x-x up,
+  useMainAttackRotation) keeps the tower's rotation from before its own turn that frame, so its 58.5 cone looks the old way
+  (_modes90/cmb2110 rt 666, cmb3934 rt 1380). `RRBTD6_NO_ROTMAINLAG`. From 2026-12-23 the shots with a radius linked
+  to the tower's range too (all of 3-x-x up: types_t62/scrapper_300_t62 rt 408); before that the rule did nothing in game data 122.
+- P-SHREDPIERCE (recordings, with P-SHREDTYPE's reading): pierce that reaches every ProjectileModel of the tower (berserker brew) reaches
+  the Bloonscrapper's standing shredHit projectile (_modes90/cmb2489 rt 517). `RRBTD6_NO_SHREDPIERCE`.
+
+### Druid / Skywarden second batch (2026-12-22, sim-knowledge)
+
+Counts from build 617dee1df on data 102 (the code asks for 104); each rule off -> on, no recording lost.
+
+- P-ALLCHILDREN (VERIFIED-DECOMP, Bloon.Degrade 58.2 @0x1812f0160, CreatedChildren @0x181027440): one hit is one Degrade, so mutators
+  handed on reach every bloon a hit through several layers leaves. `_simk_casc` 187 -> 189/209 (more_modes/druid_050_abr, _reverse).
+- P-BOLTGROW removed 2026-12-23: P-LTGROWTICK is the same tick (both on: a frame too early; lost cmb3539, druid_205_t60).
+- P-INTVWINDPREV: Ball Lightning sees a bloon whose wind is newer than the ball where the frame began. `_simk_ball` 54 -> 55/61
+  (types_xpath_t60/druid_520_t60).
+- P-WRATHGLOW (VERIFIED-DECOMP, DruidVengeanceEffect.Process 58.2 @0x18104f6c0): `_simk_wrath` 111 -> 112/124 (druid_205_t93).
+- P-WRATHSPAWN: a shot that hits in its own Process comes after the Spawner. Tested alone it gained no recording (109/124 both
+  ways, c6024d23f); cmb0721's first difference moved from rt 1538 to 1852, druid_205_t93's from 1200 to 2561.
+- P-WLCOPYWAIT + P-WLCOPYNEST (now on): a Windlash copy asks again each frame once windInterval is over; a nested copy's order.
+  `_simk_wlash` 123 -> 133/180 (c6024d23f).
+- P-WLLIST removed: P-WLCOPYLIST (another session) is the working version. Off, not proven: P-ONLYMOABCAST (P-LTMOABCIRCLE is on since 2026-12-23, below; open-issues "Parked 2026-12-22 (sim-knowledge)").
+
+### Druid / Skywarden second batch, wide counts, and the third batch (2026-12-23, sim-knowledge)
+
+Second batch, all rules off -> on, build 8cce2a930, data 111, nothing lost: `_simk_wlash` 132 -> 142/180, `_simk_casc` 189 -> 192/209,
+`_simk_regrow` 69 -> 71/75, `_simk_ball` 54 -> 56/61, `_simk_wrath` 110 -> 114/124. 19 newly match, cmb0721 among them.
+
+Third batch: written, NOT replayed on a build yet unless noted.
+
+- P-ZONETWIN (VERIFIED-DECOMP, corrected 2026-12-23): a second Druid's zone effect that lands before the first's of the same id only
+  changes that behaviour's model. DamageOverTime.UpdatedModel (58.2 @0x181324460; 58.1 @0x181004190) sets lastTick to -999999999 when the
+  model has triggerImmediate (0x54 in 58.1, 0x5c in 58.2; Initialise 58.1 @0x181003e50 tests the same field), so it is due at once, in its
+  old turn. gaps_abil/druid_050_a0_twin and _a1_twin: rt 93 (MOAB 553's three ticks), rt 142 (its Ceramics lose the 123 PostDegrade
+  gave Far). The first version (build 1da7a3e04) left lastTick alone, which was wrong: both recordings then differ at rt 144.
+  RRBTD6_NO_ZONETWIN. Not covered: other triggerImmediate damage over time with one id from two towers with different models.
+- P-COPYCELL (INFERRED order; CollisionGrid.Fill 58.2 @0x182abf670 files by the current Position): a fresh copy's cell is where it
+  stands when the grid is refilled. For types_xpath_t46/mermonkey_205_t46 rt 1315.
+- P-INTVINVNOW (INFERRED from the recording): Ball Lightning reads the untargetable stretch at the bloon's new distance only for a
+  bloon older than the ball. For more_combo2/cmb1257 rt 1131.
+- P-ZONEFROZEN (INFERRED: Zoned.Run meets stopped bloons too): one frozen in the zone it was made in loses the slow with the zone. For
+  gaps_abil/silas_l20_a0_sold rt 1063 (a P-ZONEKEEP regression; it matches with RRBTD6_NO_ZONEKEEP=1).
+- P-LTMOABCIRCLE (now on): a lightning bounce reaches a carried MOAB-class bloon through its circles only. more_combo4/cmb2360: first
+  difference rt 636 -> 1104 (8cce2a930, the same rule with the plain circle offset; it now uses the bolt's own turn).
+- P-SLOWCASCADE (VERIFIED-DECOMP, Bloon.AddMutator 58.2 @0x1812eec30): a slow zone's slow goes on to the entering bloon's
+  childrenCreatedOut. For _modes90/cmb3922 rt 1974.
+- P-DEADLYTRANQ (VERIFIED-DECOMP, FilterInTowerHighestTierFirst 58.2 @0x180e17d50, EmissionMutator.Mutate @0x18156de80): the
+  knowledge Deadly Tranquility gives one Ninja (first Paragon, else the highest top-path tier from 4 up, the first of equals) one more
+  shot on every ArcEmission. For _modes90/cmb3637 rt 284. (The "Ninja MK" names in BTD6_58_IMPACT.md predate 58.0: to re-record.)
+- P-GALVPRELAYER (VERIFIED-DECOMP, GalvanizedBehavior.EmitProjectile 58.2 @0x18132cb80, Bloon.RecieveDamage @0x1812f43d0): the chain
+  bolt's collidedWith holds the bloon's layer before the pop, so it passes over all that bloon's children. For more_combo6/cmb3305 rt 2919.
+- P-MKSLOWLIFE (VERIFIED-DECOMP, TravelStraitSlowdownModel.Clone 58.2 @0x181550320): with a range knowledge the Skywarden's slowing
+  bolts fly lifespanFrames x speed / 60, not the stored maxDistance. For more_combo5/cmb2674 rt 1676. No model changes without knowledge.
+- P-ALTFAN (HYPOTHESIS): Super Monkey Fan Club restarts the count of an alternate throw (4 And 4). For more_combo7/cmb3580 rt 2707.
+- P-SLOWSEQ (INFERRED from the recorded float bits): several slows multiply the speed one after the other, not their product. Of 11 orders
+  tried, the sequential ones give all of more_combo6/cmb3482's checked positions from rt 1461 on, the product none.
+- P-ARRIVERAISED (2026-12-23, VERIFIED-DECOMP Emission.BaseEmit 58.2 @0x180f2dd80; RRBTD6_NO_ARRIVERAISED): a throw at a track point starts at its own height or the
+  point's, whichever is higher, and the point is at its segment's pointHeight (2 on flat ground), under any target type. The first try left the point at 0. Spike Storm on
+  raised ground: cmb1620 rt 3, cmb1281 rt 994, rt_0297 rt 2.
+- P-AUTOPLACED (2026-12-23, VERIFIED-RECORDING R lines; RRBTD6_NO_AUTOPLACED): a 0-5-2 Spike Factory's storm in its placement frame comes in its
+  tower's turn, after the older towers' (rt_0159, rt_0092 rt 1), and its spikes age in that frame (cmb3212); as the first tower it doesn't wait
+  and they don't (spike_052, P-FIRSTFLY).
+- P-REFLECTREBOUND (2026-12-23, from vortex_mermonkey_050 rt 1693, not replayed yet; RRBTD6_NO_REFLECTREBOUND): the Vortex's Reflect sees a shot newer than it before that
+  shot's bounce off the map's edge this frame.
+- P-BOSSLIFELAST (2026-12-23, as P-BOSSRANGELAST, blastapopoulos_mermonkey_005 rt 728, not replayed yet; RRBTD6_NO_BOSSLIFELAST): the
+  Blastapopoulos's cut of a shot's life comes after a stacking range buff's x.
+- P-FLIGHTZONE (2026-12-23, bloonarius_scrapper_005 rt 1884, not replayed yet; RRBTD6_NO_FLIGHTZONE): a boss-thrown bloon is in the towers' slow
+  zones while it flies, so P-FLIGHTSLOW sees them.
+- P-GYRLANDING (2026-12-23, HYPOTHESIS from bloonarius_beast_005 rt 1703, not replayed yet; RRBTD6_NO_GYRLANDING): a Gyrfalcon doesn't take a boss-thrown
+  bloon in the frame it lands. P-BLASTBEAST (kept as P-BLASTPETRANGE) also cuts the bird's range for the segment it carries to.
+- P-ROUNDTHROWCACHE (2026-12-23, VERIFIED-RECORDING rt_0297 rt 1473 / 3602 / 4355; not replayed yet; RRBTD6_NO_ROUNDTHROWCACHE): Tower.UpdateThrowCache as
+  a round starts (paths or blockers changed) makes the onlyTargetPathsWithBloons lists a second time, in their own Process.
+- P-REFLECTBORDER (2026-12-23, VERIFIED-DECOMP MapBorderRebound.Process 58.2 @0x180ff2060; not replayed yet; RRBTD6_NO_REFLECTBORDER): a shot a Vortex
+  turns off the map doesn't bounce again (vortex_mermonkey_050 rt 1694).
+- P-SORLISTS (2026-12-23, VERIFIED-RECORDING, every spike_052 / 042; not replayed yet; RRBTD6_NO_SORLISTS): Spike Storm's four lists of a
+  StartOfRoundRateBuff tower are remade as the round starts, before the towers' turns (rt_0297 rt 3602).
+- P-BLOCKERDIR (2026-12-23, VERIFIED-RECORDING; not replayed yet; RRBTD6_NO_BLOCKERDIR): a shot that bounces off a blocker turns its Direction
+  too, so a Vortex's Reflect sees where it flies (vortex_mermonkey_050 rt 1745).
+- P-MAGMAPETS (2026-12-23, VERIFIED-DECOMP MagmaMutator.Mutate 58.2 @0x181574a50; not replayed yet; RRBTD6_NO_MAGMAPETS): a fireball's magma on a
+  Beast Handler slows its beasts too and cuts their range (blastapopoulos_beast_050 from 2572 to 3480).
+- P-STUNPETS (kept as P-STUNPET) (2026-12-23, VERIFIED-DECOMP StunTower 58.2 @0x181270ac0, BeastHandlerLeash.UpdatedModel @0x180d02300; not replayed yet;
+  RRBTD6_NO_STUNPETS): a boss's stun on a Beast Handler stops its beasts too, and the Vortex's radius is measured from the beast
+  (vortex_beast_050, 960 to 1919).
+- P-BLASTBEAST (2026-12-23, RangeMutator.Mutate 58.2 @0x1814e1290: baseId "BeastHandler" only; not replayed yet; RRBTD6_NO_BLASTBEAST):
+  Blastapopoulos's range cut reaches a Beast Handler's beasts (blastapopoulos_beast_050 rt 97, _005 rt 67).
+- P-POINTPATH (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_POINTPATH): a TargetTrack list with onlyTargetPathsWithBloons passes over entries by their own path; the clone
+  compared coordinates, which overlapping paths share (rt_0344 rt 991, LastResort: list and cursor rebuilt from the R lines, 12 throws fit to 1e-5).
+- P-CLEANSEIMMUNE (VERIFIED-DECOMP, RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0): a cleanse without cleanseOnlyIfDamaged works on a bloon
+  immune to the shot's damage. For _modes90/cmb1325 rt 513 (Ice 4-0-1 Shard on a LeadRegrowFortifiedCamo). RRBTD6_NO_CLEANSEIMMUNE.
+- P-LTGROWBORN (RRBTD6_NO_LTGROWBORN): P-LTGROWTICK / P-LTGROWCOPY compare a bolt and a bloon by born, then cseq: the Spawner's bloons are before the
+  towers' shots of that frame (more_combo6/cmb3368 rt 2472). Replaces P-BOLTGROW.
+- P-STATETYPE (RRBTD6_NO_STATETYPE, game_data 124 `state_mods[].kinds`): DamageModifierForBloonStateAndTypeModel wasn't exported at all (133 in the
+  models, 69 with an effect): Skywarden x-x-1's Shatterpoint shot does + 7 to a frozen Blue / Green / Yellow / Pink, the exact bloon id, regrow and camo
+  ones not (IsBloonType 58.2 @0x180fd8200, IsCheckPassed @0x180fd8330). cmb0423 rt 1186, cmb0698 rt 358. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-LTUNMOVEZ (RRBTD6_NO_LTUNMOVEZ): the wind step taken back for an older Lightning's hit takes its height back too (the bloon dropped twice).
+  cmb0600 rt 551. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-RODZAPTURN (RRBTD6_NO_RODZAPTURN): the Skywarden's lightning ability (ActivateLightningRodZap.Process @0x181139cf0) runs in its own tower's turn,
+  not after every tower, so its stun draws come before a younger tower's. cmb0761 rt 1106. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-GALVNESTED (RRBTD6_NO_GALVNESTED; game_data 124, `nested_immunes`): a galvanized bloon sparks for a hit whose projectile has a Sharp or Shatter
+  DamageModel anywhere in its model (GalvanizedBehavior.OnBloonDamaged 58.2 @0x18132d960). cmb1948 rt 2198 (Ice 3-0-0). In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-CTADESC (RRBTD6_NO_CTADESC): Call to Arms' pierce x 2 reaches every projectile under the tower (CallToArmsMutator.Mutate @0x181274ad0): an ability's
+  (cmb3415 rt 891, Snowstorm 19999998) and an emission's second one (cmb2117 rt 1375, the Scrapper's suction 6). In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-SEEKTRANCEPREV (RRBTD6_NO_SEEKTRANCEPREV): a homing shot's search sees a bloon tranced after the shot was made where the frame began.
+  cmb3604 rt 2480. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-CHILLZ (RRBTD6_NO_CHILLZ): the Chilled shards start at the hit bloon's height. cmb0232 rt 1974 (a MOAB's, 120). In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-INTVHELDPREV (RRBTD6_NO_INTVHELDPREV): an interval emission's search sees a bloon a newer Gyrfalcon hold carries where the frame began.
+  cmb1671 rt 1882. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-TRANCEEMITTER (RRBTD6_NO_TRANCEEMITTER): a tranced bloon orbits the totem (EmittedBy), not its parent; it walks back once an upgrade
+  replaces the totem. cmb2991 rt 516. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-LTHELD (RRBTD6_NO_LTHELD): a lightning's bounce and split search takes a bloon a Gyrfalcon holds, through the grid like a wind-carried one.
+  cmb3549 rt 578. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-TRANCEWINDKID (RRBTD6_NO_TRANCEWINDKID; inferred from the recording): the copies of a bloon with a Trance and a Wind stay a frame at its spot, as
+  a tranced one's do. cmb0025 rt 860. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-INSTANTDOTGONE (RRBTD6_NO_INSTANTDOTGONE; Instant.Process @0x180fe79d0, SetTarget @0x180fe8060): an instant shot whose older Target dies of a
+  damage-over-time tick that frame goes to the Target's last seen spot (with destroyIfInvalid it goes itself). druid_250_t62 rt 752, druid_052_t60 rt 2721, druid_500_t62 rt 2236. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-GALVALLCOPIES (RRBTD6_NO_GALVALLCOPIES; the recording's M copy lines): Galvanized and its stun go to every bloon the hit's pops made, also through
+  a second Zebra. cmb3305 rt 3362 -> 3378. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-CHILLSHARDPREV (RRBTD6_NO_CHILLSHARDPREV; collisions run before the projectiles' Process): Chilled's IceShards take their targets nearest first from
+  where the shot began the frame. cmb2411 rt 1493 (nine of the ten in the game's order; 1949 before 1316 still open). In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+  Off/on on 7e43d940f lost cmb0235 and cmb3406; since then it also reads the segment lists of the last frame (they are filed after the
+  collision pass), which gives the game's order in both. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-COPYOWNLIFE (RRBTD6_NO_COPYOWNLIFE; measured, 161 of 161 copies): a copy's Chilled and Galvanized last their whole 180 frames from its making, not to
+  the end of the popped bloon's. cmb2035 rt 1436, cmb0761. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-UPGRADESLOWZONE (RRBTD6_NO_UPGRADESLOWZONE; INFERRED, as P-UPGRADEZONE and P-ZONEORDER): an upgrade makes the tower's slow zones anew; they slow the bloons already
+  out from the frame after. cmb3219 rt 852, cmb3337 rt 871. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-CAMOZONETURN (RRBTD6_NO_CAMOZONETURN; from the BM / WC lines): a waiting Windlash Wind set off by a camo zone's end pushes the bloon before
+  its move. sky_500_abr rt 1286. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-IDLEREV (RRBTD6_NO_IDLEREV; Map.Path.ReverseAllPoints @0x181817400): in Reverse mode an inactive path's distances and tables are turned round
+  with its points. cmb1240 rt 218, the Wind Vacuum on PathBoss (P-VACUUMIDLE alone took its forward segment). MATCH; in the off/on of 2026-12-23 (1bb4d0221), none lost.
+- P-RETARGETWIND (RRBTD6_NO_RETARGETWIND; RetargetOnContact.Retarget 58.2 @0x180ffdfe0): a bounce goes for a bloon carried by a wind or a trance
+  newer than the shot where it was a frame ago (P-SEEKWINDPREV for bounces). cmb2117 rt 1615. moves on to rt 2072 (a Village shot); in the off/on of 2026-12-23 (1bb4d0221), none lost.
+- P-GALVLAST (RRBTD6_NO_GALVLAST; Targetting.GetTargets 58.2 @0x18131ac50, GetGlobalBest @0x18131a3e0): a Skywarden's galvanized chain (targetLast)
+  goes to the least far bloon in reach, then segment by segment from the entrance. cmb2824 rt 2149. MATCH; in the off/on of 2026-12-23 (1bb4d0221), none lost.
+- P-REMOVEAFTERDMG (RRBTD6_NO_REMOVEAFTERDMG; RemoveMutatorsFromBloon.Collide 58.2 @0x180ffc5c0, orders from the game's data): a Tornado's or an
+  Engineer's removal of Ice / Glue mutators, and that of Embrittlement, comes after the shot's damage, so the pop still has them. cmb0505 rt 863:
+  the frozen Red a Tornado pops leaves its six Shards. moves on to rt 1053; in the off/on of 2026-12-23 (1bb4d0221), none lost.
+- P-CDREFRACBOOST (RRBTD6_NO_CDREFRACBOOST; Ability.UpdatedModel 58.2 @0x181127ef0): P-CDREFRAC also when an ability's timed
+  MutateProjectileOnAbility / ChangeDamageType mutators run out. Silas's Frostbite (480 / 720 frames) costs Frozen Cascade a tick:
+  update58/hr_silas_l10_team rt 1188, _l15_team / _l20_team / _quad / _ravine / _cargo_l15 rt 3592; every other use worked out the same. hr_silas_l10/l15/l20_team and quad_l15 MATCH (7ec7a4c88).
+- P-BOOSTROUNDTIME (RRBTD6_NO_BOOSTROUNDTIME): those effects last by roundTime, a frame the clock holds isn't counted (as P-TURBOROUNDTIME).
+  update58/hr_silas_ravine_l15 rt 3592 (held at 3057). NOT REPLAYED YET.
+- P-STOREDZ (RRBTD6_NO_STOREDZ; Weapon.Emit's storedTargetPosition): a Skywarden's shot from high up at a bloon that died in the windup falls to
+  the aimed height too (19 frames, not 3). more_combo1/cmb0783 rt 424. NOT REPLAYED YET.
+- P-ZONELISTORDER (RRBTD6_NO_ZONELISTORDER; Zoned<Bloon>.Process 58.1 @0x1829b7710, base @0x1828be8d0): the Spirit of the Forest's zones walk their own
+  inZone / outZone lists (new bloons in creation order, leavers and enterers at the end), not the map's list: bloons a growing ring takes in
+  together tick in that order. more_combo7/cmb3670 rt 1261; cmb3670, 0631, 1484, 3891 MATCH, cmb0253 moves on to rt 1912 (d7abf5296).
+- P-GALVSTAGE (RRBTD6_NO_GALVSTAGE; Galvanized.Stun 58.2 @0x180cc0270): a galvanizing hit's stun damage names the shot's tower, so its pops are staged
+  with the tower's (f32 sum). Last digit of the cash: cmb2565 rt 1354, cmb0882 rt 1637, cmb1189 rt 1127: both MATCH, cmb2565 goes on to rt 2795 (d7abf5296).
+- P-LTMROT (RRBTD6_NO_LTMROT; Targetting.CanHitMoab reads the family's shared circle offsets): a lightning bounce tests MOAB circles at the angle they have
+  at the bolt's turn (as P-INTVMROT). more_combo3/cmb1874 rt 2717, a galvanized spark. Replayed 2026-12-23, see "Seven rules" below.
+- P-CTANOW (RRBTD6_NO_CTANOW; CallToArms adds its mutator at once): an ability used after Call to Arms / Homeland Defense on the same press throws
+  with its pierce. more_combo6/cmb3415 rt 891 (P-CTADESC doesn't reach it). Replayed 2026-12-23, see "Seven rules" below.
+- P-ARROWPIERCE (RRBTD6_NO_ARROWPIERCE): pierce factors reach a Windlash's arrow too. more_combo0/cmb0262 rt 965. Replayed 2026-12-23, see "Seven rules" below.
+- P-ARRIVEDEADLERP (RRBTD6_NO_ARRIVEDEADLERP; ArriveAtTarget.Process 58.2 @0x180face00): a shot whose bloon died as it lands is placed by the same sum as any other
+  (origPos + difference, rounding included). more_combo1/cmb0783 rt 684. Replayed 2026-12-23, see "Seven rules" below.
+- P-WLHELD (RRBTD6_NO_WLHELD; MoveWithWind.Attatched as P-WINDHELD): a Windlash push also moves a bloon in the Gyrfalcon's claws back. more_combo0/cmb0055 rt 777. Replayed 2026-12-23, see "Seven rules" below.
+- P-ARRIVELAG (RRBTD6_NO_ARRIVELAG; as P-CARRYLAG): a shot that follows its bloon sees one carried by a newer wind where it was a frame ago. more_combo2/cmb1227 rt 351. Replayed 2026-12-23, see "Seven rules" below.
+- P-WLDEPLETE (RRBTD6_NO_WLDEPLETE; Bloon.DepleteMutatorsForNumLayers 58.2 @0x1812f0aa0): a hit that uses up a Glue's layers applies the lash's waiting Wind before the children are
+  placed. more_combo0/cmb0359 rt 2876 (all Skywarden recordings: the only 2 pops with the draw before the deplete have a Glue on). Replayed 2026-12-23, see "Seven rules" below.
+- Seven rules, 2026-12-23. Off/on on 83489268a (LTMROT, CTANOW, ARROWPIERCE, ARRIVEDEADLERP, WLHELD, ARRIVELAG, WLDEPLETE together), my sets + _zz_mix1 + _zz_wide: 11 newly match, none newly differ.
+- P-WLDEPLETEPEND (RRBTD6_NO_WLDEPLETEPEND): the same for a Wind still waiting from an earlier lash. more_combo0/cmb0359 rt 3535. Off/on on 3de6ce8f9 (data 128) with P-EMPTYRAISE and P-ZONEREINIT's first form: + cmb0359, cmb1162, none newly differ over my sets, _zz_mix1, _zz_wide.
+- P-PODHEIGHT taken out: sim-types' P-PODPREVZ is the same rule (more_combo6/cmb3415 rt 951 too; the same shots start at 20 in cmb0803, 1384, 2209).
+- P-WLKILLINT (RRBTD6_NO_WLKILLINT; WindlashBehavior.AddWindMutator 58.0 @0x181372c70): a lash on a bloon its own hit destroys still sets the pooled object's interval to 0.
+  types_xpath_t28/sky_520_t28 rt 212 (WI lines). Replayed 2026-12-23, see "Six rules" below.
+- P-CHILLMOABSTOP (RRBTD6_NO_CHILLMOABSTOP; Chilled.SlowNearby 58.2 @0x180fbada0): a Skywarden's slow on nearby bloons ends at the first MOAB-class bloon of its zone's list
+  (without affectMoab), instead of passing over it. more_combo cmb0908 rt 1368. NOT REPLAYED YET (not in a54bd51df).
+- P-GALVPLACE (RRBTD6_NO_GALVPLACE; P-GALVSLOT with its end): Galvanized's stage mutator counts for the slot of a mutator put on after it, only while it lasts, at its own place,
+  which children inherit. more_combo5/cmb2517 rt 562: all 22 repeat pins (BM / M lines) fit. The earlier try went wrong at rt 497 because it counted a stage that had run out. Proven on a54bd51df: matches, none lost.
+- P-OFFTRACKFLAG (RRBTD6_NO_OFFTRACKFLAG; Bloon.Process 58.2 @0x1812f42b0): a bloon blown off its track since its last Process keeps the nonTargetable flag that left it
+  instead of one read at the distance it goes back to. cmb0136 rt 323. On a54bd51df none lost, none gained (cmb0136 differs elsewhere).
+- P-SEEKPIERCENEED (RRBTD6_NO_SEEKPIERCENEED; Projectile.FilterBloon 58.2 @0x180fb52b0): a homing shot's Target must pass CollideExtraPierceReduction.FilterCollision too: a
+  Tornado with 1 pierce left turns for no Ceramic. cmb0760 rt 59, cmb0505 rt 1053. Proven on a54bd51df: matches, none lost.
+- P-SEEKMSPOT (RRBTD6_NO_SEEKMSPOT): TrackTarget's reach to a MOAB-class bloon newer than the shot is measured from the spot before that bloon's move
+  (the process list goes by when things were made), as the rest of `seek_valid` already did. types_xpath_t60/mermonkey_052_t60 rt 3350. Proven on a54bd51df: matches, none lost.
+- P-CLEARSHARED (RRBTD6_NO_CLEARSHARED; Attack.ClearTarget 58.2 @0x1810d5a80): the weapons of one attack share its Target: one ready with nobody found clears it for another's
+  throw in progress, which then leaves along the tower's rotation. types_xpath_t62/druid_205_t62 rt 2861. Proven on a54bd51df: matches, none lost.
+- P-LTDOTLATER (RRBTD6_NO_LTDOTLATER; process order as P-DOTPOPROT): a lightning bolt older than a damage-over-time behaviour searches before that behaviour's tick of the
+  step: it finds the bloon with its old layer, also one the tick destroys. types_xpath_t62/druid_250_t62 rt 1014, types_xpath_t60/druid_250_t60 rt 1063. Replayed 2026-12-23, see "Six rules" below.
+- P-LTCELLSPAN (RRBTD6_NO_LTCELLSPAN; CollisionState.MoveNext 58.2 @0x182ac0880, its setup @0x182ac0640, bucket Add @0x182a86fd0): a lightning bounce reaches a carried
+  bloon only in a bucket within (int)(range / 10 + 0.5) + (int)(largest radius / 10 + 0.5) cells. types_t62/druid_500_t62 rt 2237. Replayed 2026-12-23, see "Six rules" below.
+- P-CDREFRACRAGE (RRBTD6_NO_CDREFRACRAGE; DamageBasedAttackSpeed.UpdateRate 58.2 @0x181045880, Ability.UpdatedModel @0x181127ef0): every change of the attack-speed stacks takes the
+  tower's ability cooldowns through frames x (left / frames) in f32. types_xpath_t46, _t62/sky_250_* (second Thunder 1801 frames on; the f32 sum fits all 11 recordings). Replayed 2026-12-23, see "Six rules" below.
+- P-ZAPFROMZ (RRBTD6_NO_ZAPFROMZ; ActivateLightningRodZap.Process 58.2 @0x181139cf0): a zap between rods goes at the higher of the two rods' heights. types_xpath_t93/sky_250_t93 rt 1396. Replayed 2026-12-23, see "Six rules" below.
+- P-ZONEREINIT (RRBTD6_NO_ZONEREINIT; DamageOverTimeZone.UpdatedModel 58.2 @0x181046770): upgrading a x-5-x Druid starts its forest zones again: every bloon inside is due at once.
+  more_combo0/cmb0253 rt 1912 (the only recording with such an upgrade). Replayed 2026-12-23, see "Six rules" below.
+- Six rules, 2026-12-23. Off/on on 8a31c3511 (WLKILLINT, LTDOTLATER, LTCELLSPAN, CDREFRACRAGE, ZAPFROMZ, ZONEREINIT together, data 128), my sets + _zz_mix1 + _zz_wide:
+  newly match druid_500_t62 (types_t62 too), druid_502_t93 (types_xpath_t93 too), sky_050_abr, sky_520_t28, sky_250_t62; none newly differ (druid 908 -> 910, sky 109 -> 111, l132 79 -> 82).
+- P-EMPTYRAISE: as sim-types' rule of the same name (cmb0079), also a Skywarden's throw at an empty Target: more_combo0/cmb0359 rt 666 (29 from ground 22 up).
+- P-LTBLOWNBACK (RRBTD6_NO_LTBLOWNBACK; as P-OFFTRACKTARGET): a lightning bolt hits a bloon blown back into a tunnel stretch in the same frame.
+  cmb1257 rt 1881. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-LTTICK (RRBTD6_NO_LTTICK; process order, 55 of 55 freezes in the recording): what a lightning bolt puts on a bloon younger than itself counts down the
+  same frame. druid_400_mk rt 3027 -> 3117. In the off/on of 2026-12-23 (2eebca6a3, +24, none lost).
+- P-MULTIUNFILED (RRBTD6_NO_MULTIUNFILED; as P-AIMUNPLACED): Vine Crush's targets leave out bloons popped out since this frame's Path.Process.
+  druid_050_t60 rt 767. P-ONLYMOABCAST (RRBTD6_NO_ONLYMOABCAST) is on with it: druid_050_t60 767 -> 768, druid_250_t60 738 -> 739. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-ZONESEQHIT (RRBTD6_NO_ZONESEQHIT; process order, from the recordings): the DamageOverTimes copied by this frame's hits tick before those the
+  Spirit's zones put on the round's new bloons (the collisions come before the Spawner). Shows as the last digit of the cash (a tower's staged cash is an
+  f32 sum). druid_050_t62 rt 165, druid_250_t62 rt 416, druid_052_t60 rt 1483. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-RAGEOVERKILL (RRBTD6_NO_RAGEOVERKILL; VERIFIED-DECOMP Bloon.RecieveDamage @0x1812f43d0, UpdateDamageResult @0x181308e40): a pop whose
+  damage isn't distributed to the children counts only the bloon's own health for the tower's DamageBasedAttackSpeed (Druid x-x-4/5, Skywarden).
+  cmb0942 rt 2118, cmb1793 rt 2871. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-INTVLANDLATER (RRBTD6_NO_INTVLANDLATER; process order, from the recordings): Ball Lightning takes a bloon that a wind newer than the ball sets down
+  this very frame, as one still in the air. druid_400_t17 rt 3167, cmb2247 rt 2299. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-EMITSTATEKEY (RRBTD6_NO_EMITSTATEKEY): Frozen Remains need a mutator whose id contains "Freeze" (EmitOnDamageWithState.FilterBloonStates
+  @0x180cba680); the remains' own blast freezes with the id "". cmb2414 rt 494, cmb0515 rt 1490. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-TRANCEKIDTICK (RRBTD6_NO_TRANCEKIDTICK; INFERRED from the recording): a copy made in its parent's Trance counts its timers down from the
+  frame after it is made, as any copy. cmb1437 rt 2755. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-VACUUMIDLE (RRBTD6_NO_VACUUMIDLE): a Wind Vacuum takes the nearest segment of any path not both hidden and inactive
+  (PathManager.GetPathSegmentsInRange 58.2 @0x1812ab0a0), so an inactive one too. cmb1240 rt 218. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-CARRYOWNLAYER (RRBTD6_NO_CARRYOWNLAYER): an icicle carried by a pop's copy has only the copy's own layer in collidedWith
+  (Bloon.Initialise 58.2 @0x1812f2300, SpawnChildren.CreatedChildren @0x181362320, CarryProjectile.Emit @0x1813204a0), not the popped
+  bloon's. cmb2375 rt 365. In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-CLEANSEIMMUNE also when the immune hit has destroyed the shot (cmb1325 rt 513, the Shard on a Lead). In the off/on of 2026-12-23 (afa9a59e9, +53 recordings, none lost).
+- P-REMAINSDAMAGE (RRBTD6_NO_REMAINSDAMAGE, game_data 121 `maker_damage`): FrozenRemainsExplosion.CheckFraction (58.2 @0x180fe4ba0) sets its blast's
+  damage by the bloon that left the remains: Moab 50, Ddt 100, Bfb 150, Zomg 400, Bad 10000, else 0 (gaps_boss/vortex_sky_005 rt 1200). Not replayed yet.
+- Overnight losses of 2026-12-23 (abd347bb1): cmb3853 = P-RATEDIST, ice_052_t46 / cmb2083 = P-ZONEKEEP (P-ZONEFROZEN of the third batch mends them),
+  cmb1741 = an acid tick due the frame a Trance strips it (sim-modes' P-TRANCEDOTDUE), cmb1450 = scrapper rules only on claude/sim-random.
+- P-SHREDCOLLIDE (RRBTD6_NO_SHREDCOLLIDE): the Bloonscrapper's shredHit is a CollideBloon, so its pops leave no childrenCreatedOut (P-SLOWCASCADE had
+  slowed the copies: more_combo6/cmb3100 rt 513, more_mk/scrapper_004_mkhalf0 rt 2581).
+- P-WLLIST removed: P-WLCOPYLIST (another session) is the working version. Off, not proven: P-ONLYMOABCAST, P-LTMOABCIRCLE (open-issues "Parked 2026-12-22 (sim-knowledge)").
+- (Merge, 2026-12-23) P-BONUSZERO is pubsync's P-ZEROBONUS, P-WLPENDFIRST its P-WLWAITWIND; a zone's exit follows P-VINESHARED, its entry P-ZONETWIN too.
+- (Merge, 2026-12-23) P-WLCOPYNEST gave way to P-WLCOPYWIND + P-WLWINDLIST (the same nested copies, plus a second push of the lash's own); P-WLREENTER is pubsync's P-WLCOPYWAIT (`RRBTD6_NO_WLCOPYWAIT`).
+- P-RAYDEADPOS (VERIFIED-RECORDING, CB lines; CollisionState.MoveNext 58.2 @0x182ac0880): the bloon the Ray of Doom's initial hit destroys
+  stays in its grid bucket at position (0, 0), so the line's second walk still lists it, once for every sample near the map's centre that visits
+  the bucket, and its Skip takes that entry (_modes90/cmb3946 rt 1276, cmb1478 rt 1792). `RRBTD6_NO_RAYDEADPOS`.
+- P-SHREDBONUS, P-SHREDSHARDS (VERIFIED-DECOMP Bloon.GetModifiedBloonDamage 58.2 @0x1812f1a10; EmitOnPop.PreDegrade): the Bloonscrapper's
+  shred gets the bloon's bonus damage per hit, and the Ice shards of a bloon it pops come out in that frame (more_combo4/cmb2426 rt 241).
+  `RRBTD6_NO_SHREDBONUS`, `RRBTD6_NO_SHREDSHARDS`.
+- P-PICKUPAFTER (VERIFIED-RECORDING, _modes90/cmb2365 rt 671): the cursor pulls a banana after the frame's collisions. `RRBTD6_NO_PICKUPAFTER`.
+- P-WLCOPYNEST is written but off (`RRBTD6_WLCOPYNEST`): 0 gained of `_simk_sky` 80/114 and `_simk_skyc` 318/445.
+Recorder lines the replay ignored (harness only, 2026-12-23; counted over 26,141 `.rec` recordings, not the `.rec.gz` ones):
+  - P-FREEPLAYIDLE (`# freeplay`, 30 full140 recordings): the victory blocked every later start_round, so the replay stayed at round 100;
+    the game idles 13-26 frames until StartRound. RRBTD6_NO_FREEPLAYIDLE. Not replayed yet.
+  - P-PLACEDFALSE (`# placed .. False` without `# refused`: only x_edge_lateplace): no tower. RRBTD6_NO_PLACEDFALSE.
+  - P-ABILITYPOINTS (`# tabilitypoints`: no recording has it yet): Carpet Bomb's two points. RRBTD6_NO_ABILITYPOINTS.
+  - Not needed: merged False, tabilityat_result 0, tability not ready (the clone refuses by itself, the sampled ones match); sold's flag is
+    read before the queued sale (always False). Any other unknown `# word`: an UNREAD line (REC_DIAGNOSTICS), counted by compare.sh.
+- 2026-12-23: P-CORALSHARP (RRBTD6_NO_CORALSHARP): Coral Sharpening's PiercePercentageSupport (58.2 @0x1810a2d70) was never applied:
+  towers in range of a Mermonkey 3+-x-x have x1.1 / 1.2 / 1.4 pierce on every projectile (more_combo1/cmb0910 rt 166, Splash 5.5; not replayed yet).
+- 2026-12-23: P-BIRDPATHS (RRBTD6_NO_BIRDPATHS): a bird's First / Last leader is PathManager's one global best (least distanceUntilLeak over
+  all paths), as for other attacks, not the furthest along any path (more_combo3/cmb1710 rt 187, Haunted; not replayed yet).
+- 2026-12-23: P-BIRDSEGOK (RRBTD6_NO_BIRDSEGOK): a bird neither targets nor takes along a bloon on a segment that can't be targeted
+  (more_combo1/cmb0910 rt 702, Quad's protected entry; not replayed yet). P-DOTGONEPSI (RRBTD6_NO_DOTGONEPSI, HYPOTHESIS): P-DOTGONESEEK
+  not for Psi's own damage (hr_psi_l5 / l10 / l15 / l20_team, lost with P-DOTKIDALIVE).
+- 2026-12-23: P-SHAREDNEWPATH (RRBTD6_NO_SHAREDNEWPATH): the shared range grid is made anew when the map turns a path on
+  (update58/hr_silas_cargo_l15 rt 435, the MOAB on Cargo's PathSpecial; not replayed yet).
+- 2026-12-23: P-SNATCHNOTURN (RRBTD6_NO_SNATCHNOTURN): a MOAB snatched before its own Process doesn't turn its family's circles
+  that frame (more_combo3/cmb1710 rt 2847: matches).
+- 2026-12-23: P-BOOSTROUNDTIME (RRBTD6_NO_BOOSTROUNDTIME, VERIFIED-DECOMP): abilities' projectile / damage-type boosts count only
+  during rounds (useRoundTime; update58/hr_silas_ravine_l15 rt 3593). P-RANGEROUNDTIME, P-MORPHROUNDTIME: the same flag in the decompile,
+  now on (RRBTD6_NO_<NAME>). Not replayed yet.
+- 2026-12-23: P-TWOLEVELLED (harness, RRBTD6_NO_TWOLEVELLED): with two levelled heroes the last placed makes its new lists behind
+  the other's new attacks too (rt_0163, rt_0242, rt_0525, rt_0527 rt 1). Not replayed yet.
+- 2026-12-23: P-SLOWCOPY, P-RANGEKID: under Sacrificial Totem a slowing shot's maxDistance counts its x 1.2 lifespan and x 1.25 speed (each mutator clones the model); the range x 1.2 reaches a hitscan shot's Shrapnel (cov_pair_088, 157, rt_0642). Not replayed yet.
+- 2026-12-23: P-DRONEAFTERLISTS: Etienne's ability track lists are shuffled before his drones' idle draws (cov_pair_017 rt 1). Not replayed yet.
+- 2026-12-23: P-DRONESLAST: Etienne's first drone stands after all towers placed before the first frame, like his others (cov_pair_070 rt 2). Not replayed yet.
+- 2026-12-23: P-PCTAFTER: Shinobi Tactics' 8 % pierce goes on after an older Striker Jones's x 1.25 (cov_pair_215 rt 184). Not replayed yet.
+- 2026-12-23: P-RAISEMAX: a point-targeted throw from higher ground (Wall of Fire) flies down over the 3D distance (cov_pair_032, 041, 211 rt 613). Not replayed yet.
+- 2026-12-23: P-TROJANWORTH: outside CHIMPS a trojaned bloon does pay 2 cash per layer (cov_pair_203, 125); P-TROJANNOWORTH holds for CHIMPS only, all its recordings were CHIMPS. Not replayed yet.
+- 2026-12-23: P-HACKTRACK: Biohack's end shuffles a tower's track-point lists twice, boost off and then shut-off on (cov_pair_021, 142). Not replayed yet. Open: cov_pair_047 rt 644, the Trojan's 4th candidate is Pink 3380 (306.5) where our order gives 3372 (307.4) ahead of it.
+- 2026-12-23: P-SUBHACKED: a sub-tower made while its parent is biohacked has the rest of the Biohack and its shut-off (cov_pair_161). Not replayed yet.
+- 2026-12-23: P-BOOSTRATE: an ability boost going on or off works the weapons' rates out again (Desperado's distance bonus, cov_pair_085). Not replayed yet.
+- 2026-12-23: P-FINISHZ: Leaping Smash's Explosion is as high as the ground he lands on (rt_0564 rt 611). Not replayed yet.
+- 2026-12-23: P-SEEKSQUEEZED: homing shots let go of a bloon held by Big Squeeze (rt_0191 rt 931). Not replayed yet.
+- 2026-12-23: P-SUBCOPYRANGE: a sub-tower made later has the Skywarden's +3 range twice, its parent's copied and its own (cov_pair_123 rt 1424). Not replayed yet.
+- 2026-12-23: P-SPIRITLAST, P-PETSLAST: Corvus's Spirit and the beasts stand after all towers placed before the first frame (cov_pair_060, 147, 167). An offline check of 390 of the Spirit's lost targets: it keeps the spot of its last turn (P-SPIRITINSTANT's order), never a frame older by itself. Not replayed yet.
+- 2026-12-23: P-WARCRYBREW: an Alchemist's brews reach DanD's Warcry (cov_pair_164 rt 1226: pierce 21, 32 damage to MOABs). Not replayed yet.
+- 2026-12-23: P-WARCRYSPOT: Warcry slashes at a newer bloon's spot before its move, also when a newer attack moved it early (cov_pair_095 rt 1137). Not replayed yet.
+- 2026-12-23: P-ACTIVATEZ: what an ability's activation makes stands at its tower's height (cov_pair_150 rt 398: DanD's LightningSpawner on Mesa's middle). Not replayed yet.
+- 2026-12-23: P-SYPHONCASH: outside CHIMPS each layer of a bloon Syphon Funding downgraded pays 3 (cov_pair_203 rt 1342). Not replayed yet.
+- 2026-12-23: P-LEVELNEWLIST: a list-throwing attack that a level-up at the round's end brings (Obyn's Totem, level 4) has its points made then, twice (cov_pair_012, 078, 096, 168). Not replayed yet.
+- 2026-12-23: P-CTAROUNDS (VERIFIED-DECOMP Ability.Process @0x181127a00): Call to Arms / Homeland Defense's lifespan stands still while no round is active (cov_pair_008 rt 1741). Not replayed yet.
+- 2026-12-23: P-INSTANTSQUEEZED: an instant shot (a Ballistic Missile) stays where its target was when Pat's Big Squeeze grabs it (cov_pair_172 rt 533). Not replayed yet.
+- 2026-12-23: P-SYPHONMANA (VERIFIED-DECOMP SyphonManaFromGraveyards.Activate @0x181192b00, NecroData.DeductFromPool @0x18125fe40; new data field `syphon_mana` on abilities): Corvus's Dark Ritual takes mana from the Necromancers in his range (cov_pair_147 rt 1782, +438). Not replayed yet.
+- 2026-12-23: P-MODELCACHE (`corvus.rs`, VERIFIED-DECOMP Mutable.ApplyMutation @0x1812758b0, BehaviorMutator.MutateFromCache): a buff that comes back on Corvus's Spirit brings the model it made before, with that model's Attunement damage, so the body goes or stays by that (cov_pair_011 rt 64, 184 rt 60, 201 rt 368 / 375). Corrects P-ATTUNEMODEL. Not replayed yet.
+- 2026-12-23: P-UCAVENDPLANE: as Etienne's UCAV ends, the plane of an Ace older than him catches up a frame later (cov_pair_039, 099 rt 2565). Not replayed yet.
+- 2026-12-23: P-SWARMLIVE: Drone Swarm's time is the current level's, so a level-up lengthens a swarm that is out (cov_pair_084). Not replayed yet.
+- 2026-12-23: P-CDREFRACBREW: a brew landing on or leaving a tower rounds its ability cooldowns in f32, as P-CDREFRAC (cov_pair_026, 193). Not replayed yet.
+- 2026-12-23: P-DRONESTAMP: Etienne's pet drones count as made with the beasts, so they no longer throw behind them (cov_pair_141). Not replayed yet.
+- 2026-12-23: P-LASHSLOT: the Skywarden's lash has a place in the bloon's mutator list, so a second Pin goes in behind the first (cov_pair_201). Not replayed yet.
+- 2026-12-23: P-MODELORDER (`corvus.rs`): with P-MODELCACHE, the Spirit's buffs apply in the sorted list's order, a new one at len / 2 (cov_pair_011 rt 215). Not replayed yet.
+- 2026-12-23: P-ADORABUFFED: under Long Arm of Light with another tower's buff on her, Adora's bolts slow to 280 a second, not 140 (cov_pair_217 rt 1072). Not replayed yet.
+- 2026-12-23: P-SYPHONORDER: Syphon Funding's x3 comes after the round's income multiplier (cov_pair_203 rt 1388, the cash's last digit). Not replayed yet.
+- 2026-12-23: P-MOABCANCELFILTER: MOAB Assassin isn't cast at a DDT its attack's filter leaves out (cov_pair_096). Not replayed yet.
+- 2026-12-23: P-HEROSET (VERIFIED-DECOMP FilterSet.FilterTowerModel 58.2 @0x180e18960, called by FilterTower @0x180e16c60 with the tower's own TowerModel: (FilterInSetModel.towerSet +0x38 & TowerModel.towerSet +0x78) != 0, a hero's is 16): supports for the Hero tower set reach heroes: the Mermonkey x-x-5 Trance Totem's Conch (range x1.15, ability cooldowns x1.15) never did (cov_pair_119 rt 2). Not replayed yet.
+- 2026-12-23: P-PSIHOLDMODEL: Psi's Destructive Resonance has the pierce / damage her model had as she took hold of the bloon (cov_pair_080 rt 39). Not replayed yet.
+- 2026-12-23: P-FIGHTEROFFTRACK: with nothing on the track, a carrier plane picks a bloon carried off it (cov_pair_210 rt 976). Not replayed yet.
+- 2026-12-23: P-TARGETFOCUS (game_data 141): Striker's level 7 ability did nothing in the clone; for 15 s the owner's Mortar Monkeys' random spread is x0.7 (cov_pair_044 rt 902, _079 rt 933). Its TargetPointerModel (the mortars follow the cursor) is not in yet. Not replayed yet.
+- 2026-12-23: P-EMITFRAC (VERIFIED-DECOMP): Shrapnel's fractional pierce adds up per shot, as a weapon's does (cov_pair_098 rt 404). Not replayed yet.
+- 2026-12-23: P-LOOKSEGS (VERIFIED-DECOMP): when a buff changes the range, Standoff and the distance bonus look along the old range's track segments, with MOAB circles and off-track bloons by the new range (cov_pair_048 rt 525). Not replayed yet.
+- 2026-12-23: P-BIRDOWNHELD (VERIFIED-DECOMP): a Beast Handler's bird whose next target is gone doesn't go for a bloon it already carries (cov_pair_031 rt 1580). Not replayed yet.
+- 2026-12-23: P-FACTORYLEVEL (harness): the recorder uses a levelled hero's abilities after those of every tower placed with it (cov_pair_140 rt 1187). Not replayed yet.
+- 2026-12-23: P-PHXZONEPOS on by default (VERIFIED-RECORDING, ATR lines of cov_pair_115 and cov_pair_183): a support zone sees a Phoenix where it was before the frame's move. P-SUBCOPYRANGE no longer covers a summoned Phoenix (cov_pair_183 rt 902). cut 115 matches with it.
+- 2026-12-23: P-ADORASQUEEZED (VERIFIED-RECORDING, PT lines): Neva-Miss darts and Adora's bolts lose a target in the frame Pat's Big Squeeze grabs it (cov_pair_051 rt 398). Not replayed yet.
+- 2026-12-23: P-BEASTSYNC (VERIFIED-DECOMP, BeastHandlerLeash.SyncMutators 58.2 @0x181027b40): a handler's beasts have its range supports, a Skywarden's + 3 too, and none of their own (cov_pair_131 rt 786, 118). Not replayed yet.
+- 2026-12-23: P-RANGEORDER (VERIFIED-DECOMP, Mutable.AddMutator 58.2 @0x181275420): mutators go into the list at count / 2, so a Mermonkey's x 1.075 multiplies only what stands before it (cov_pair_128 rt 676: range 37.6, not 37.84). Not replayed yet.
+- 2026-12-23: P-BIOHACKZERO: Biohack's damage reaches projectiles whose damage is 0 (DamageMutator.Mutate); cov_pair_142. Not replayed yet.
+- 2026-12-23: P-STARTWNONE (replay harness): a tower without weapons on Geared's gear starts where the gear carried it; cov_pair_056.
+- 2026-12-23: P-OFFTRACKINVULN: a tower's search among bloons off the track skips one Psi holds (Targetting.GetTargets); cov_boss_phayze_elite_t2 rt 1441. Not replayed yet.
+- 2026-12-23: P-WARCRYRAISED: DanD's Warcry starts from the height he stands at (Warcry.Activate); cov_boss_dreadbloon_elite_t4 rt 894. Not replayed yet.
+- 2026-12-24: P-ROSATHROW: Rosalia flies on as if a Phayze's throw of this frame hadn't happened yet (her turn comes first); cov_boss_phayze_elite_t3 rt 1440. Not replayed yet.
+- 2026-12-24: P-INVULNGRAPPLE, P-INVULNHELD: a throw at a bloon a takedown hooks (or Psi / Big Squeeze holds) meanwhile keeps its facing, as at an invulnerable boss (Attack.HasValidTarget); cov_pair_162 rt 877. Not replayed yet.
+- 2026-12-24: P-SPEEDPATH: a Village's projectile speed also speeds up shots on a curve (FollowPathModel: Boomerang); cov_pair_179 rt 62. Not replayed yet.
+- 2026-12-24: P-ROSATURN: Rosalia flies in her own tower's turn, before newer towers and the bloons' moves; cov_pairs 010, 111, 212. Not replayed yet.
+- 2026-12-24: P-BIRDSTUN: a stunned handler's bird stays where it is (GyrfalconPattern.UpdateMovement; Biohack's shut-off); cov_pairs 068, 085, 161. Not replayed yet.
+- 2026-12-24: P-SUBHACKEND: a sub-tower made during Biohack comes out of the shut-off a frame before its parent; cov_pairs 125, 161. Not replayed yet.
+- P-VOLLEYMOVE (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_VOLLEYMOVE): on Geared's gear an ability's first volley makes its
+  track list again before each throw too (cov_pair_153 rt 1). P-DRONEAFTERLISTS put right: Etienne's drone draws wait for the
+  tower before him to make its ability lists (cov_pair_017 rt 0), not for his own. Not replayed yet.
+- P-DRONEWIND, taken out 2026-12-25: it kept a gust-carried bloon on its old segment for Etienne's drones. Wrong: Path.Process
+  (58.2 @0x1812af4b0) refiles every frame only bloons whose offTrackCount (+0x224) is 0. With it off cmb0263 and cmb1981 match,
+  and cov_pair_030 rt 175 is right as well, from the off-track loop (P-DRONEOFFTRACK) alone.
+- P-PURSUITPASTEND (2026-12-25, VERIFIED-DECOMP PursuitSetting.GetPursuitDestination 58.2 @0x180dd1730; RRBTD6_NO_PURSUITPASTEND):
+  a pursuit point past the path's end and off the map leaves lastDestination: the wrap gets the bloon's spot as both ends
+  (cmb1749 rt 1046, cmb3726 rt 1933, rt_0615 rt 3865).
+- P-UCAVENDDRAW (2026-12-25, VERIFIED-DECOMP UCAV.Process @0x180e7c9a0 -> Deactivate @0x180e7c190; RRBTD6_NO_UCAVENDDRAW): the
+  UCAV goes and the UAV returns in the hero's turn, so an older Alchemist draws for the UCAV only, a younger one for the UAV
+  only (rt_0443 rt 2862).
+- P-DOTYOUNGTURN (taken out in the merge with P-DOTTURN, which is the same rule by the effect made and leaves out due emissions; 2026-12-25): a free bloon's DamageOverTime made before a
+  sub-tower ticks before that sub-tower's turn, not at the frame's end. It makes cmb0483 match (rt 1529) but breaks rt_0301 rt 418,
+  rt_0434 rt 3315, rt_0657 rt 2412, rt_0694 rt 621 and cov_boss_lych_elite_t2 rt 4907, for reasons not found yet.
+- P-BLASTNEXTPASS (2026-12-24, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_BLASTNEXTPASS): Blast Chain's cast keeps every sea mine
+  out of the next frame's collisions, a freeze of 0 frames too (cov_pair_103 rt 3592). Not replayed yet.
+- P-RANGEALTKID (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_RANGEALTKID): a range support's longer flight goes to the first
+  TravelStrait among a weapon's alternates, a child's too (cov_pair_067: DanD's lightning sword, not his plain one).
+  Not replayed yet.
+- P-RETARGETHELD (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_RETARGETHELD): a bounce to a bloon in a bird's claws goes to its
+  spot as the frame began, not a frame further back (cov_pair_005 rt 451). Not replayed yet.
+- P-LEAKCDRNOW (2026-12-24, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_LEAKCDRNOW): a leak shortens DanD's cooldowns in its own frame,
+  so an ability it makes ready goes off a frame sooner (cov_pair_127 rt 1578, 081 rt 1189). Not replayed yet.
+- P-CDREFRACSTALE (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_CDREFRACSTALE): P-CDREFRACMOVE only when the buff changes with the
+  move, not when one runs out hundreds of frames after it (cov_pair_081 rt 1189). Not replayed yet.
+- P-PETSHUTOFF (2026-12-24, VERIFIED-DECOMP, BeastHandlerLeash.SyncMutators 58.2 @0x181027b40; RRBTD6_NO_PETSHUTOFF): a beast has its
+  handler's Biohack shut-off (cov_pair_068 rt 973, 085, 161). Not replayed yet. (Its other mutators: only the ones the clone already copies.)
+- P-SUBHACKAGAIN (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_SUBHACKAGAIN): a Sentry made in Biohack's first seconds has its own delayed
+  shut-off after the parent's (cov_pair_125, made at 610: silent until 1270, the others until 1254). Not replayed yet.
+- P-INTERVALCHILD (2026-12-24, VERIFIED-RECORDING, as P-INTERVALBUFF; RRBTD6_NO_INTERVALCHILD): pierce buffs reach a projectile that a
+  shot's child makes on an interval (cov_pair_164 rt 2988, DanD's Explosion 15 for 12). P-DESCMORE no longer adds to the galvanized
+  chain a second time (P-GALVPIERCE does it). Not replayed yet.
+- P-SUBCOPYRANGE (2026-12-24): only for Etienne's swarm; an Engineer's Sentry has a Skywarden's + 3 once (cov_pair_077 rt 909, ATR 49).
+- P-CDREFRACOWN (2026-12-24; RRBTD6_NO_CDREFRACOWN): P-CDREFRACYOUNG doesn't count a tower's own zone or its sub-towers' (update58/hr_etienne_l20_team
+  rt 990, lost to it before).
+- P-EFFECTDYINGTOWER (2026-12-24, VERIFIED-RECORDING cov_pair_126 rt 246; RRBTD6_NO_EFFECTDYINGTOWER): a missile whose target a tower's instant
+  shot pops in its turn is at its launch spot for that frame too (P-EFFECTDYING). Not replayed yet.
+- P-CDREFRACTEMPLE (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_CDREFRACTEMPLE): nor does it count a Sun God's buffs, on before the first count
+  (update58/hr_corvus_l10_team1 rt 1782, lost to P-CDREFRACYOUNG before). Not replayed yet.
+- P-LEADSTRIPPED (2026-12-24, VERIFIED-DECOMP RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0, collisionPass -1 in every model; RRBTD6_NO_LEADSTRIPPED):
+  an Engineer x-3-x sentry nail takes a Lead's layer before its own damage, so the damage goes to the Black (cov_pair_077 rt 914). Not replayed yet.
+- P-LEAPLEAD (2026-12-24, VERIFIED-DECOMP LeapingSword.GetTarget 58.2 @0x18116d9f0; RRBTD6_NO_LEAPLEAD): Sauda leaps at the leader kept from the frame's
+  start, or if it is gone at the first listed bloon of the foremost segment (cov_pair_097 rt 593). Not replayed yet.
+- P-SEEKLANDLATER (2026-12-24, as P-INTVLANDLATER; RRBTD6_NO_SEEKLANDLATER): a homing shot's look still finds, off the track, a bloon that a newer
+  wind sets down this frame (cov_pair_081 rt 3217, a Sub's dart). Not replayed yet.
+- P-CDREFRACTURN (2026-12-24, HYPOTHESIS; off by default, no decompile: RRBTD6_CDREFRACTURN=1): P-CDREFRACSUPPORT for a standing tower whose zone comes or goes (an Alchemist's Transform
+  of a Skywarden) rounds after that frame's count (cov_pair_100, Frozen Cascade at 3592). Not replayed yet.
+- P-SUPPORTBACK (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_SUPPORTBACK): a sub-tower's own zone (Ezili's Sacrificial Totem) doesn't come back to it through
+  its parent, so it doesn't widen itself (cov_pair_057 rt 1939). Not replayed yet.
+- P-SNATCHKILLED (2026-12-24, VERIFIED-DECOMP 58.2 SnatchBloon @0x1810f87c0; RRBTD6_NO_SNATCHKILLED): a bloon the bird kills as it snatches it stays in its
+  list until it next moves: one undived step, then the cooldown (cov_pair_097 rt 1099). Not replayed yet.
+- P-POPTHROUGHROT (2026-12-24, VERIFIED-DECOMP SpawnChildren.CreatedChildren 58.2 @0x181362320; RRBTD6_NO_POPTHROUGHROT): a child layer the hit
+  pops through is never made, so it doesn't turn its family's collision circles (cov_pair_120 rt 1225). Not replayed yet.
+- P-HAUNTDAMAGE (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_HAUNTDAMAGE): damage buffs reach Haunt's explosion too, as P-HAUNTPIERCE (cov_pair_020 rt 2562).
+  Not replayed yet.
+- P-BREWZERO (2026-12-24, VERIFIED-DECOMP BeserkerBrewMutator.Mutate @0x1811bf5d0; RRBTD6_NO_BREWZERO): a berserker brew's damage goes on a DamageModel
+  with damage 0 too. P-ACTIVATEBREW (RRBTD6_NO_ACTIVATEBREW): brews reach the projectile an ability makes as it is used (cov_pair_164 rt 3126,
+  DanD's Magic Barrier). Not replayed yet.
+- P-MAIMSTUN (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_MAIMSTUN): a maimed MOAB (mutator "Stun:MaimBfb") counts as stunned for damage modifiers
+  (cov_pair_217 rt 3165, the Beast Handler's Splash x1.5). Not replayed yet.
+- P-BIRDTHAW (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_BIRDTHAW): a bloon whose freeze runs out this frame is still frozen for a bird listed before it
+  (cov_pair_150 rt 3434). Not replayed yet.
+- P-RANDOMROT (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_RANDOMROT): RandomEmission's drawn rotation stays as drawn (267 degrees, not -93)
+  (cov_pair_202 rt 2549, Wall of Trees' cash). Not replayed yet.
+- P-LEAVEEACH (2026-12-24, `corvus.rs`, VERIFIED-RECORDING; RRBTD6_NO_LEAVEEACH): a zone's supports leave the Spirit and come back from Corvus one by one,
+  so a Sun Temple's six end in another order (hr_corvus_l15_team2 rt 356, l20_team1 rt 350). Corrects P-MODELCACHE. Not replayed yet.
+- P-PSIBREW (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_PSIBREW): a brew's damage reaches Psi's Destructive Resonance, as its pierce does
+  (cov_pair_080 rt 47). Not replayed yet.
+- P-SHAREDAIR (2026-12-24, VERIFIED-DECOMP Attack.InitTargetPathSegments 58.2 @0x1810d8100; RRBTD6_NO_SHAREDAIR): a plane lends Advanced Intel the track
+  under where it was when its model was last made, not under where it flies (cov_pair_208 rt 1234). Not replayed yet.
+- P-SHAREDBRACKETS (2026-12-24, VERIFIED-DECOMP TargetSupplierSharedRange.PressTheGridsTogether 58.2 @0x181130be0; RRBTD6_NO_SHAREDBRACKETS):
+  on maps with several paths an Advanced Intel First / Last ranks every segment, not just those in the Sub's own range
+  (cov_pair_215 rt 603; it matches whole with P-FIRSTBRACKETSORT off). Not replayed yet.
+- P-EXPIREPREVZ (2026-12-24, VERIFIED-DECOMP TravelStrait.Process 58.2 @0x18101c890; RRBTD6_NO_EXPIREPREVZ): a seeking shot that runs out leaves
+  its child at the height it had, not one step further (cov_pair_112 rt 1544: Brickell's blast at z 43.31 behind Spillway's 45-high walls). Not replayed yet.
+- P-ENTERAFTERHITS (2026-12-24, VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0; RRBTD6_NO_ENTERAFTERHITS): bloons enter the track (Pre-emptive
+  Strike, MOAB voice) after the frame's collisions, so one just destroyed gets no strike (cov_par_monkeysub_high rt 637, _mid rt 245; _mid now matches).
+- P-BIRDTHAWMOVE (2026-12-24, from the recording; now VERIFIED-DECOMP, research/sim/unproven-rules.md: RRBTD6_NO_BIRDTHAWMOVE): a bloon listed after the Gyrfalcon whose freeze goes with the
+  layers the bird pops moves that same frame (more_combo2/cmb1332 rt 2643, confirmed).
+- P-BIRDCOPYTICK (2026-12-24, from the recording, as P-LTCOPYTICK; now VERIFIED-DECOMP, research/sim/unproven-rules.md: RRBTD6_NO_BIRDCOPYTICK): the copies such a pop leaves have their
+  mutators one frame longer (cmb1332 rt 2698). Not replayed yet.
+- P-RANDOMROT (2026-12-24, RRBTD6_NO_RANDOMROT): a Random emission's cash projectile keeps the rotation it drew; cash only, a Sniper's or
+  Desperado's Shrapnel reads it back from its direction (cov_pair_040, 098 and four Desperado recordings of _zz_mix1 differ otherwise).
+- P-KEPTEXPIRE (2026-12-24, from the recording; now VERIFIED-DECOMP, research/sim/unproven-rules.md: RRBTD6_NO_KEPTEXPIRE): a shot kept with its pierce spent (`keep_spent`: TargetDamage) ends by
+  its lifespan, in creation order with the other expiries, not as an exhausted one (cov_par_monkeysub_high rt 3058). Not replayed yet.
+- P-IGNLIST (2026-12-24, VERIFIED-DECOMP AddBehaviorToBloonInZone.TestBehavior 58.2 @0x180ce36d0; RRBTD6_NO_IGNLIST): Jones's BlackResist and
+  Silas's WhiteResist stand in the bloon's mutator list, put on after the frame's hits, not only counted (rt_0124 rt 298). Not replayed yet.
+- 2026-12-24: P-SLOWMUTR (VERIFIED-DECOMP Slow.Collide 58.2 @0x180cde360, Mutable.RemoveMutator; RRBTD6_NO_SLOWMUTR): as P-FREEZEMUTR, two slows of
+  one lifespan and other layer counts are two mutators: a Glue Strike's spent entry leaves Glue Storm's glue on. rt_0111 rt 902. Not replayed yet.
+- 2026-12-24: P-OFFTRACKNOLINE (VERIFIED-DECOMP BloonManager.GetTargets 58.2 @0x18130b070; RRBTD6_NO_OFFTRACKNOLINE): carrier planes, hovers and Corvus's
+  Spirit pick a bloon carried off the track (or tranced) also behind an obstacle. rt_0509 rt 3295. Not replayed yet.
+- 2026-12-24: P-LATELISTTURN (VERIFIED-RECORDING; RRBTD6_NO_LATELISTTURN): with two levelled heroes, the last one's new Attack that waits for no one has
+  the ability lists listed before it made first (rt_0240 rt 1, 2393: Obyn's Brambles before his Totem). Not replayed yet.
+- 2026-12-24: P-GRABBASEHEALTH (VERIFIED-DECOMP CreateGreatWhiteEffect.CanPullBloon 58.2 @0x180fc6890; RRBTD6_NO_GRABBASEHEALTH): the Great White's /
+  Megalodon's health limit is tested on the unfortified bloon at full health (cov_late_r200 rt 269). Not replayed yet.
+- 2026-12-24: P-TROJANNOEXTRA (recording cov_late_r107 rt 45, 801; VERIFIED-DECOMP BloonWorthMutator.Mutate 58.2 @0x18153cd90; RRBTD6_NO_TROJANNOEXTRA): a Super Ceramic popped
+  under Benjamin's Trojan pays without its extra 86 cash. Not replayed yet.
+- 2026-12-24: P-SPIRITPLAINZONE, P-CORVUSLEAVES (`corvus.rs`, recordings cov_late_r188 rt 420, x_hero_corvus rt 413; RRBTD6_NO_<NAME>): Corvus going into or
+  out of a support's zone alone (Spirit Walk) changes the Spirit's model as well, so its body is made again. Not replayed yet.
+- 2026-12-24: P-MAPRAISE is on (RRBTD6_NO_MAPRAISE): cov_map_floodedvalley_r40 and cmb0650 match with it, not without. P-HACKTRACK is gone, P-SHUTOFFLISTS does it
+  (cov_pair_021, 142, rt_0299 alike with and without). P-GRABBASEHEALTH and P-TROJANNOEXTRA replayed: cov_late_r200 270 -> 692, r107 46 -> 411.
+- 2026-12-24: P-POPTRACKMULT (RRBTD6_NO_POPTRACKMULT, VERIFIED-RECORDING cov_map_trickytracks_r12 rt 200): a layer popped after its bloon's move
+  steps at the track multiplier the frame began with (not one a tick pops after the move: trickytracks_r40 rt 3953). P-LATELISTTURN (rt_0240 matches only with it) and P-OFFTRACKNOLINE
+  (rt_0509 3329 -> 4433) are confirmed.
+- 2026-12-24: P-LTSNATCHED (RRBTD6_NO_LTSNATCHED; the decompile of P-SEEKSNATCHED, cov_map_trickytracks_r78 rt 468): a chain finds a bloon a bird
+  snatched this frame still on its segment. Not replayed yet.
+- 2026-12-24: P-ORBITZ (RRBTD6_NO_ORBITZ, VERIFIED-RECORDING cov_map_glacialtrail_r12 rt 4889): Adora's Ball of Light and the Dark Phoenix are at
+  height 250, so are their shots; no map blocker is in their way. Not replayed yet.
+- 2026-12-24: P-CDREFRACBREWLAND (RRBTD6_NO_CDREFRACBREWLAND, VERIFIED-RECORDING cov_map_peninsula_r40 rt 1781): the cooldown fraction a landing brew
+  makes is taken after that frame's count. Heroes only: on a tower it is of the cooldown before the count (cmb0702 lost otherwise; cov_late_r135).
+- 2026-12-24: P-FPONLYCAMO (RRBTD6_NO_FPONLYCAMO, VERIFIED-DECOMP BloonManager.GetTargets 58.2 @0x18130b070; cov_map_spiceislands_r78 rt 4692): a plane that
+  sees no camo finds nothing while the frame began with only camo bloons. Not replayed yet.
+- 2026-12-24: P-SPIRITPLAINZONE and P-CORVUSLEAVES confirmed: x_hero_corvus matches only with them; cov_late_r188's positions 420 -> 439.
+- 2026-12-24: P-CAMOCLONE (`RRBTD6_NO_CAMOCLONE`; VERIFIED-DECOMP EmissionCamoIfTargetIsCamo.ProjectileModelMod 58.2 @0x180f294d0): a Sub's dart at a camo target (from its second on, P-CAMOTARGET) has every FilterInvisible off, so it hits camo bloons too; ours only followed them. cmb2737 (matches with it), cov_map_peninsula_r40 rt 4737.
+- 2026-12-24: P-SWARMTURN (`RRBTD6_NO_SWARMTURN`; VERIFIED-DECOMP DroneSwarm.Activate 58.2 @0x181160c70, DroneSupport.Process @0x18104b1f0): Etienne's swarm drones are made in their DroneSupport's own turn, after every tower placed before the level that brought it (cov_late_r113 rt 991, found by sim-combo2). Not replayed yet.
+- 2026-12-24: P-ROSAUNFILED (`RRBTD6_NO_ROSAUNFILED`; as P-AIMUNPLACED): Rosalia doesn't fly for a bloon made since the frame's Path.Process; cov_mode_militaryonly_0 rt 4251. Confirmed: cov_mode_militaryonly_0 matches.
+- 2026-12-24: P-EFFECTDYINGLEAK (`RRBTD6_NO_EFFECTDYINGLEAK`; recording): a Ballistic Missile whose bloon leaks as its effect comes is at its launch spot for that frame, as with a popped one (cov_map_peninsula_r40 rt 5772). Not replayed yet.
+- 2026-12-24: P-FLAGMOVED (`RRBTD6_NO_FLAGMOVED`; VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0): a hit in a tower's own turn asks the nonTargetable flag of where an older bloon has moved to this frame, not of where it was (cov_map_glacialtrail_r12 rt 4889). Not replayed yet.
+- 2026-12-24: P-LINETIEFILL (`RRBTD6_NO_LINETIEFILL`; as P-LINECELLSTART): two bloons at the same point of the Ball of Light's line go in the order of that frame's grid fill (cov_map_peninsula_r78 rt 4810). Not replayed yet.
+- 2026-12-24: P-LTHELDPREV (`RRBTD6_NO_LTHELDPREV`; as P-SEEKHELD): a chain lightning older than a bird's snatch hits the bloon where it was a frame ago (cov_map_trickytracks_r78 rt 469). Not replayed yet.
+- 2026-12-24: P-INTELOFFTRACK (`RRBTD6_NO_INTELOFFTRACK`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): an Advanced Intel Sub takes a carried camo bloon whoever sees camo there (cov_map_spiceislands_r78 rt 4836). P-ROUNDLISTBIRD (`RRBTD6_NO_ROUNDLISTBIRD`; one recording): a bird's idle timer due in the frame after the round's end is drawn before the round's track lists (cov_map_trickytracks_r12 rt 6326). Not replayed yet.
+- 2026-12-24: P-DROPTRACKMULT (`RRBTD6_NO_DROPTRACKMULT`): the step of a bloon a bird lets go leaves the track's speed factor of its end for the next step (cov_map_trickytracks_r78 rt 943). Not replayed yet.
+- 2026-12-24: P-RABBITWANDER (`RRBTD6_NO_RABBITWANDER`; VERIFIED-DECOMP Wander.get_Rng @0x180c34d90 and the rest of Wander, docs/dev/PETS.md): Geraldo's Pet Rabbit wanders on the synced random (cov_geraldo_3, 4, 5). Exporter: the item's `params` get `wanderSpeed` / `wanderInner` / `wanderOuter` / `wanderIdleMin` / `wanderIdleMax`; the sim has the 58.2 values without them, so no data step is needed for the match. The drawn rabbit still stands still. Not replayed yet.
+- 2026-12-24: P-LTEXPIRE (`RRBTD6_NO_LTEXPIRE`; the process list's order, as P-INTERVALEXPIRE): what older shots leave as they expire is made before what a lightning shot's hit makes (cov_geraldo_7 rt 3181: AcidSplash before Geraldo's Explosion). Confirmed: cov_geraldo_7 matches.
+- 2026-12-24: P-ITEMSUBS (`RRBTD6_NO_ITEMSUBS`; VERIFIED-DECOMP Tower.AddMutatorIncludeSubTowers from the items' Activate): Geraldo's items on a tower act on its sub-towers and pets too (cov_geraldo_0 rt 1346). P-FERTPLANE (`RRBTD6_NO_FERTPLANE`; from the recording): a Fertilizer doesn't make an Ace's plane find its path again (cov_geraldo_6 rt 521). Confirmed: cov_geraldo_0 and _6 match.
+- 2026-12-24: P-LEAPDEADTURN (`RRBTD6_NO_LEAPDEADTURN`; as P-LEAPLIVE): Sauda's leap keeps the spot of the frame before when an older tower's turn killed her bloon (cov_powers_4 rt 3510). Confirmed: cov_powers_4 has no position difference left.
+- 2026-12-24: P-RABBITANYWHERE (`RRBTD6_NO_RABBITANYWHERE`; from the recordings cov_geraldo_4 and _5): a Pet Rabbit bought by the action is placed wherever it is told; Geraldo's range is only the shop's check. Not replayed yet.
+- 2026-12-24: P-CDREFRACBREWEND also for the hero's own abilities (cov_map_peninsula_r40 matches; cov_pair_026 and 193 still do). P-LTHELDSEQ (`RRBTD6_NO_LTHELDSEQ`): lightning made in the frame of a snatch, but after it, hits the bloon where it is (cov_map_trickytracks_r78 rt 469); not replayed yet.
+- 2026-12-24: P-PICKLESDESC (`RRBTD6_NO_PICKLESDESC`; VERIFIED-DECOMP JarOfPicklesMutator.Mutate, every DamageModel), P-BIRDDAMAGE (`RRBTD6_NO_BIRDDAMAGE`): a Gyrfalcon's snatch and grapple deal a buff's extra damage (cov_geraldo_0 rt 2406). Confirmed: cov_geraldo_0 matches.
+- 2026-12-24: P-ZONELATECLEANSE (`RRBTD6_NO_ZONELATECLEANSE`; recording cov_map_spiceislands_r78 rt 4872): P-ZONELATEPOP for a cleanse in the towers' phase (Ezili takes a camo off after the Ice Monkey's turn). Confirmed: cov_map_spiceislands_r78 matches.
+- 2026-12-24: P-TAGDMGDESC (`RRBTD6_NO_TAGDMGDESC`; VERIFIED-DECOMP DamageModifierMutator.Mutate @0x181565da0): Battlecry's x1.5 (and Grand Sabotage's bonus) also on the projectiles an ability makes and those they make (cov_map_trickytracks_r78 rt 5212, the Transform cloud's lightning). Confirmed by cov_map_trickytracks_r78 (that frame no longer differs).
+- 2026-12-24: P-HEROSUBSET (`RRBTD6_NO_HEROSUBSET`; found by sim-bosses; VERIFIED-DECOMP, the same FilterSet.FilterTowerModel @0x180e18960 reads the sub-tower's own TowerModel.towerSet): P-HEROSET leaves out a hero's sub-tower whose own towerSet is not 16 (Obyn's NaturesWardTotem, Ezili's SacrificialTotem: 8). No recording shows it.
+- 2026-12-24: P-TRAPTURN (`RRBTD6_NO_TRAPTURN`; recording cov_geraldo_5 rt 935): Geraldo's Blade Trap throws before a tower made after it has its turn (the one a Worn Hero's Cape makes). Not replayed yet.
+- 2026-12-24: P-RABBITHOME (`RRBTD6_NO_RABBITHOME`; recording cov_geraldo_3): the Pet Rabbit measures its next walk (areas on the way, 5 back, at least 10) from where it was placed, not from where it stands. Confirmed: cov_geraldo_3 matches.
+- 2026-12-24: P-LTPUSHPREV (`RRBTD6_NO_LTPUSHPREV`; recording cov_map_trickytracks_r78 rt 2866): lightning that hits a newer bloon pushed back in the same frame (Magic Barrier) is where the bloon stood before the push; an older bloon has moved already (rt 2825). Confirmed by cov_map_trickytracks_r78 (that frame no longer differs).
+- 2026-12-24: P-DEADCAMO (`RRBTD6_NO_DEADCAMO`; VERIFIED-DECOMP EmissionCamoIfTargetIsCamo.ProjectileModelMod 58.2 @0x180f294d0; recording cov_cash_06 rt 40866): an Advanced Intel Sub's dart at a camo bloon that died before the dart left still sees camo. Confirmed by cov_cash_06 rt 40873 (no longer differs).
+- 2026-12-24: P-ZONEMOABPOP (`RRBTD6_NO_ZONEMOABPOP`; recording rt_0163 rt 157): the Ceramic out of a MOAB older than Obyn's totem makes its first move without the totem's slow (the totem has one for MOABs and one for the others). Confirmed by rt_0163 rt 157 (no longer differs).
+- 2026-12-24: P-YOUNGCIRCLE (`RRBTD6_NO_YOUNGCIRCLE`): a weapon an upgrade added aims at the Target's collision circle in its first frames too (cov_cash_04 rt 73036, Grape Shot). Confirmed: cov_cash_04 past rt 71766.
+- 2026-12-24: P-ACTIVATECOUNT (`RRBTD6_NO_ACTIVATECOUNT`): ActivateAttack.Process (58.2 @0x18112a930) counts the frame an ability is used in, also when it is used between turns. Confirmed: cov_map_spiceislands_r78 matches. (Seven cov_pairs' Spike Storm throw lists came out one short with it: the comparison noted a last-frame throw on roundTime, these weapons run on Simulation.time; bookkeeping only, fixed.) IsActive (@0x18112a5c0) allows for that frame too, so the next cast is not a frame early (blastapopoulos_ezili_l20 rt 2199).
+- 2026-12-24: P-EXPIRENOATTACK (`RRBTD6_NO_EXPIRENOATTACK`): a tower without attacks no longer flushes the expired projectiles as if it were the newest (corrects P-EXPIREORDER). Confirmed: cov_geraldo_4 matches. `DBGEXP` prints the flushes.
+- 2026-12-24: P-TRAPTURN again: the trap's range is -1 in the data, and `interval_pass` keeps it from being pushed back after its frame's pass (cov_geraldo_5 rt 932). Not replayed yet.
+- 2026-12-24: P-ZONETWINSLOW (`RRBTD6_NO_ZONETWINSLOW`): of two DoTs of one id, the second counts the zone slows for its place in the list (rt_0163 rt 557, two Alchemists' acid under Obyn's totem). Confirmed: rt_0163 matches.
+- 2026-12-24: P-DESTROYDOTLAST (`RRBTD6_NO_DESTROYDOTLAST`): on a MOAB's pop the burn's closing CheckTick has the last mutator of its id and the first's lastTick (Bloon.RemoveAllMutators 58.2 @0x1812f46c0, Mutable.RemoveMutator @0x181277250; rt_0121 rt 1808). Confirmed: rt_0121 past rt 1808.
+- 2026-12-24: P-FIGHTERROUTESEG (`RRBTD6_NO_FIGHTERROUTESEG`): a carrier plane's search doesn't see a bloon a Splitter just sent to another path, still listed on the old segment (rt_0542 rt 219). Confirmed: rt_0542 matches.
+- 2026-12-24: P-ACIDRESET (VERIFIED-DECOMP, exact rule in research/sim/unproven-rules.md, RRBTD6_NO_ACIDRESET, data `acid_counters` 152): the Alchemist's every-fifth acid pool counts from its upgrade out of 0-1-2 only (AcidPoolEmission.Initialise 58.2 @0x180f26000 zeroes currentIndex; cov_cash_04 rt 71766). Confirmed: cov_cash_04 past rt 71766, all 35 alch recordings match.
+- 2026-12-24: P-DRONEKEPT (`RRBTD6_NO_DRONEKEPT`): Etienne's drones keep their Attack, Weapon and place in the process list through his level-ups (cov_cash_02 rt 16884: the drone turns to a Green where that is before its move). Confirmed: cov_cash_02 past rt 16884.
+- 2026-12-24: P-INSTANTGRABFRAME (`RRBTD6_NO_INSTANTGRABFRAME`): P-INSTANTSQUEEZED in the grab's own frame too (cov_pair_172 rt 533, a Sub's missile on a BFB the Big Squeeze takes down to its MOABs). Confirmed: cov_pair_172 past rt 533.
+- 2026-12-24: P-KIDDOTDUP (`RRBTD6_NO_KIDDOTDUP`): with cascadeMutators false the copies a hit makes get a second DoT of the id beside the copied one, as the bloon hit does (AddBehaviorToBloon.Collide 58.2 @0x180fa6400; cov_cash_06 rt 72929, Ezili's 330 beside 150). Laser Shock's is true, so its copies keep their timer. Confirmed: cov_cash_06 matches.
+- 2026-12-24: P-TICKKIDSEQ (`RRBTD6_NO_TICKKIDSEQ`): the behaviours of the bloons a frame's ticks leave are numbered in the ticks' order too, as their places in the list (P-TICKSPAWNORDER); cov_map_trickytracks_r78 rt 5197. Confirmed: cov_map_trickytracks_r78 matches.
+- 2026-12-24: P-PENDINGHOLD (`RRBTD6_NO_PENDINGHOLD`): a tower that turns every frame keeps its attack's Target while a throw is under way (Weapon.Process 58.2 @0x180f52080 looks for one only when the weapon is ready); rt_0121 rt 3020. Confirmed: rt_0121 past rt 3022.
+- 2026-12-24: P-HEXBRACKET (`RRBTD6_NO_HEXBRACKET`): Ezili's MOAB Hex jumps to the first of the attack's GetTargets (HexManager.FindNewTarget 58.2 @0x18105b150), segment by segment in list order; rt_0163 rt 843. Confirmed: rt_0163 matches.
+- 2026-12-24: P-SEEKGRABBED (VERIFIED-RECORDING, `RRBTD6_NO_SEEKGRABBED`): homing shots lose a bloon in the frame Pat's Big Squeeze grabs it and never pick a held one (cov_pair_172 rt 534). Confirmed: cov_pair_172 534 -> 760.
+- 2026-12-24: P-KNOCKFIRSTMOAB (`RRBTD6_NO_KNOCKFIRSTMOAB`): on a MOAB-class bloon too a pellet's knockback goes into the list before its Laser Shock (rt_0121 rt 4252 -> 4288). Confirmed: rt_0121 matches.
+- 2026-12-24: P-SWARMHOMELATE (`RRBTD6_NO_SWARMHOMELATE`): Etienne's own drone, older than the swarm his level 3 brought, moves before the swarm's drones are taken in and is pushed off from them once more (cov_cash_02 rt 38459). Not replayed yet.
+- 2026-12-23: P-LEVELSUPPORT: a levelled hero's Supports from later levels reach the others only after the first frame's shots and track lists (cov_pair_009, 215, 099). Not replayed yet.
+- 2026-12-23: P-DESCMORE: pierce buffs also reach a Galvanized chain, spawned areas, Haunt's explosion, chill shards, state emits and Windlash arrows (cov_pair_197). Not replayed yet.
+- 2026-12-23: P-LEAPSPOT: Sauda's Leaping Sword lands where its bloon was at her turn, before its move (rt_0238, 0243, 0246, 0497, 0590, 0625). Not replayed yet.
+- 2026-12-23: P-GYRTUNNEL: a bird leaves out bloons on a track's invulnerable stretch (rt_0280 rt 64). Not replayed yet.
+- 2026-12-23: P-FOVINVULN: the Buccaneer's second guns' look leaves out bloons on an entrance's invulnerable stretch (rt_0121 rt 976). Not replayed yet.
+- 2026-12-23: P-DEFERDRONETIE: a waiting drone fires before the drones made after it on the same frame (rt_0191 rt 39). Not replayed yet.
+- 2026-12-23: P-PETLATESPOT: a Beast Handler's pet with no free spot as its handler is placed is made once the map has one (One Two Tree's grown plots; rt_0166, missing until 118). Not replayed yet.
+- 2026-12-23: P-LEVELLISTFIRST: with two levelled heroes the older one's ability track list is shuffled before the newer one's levelled Attack acts (rt_0369 rt 1, Gwendolin and DanD). Not replayed yet.
+- 2026-12-23: P-FIGHTERNONTARGET: the Carrier's planes don't pick a bloon in an untargetable stretch of track (rt_0121 rt 3). Confirmed by rt_0121 rt 3 (no longer differs).
+- 2026-12-23: P-SPIRITDARK: the Spirit doesn't go for a leader on a track segment that can't be targeted (Mushroom Grotto's dark track; rt_0232 rt 55). Not replayed yet.
+- 2026-12-23: P-REBODYRATE: a buff on only the rate or cash leaves the Spirit his body (rt_0020 rt 48, rt_0248 rt 395). Not replayed yet.
+- 2026-12-23: P-POINTNODRAW: an attack on a selected point (Gwendolin's Cocktail of Fire) makes no random track-point draws while it throws with no bloon in range (rt_0113 rt 594, seen at 805). Not replayed yet.
+- 2026-12-23: P-DEFERPETFIRST: a levelled hero's waiting Attack goes before Corvus's Spirit on his first turn too (rt_0484 rt 2). Not replayed yet.
+- 2026-12-23: P-ATTUNEMODEL (`corvus.rs`): Attunement writes its damage into the model of the Spirit's body, shared with his Weapon's; a changed buff makes a new model from the base one, and the body is remade when the two damages differ (at once, or at the next mana). Replaces P-REBODYRANGE's and P-SPIRITOWNZONE's special cases for levels with Attunement (rt_0269 rt 240). Not replayed yet.
+- 2026-12-23: P-SPIRITINSTANT: older towers' instant hits land before Corvus's Spirit takes his turn (rt_0415 rt 43). Not replayed yet.
+- 2026-12-23: P-OFFTRACKNEAR: Targetting.GetTargets' off-track part over the whole map walks the bloon grid outwards from the point too, not the bloon list (rt_0320 rt 97). Not replayed yet.
+- 2026-12-23: P-BEASTSTAMP: P-CREATEDSTAMP also for a Beast Handler's beasts (rt_0216 rt 79). Not replayed yet.
+- 2026-12-23: P-REBODYRANGE (`corvus.rs`): a range-only buff on Corvus's Spirit (Skywarden's +3) doesn't remake his body (rt_0605 rt 336; the game's ATR lines show the range change). Not replayed yet.
+- 2026-12-23: P-SPIRITSNATCH (RRBTD6_NO_SPIRITSNATCH): the Spirit turns for a bloon an older bird snatches in that frame where the bird has
+  it (rt_0269 rt 79, rt_0336 rt 443). Not replayed yet.
+- 2026-12-23: P-SPIRITLEADCACHE (RRBTD6_NO_SPIRITLEADCACHE): the Spirit's First is the frame's cached leader; destroyed since, the
+  segment lists decide (rt_0336 rt 301). Not replayed yet.
+- 2026-12-23: P-SPIRITSTAMP (RRBTD6_NO_SPIRITSTAMP): P-CREATEDSTAMP for Corvus's Spirit, in the process list from the frame before it first
+  acts (rt_0216 rt 14). Not replayed yet.
+- 2026-12-23: P-TURNHELD (RRBTD6_NO_TURNHELD): a seeker or Instant shot older than a bloon a bird carries follows it a frame behind
+  (rt_0046 rt 90). Not replayed yet.
+- 2026-12-23, merge: P-SEEKGRIDZ is now the landed version (the shot's own height; my Mermonkey-trance exception is gone, that height
+  explains cmb3901 and map_peninsula too); P-PINGALV gave way to P-GALVPLACE, my wind slot to P-WINDSLOT, `pause_life` to `pause_all`. Not replayed yet.
+- 2026-12-23: P-CHURCHLEAD (RRBTD6_NO_CHURCHLEAD): Churchill's base pauses when an older tower's turn destroys the frame's leader, though
+  other bloons are out (rt_0432 rt 97, rt_0077 rt 131, rt_0694 rt 7). Not replayed yet.
+- 2026-12-23: P-SPIRITOFFTRACK (RRBTD6_NO_SPIRITOFFTRACK): with no bloon on a track, Corvus's Spirit goes for one a Bloonscrapper (or
+  anything else) holds off it (rt_0320 rt 13). Not replayed yet.
+- 2026-12-23: P-SPIRITSTILL (RRBTD6_NO_SPIRITSTILL): Corvus's Spirit stands still when its idle draw is the spot it is on
+  (rt_0605 rt 2; IdleReposition @0x180d969d0). Not replayed yet.
+- P-MODELFILTERS (2026-12-24, VERIFIED-DECOMP Projectile.FilterBloon 58.2 @0x180fb52b0; RRBTD6_NO_MODELFILTERS; replaces P-SINGLEANY): a hit
+  asks the projectile's behaviours, not ProjectileModel.filters, so First Strike's SingleTarget, whose FilterAllExceptTarget is only in
+  that list, hits the first bloon it meets (rt_0180, 0277, 0416, 0436, 0486, 0487, 0500). Not replayed yet.
+- 2026-12-23: P-BIRDIDLETURN (RRBTD6_NO_BIRDIDLETURN): a bird's idle timer is drawn at its place among the towers, before a later Corvus's
+  Spirit draws its spot (12 rt_* recordings at rt 2). Not replayed yet.
+- 2026-12-23: P-LTCOPYTICK (RRBTD6_NO_LTCOPYTICK): the copies a lightning bolt older than the popped bloon leaves have a frame more on
+  their mutators (more_mk/dand_l20_mkhalf0 rt 2974 / 3004). Not replayed yet.
+- 2026-12-23: P-BIRDDROPWIND (RRBTD6_NO_BIRDDROPWIND, VERIFIED-RECORDING _corvus_hero/cmb1416 rt 505): a bloon let go with a Wind on it is
+  carried to its spot by that, from the same frame, not put back on the track. Not replayed yet.
+- 2026-12-23: P-SNATCHLASH (RRBTD6_NO_SNATCHLASH, VERIFIED-DECOMP SnatchBloon 58.2 @0x1810f87c0): the Gyrfalcon's mutator sets off a
+  Windlash Wind that was waiting for the next ApplyMutation, its push taken off the segment's distance (_corvus_hero/cmb1416 rt 393, 771).
+  Not replayed yet.
+- 2026-12-23: P-UNARMORLAYERS (RRBTD6_NO_UNARMORLAYERS, VERIFIED-DECOMP RemoveDamageTypeModifier.Collide 58.2 @0x180ffc3d0): Embrittlement's
+  damage-type part lasts its time, not its layers. P-BIRDDROPZONE (RRBTD6_NO_BIRDDROPZONE): a bloon a bird lets go still has the slow of
+  the zone it was carried through on that move. Both more_combo6/cmb3160 rt 823-825. Not replayed yet.
+- 2026-12-23: 58.1 recordings: Psi's Psionic Scream passes by MOABs from level 11 on (FilterWithTags.CantTargetMoab), her attacks don't
+  (rec_replay.rs data_as_58_1; psi_l20_r80 / psi_l20_mk rt 401).
+- 2026-12-23: P-BIRDLAYERS is now the game's own count (VERIFIED-DECOMP BloonDegradeStepper.UpdateDamageResult 58.2 @0x181308e40,
+  blockSpawnChildren): the first resulting bloon's layers plus every other resulting one's totalLayers, White to Green 3 + 3
+  (more_combo6/cmb3160 rt 823). Not replayed yet.
+- 2026-12-23: P-BIRDDROPGRID (RRBTD6_NO_BIRDDROPGRID, VERIFIED-DECOMP CollisionGrid.Fill): a bloon a bird lets go is in the cell where the
+  bird had it for one more frame (more_combo3/cmb1736 rt 3279). Not replayed yet.
+- 2026-12-23: P-BIRDIMMUNE (RRBTD6_NO_BIRDIMMUNE): a bird's hits respect its damage model's immunities, so frozen bloons are snatched
+  unharmed (more_combo6/cmb3160 rt 697). Not replayed yet.
+- 2026-12-23: P-BIRDLEAKBEST (RRBTD6_NO_BIRDLEAKBEST): a bird's First target is the filed leader though it leaks that frame (cmb3507 rt
+  1566). Not replayed yet.
+- 2026-12-23: P-DROPROUTE (RRBTD6_NO_DROPROUTE): a bloon the bird lets go near its path's end steps onto the next one (update58/lg_90
+  rt 1832). P-STUNPET holds for fireballs too: a Beast Handler's pets get the stun (gaps_boss/blastapopoulos_beast_050).
+- 2026-12-23: P-PICKUPHIT (RRBTD6_NO_PICKUPHIT): a crate the cursor pulls in meets bloons where it was before the pull (cmb2335 rt 1901).
+  Not replayed yet.
+- 2026-12-23: P-HITLASTZ (RRBTD6_NO_HITLASTZ): what a hit makes where the shot is, and its line of sight, use the shot's height at the
+  frame's start, as its position (_parked/update58/rt_0006 rt 3484). Not replayed yet.
+- 2026-12-23: P-GRABHOLD (RRBTD6_NO_GRABHOLD): a carried bloon takes no step at all; every second one slipped through and could send
+  it onto the next path (update58/lg_90 rt 1821). Not replayed yet.
+- 2026-12-23: P-SEEKGRIDZ (RRBTD6_NO_SEEKGRIDZ, VERIFIED-DECOMP GetClosestTarget 58.2 @0x181309fb0): a seeker's line of sight to a carried
+  bloon goes by the bloon's height (update58/rt_0013 rt 1068), but not to a tranced one (cause not found; cmb3901, map_peninsula_mermonkey_204).
+- 2026-12-23: P-BIRDLAYERS (RRBTD6_NO_BIRDLAYERS): a bird's pop takes a layer off the mutators for each Red the dropped children hold
+  too (more_combo4/cmb2485, M deplete 6 / 7 / 8 / 9). Not replayed yet.
+- 2026-12-23: P-ROUTEIDS (RRBTD6_NO_ROUTEIDS): the MOAB-only routes (P-MOABROUT) know paths that turned on after the start too
+  (update58/lg_90 rt 1819, Workshop's MoabRamp). Not replayed yet.
+- 2026-12-23: P-BIRDUNFILED (RRBTD6_NO_BIRDUNFILED): a bird's new target can't be a bloon the boss let go that same frame
+  (gaps_boss/bloonarius_beast_005 rt 3492). Not replayed yet.
+- 2026-12-23: P-SKULLTARGETSPOT (RRBTD6_NO_SKULLTARGETSPOT): a missile Vortex destroys in its own Process goes off at its target's spot
+  before this frame's move, when the target is newer than the boss (gaps_boss/vortex_sub_050 rt 2100). Not replayed yet.
+- 2026-12-23: P-BIRDPOPSPOT (RRBTD6_NO_BIRDPOPSPOT): what a bloon newer than the bird emits as the bird pops it starts from its spot
+  before this frame's move (more_combo4/cmb2485 rt 1278). Not replayed yet.
+- 2026-12-23: P-SEEKGRIDHELD (RRBTD6_NO_SEEKGRIDHELD, VERIFIED-DECOMP GetClosestTarget 58.2 @0x181309fb0): with no bloon on the track a
+  seeking shot turns for one a bird carries (cmb3507 rt 1306). Not replayed yet.
+- 2026-12-23: P-SNATCHROUTE (RRBTD6_NO_SNATCHROUTE, VERIFIED-DECOMP Bloon.SetPath 58.2 @0x1812f4c10 -> Path.DistanceToPath): a bird's
+  bloon filed less than 0 along its path is on the path before (update58/lg_90 rt 1819). Not replayed yet.
+- 2026-12-23: P-PINGALV (RRBTD6_NO_PINGALV): a Galvanized older than an Engineer's pin counts in the mutator list, so a second
+  pin on it lasts its whole 60 (more_combo5/cmb2517 rt 562). Not replayed yet.
+- 2026-12-23: P-BIRDLEAKNEXT (RRBTD6_NO_BIRDLEAKNEXT): a bird's search for a new target still sees a newer bloon that leaks
+  that frame, as P-BIRDLEAKED does for the one it has (_modes90/cmb3507 rt 1280). Not replayed yet.
+- 2026-12-23: P-MARKORDER (RRBTD6_NO_MARKORDER, VERIFIED-DECOMP Bloon.GetModifiedBloonDamage 58.2 @0x1812f1a10): a Brittle /
+  Cripple bonus is multiplied by a Desperado's mark, whichever came first (update58/rt_0006 rt 873, 1002). Not replayed yet.
+- 2026-12-23: P-BIRDDROPHOLD taken out again (it came from an old lg_90): off, _zz_c47d/cmb3187 matches, 23 other bird recordings the same.
+- 2026-12-23: 58.1 replays (`data_as_58_1`): Psi's typed lists do hit MOABs; Psi taken out of that rule (5 of 146 Psi
+  recordings of 58.1 match again, none lost).
+- 2026-12-23: P-HOVEROFFTRACK (RRBTD6_NO_HOVEROFFTRACK, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): with no
+  bloon on the track, a Bloonscrapper hover goes for a carried one (update58/rt_0013 rt 592). Not replayed yet.
+- 2026-12-23: P-BASETURN (RRBTD6_NO_BASETURN, VERIFIED-DECOMP ChurchillBaseRotation.Process 58.2 @0x181032f00 ->
+  BloonManager.GetGlobalBest @0x18130aac0): Brickell's boat turns in her own turn and pauses when the frame's First
+  bloon has been destroyed since the leaders were cached (update58/rt_0006 rt 508, 2195). Not replayed yet.
+- 2026-12-23: P-ROSALEADCACHE (RRBTD6_NO_ROSALEADCACHE, VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0):
+  Rosalia's First reads the frame's leader as P-LEADCACHE does; one destroyed since leaves the segments' lists
+  (update58/rt_0010 rt 1306). Not replayed yet.
+- 2026-12-23: P-EATDESTROY (RRBTD6_NO_EATDESTROY, VERIFIED-DECOMP EatBloon.Collide 58.2 @0x180fdf570): a bloon a Bloon
+  Trap eats is a bloon destroyed, so the listeners hear it (Bloonscrapper hover boost, Haunt, shots aimed at it);
+  update58/rt_0013 rt 115. Not replayed yet.
+- 2026-12-23: P-ONLYCAMO (RRBTD6_NO_ONLYCAMO, VERIFIED-DECOMP HasValidBloonCollision 58.2 @0x180fb2770, CalcCantTargetCamo @0x180fb0950):
+  the cantHitCamo half of P-ONLYMOABS: a shot with FilterInvisible checks no collisions while every bloon is camo
+  (update58/rt_0006 rt 152, one random draw too many; not replayed yet). onlyHitMoab with hasMoabs still isn't ported.
+- 2026-12-23: P-ROSALIAMOVE (RRBTD6_NO_ROSALIAMOVE, VERIFIED-DECOMP MoveSpeedSupport.MutatorTower.Mutate 58.2 @0x18107a1d0; game_data
+  129 support kind "move_speed"): from level 6 Rosalia's MoveSpeedSupport (never exported before) makes Aces, Helis and
+  Hoverscrappers in her range 20% faster (update58/rt_0010 rt 2; not replayed yet).
+- 2026-12-23: P-TIERFORIDS (RRBTD6_NO_TIERFORIDS, VERIFIED-DECOMP FilterInTowerTiers.FilterTowerModel 58.2 @0x180e18310; game_data 129
+  `min_tiers_ids`): the tier filter leaves towers not in forTowerIds alone, so Rosalia's +1 pierce from level 17 reaches
+  every tower on her list, not only those with a 4th tier on path 2 (not replayed yet).
+- 2026-12-23: P-BIRDGONETOWER (RRBTD6_NO_BIRDGONETOWER, VERIFIED-DECOMP, corrects P-BIRDNOLONGER): a bird whose target is no longer
+  valid takes the next one or its handler, without a cooldown (update58/rt_0013 rt 80; not replayed yet).
+- 2026-12-23: P-GRABPREV (RRBTD6_NO_GRABPREV): a bird's grab measures a newer MOAB from where the frame began (_modes90/cmb3507 rt 1198;
+  not replayed yet).
+- P-DISTRECIP: BloonDistanceRateBonus.GetRate (@0x180c6b080) multiplies the rate by 1 / (1 + bonus) (cmb2349 rt 1656: Desperado 5-0-0 at 0.20833334 s = 13 frames, not 12). RRBTD6_NO_DISTRECIP. Not replayed yet.
+- P-COLLECTTRAPS: the upgrade to an Engineer x-x-5 takes the old Bloon Traps and full traps away (CollectCreatedProjectile.Initialise 58.2 @0x1810371f0; _tice/cmb1149 rt 398). Full's salvage paid as for one that expires. RRBTD6_NO_COLLECTTRAPS. Not replayed yet.
+- P-EATMARK: a bloon the Bloon Trap eats pays its Desperado mark's (and cash zone's) multiplier (EatBloon.Collide 58.2 @0x180fdf570 calls Bloon.Damage; cmb3756 rt 396: 22, not 11). RRBTD6_NO_EATMARK. Not replayed yet.
+- P-WINDSLOT: MoveWithWind's Wind counts in the mutator list a second stun goes into (SortedListLite.Add 58.2 @0x1825c0700; cmb3509 rt 2446: [Stun, Wind] is refreshed, its copy [Wind, Stun] isn't). RRBTD6_NO_WINDSLOT. Not replayed yet.
+- P-WILLPOPBASE: SlowOnPop (Engineer's Pin) asks WillPopBloon (58.2 @0x1812f6840) with the DamageModel's own damage, without the tag modifiers (cmb0903 rt 3491: a CeramicFortified of 2 popped by 1 + 1 isn't pinned). RRBTD6_NO_WILLPOPBASE. Not replayed yet.
+- P-FULLNEWPROJ: a filled Bloon Trap is a new projectile (EatBloon.EmitCash 58.2 @0x180fdf7d0): the eating one's place in the projectile list goes to the last shot, which is then tried before older ones (cmb3756 rt 2257, PL lines). RRBTD6_NO_FULLNEWPROJ. Not replayed yet.
+- P-BOUNCELANDED: a bloon whose wind or trance ended this frame is on no segment for a bounce either (Path.Process 58.2 @0x1812af4b0; cmb2355 rt 2088). RRBTD6_NO_BOUNCELANDED. Not replayed yet.
+- P-CARRYDESTROY: a destroyed bloon's icicles go at once, before they hit in the same collision pass (cmb2375 rt 939, X lines). RRBTD6_NO_CARRYDESTROY. Not replayed yet.
+- P-TRANCECOPYTICK: a tranced copy's other mutators count down from the frame after it was made (cmb0005 rt 2430, BM lines). RRBTD6_NO_TRANCECOPYTICK. Not replayed yet.
+- P-FREEZEZONEMADE: the freeze's removal on an immune layer takes a zone mutator the bloon was copied with too (cmb0853 rt 1675). RRBTD6_NO_FREEZEZONEMADE. Not replayed yet.
+- P-LINEFILL turned on: 45 Ray of Doom recordings (more_combo, gaps_boss; 81528db8c, data 122): cmb0372 newly matches, none lost; full games not replayed. RRBTD6_NO_LINEFILL.
+- P-MORPHDEADPIERCE: a bloon killed by the Bloon Master's morph damage still spends the shot's pierce (cmb0719 rt 1844). RRBTD6_NO_MORPHDEADPIERCE. Not replayed yet.
+- P-CHARGEORDER (VERIFIED-DECOMP, Bloon.DepleteMutatorsForNumLayers 58.2 @0x1812f0aa0): two or more TimedMutators of one mutator share a list of charge entries; an entry that runs out takes the first mutator and the first entry, is met again one index down, and so takes every entry before it along. A copy the hit makes gets the second mutator without an entry. cmb3818 rt 1613 and 1913 worked out by hand from the M / BM lines: Glue entries 1,1,1,2,3 leave two of five, splats 1,1 the last two of four. The same order explains why RRBTD6_DUPLAYERS (sorted counts) lost recordings. RRBTD6_NO_CHARGEORDER. Not replayed yet.
+- P-TRANCEENDZ: a trance that ends under a wind leaves the bloon's z, and the wind brings it down in 3D (cmb0005 rt 3070-3087, BZ lines). RRBTD6_NO_TRANCEENDZ. Not replayed yet.
+- P-SEEKTRANCEZ (2026-12-23, `RRBTD6_NO_SEEKTRANCEZ`): a TrackTarget shot's IsBloonValid sees a bloon tranced after the shot was made at the frame's
+  start, spot and height (the MermonkeyTrance's Process comes later in the process list): more_combo1/cmb0809 rt 98.
+- P-ONLYMOABLAG (2026-12-23, VERIFIED-DECOMP Targetting.QuickTargetCheck 58.2 @0x18131b7a0 / PathManager.Process @0x1812abd80,
+  `RRBTD6_NO_ONLYMOABLAG`): a tower's attack with cantTargetMoab reads onlyHasMoabs as it was before this frame's pops: more_combo2/cmb1233 rt 192.
+- P-SEEKHELD (2026-12-23, `RRBTD6_NO_SEEKHELD`; TrackTarget.IsBloonValid 58.2 @0x18101a2d0 tests filter, angle and line only): a seeking shot's grid pass
+  finds a bloon a bird carries, and keeps it, as a wind-carried one: more_combo1/cmb0485 rt 66.
+- P-GROWTICKONCE (2026-12-23, `RRBTD6_NO_GROWTICKONCE`): P-LTGROWTICK and P-BOLTGROW (two sessions, same finding) each took the tick of a regrow bloon
+  popped by an older bolt, so it grew back a frame early; one of them does: cmb2947 rt 648. (Since the merge of 2026-12-23 pubsync's P-LTGROWTICK alone; the switch is gone.)
+- P-SCRAPDOTPLACE (2026-12-23, `RRBTD6_NO_SCRAPDOTPLACE`, refines P-SCRAPDOT): a held bloon's damage-over-time tick comes at its behaviour's place among the
+  other holds' chips (both draw from syncedRandom), not before all of them: more_combo1/cmb0892 rt 808.
+- P-MAPARCROT (2026-12-23, `RRBTD6_NO_MAPARCROT`; ArcEmission.GetDirection @0x180c37590 as P-CONTACTARCROT): a bomb that bursts on a map blocker sends
+  its Clusters from the owner tower's rotation - 180 on too, so the random lifespans go to the right ones: cmb3822 rt 1134.
+- P-OVERHEATOVERTIME (2026-12-23, INFERRED from the process order, `RRBTD6_NO_OVERHEATOVERTIME`): a volley still coming out of an EmissionOverTime burns up from the
+  frame the Blastapopoulos overheats, a frame before the towers' own throws: gaps_boss/blastapopoulos_dartling_005 rt 2697.
+- P-FLIGHTSLOW (2026-12-23, VERIFIED-DECOMP MoveWithAnimator.Process @0x181359cc0, `RRBTD6_NO_FLIGHTSLOW`): a boss's spawn walking to the track goes at its
+  current model's speedFrames, slows, freezes and zones included: gaps_boss/bloonarius_scrapper_005 rt 1884.
+- P-BLITZSHARDS (2026-12-23, VERIFIED-DECOMP EmitOnPop.PreDegrade @0x18132bef0, `RRBTD6_NO_BLITZSHARDS`): what a bloon popped by an ability's AbilityDamageAll
+  throws (Ice Monkey shards) is made at the pop, not a frame later: more_combo1/cmb0604 rt 1187.
+- P-LINEFILL on (2026-12-23, `RRBTD6_NO_LINEFILL`): a line shot reads the buckets of the Fill just before the towers' turn: _modes90/dartling_402 rt 3531 (matches).
+- P-HOVERNONTARGET (2026-12-23, VERIFIED-DECOMP Bloon.Process @0x1812f42b0, `RRBTD6_NO_HOVERNONTARGET`): the hover's target filter reads a newer bloon's
+  nonTargetable as its last Process left it, not at its new distance: cmb0277 rt 556 (Dark Castle's tunnel).
+- P-DOTHANDSEQ (2026-12-23, `RRBTD6_NO_DOTHANDSEQ`): a burn whose first copy runs out goes on as the same DamageOverTime behaviour, so the next
+  copy takes its place in the process list as well as its lastTick: types_t93/mortar_025_t93 rt 3339 (two BFBs burst in the other order).
+- P-ZONELATEORDER (2026-12-23, `RRBTD6_NO_ZONELATEORDER`, as P-ZONEORDER): a slow zone made after a bloon joins its mutator list before the next frame's hits do:
+  cmb1871 rt 1913.
+- P-WINDNOTFILED (2026-12-23, `RRBTD6_NO_WINDNOTFILED`, VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0, as P-HELDNOTFILED): a bloon a wind carries is on no
+  path segment for a bounce: cmb3729 rt 1034.
+- P-HELDLATEDOT (2026-12-23, `RRBTD6_NO_HELDLATEDOT`, needs P-DOTSEQPLACE): a tick put on after its bloon's hold but before another hold comes between the two
+  holds' chips: cmb1453 rt 1155.
+- P-DOTSEQPLACE (2026-12-23, `RRBTD6_NO_DOTSEQPLACE`: frames as before, P-SCRAPDOTPLACE / COPYDOTPLACE / SAMEFRAMEDOT): held bloons' ticks and chips go by the order
+  they were made, not only by frame: cmb3626 rt 1908.
+- P-SCRAPAFTERLAND (2026-12-23, `RRBTD6_NO_SCRAPAFTERLAND`, as P-SCRAPAFTERSNATCH): held chips wait for an older Gyrfalcon that lands this frame, whose idle draw
+  comes first: cmb3369 rt 794.
+- P-ZONENEWPOP (2026-12-23, `RRBTD6_NO_ZONENEWPOP`, as P-ZONEPOPKEEP): a MOAB-class bloon popped the frame after a slow zone was made anew around it leaves a
+  first child at full speed: cmb1871 rt 1440.
+- P-FREEDOTGROW (2026-12-23, `RRBTD6_NO_FREEDOTGROW`): the free bloons' ticks P-DOTSAMONGHELD brings forward come after those bloons' Grow, as at the frame's end:
+  cmb3577 rt 1601.
+- P-SAMEFRAMEDOT (2026-12-23, `RRBTD6_NO_SAMEFRAMEDOT`): damage over time put on a held bloon earlier in the frame another hold was made ticks before that one's
+  chip: cmb1453 rt 988.
+- P-COPYDOTLIST (2026-12-23, `RRBTD6_NO_COPYDOTLIST`): a held bloon's copy makes its behaviours in its mutator list's order, so its damage over time ticks after its
+  own chip when the chipping mutator is listed first (`ScrapBloon::ahead`): cmb3626 rt 1683.
+- P-WINDDOTPLACE (2026-12-23, `RRBTD6_NO_WINDDOTPLACE`): with bloons held, a blown bloon's older damage over time ticks in its own place among their chips, just
+  before its own MoveWithWind: cmb3626 rt 1683.
+- P-TWICEDROP (2026-12-23, `RRBTD6_NO_TWICEDROP`, VERIFIED-DECOMP Bloonscrapper.Process 58.2 @0x18102c820): the second list entry of a bloon held twice goes in the
+  pass that shreds it dead, so a full Bloonscrapper has room that frame: cmb0459 rt 1909.
+- P-ZONEREMAKE (2026-12-23, `RRBTD6_NO_ZONEREMAKE`, VERIFIED-DECOMP SlowBloonsZone.UpdatedModel 58.2 @0x1810c16e0): any new model of the tower (a brew, a UAV's
+  camo support), not only an upgrade, makes the hover's slow zone anew, last in the process list: cmb3949 rt 434.
+- P-SCRAPAFTERSNATCH (2026-12-23, `RRBTD6_NO_SCRAPAFTERSNATCH`, the process list's order, as P-SCRAPAFTERBIRD): the chips of held bloons come after an older
+  Gyrfalcon's snatch, which draws for every bloon past the first: cmb2298 rt 790.
+- P-SCRAPKIDTICKLATE (2026-12-23, `RRBTD6_NO_SCRAPKIDTICKLATE`): P-SCRAPKIDTICK / P-SCRAPKIDWIND for the ticks dealt after the moves as well: cmb1453 rt 956.
+- P-NEWCOPYDOT (2026-12-23, `RRBTD6_NO_NEWCOPYDOT`, the process list, as P-NEWBEHAVIOR): the damage over time copied to a bloon a shred lets out ticks
+  from the next frame on: cmb2489 rt 1802.
+- P-SCRAPKIDWIND (2026-12-23, `RRBTD6_NO_SCRAPKIDWIND`, the process list, as P-SCRAPKIDTICK): a copy without room made by a damage-over-time tick
+  is blown on from the next frame: cmb3577 rt 1243, cmb0892 rt 809.
+- P-REMOVEPASS (2026-12-23, `RRBTD6_NO_REMOVEPASS`, collisionPass in the game's data: SlowModel -1, RemoveMutatorsFromBloonModel by key 0): a Bloonscrapper
+  shot puts its slow on before it takes the Glue off, which decides the slow's place in the bloon's list: cmb1816 rt 847 / 1011.
+- P-HOVERPLACE (2026-12-23, `RRBTD6_NO_HOVERPLACE`, the process list's order, as P-NEWWEAPONS for helis): a Weapon an upgrade adds to a Bloonscrapper's
+  kept attack fires after the hover has moved: cmb1871 rt 1439 (2-0-4 to 2-0-5).
+- P-COPYDOTPLACE (2026-12-23, `RRBTD6_NO_COPYDOTPLACE`, the process list's order, as P-SCRAPDOTPLACE): a held copy's damage-over-time behaviours are as old
+  as the copy, not as its parent's: cmb0892 rt 808.
+- P-HELDGROW (2026-12-23, `RRBTD6_NO_HELDGROW`, the process list's order, as P-WINDGROW): a held regrow bloon grows before a younger
+  damage-over-time tick: cmb3577 rt 1242.
+- P-ZONEPLACEKEEP (2026-12-23, `RRBTD6_NO_ZONEPLACEKEEP`, as P-ZONEORDER): a popped bloon's own object keeps the place of the zone's slow among its
+  mutators: cmb1871 rt 474.
+- P-DOTSAMONGHELD (2026-12-23, `RRBTD6_NO_DOTSAMONGHELD`, the process list's order, as P-SCRAPDOTPLACE): free bloons' ticks from older
+  DamageOverTimes come before a held bloon's: cmb2489 rt 1682.
+- P-SCRAPPOOLOTHER (2026-12-23, `RRBTD6_NO_SCRAPPOOLOTHER`, VERIFIED-DECOMP Bloonscrapper.Process 58.2 @0x18102c820): a hold whose behaviour object another
+  Bloonscrapper's list still has from before the Flush is shredded by that one too: cmb2298 rt 691.
+- P-SEEKCELLWIN (2026-12-23, `RRBTD6_NO_SEEKCELLWIN`, CollisionState.MoveNext as in GameGrid::query): a seeking shot's off-track candidates are only
+  those in the cells the query visits (P-SEEKTRANCECELL / P-SEEKSCRAPCELL took all): cmb0304 rt 2919.
+- P-SHREDTIMER (2026-12-23, `RRBTD6_NO_SHREDTIMER`, VERIFIED-RECORDING, BM lines): the copies a shred makes have their mutators' time before this
+  frame's countdown (one frame more than the popped bloon): cmb1536 rt 1767.
+- P-HELDDOTPOP (2026-12-23, `RRBTD6_NO_HELDDOTPOP`, the process list's order): a held or blown bloon a damage-over-time tick lets go (a MOAB popped to
+  Ceramics) stays in its place for that frame: cmb2904 rt 574.
+- P-ZONEAHEAD (2026-12-23, `RRBTD6_NO_ZONEAHEAD`, as P-ZONEORDER): a zone's slow ahead of the timed ones of its id applies alone, also when theirs
+  isn't x1: cmb1871 rt 474.
+- P-ZONESTUCK (2026-12-23, `RRBTD6_NO_ZONESTUCK`, VERIFIED-DECOMP Mutable.AddMutator @0x181275420, SlowBloonsZone.BloonExit @0x1810c1050): the zone slow a
+  bloon gets from a sibling's entry is a second mutator that its own exit leaves on: it stays slowed for good. cmb3577 rt 1234.
+- P-SLOWSEQRAW (2026-12-23, `RRBTD6_NO_SLOWSEQRAW`): P-SLOWSEQ's one-after-the-other slows ignored P-STRIPRAW's plain model, so a stripped Camo / Regrow bloon
+  slowed at once: cmb0319 rt 2205.
+- P-SCRAPSELLFREE (2026-12-23, `RRBTD6_NO_SCRAPSELLFREE`, Bloonscrapper.OnDestroy @0x18102c480 as P-SCRAPSELLPROJ): what a Bloonscrapper holds as it is sold is
+  back on its path with its next step, a frame earlier than before: cmb3616 rt 1821.
+- P-WINDKNOCK (2026-12-23, `RRBTD6_NO_WINDKNOCK`; the recordings' WM lines, MoveWithWind.Process reads the mutated model's speedFrames): a carried bloon goes at
+  its knocked-back speed (0 for a Ceramic, negative for a Pink) while a Knockback is on it: cmb2072 rt 1953.
+- P-ZONEFROZENWIND (2026-12-23, `RRBTD6_NO_ZONEFROZENWIND`, widens P-ZONEFROZEN; BM lines): a bloon frozen while the wind carries it loses the slow of the zone it was
+  made in as the zone goes: cmb2426 rt 2089 / 2149.
+- P-HOVERZONEUP (2026-12-23, `RRBTD6_NO_HOVERZONEUP`, as P-UPGRADESLOWZONE): a bloon older than an upgraded Bloonscrapper's new slow zone moves before the
+  zone's turn, so it meets the hover's spot of a frame ago: cmb1536 rt 1392.
+- P-DOTPOPPREV (2026-12-23, `RRBTD6_NO_DOTPOPPREV`): a bloon its damage over time pops to its first child keeps its spot from before the frame's move, which older
+  seeking shots turn for: fg_chimps_mesa rt 138606, luminouscove 144780.
+- P-DOTKILLLATE (2026-12-23, `RRBTD6_NO_DOTKILLLATE`, the process list's order, as P-DOTROT; widens P-DOTGONESEEK): a shot made after a bloon but before the
+  damage over time that kills it still turns for it, at its moved spot, in the frame it goes: fg_chimps_anotherbrick rt 124955, winterpark 132696, lastresort 122535, quietstreet 145978.
+- P-GONESHOTZ (2026-12-23, `RRBTD6_NO_GONESHOTZ`, VERIFIED-DECOMP CreateProjectileOnContact.Collide @0x180fc89d0): what a hit makes where its shot is because
+  the hit destroyed the bloon has the shot's height too, not the bloon's: bomb_052_t62 rt 369 (Frags of the missile that destroys a Moab, stopped by the trees).
+- P-SHREDDEAD (2026-12-23, `RRBTD6_NO_SHREDDEAD`, from the recordings, corrects P-SHREDIMMUNE): once a shred's projectile is destroyed on an immune bloon, the
+  Bloonscrapper's other shreds of that turn deal no damage: cmb2426 rt 754 (four more there, cmb2492 rt 1738).
+- P-HELDLASH (2026-12-23, `RRBTD6_NO_HELDLASH`, the process list's order): a bloon with a Skywarden's lash that a Bloonscrapper holds chips in the place of
+  the hold's behaviour, not the lash's: cmb2146 rt 1266.
+- P-DOTROT (2026-12-23, `RRBTD6_NO_DOTROT`, the process list's order): a MOAB-class bloon popped by a damage-over-time tick doesn't leave its last child's
+  rotation on the family's hit circles when a bloon younger than that effect moves after it: fg_chimps_hedge rt 139076 (many full games).
+- P-SEEKSCRAPCELL (2026-12-23, `RRBTD6_NO_SEEKSCRAPCELL`, as P-SEEKTRANCECELL): a seeking shot's off-track pass takes a bloon a Bloonscrapper holds in
+  the cell it began the frame in: cmb3746 rt 2836.
+- P-EARLYORDER (2026-12-23, `RRBTD6_NO_EARLYORDER`): bloons that move within the towers' turns (older than a later tower's attack) do so in the
+  process list's order, not the storage order: cmb3110 rt 618.
+- P-SCRAPKIDZONE (2026-12-23, `RRBTD6_NO_SCRAPKIDZONE`, from the recording): a held bloon's copy gets the slow of the zones at the spot where its
+  parent is held, not at its track point: scrapper_003_t46 rt 1776.
+- P-LINEORDER (2026-12-23, `RRBTD6_NO_LINEORDER`): of bloons at one spot a line shot meets the one first in the CollisionGrid's bucket (Fill's order,
+  the factory's list): types_t93/dartling_500_t93 rt 2511.
+- P-UPREMAKE (2026-12-23, VERIFIED-DECOMP Bloonscrapper.UpdatedModel @0x18102d2f0, `RRBTD6_NO_UPREMAKE`): an upgrade makes the Bloonscrapper's shredHit
+  projectile again, at full pierce: cmb1788 rt 1542, cmb3433 rt 2055.
+- P-SECONDARYPIERCE (2026-12-23, from recordings, as `Buff.pierce_x`; `RRBTD6_NO_SECONDARYPIERCE`): Call to Arms' pierce reaches a MultiEmission's secondary
+  projectile (SuctionProjectile): cmb0666 rt 901, cmb3284 rt 1183, cmb0538 rt 1158.
+- P-MAGNETPTR (2026-12-23, VERIFIED-DECOMP GalvanizedBehavior.UpdateRotation @0x180fef420, `RRBTD6_NO_MAGNETPTR`): Galvanized bloons turn a Dartling's
+  Energy shots toward the cursor (its Target), not the map's (0, 0): cmb1515 rt 2101.
+- P-ZONETIERS (2026-12-23, 58.2 model + cmb2560, `RRBTD6_NO_ZONETIERS`, game_data 128, tools/rec/patch_zone_tiers.py): an ability zone's
+  FilterInTowerTiersModel was dropped by the exporter: Grand Sabotage's +10 range and +2 vs MOABs only reach Ninjas with path 2 at tier 3 or more
+  (a Ninja 1-0-0 beside a 1-5-0 keeps range 40: cmb2560 rt 1193 health, rt 1840 aim).
+- P-SCRAPRAWMODEL (VERIFIED-DECOMP, AddToScrapper.Collide 58.2 @0x180fa9490, RRBTD6_NO_SCRAPRAWMODEL): a bloon the suction strips of
+  Camo/Regrow has its bare model for that hit's damage: no bonusDamagePerHit. cmb2524 rt 920, cmb0058 rt 804.
+- P-ZONEORDEREND (VERIFIED-DECOMP, Zoned.Run before the bloon's RemoveExpiredMutators, RRBTD6_NO_ZONEORDEREND): a zone's mutator finds its
+  place among the timed ones that run out that frame too. cmb2298 rt 237.
+- P-WINDDOTCOPY, addition (HYPOTHESIS, RRBTD6_NO_WINDCOPYKEEP): a copy popped in its turn still has the copied wind. cmb3383 rt 110.
+- P-TRANCEDOTORDER, narrowed: only while the trance moves the bloon (`in_seq`), and by when each was put on, not list place. cmb3156 rt 787.
+
+## The lg_* and rt_* recordings (sim-random, 2026-12-22)
+
+All 128 are BTD6 58.1 recordings made from a loaded save. The comparison replays them with 58.1's MOAB filter lists, Absolute Zero
+pulse radius and Bloonscrapper costs (`data_as_58_1`, `RRBTD6_NO_REC581`), so an Absolute Zero pulse that spends pierce on its first
+frame is 58.1's behaviour, not a clone fault. Every rule below has a switch `RRBTD6_NO_<NAME>`.
+
+- P-PHXFIRSTMODEL (VERIFIED-DECOMP, Tower.UpdateTargetType 58.2 @0x180d17460): a Phoenix picks its closest path point again after the
+  first change of its model only (rt_0057, rt_0041, lg_81). A summoned one has the last Phoenix's prevTargetId with its place on the
+  circle, so when both were changed it flies on from there (cmb3529 rt 3592, wizard_052_t33 rt 1320; 12 recordings were lost).
+- P-BREWZ (VERIFIED-DECOMP, ArriveAtTarget.SetTarget 58.2 @0x180fad7e0): a brew flies to its tower's height too (lg_57, lg_22).
+- P-SEEKKILLED (VERIFIED-DECOMP, TrackTarget.Process 58.2 @0x18101a570): a bloon gone in an older shot's Process is no Target for the
+  shots made after it (rt_0007 rt 207). P-SEEKHELD (MoveWithAirUnit.Process 58.2 @0x180ffdbe0): a shot older than a Gyrfalcon's snatch
+  steers for the carried bloon's spot of the frame before (rt_0007 rt 334).
+- P-BIRDBRITTLE (VERIFIED-DECOMP, EmitOnPop.PreDegrade 58.2 @0x18132bef0): a Gyrfalcon's hit gets the brittle bonus and lets the Shards
+  out in that frame (lg_89 rt 211).
+- P-SCRAPSEEK (VERIFIED-DECOMP, ScrapperBloonBehavior.Process @0x1812f9690): a shot older than the pull sees a held bloon a frame behind,
+  steering or bouncing (lg_93 rt 394, lg_57 rt 301). P-SCRAPFILED (Attatched @0x1812f8b30 raises offTrackCount): a held bloon is on no path
+  segment, so a delayed bounce takes one on the track first (rt_0021 rt 397).
+- P-GALVNEWCD, P-GALVORIGTYPE (VERIFIED-DECOMP, GalvanizedBehavior.OnBloonDamaged @0x181326900): the chain's emitCooldown is the
+  behaviour's own, so a bloon galvanized again has a new one; the damage type compared is the original one, before a Monkey Intelligence
+  Bureau (lg_42 493 -> 631, rt_0033 295 -> 631).
+- P-SECONDARYPIERCE (VERIFIED-DECOMP, PierceSupport.MutatorTower.Mutate 58.2 @0x1810a2fc0) and P-SPEEDFIRST (RangeSupport.MutatorTower.Mutate
+  58.2 @0x1810a3210): which projectiles a support's pierce reaches, and a support's speed before the other mutators'.
+- P-ROTONTHROW (VERIFIED-DECOMP, RotateToTarget.Process with rotateOnlyOnThrow): the tower turns only at the throw's start and release.
+- P-MORPHROUNDTIME, P-RANGEROUNDTIME: a transformation, and a Tonic's added range, are timed on the round clock (lg_61 1992 -> 7450).
+- P-MTPPRESPAWN: Marked to Pop used between frames doesn't see the next frame's spawns (lg_70).
+- P-NECRONEXTPATH (put right 2026-12-26 by P-NECRONEXTCUR; VERIFIED-DECOMP, NecromancerTargetTrackWithinRange.GetTargets 58.2 @0x1810fd170), P-NECROSPAWNCLAMP
+  (Path.DistanceToPointSTL 58.2 @0x1812adad0): the undead's path index moves on without a lead bloon; its start is clamped between the
+- P-NECRONEXTPATH (VERIFIED-DECOMP, NecromancerTargetTrackWithinRange.GetTargets 58.2 @0x1810fd170), P-NECROSPAWNCLAMP
+  (Path.DistanceToPointSTL 58.2 @0x1812adad0): the undead's path index moves on without a lead bloon (P-NECRONEXTPATH taken out again 2026-12-26: with none it is current + 1, set after the loop; rt_0272 rt 4778, lg_96 matches either way); its start is clamped between the
+  path's spawn and leak distance (lg_96 newly matches).
+- P-HELIGROUNDED, P-PLANEGROUNDED (VERIFIED-DECOMP, AirUnit.LateSetSaveMetaData 58.2 @0x18100d200, GroundedMoveBy @0x18100cd10,
+  GroundedRotateAroundPivot @0x18100cdd0): in a loaded save a moving area carries the helis and planes over it too; a plane's next heading
+  is taken from the carried spot (lg_29, rt_0044).
+- P-ARCTOWERROT (VERIFIED-DECOMP, ArcEmission.GetDirection @0x180c56720): an Ace's burst is laid out from its tower's rotation, which an
+  area turns (rt_0030); the burst itself doesn't turn the tower.
+- P-SCRAPLEADDRAWS (VERIFIED-DECOMP, AddToScrapper.Collide 58.2 @0x180fa9490, OnBloonDegrade @0x180fa9dc0): a Lead under Scrap Mode gives
+  two AddScrap calls, three draws each (lg_62 197 -> 2196, rt_0008 937 -> 1276).
+- P-SCRAPREGROWN, P-MANAREGROWN (VERIFIED-DECOMP, BloonDegradeStepper.GetNonRegrowDamageForLayers 58.2 @0x181307bd0): a regrown layer
+  gives no scrap, no draws and no Corvus mana (lg_31 989 -> 1016).
+- P-SCRAPKIDDEEP (VERIFIED-DECOMP, ScrapperBloonBehavior.PostDegrade 58.2 @0x181300260 goes over every new bloon): the copies made out of
+  a copy's own layers join the scrapper or are blown out too (rt_0047 rt 330, seven blown, not three).
+- P-PHXZONEPOS (order of Zoned<Tower>.Process): a support zone sees a newer Phoenix where it was before this frame's move (rt_0041 rt 303).
+- P-IDLESEGZ (rests on P-ACIDIDLE, itself a hypothesis that is on): a dormant path's segment has its own height for an acid pool's
+  throw (rt_0018 rt 6). On by default since 2026-12-23: PathSegment..ctor @0x180f8bb60 takes pointHeight from its own path; rt_0578 rt 7 -> 990.
+  RRBTD6_NO_IDLESEGZ.
+- P-STARTPLANEROT (test harness only): a plane or heli on a gear starts with its tower's recorded rotation.
+- Also off by default, no decompile settles them yet (`RRBTD6_<NAME>=1` turns one on): P-IDLESEGZ, P-MTPPRESPAWN,
+- Also off by default, no decompile settles them yet (`RRBTD6_<NAME>=1` turns one on): P-MTPPRESPAWN,
+  P-MORPHROUNDTIME, P-RANGEROUNDTIME. Their gains above are with them on.
+- Merged with pubsync a7598aa85 (2026-12-23). Dropped, solved there under another name: P-BREWZ (P-BREWTOWERZ), P-NECROSPAWNCLAMP
+  (P-NECROSTL), P-MANAREGROWN (P-MANANONREGROW), P-GALVNEWCD (P-GALVREADY), P-CARRYLATER (P-CARRYLAG), the steering half of P-SCRAPSEEK / P-SEEKHELD (P-SEEKCARRY; the
+  bounce half stays), P-NECROCYCLE (P-NECROANY, off before). P-NEWAFTERZONE is gone too: the decompile speaks against it. P-ROTONTHROW's
+  name list goes when claude/sim-combo2's data field lands.
+  Off/on there (data 110h): lg / rt 33 -> 36 of 128, `_zz_mix1` 586/618 both, `_zz_wide` 737 -> 738 of 776, none newly differ;
+  more_combo2/cmb1450 matches through P-SCRAPLEADDRAWS.
+- P-STRIPDOTDUE (2026-12-23, VERIFIED-DECOMP DamageOverTime.OnDestroy 58.2 @0x181324270 runs CheckTick, `RRBTD6_NO_STRIPDOTDUE`): a Bloonscrapper's
+  strip (camo / regrow) gives the bloon its plain model, so its DamageOverTimes are destroyed, and one due that frame ticks there, ahead of
+  the hit's own damage: its tower gets the pop, the scrapper only the strip's scrap (3 draws less). cmb3313 rt 3408, 3426.
+- P-BIRDDROPZONE (2026-12-23, BM lines, `RRBTD6_NO_BIRDDROPZONE`): a bloon a Gyrfalcon lets go moves that frame under the slow of the zone it
+  was carried through. cmb2298 rt 1854.
+- P-RETARGETMROT (2026-12-23, as P-INTVMROT, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_RETARGETMROT`): a delayed bounce (RetargetOnContact.Process) tests a MOAB by its family's shared
+- P-RETARGETMROT (2026-12-23, as P-INTVMROT, `RRBTD6_NO_RETARGETMROT`, VERIFIED-DECOMP: Bloon.SetRotation 58.2 @0x1812f4e20 (from Bloon.Process @0x1812f42b0) turns the circles inside the BloonModel (AdditionalCollisions @0x1812eef40), shared by every bloon of that model; RetargetOnContact..ctor @0x180ffe5e0 joins the process list as it is made, its Process @0x180ffdf80 looks then): a delayed bounce (RetargetOnContact.Process) tests a MOAB by its family's shared
+  circle offsets as they are at the shot's own place in the process list. cmb0091 rt 372: a 4-0-1 glaive finds nothing and goes.
+- P-TRANCECOPYSPOT: a tranced, carried bloon popped several layers at once: its copies head back to the track point of their place in the final list (cmb0005 rt 3061). RRBTD6_NO_TRANCECOPYSPOT. Not replayed yet.
+- P-POPFXDUP: GlueDegradeSplatEffect stacks as a second TimedMutator like the splat itself (cmb3818 rt 1314, M and BM lines). RRBTD6_NO_POPFXDUP. Not replayed yet.
+- P-WINDCOPYSLOT: copying a carried bloon's mutators, the Wind is added in its turn and counts for the others' slots (cmb3818 rt 1315, BM lines). RRBTD6_NO_WINDCOPYSLOT. Not replayed yet.
+- P-VISSPAWNROT: Standoff's and the distance bonus's look at a MOAB's circles uses the rotation a MOAB spawned this step gave them (cmb3242 rt 268, Q lines). RRBTD6_NO_VISSPAWNROT. Not replayed yet.
+- P-EMPTYRAISE: the Desperado's empty-clip shot leaves from the higher of its eject height and 20, not always 20 (cmb0079 rt 1073, on a 50-high platform). RRBTD6_NO_EMPTYRAISE. Not replayed yet.
+- P-SEEKMROT: a seeking shot's look at a MOAB's circles uses their turn at the shot's place in the process list (cmb3920 rt 673, detail SR lines). RRBTD6_NO_SEEKMROT. Not replayed yet.
+- P-SEEKGRIDZ: its look at off-track bloons sees over blockers lower than the shot (cmb2848 rt 936). RRBTD6_NO_SEEKGRIDZ. Not replayed yet.
+- P-RELEASETURN: a throw released on the frame its weapon clears its Target and finds none still turns the tower to the old one (cmb1407 rt 1266). RRBTD6_NO_RELEASETURN. Not replayed yet.
+- P-RELEASESEEK: such a shot has no valid Target, so it doesn't seek (cmb1407 rt 1268). RRBTD6_NO_RELEASESEEK. Not replayed yet.
+- P-SUBSAMEFRAME: a sub-tower made in the same frame as some bloons comes after those made before it in the process list, so it aims where they
+  are after their move (cmb0164 rt 3327, a Sentry; PR lines). RRBTD6_NO_SUBSAMEFRAME. Not replayed yet.
+- P-MROTSPAWN: "listed before the shot" for the shared circle rotation goes by (born, cseq), the Spawner's bloons first (cmb3112 rt 823).
+  RRBTD6_NO_MROTSPAWN. Not replayed yet.
+- P-MORPHWATER: a transformed Mermonkey in water keeps its x 1.3 range (cmb1349 rt 1114, ATR 93.6 = 72 x 1.3). RRBTD6_NO_MORPHWATER. Not replayed yet.
+- P-RANGEROUNDTIME, P-MORPHROUNDTIME now on (VERIFIED-DECOMP): IncreaseRange.Activate (58.2 @0x18116c000) and
+  MorphTowerModel.UpdateMutatorAndSaveAbilityData (@0x1815e43f0) add their mutators with useRoundTime. cmb0188 rt 2387 (one held frame).
+  RRBTD6_NO_RANGEROUNDTIME, RRBTD6_NO_MORPHROUNDTIME. Not replayed wide yet.
+
+- P-AIMROUTESEG (2026-12-23, VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0; RRBTD6_NO_AIMROUTESEG): a bloon a Splitter put on
+  another path in this frame's move is still on the old path's segment for the search of a tower newer than it (as P-SEEKROUTESEG for
+  shots). more_combo cmb1349 rt 3293 (Ancient Portal). Not replayed wide yet.
+- P-LTPASSKIDS (2026-12-23, VERIFIED-DECOMP CollisionChecker.MakeGrids @0x181271a80 -> 0x181b48e30; RRBTD6_NO_LTPASSKIDS): the bloon
+  grid is refilled after the collision pass, so a lightning bolt and a Ball Lightning find carried bloons that pass made, in their
+  cell. more_combo6/cmb3112 rt 1398. Not replayed wide yet.
+- P-POPEMITNOW (2026-12-23, VERIFIED-DISASM EmitOnPop.PreDegrade @0x100bcd0; RRBTD6_NO_POPEMITNOW): a pop's EmitOnPop shots (Glue
+  Splatter, brittle shards) come out in the pop itself also when a lightning bolt or a tower's turn makes it, not at the next frame's
+  start. _corvus_hero/cmb3818 rt 2165. Not replayed yet.
+- 2026-12-23, merged with pubsync f02cbadf7: P-STORMACTIVE and P-BLASTPMSWITCH are gone, pubsync's P-ACTIVEPASTROUND, P-OVERHEATPLANE,
+  P-BOSSGONEPLANE and P-RESTUNPLANE cover them; P-LYCHFINALRUSH is pubsync's version.
+- P-CARPETSTART (2026-12-23, VERIFIED-DECOMP CarpetBombAbility.SpawnStraffingRun 58.2 @0x18114f0e0; RRBTD6_NO_CARPETSTART): the bombers'
+  start point is read from the picked line as the run starts, the spots and direction at the activation. With it a replay fix: a
+  `# tabilitypoints` line reaches the ability after its `# tability` use (the recorder queues the points, not the use), so
+  visual/vis_carpet and ace_paragon_r40_carpet bomb along the default line. Not replayed yet.
+  Replayed 2026-12-23 (1ed323fe5, data 122-k124b): visual/vis_carpet and ace_paragon_r40_carpet match in every frame, after eject_at and the run's heading were put in the clone's coordinates too (da3365a94).
+- P-SHOTROT (2026-12-23, VERIFIED-DISASM EmitOnDamage.Collide @0xcbb8c0; RRBTD6_NO_SHOTROT): Shrapnel fans round the bullet's own
+  rotation (its tower's as it was fired), not the tower's after a rotating map has turned it. _modes91/cmb2898 rt 1130. Not replayed yet.
+- P-CHARGECOPYLAST (2026-12-23, VERIFIED-RECORDING M lines; RRBTD6_NO_CHARGECOPYLAST): every copy a hit makes takes the hit bloon's
+  mutators after all its layers went, so doubled glue mutators run out alike. _corvus_hero/cmb3818 rt 1913 / 2165. Not replayed yet.
+- P-MROTLANDED (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_MROTLANDED): a MOAB-class bloon the wind sets down turns the family's shared
+  collision circles only from its next frame, its first move, on. cmb3112 rt 1477 (no bolt) and 1485 (the bolt). Not replayed yet.
+- P-SEEKDOTLATER (2026-12-23, VERIFIED-DECOMP, as P-DOTPOPROT; RRBTD6_NO_SEEKDOTLATER): a homing shot older than a damage-over-time
+  effect looks for its target before that effect's tick pops the bloon. _corvus_hero/cmb3818 rt 2993. Not replayed yet.
+  Replayed 2026-12-23 (3a789759d, data 122-k124b): cmb3818 matches in every frame. Off/on over the sets still to do.
+- P-COMANCHEAREA (2026-12-23, VERIFIED-DECOMP ComancheDefence.CreateDefenceHeli @0x180d0a950; RRBTD6_NO_COMANCHEAREA): a Comanche
+  Defence heli is on its maker's areaPlacedOn, so Geared's gear carries it and its spot (more_combo4/cmb2368 rt 561). Not replayed yet.
+- P-SPINORDER (2026-12-23, HYPOTHESIS from the recording; RRBTD6_NO_SPINORDER): RotateAreaAction.Process joins the process list at the
+  action's first turn: grounded helis older than that move first, then turn (cmb2368 rt 561, 1072, 3351). Not replayed yet.
+- P-LOOKHASTARGET (2026-12-23, VERIFIED-DISASM FilterIfAttackHasTarget @0x180c1ec30; RRBTD6_NO_LOOKHASTARGET): the distance and Standoff
+  looks of an attack held back by another attack's target find no bloon, so the rate gets the whole bonus (more_combo3/cmb1683
+  rt 3277: a Desperado 2-0-4's rifle at 12 frames as Vigilante recalculates it, not 20). Not replayed yet.
+- P-MAIMONE (2026-12-23, VERIFIED-DECOMP SlowMaimMoab.Collide 58.2 @0x181004220; RRBTD6_NO_MAIMONE): Maim / Cripple MOAB put on one mutator
+  (slow + damage a hit), a second one beside the first; only the first in the list counts, so a 4-0-0's Maim ahead of Cripple's takes
+  its + 5 away (cmb1339 rt 276, 745, 879). The clone had a slow and a refreshed damage effect. Not replayed yet.
+- 2026-12-23, merged with pubsync b39de25c8: P-DOTPOPROT is gone, pubsync's P-DOTROT covers it; P-SEEKGRID and its P-SEEKSCRAPCELL, P-POPEMITNOW
+  and its pop_emit_now, P-CHARGEORDER and its P-DUPLAYERS are both in (each has its switch).
+- P-PHXNOAREA (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_PHXNOAREA): a Phoenix is on no map area, so a turning gear doesn't carry it
+  (more_combo4/cmb2368 rt 1072). Not replayed yet.
+- P-LOOKSEGS (2026-12-23, VERIFIED-DECOMP Attack.UpdatedModel 58.2 @0x1810da040, GetVisibleTargets @0x1810d7db0; RRBTD6_NO_LOOKSEGS): the
+  rates Vigilante recalculates count bloons over the path segments cached for the old range (more_combo3/cmb1683 rt 3277). Not replayed yet.
+- Replayed 2026-12-23 (67bc19075, data 129h): P-MAIMONE cmb1339 matches, _types_maim 42 -> 43 of 44; P-LOOKHASTARGET: cmb1683's rifle right,
+  _types_vig 120 of 128 either way; nothing newly differs. P-CHARGEORDER: cmb3818 matches with it, with or without P-DUPLAYERS, differs without.
+
+- Off/on of P-CLEARSHARED, P-SEEKMSPOT, P-SEEKPIERCENEED, P-OFFTRACKFLAG, P-GALVPLACE (2026-12-23, build a54bd51df, data 128): druid 910 -> 913,
+  mermonkey 239 -> 241, skyc 391 -> 392, l132 82 -> 84, leads 27 -> 28, _zz_mix1 604 -> 605, the others unchanged; none newly differ.
+- P-WLTOWERPUSH (2026-12-23, RRBTD6_NO_WLTOWERPUSH): in a tower's turn a pop goes on from where the lash's waiting Wind has just pushed the bloon,
+  not from the frame's start. cmb3933 rt 857 (a Sniper pops Ceramic 1609, lashed at 803). Not replayed yet.
+- P-KNOCKPASS (2026-12-23): the same finding as P-KNOCKFIRST (sim-combo2, landed first), dropped in the merge. Kept on top of theirs: not on bloons in Silas's zone
+  (types_t44/silas_l10_t44 rt 1418) and a refresh of the Windlash Winds waiting on it (cmb2219 rt 621). Own off/on: cmb2219, 0908, 3598.
+- P-WLDOTCOPY (2026-12-23, VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0; RRBTD6_NO_WLDOTCOPY): the copies a burn's tick makes
+  start their copied lash at once, its Wind still waiting. more_combo cmb3383 rt 994 / 1022. Not replayed yet.
+- P-TRANCECOPYMADE (2026-12-23, VERIFIED-RECORDING, CopyMutatorsFrom as above; RRBTD6_NO_TRANCECOPYMADE): a copied trance counts as made with
+  the copy, not when its parent was tranced, wherever a shot asks who moves first. cmb1029 rt 1637. Not replayed yet.
+- P-SEEKLEAKHIT (2026-12-23, VERIFIED-DECOMP TrackTarget.IsBloonValid 58.2 @0x18101a2d0; RRBTD6_NO_SEEKLEAKHIT): a homing shot doesn't keep a
+  target leaking this frame (P-SEEKLEAKLOOK) that it has already hit. cmb1303 rt 1660. Not replayed yet.
+- P-INSTANTWIND (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_INSTANTWIND): an instant shot lies where a bloon carried by a newer wind or trance was
+  before that frame's move. cmb3933 rt 857. Not replayed yet.
+
+## more_combo4-7, fourth batch (2026-12-23, claude/sim-combo2)
+
+Each has its `RRBTD6_NO_<NAME>` switch. Needs data step 132 for knowledge recordings (below).
+
+- P-REMOVEDOTDUE: a DamageOverTime that a hit takes off still deals the tick that was due.
+- P-NECROREFIND (VERIFIED-DECOMP, Weapon.Process 58.2 @0x180f52080): each firing weapon finds its target again, so the Prince of
+  Darkness's own weapon moves the undead's path index on (cmb3978).
+- P-WINDNOTFILED (VERIFIED-DECOMP, MoveWithWind.Attatched 58.2 @0x18135a3e0): a carried bloon isn't on its path's segments, only the
+  off-track search finds it (cmb2433 rt 849).
+- P-YOUNGWEAPONTURN (VERIFIED-DECOMP, Simulation.Simulate 58.2 @0x180c0c130): a weapon younger than other towers has its turn after
+  them (cmb1779 rt 2135 -> 2285).
+- P-BIRDEMITPREV (VERIFIED-DECOMP, EmitOnPop.PreDegrade 58.2 @0x18132bef0): what a bird's hit leaves comes out where its bloon stood
+  (cmb2485 rt 1278 -> 2041).
+- P-REUSEDLIFT (VERIFIED-DECOMP, BaseEmit 58.2 @0x180f2dd80): a split goes out at the height of the bloon that now has its target's
+  pooled object (cmb3026 matches).
+- P-ARRIVELEAK (was off by default, now on): a potion doesn't arrive on the frame an older bloon's Process leaks its target; it flies
+  on to the last spot (cmb1200, cmb3648 match).
+- P-KNOCKFIRST (VERIFIED-DECOMP, Knockback.Collide 58.2 @0x180ff0160): a knockback is on the hit bloon before the damage, so the
+  children copy it in its place in the list, which decides whose DamageOverTime carries on (cmb2665 rt 823 -> 840). Not a
+  MOAB-class bloon or a slap.
+- P-TICKSPAWNORDER: copies left by damage-over-time ticks join the bloon list in the order of the behaviours, whether the tick came before
+  or after its bloon's step (cmb3156 rt 2077).
+- **Data step 132:** the 183 Monkey Knowledge files (`game_mk*.json`, `mk/*.json`) lacked fields only `game.json` had (`dot_cascade`,
+  `filter_moab`, `after_damage`, ...), so knowledge recordings used the old DOTSAMEMODEL guess. So far only the three masks that
+  more_combo4-7 use are done (97 recordings: 88 match with either data, none change on their own).
+- P-LOOKSEGS replayed (747f898d0, data 132): cmb1683 matches, _types_vig 120 -> 121 of 128, nothing newly differs. cmb3397 matches.
+- P-PLANEMUTORDER (2026-12-23, RRBTD6_NO_PLANEMUTORDER): a plane learns a frame later of the mutator of a tower that a newer tower's own Process
+  makes (Etienne's UAV back as the UCAV ends): _toplevel/rt_0478 matches, 0173 and 0093 get past it.
+- P-CTAHELD (2026-12-23): dropped; P-CTAROUNDS covers it (rt_0458).
+- P-ROTATEINVALID (2026-12-23, RRBTD6_NO_ROTATEINVALID): a Heli attack whose target Psi holds (or an invulnerable boss) no longer keeps the
+  heading (RotateToTargetAirUnit.ApplyRotation 58.2 @0x18110bdf0): _toplevel/rt_0414 rt 653. Replay pending.
+- P-RANDPOSINPUT (2026-12-23, RRBTD6_NO_RANDPOSINPUT): RandomPosition.CheckPositions (58.2 @0x1811077c0) has Map.CanPlace pass over areas with
+  isInputBlocking, so Sentries land on Covered Garden's glasshouse windows at z 200 (_toplevel/rt_0683, 0434, 0201; it replaces the wrong
+  harness rule P-AREALISTED).
+- P-OVERINACTIVE (2026-12-23, RRBTD6_NO_OVERINACTIVE): CheckAirUnitOverTrack counts an inactive path in sight, as PathManager.GetPathSegmentsInRange
+  (58.2 @0x1812ab0a0) does: _toplevel/rt_0083 rt 235 (Ancient Portal, an Ace's Pineapple; the next difference is at 3750).
+- P-BREWBLOCKER (2026-12-23, RRBTD6_NO_BREWBLOCKER): a berserker brew also puts BerserkerBrewBlockerMutation on the tower for 5 s (AddBerserkerBrewToProjectile
+  .Exhausted @0x180c83170): no new brew while it is on, though the shots are spent, and its end makes a plane pick its supplier again
+  (rt_0308 rt 319, rt_0426 rt 321). Not replayed yet.
+- P-TOUCHPLACED (harness, 2026-12-23, RRBTD6_NO_TOUCHPLACED): on Geared a start Heli flies back to where it was placed (FollowTouchSetting.Attatched
+  @0x180db8830), not to where the gear's catch-up carried its tower: _toplevel/rt_0171, rt_0587 from rt 1, rt_0311. Not replayed yet.
+- P-RANDPOSFROZEN (2026-12-23, RRBTD6_NO_RANDPOSFROZEN): Sentries land on water an Ice Monkey has frozen (Map.IsPlaceableInAreaType 58.2
+  @0x18129b900 -> ZoneAllowsPlacement): _toplevel/rt_0504. Replay pending.
+- P-LINECLIPZ (2026-12-23, RRBTD6_NO_LINECLIPZ): a line beam (Plasma Accelerator) checks map blockers from its start's height with the ground
+  under the tower added: _toplevel/rt_0351 rt 12. P-BREWBLOCKER: a block put on this frame doesn't change the plane yet (rt_0426, rt_0308).
+  Replay pending.
+- P-PETLAST (2026-12-23, RRBTD6_NO_PETLAST): a start Beast Handler makes its beasts in its first turn, so they come after all start towers in
+  the tower list (draw order of TargetFriendly.MutatedOrder): _toplevel/rt_0546 rt 16. Replay pending.
+- P-CYCLEFORWARD (2026-12-23, RRBTD6_NO_CYCLEFORWARD): CycleAreasAction (@0x180f7b680) goes up its list, (k + round index) % n, not down: Covered
+  Garden's missing window is number round % 4 in all 246 AA lists of 209 recordings. In build fbeaa3685 and its set runs.
+- P-GEARGUNS (2026-12-23): dropped 2026-12-24; on the merged code the guns turned twice (rt_0168 rt 1, cmb0226 rt 3288).
+- P-STARTATE, P-STARTPLATFORM (2026-12-23, replay only, `RRBTD6_NO_STARTATE`, `RRBTD6_NO_STARTPLATFORM`): towers the map moved before the recording opened
+  start where the game has them also without a weapon (Village, Beast Handler on Geared: rt_0587, rt_0381) and on Sanctuary's platform (rt_0086;
+  only recordings that open on frame 1, a later one's catch-up rides the platform itself). P-STARTPLATFORM is off where P-PLATFORMSCENE is on: both
+  at once moved the towers twice (rt_0086 differs from 321 instead of 32, rt_0099 from 1203 instead of 30).
+  In build fbeaa3685 and its set runs.
+- P-CDREFRACZONE (2026-12-23, `RRBTD6_NO_CDREFRACZONE`, ActivateTowerSupportZone.Process 58.2 @0x181145d80): an ability's timed zone ending renews the
+  models of the other towers in it, so their cooldowns go through cooldownFrames x (left / cooldownFrames) in f32: rt_0668 rt 2994 (Pat's Rallying
+  Roar, Benjamin's Biohack a frame later). Not done: the same as the zone starts, and for the zone's own tower. In build fbeaa3685 and its set runs.
+- P-STRONGPATHS (2026-12-23, `RRBTD6_NO_STRONGPATHS`, PathManager.FindGlobalBest 58.2 @0x1812a9ea0, Path `<Init>b__27_2` @0x1812b86e0): an air tower's
+  Strong target compares the paths' own bests by danger alone, an equal one keeping the earlier path: rt_0286 rt 181 (Haunted, two BFBs).
+  In build fbeaa3685 and its set runs.
+- P-INSTANTHELD (2026-12-23, `RRBTD6_NO_INSTANTHELD`, Target.get_IsValid 58.2 @0x180d06b60, Instant.Process @0x180fe79d0): a shot that sits on its target
+  and has destroyIfInvalid expires once that bloon can't be hit (held by Psi, boss entrance, knocked out of bounds): rt_0209 rt 4788, a Desperado's
+  marking shots. In build fbeaa3685 and its set runs.
+- P-PSIZONEGONE (2026-12-23, `RRBTD6_NO_PSIZONEGONE`, PsiEffect.Collide @0x180cd3850's RemoveAllMutators): a bloon Psi holds loses a map-wide zone's
+  mutator (Silas's White Resistance), so its IgnoreDmgImmunity makes no more draws: rt_0186 rt 41. In build fbeaa3685 and its set runs.
+- P-BOUNCELINEZ (2026-12-23, `RRBTD6_NO_BOUNCELINEZ`, RetargetOnContact.Retarget @0x180ffdfe0, BloonManager.GetClosestTarget @0x181309fb0): a bouncing
+  shot's search for an off-track bloon asks for a clear line from the shot's own height, not from the ground. Recording cov_pairs/cov_pair_001
+  rt 313: the 0-4-1 Sniper's bullet, at 108.8, goes on over a blocker to Pink 996 held by a Bloonscrapper. In build fbeaa3685 and its set runs.
+- P-POINTNODRAW (2026-12-23, `RRBTD6_NO_POINTNODRAW`, recordings + `<GetTrackTargets>d__12` @0x180e0bc60): an attack aimed by TargetSelectedPoint
+  doesn't also draw TargetTrackOrDefault's two offsets every frame (Gwendolin's Cocktail of Fire): rt_0334 rt 593. In build fbeaa3685 and its set runs.
+- P-PSIENDSNAP (2026-12-23, `RRBTD6_NO_PSIENDSNAP`, with P-SEEKPICKINVULN): a bloon that dies as Psi's hold runs out isn't taken by an older homing
+  shot that frame: rt_0237 rt 534. In build fbeaa3685 and its set runs.
+- P-VIGSPEED (2026-12-23, `RRBTD6_NO_VIGSPEED`, from a recording): the Vigilante's range buff lengthens a shot's life by the speed without a village's
+  ProjectileSpeedSupport: rt_0310 rt 1222, 19 frames. In build fbeaa3685 and its set runs.
+- P-SNATCHROT (2026-12-23, `RRBTD6_NO_SNATCHROT`, VERIFIED-DECOMP Bloon.SetPath 58.2 @0x1812f4c10): a bloon a bird snatches is turned to the track's
+  heading at the bird's destination, its family's circles with it: rt_0653 rt 1050. In build fbeaa3685 and its set runs.
+- P-DESTROYBUFF (2026-12-23, `RRBTD6_NO_DESTROYBUFF`): what a sentry leaves as it goes gets the sentry's buffs: rt_0201 rt 1515, pierce 4. In build fbeaa3685 and its set runs.
+- P-OFFTRACKGRID on (2026-12-23, `RRBTD6_NO_OFFTRACKGRID`; was off because of cmb3344): a tower's search for off-track bloons is the grid's test,
+  a cell wholly inside the query's box counts whatever the distance, and the bloon is filed where the frame began, not a frame before: rt_0673 rt 2104.
+  Only MOABs (recording cov_pair_149 rt 803; the decompile shows no such test, open).
+  In build fbeaa3685 and its set runs.
+- P-SPEEDADDDESC (2026-12-23, `RRBTD6_NO_SPEEDADDDESC`, VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130): Thunder Charge's
+  + 200 speed goes to every TravelStrait among the tower model's descendants, a Sniper's Shrapnel too: rt_0573 rt 612. In build fbeaa3685 and its set runs.
+- P-SEEKPICKINVULN (2026-12-23, RRBTD6_NO_SEEKPICKINVULN): a homing shot's new search skips bloons Psi holds and invulnerable bosses
+  (BloonManager.GetClosestTarget 58.2 @0x181309fb0, IsInvulnerable): _toplevel/rt_0426 rt 722. In build fbeaa3685 and its set runs.
+- P-BURNFILTERS (data step 138, `RRBTD6_NO_BURNFILTERS`, VERIFIED-DECOMP AddBehaviorToBloon.Collide 58.2 @0x180fa6400): AddBehaviorToBloonModel's
+  `filters` were not exported. The Mortar's Dot:Mortar (16 of its 48 models) and Pop and Awe's Dot:MortarPaa (x-5-2) have FilterOutTag Ddt, Black
+  and Zebra, off under a Village that removes them (P-UNFILTERLIST). types_xpath_t93/mortar_052_t93 rt 1188: Ddt 6213 loses 20 and is stunned,
+  but does not burn. Built data: `tools/rec/patch_burn_filters.py`.
+- P-SCRAPFLUSHPOP (`RRBTD6_NO_SCRAPFLUSHPOP`, VERIFIED-DECOMP ScrapperBloonBehavior.OnDestroy 58.2 @0x181300210): a held bloon popped the frame
+  before a FactoryFactory.Flush has its hold freed by that Flush, not the one 60 frames on (scrapper_520_t60 rt 2706: the Ceramic of Moab 25716).
+- P-SHREDSPARK (`RRBTD6_NO_SHREDSPARK`, VERIFIED-DECOMP GalvanizedBehavior.OnBloonDamaged 58.2 @0x18132d960): the Bloonscrapper's shred of a held
+  galvanized bloon makes its chain bolt, as any projectile's hit (rt_0321 rt 97: 1207 from Zebra 986, 1260 from 1107 at 98).
+- P-RETARGETTUNNEL (2026-12-23, `RRBTD6_NO_RETARGETTUNNEL`; VERIFIED-DECOMP RetargetOnContact.Process @0x180ffdf80, as P-ORBITNONTARGET): a glaive's or bullet's
+  new target search reads a newer bloon's nonTargetable as its last Process left it, not at its new distance: cmb3254 rt 594 (tunnel).
+  `filter_moab`, `after_damage`, ...), so knowledge recordings used the old DOTSAMEMODEL guess. Step 132 has them in
+  only 3 of the 166 `mk/` files, the masks more_combo4-7 use (97 recordings: 88 match with either data). Data step 137 has all 166, rebuilt by the exporter:
+  replay knowledge recordings on 137 or newer.
+- P-ZONEEXITNOW (2026-12-23, recording cmb0593 rt 341; RRBTD6_NO_ZONEEXITNOW): each vine zone's exit ticks pop before the next zone's turn, which
+  takes the copies in as new bloons; the copies move from the next frame. cmb0593 itself still differs a tick later (open-issues.md).
+- P-CHARGECASCADE (2026-12-23, VERIFIED-DECOMP Bloon.DepleteMutatorsForNumLayers 58.2 @0x1812f0aa0, Mutable.RemoveMutator @0x181277250,
+  Bloon.RemovedMutator @0x1812f48c0; RRBTD6_NO_CHARGECASCADE): an emptied charge entry takes the first one of its mutator away, so every older one
+  goes with it. Mends what P-DUPLAYERS cost: ice_025_t62 rt 1218, ice_205_t60 rt 3358.
+- P-TRANCEGROW (2026-12-23, process list order as P-HELDGROW; RRBTD6_NO_TRANCEGROW): a tranced bloon's Grow runs before its trance's turn and the
+  burns P-TRANCEDOTORDER deals in it (cmb0239 rt 611: a White grows to a Zebra, then the acid makes a Black and a White).
+- cmb2686 rt 918 is data, not a rule: no knowledge file has `maker_damage` (P-REMAINSDAMAGE) yet; the knowledge data run fixes it.
+- P-POPKEEPLATE (2026-12-23, widens P-POPKEEPPREV; RRBTD6_NO_POPKEEPLATE): a bloon a shot pops in the shot's own Process, after its move, stays on
+  its frame-start segment for the shots that look after it (cmb3710 rt 2867, Skywarden's galvanized chains).
+- P-INTERVALEXPIRE (2026-12-23, the process list's order, as P-EXPIRESORT; RRBTD6_NO_INTERVALEXPIRE): what older shots leave as they expire comes
+  before what a younger one's CreateProjectileOnInterval makes that frame (cmb0203 rt 1699, a mortar shell and a Mermonkey 4-0-0 trident).
+- P-WLDOTPUSH (2026-12-23, recording cmb3383 rt 1069, WM lines; RRBTD6_NO_WLDOTPUSH): a bloon the lash's waiting Wind pushes as a burn's tick
+  pops it steps from the next frame, as its copies do.
+- P-LINESPAWNROT: a line shot (Desperado's rifle, Ray of Doom, Skywarden) reads a MOAB's circles with the rotation a MOAB
+  spawned this step gave the family, as the towers' targeting does (rt_0306 rt 1276). RRBTD6_NO_LINESPAWNROT. In build fbeaa3685 and its set runs.
+- P-GALVPIERCE: pierce buffs that walk every ProjectileModel (Call to Arms, a Village's pierce) reach Galvanized's chain
+  lightning (rt_0593 rt 904: 4.5 for 3). RRBTD6_NO_GALVPIERCE. In build fbeaa3685 and its set runs.
+- P-WINDUNKNOCK (VERIFIED-DECOMP Wind.Collide 58.2 @0x18101ddd0, PsiPsionicScream.Collide @0x180ff9a00): a wind takes the
+  Knockback mutators off the bloon it blows (rt_0111 rt 898). The boss's ThrowBloonsAction (@0x181332f60) does too: not done
+  here. RRBTD6_NO_WINDUNKNOCK. In build fbeaa3685 and its set runs.
+- P-RATEDISTANY (widens P-RATEDIST): any buff put on or taken off a tower has its distance / Standoff / bloon-count rates
+  worked out again on the bloons of then, not only one that changes the rate (cov_pair_036 rt 595). Off (`RRBTD6_RATEDISTANY`
+  turns it on): loses combo4_quincy, cmb1683, desperado_002_a200_t28 and wins no whole recording.
+- P-BOUNCECOVERED (VERIFIED-DECOMP GetTargets @0x18131ac50, GetClosestTarget @0x181309fb0): a bounce passes over bloons on a
+  stretch that covers them but not the MOABs (fg_chimps_adorastemple rt 122769, Golden Glaives). RRBTD6_NO_BOUNCECOVERED.
+  In build fbeaa3685 and its set runs.
+- P-CLAMPSEG (2026-12-23, replaces the guess P-ENTRYSEG; pubsync's P-ENTRYSEGLATE is the same, `RRBTD6_NO_ENTRYSEGLATE` brings the guess back): a bloon the entrance clamps forward
+  (1.25 x its radius) stays on the segment of the distance it came from until the next Path.Process. A MOAB popped just inside the entrance
+  leaves such copies, and the True Sun God's Golden Glaives, whose bounce takes the first segment from the entrance, turned to the wrong one
+  in ~20 full games (fg_chimps_tutorial rt 128965).
+- P-SEEKNTTIE (2026-12-23, `RRBTD6_NO_SEEKNTTIE`, process list order as P-RETARGETTIE): a homing shot reads the covered-stretch flag of a bloon
+  made in its own step, but after it, from before the bloon's move (fg_chimps_midnightmansion rt 65118, Inferno Ring's meteor).
+- P-ADORAPSIEND (2026-12-23, VERIFIED-RECORDING rt_0426 rt 721): AdoraTrackTarget's kept Target that goes as Psi's hold on it runs out was invulnerable to the end (as P-PSIENDSNAP): the shot flies straight that frame. `RRBTD6_NO_ADORAPSIEND`. Replay pending.
+- P-RICOCHETDESC (2026-12-23, VERIFIED-DECOMP RicochetMutator.Mutate @0x180e26bf0): Thunder Charge's RetargetOnContact goes on every descendant ProjectileModel with a TravelStrait (a Sniper's Shrapnel: rt_0573 rt 2835). `RRBTD6_NO_RICOCHETDESC`. Replay pending.
+- P-AIMWINDSEG (2026-12-23, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): a bloon a wind took in this frame's Process pass is still on its segment for a tower's search (rt_0529 rt 1410). Not one a Bloonscrapper ejected that frame (21 Bloonscrapper recordings). `RRBTD6_NO_AIMWINDSEG`. Replay pending.
+- P-RANDPOSSIGHT (2026-12-23, `RRBTD6_NO_RANDPOSSIGHT`, VERIFIED-DECOMP the random-position target's MoveNext @0x18111de80): an
+  Engineer's Sentry spot goes round each list of spots once from the one after `index`, then the next list, and the attack takes the first
+  with a clear line, unless it attacks through walls. (It does not fix cov_pair_057, rt_0531 or rt_0667: open.) Pets take the first spot as before.
+- P-AREASELLSENTRY (2026-12-23, `RRBTD6_NO_AREASELLSENTRY`, Map.DestroyArea): a sub-tower is sold with an area only if its footprint
+  overlaps it, so a Sentry on a window that goes stays (rt_0201). Replay pending.
+- P-UNFILTERPLANE (2026-12-23, `RRBTD6_NO_UNFILTERPLANE`): Jones' HitBlack unfilter is no change of the plane's model, so the plane
+  doesn't pick its path again (rt_0245 rt 1807). Replay pending.
+- P-PLANEZONEEND (2026-12-23, `RRBTD6_NO_PLANEZONEEND`, process list order): an ability's timed zone that ends on a tower later in the
+  list reaches older planes a frame later (rt_0142 rt 1671). Replay pending.
+- P-DEFERPLANE (2026-12-23, `RRBTD6_NO_DEFERPLANE`, process list order): an Ace's Attack added by a later upgrade or Paragon acts after the
+  younger towers, so after its own plane's move (four cov_bosses files rt 131, Ace Paragon). Replay pending.
+- P-RATECHARGE (2026-12-23, `RRBTD6_NO_RATECHARGE`, narrows P-RATEDISTANY): Thunder Charge put on or taken off a Desperado has its distance /
+  Standoff rates worked out again (cov_pair_036 rt 595). Replay pending.
+- P-RATESEGRANGE (2026-12-23, `RRBTD6_NO_RATESEGRANGE`, VERIFIED-DECOMP Attack.UpdatedModel @0x1810da040, GetVisibleTargets @0x1810d7db0):
+  P-RATESEGS' look keeps the old range's segments but takes MOABs (circles) and off-track bloons by the new range (cmb1910 rt 3524). Replay pending.
+- P-LASHPLACE (2026-12-23, `RRBTD6_NO_LASHPLACE`, recording cov_pair_201 rt 486): a Skywarden's lash counts in a bloon's mutator list, so an
+  Engineer's second pin lands behind or in front of the first by where the lash stands (as P-GALVPLACE). With Wind, zones or Galvanized
+  on the bloon too, as before.
+- P-BOUNCESEEK (2026-12-23, `RRBTD6_NO_BOUNCESEEK`, VERIFIED-DECOMP RetargetOnContact.Retarget 58.2 @0x180ffdfe0): a bounce's new Target is
+  the one a homing shot turns for from then on (cov_pair_186 rt 1403).
+- P-DEFERCHAIN (P-DEFERNEWER went into it; 2026-12-23, `RRBTD6_NO_DEFERCHAIN`, process list order): an Attack no older than one already waiting waits too, for every
+  tower, not only a Phoenix: the Ace Paragon's added attack comes before a Sniper Paragon upgraded later (cov_boss_phayze_elite_t4 rt 131).
+- P-SHIELDVIGIL (2026-12-23, `RRBTD6_NO_SHIELDVIGIL`, VERIFIED-RECORDING lives/desperado_004_mk rt 1161): a leak Mana Shield takes whole still
+  starts the Vigilante's buff and OnLivesLost abilities. Replaces RRBTD6_NO_SHIELDLIVES (57 recordings). mk_t4/helipilot_040_mk and
+  mk_t5/helipilot_050_mk are BTD6 57 recordings (they match with RRBTD6_WIND57=1); their 58 versions in `lives` match.
+- P-COMANCHEBEST (2026-12-23, `RRBTD6_NO_COMANCHEBEST`, VERIFIED-DECOMP BloonManager.GetGlobalBest 58.2 @0x18130aac0): a Comanche
+  Defense mini comes for the bloon PathManager keeps as First over all paths (segment nearest its leak), not the one furthest through
+  its path in percent (cov_pair_155 rt 115, Balance). Replay pending.
+- P-SHUTOFFLISTS (2026-12-23, `RRBTD6_NO_SHUTOFFLISTS`; VERIFIED-DECOMP DelayedShutoff.Process @0x181047900, TrackTargetSupplier.UpdatedModel): Biohack's shut-off is a
+  model change of its own, the frame after the boost's end, and its end another: the track point lists and acid pool points are shuffled at each (rt_0299 rt 953, 954, 1073).
+- P-GALVOFFTRACK (2026-12-23, `RRBTD6_NO_GALVOFFTRACK`; as P-LTOFFTRACK): a Galvanized chain bolt's jump goes on to a held bloon too (rt_0321 rt 102, 103). (Landed first as P-GALVLASTOFF; that switch is the one in the code.)
+- P-WINDLANDFLAG (2026-12-23; landed as P-SETDOWNFLAG, `RRBTD6_NO_SETDOWNFLAG`; VERIFIED-DECOMP Bloon.Process @0x1812f42b0): a bloon the wind set down in a tunnel is still a target in the next
+  collision pass: its Process of the landing frame ran while it was off the track (cmb3013 rt 469).
+- P-CTAOFFSET (2026-12-23, `RRBTD6_NO_CTAOFFSET`; VERIFIED-DECOMP CallToArmsMutator.Mutate @0x181274ad0, RateBasedAnimationOffset.Initialise @0x180c908d0): under Call to Arms
+  the Dartling 0-0-4's guns leave by the rate divided by 1.5, so the fourth 35 frames on, not 36 (rt_0405 rt 899).
+- P-DESTROYEMITPIERCE (2026-12-23, `RRBTD6_NO_DESTROYEMITPIERCE`; CallToArmsMutator.Mutate @0x181274ad0, every GetDescendants<ProjectileModel>): a Glue Gunner's Linger
+  (EmitOnDestroy) has Call to Arms' pierce as well: 4.5 for 3 (rt_0405 rt 1361). Its code is gone since 2026-12-25: P-EFFECTPIERCE does the same, and both together gave 6.75.
+- P-PSISCRAP (2026-12-23, `RRBTD6_NO_PSISCRAP`; Bloon.RemoveAllMutators 58.2 @0x1812f46c0, ScrapperBloonBehavior.OnDestroy @0x181300210): Psi's hit on a bloon
+  held by a Bloonscrapper ends that hold; the bloon is back on its track (rt_0209 rt 3694).
+- P-ORBITZ (2026-12-23, `RRBTD6_NO_ORBITZ`; Orbit.Process 58.2 @0x180d6da00): Glaive Lord's Orbit looks for its bloon from the tower's height on
+  raised ground, not from 0 (distance and line of sight; rt_0370 rt 1995, Moon Landing).
+- P-SCRAPAFTERINTERVAL (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_SCRAPAFTERINTERVAL`; the process list's order, as P-SCRAPAFTERBIRD): a shot older than a Bloonscrapper's
+- P-SCRAPAFTERINTERVAL (2026-12-23, `RRBTD6_NO_SCRAPAFTERINTERVAL`, VERIFIED-DECOMP: ScrapperBloonBehavior..ctor 58.2 @0x181300800 and CreateProjectileOnInterval..ctor @0x180fcbe80 each join Simulation's process list (+0x138) as they are made, and both draw in their own Process (@0x181300660, @0x180fcb550); the process list's order, as P-SCRAPAFTERBIRD): a shot older than a Bloonscrapper's
+  hold makes its interval projectile (a Superstorm's ball, three draws) before that hold's chip draws (rt_0636 rt 318).
+- P-TWICEMOAB (2026-12-23, `RRBTD6_NO_TWICEMOAB`; Bloonscrapper.HasRoom 58.2 @0x18102bfd0): a MOAB the scrapper's list holds twice (a pooled
+  behaviour object used again) counts twice toward its limit of 3 (cmb0289 rt 3415).
+- P-MAIMFIRST (2026-12-23, `RRBTD6_NO_MAIMFIRST`; SlowMaimMoabModel.get_badMutator 58.2 @0x18154b390): the Maim MOAB stun and its
+  +5 damage are one mutator: behind another Sniper's stun of that id the +5 does nothing (cmb1339 rt 276).
+- P-RAWGOLD (2026-12-23, `RRBTD6_NO_RAWGOLD`; RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0): a bloon a Bloonscrapper has just stripped
+  of Camo / Regrow is on the plain root model, without the GiveCashOnPop put on before (cmb3230 rt 510).
+- P-GONELIFT (2026-12-23, `RRBTD6_NO_GONELIFT`; Weapon.Emit 58.2 @0x180f50450, BaseEmit @0x180f2dd80): without storeTargetOnAnimationStart
+  a throw keeps the Target whose bloon was destroyed in the windup, and starts at that one's height (cmb1756 rt 2089).
+- P-MAPRAISE (2026-12-23, on since 2026-12-24, not found in the decompile yet, `RRBTD6_NO_MAPRAISE`; as P-ATSHOTZ): what a shot makes on a map blocker is raised to its Target too (cmb0650 rt 354).
+- P-FILEDNEXT (2026-12-23, `RRBTD6_NO_FILEDNEXT`, VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0, which files every bloon of the path whether it has moved or not (address from sim-bosses); as P-AIMUNPLACED): GetTarget finds a pop's child on its segment from the next frame's Path.Process
+  on, before it moves (cmb2707 rt 3371, the Glaive Lord's Orbit).
+  P-MAIMFIRST also: the +5 has no place of its own in the mutator list (cmb1339 rt 409).
+- P-BREWZERO (2026-12-23, `RRBTD6_NO_BREWZERO`; BeserkerBrewMutator.Mutate 58.2 @0x1811bf5d0): a brew's damage also goes on a DamageModel of damage 0
+  (cmb2514 rt 368, the M.A.D.'s rocket itself); only the brew's own damage (types_t62/ninja_050_t62 rt 1922).
+- P-LTREFUSEDLAG (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_LTREFUSEDLAG`): a lightning / chain bolt refused by its Target sits where that was before a later-made carry
+  moved it, as one that hits does (cmb1096 rt 1157).
+- P-RAYDEADFILL (2026-12-23, `RRBTD6_NO_RAYDEADFILL`; VERIFIED-DECOMP CollisionChecker.MakeGrid 58.2 @0x181b48e30: Fill @0x182abf670 is the last of the checker's own processes, after the collision pass, before any tower): P-RAYDEADPOS goes by the bucket of this frame's Fill (P-LINEFILL), not the collision pass's
+- P-RAYDEADFILL (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_RAYDEADFILL`): P-RAYDEADPOS goes by the bucket of this frame's Fill (P-LINEFILL), not the collision pass's
+  (cmb1478 rt 2199, CB list; the offline check fits all 58 beams with it).
+- P-ACTIVEUPDATE (2026-12-23, `RRBTD6_NO_ACTIVEUPDATE`; ActivateAttack.UpdatedModel 58.2 @0x18112b340): an ability's attack still running takes the new
+  tier's model at an upgrade or a hero's level (cmb0927 rt 1315: Rocket Storm's spread with Focused Firing).
+- P-WINDDOTAHEAD (2026-12-23; replaced by P-WINDDOTLIST, the same rule, on 2026-12-25; HYPOTHESIS from the BM lists of cmb1666, cmb1706, cmb3383): a copied bloon's damage over time ticks
+  before its copied wind's step when it is listed ahead of the Wind (cmb1666 rt 1626).
+- P-CARRIEDFLAG (2026-12-23, off by default since 2026-12-24, not found in the decompile yet, `RRBTD6_CARRIEDFLAG=1`; as P-OFFTRACKTARGET): a copy carried since the frame before is hit wherever a further push takes it
+  (cmb2433 rt 3432, one blown into DarkCastle's covered stretch).
+- P-TICKPATHLIST (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_TICKPATHLIST`; with P-TICKSPAWNORDER): what the frame's ticks leave joins the Path's list in the ticks'
+  order too, whichever came before a wind's step (cmb3291 rt 2751; cmb1453 rt 2045 may be the same).
+- P-DESTROYEMITBUFF (2026-12-23, `RRBTD6_NO_DESTROYEMITBUFF`; ProjectileOverTime.OnDestroy @0x181004b20 runs CheckTick): the blast a dying
+  bloon's stuck bomb leaves takes its tower's current buffs like the timed one (ch_paragon_ninja rt 239, 10.8 pierce).
+- P-SEEKFLAGLAG (2026-12-23, off, `RRBTD6_SEEKFLAGLAG=1`, also in its version of 2026-12-25 for bloons that have had a Process: loses hr_adora_quad_l15; TrackTarget.GetNewTarget @0x181019de0, Bloon.Process @0x1812f42b0): a homing shot's search takes a bloon newer
+  than itself by the nonTargetable flag of the frame before, a MOAB just popped to a Ceramic in the entrance stretch too (combo7_ninja_paragon_mk rt 1613).
+- P-COPYHOLDEFF (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_COPYHOLDEFF`, with P-DOTSEQPLACE / P-COPYDOTLIST): a held copy's hold is as old as that copy's own effects, not newer than
+- P-COPYHOLDEFF (2026-12-23, `RRBTD6_NO_COPYHOLDEFF`, VERIFIED-DECOMP: SpawnChildren.CreatedChildren 58.2 @0x181362320 copies one child's mutators (Bloon.CopyMutatorsFromBloon, then one ApplyMutation, Mutable.CopyMutatorsFrom @0x181275fb0) before it makes the next, and each behaviour joins the process list in its .ctor, with P-DOTSEQPLACE / P-COPYDOTLIST): a held copy's hold is as old as that copy's own effects, not newer than
+- P-COPYHOLDEFF (2026-12-23, on: VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0, `RRBTD6_NO_COPYHOLDEFF`, with P-DOTSEQPLACE / P-COPYDOTLIST): a held copy's hold is as old as that copy's own effects, not newer than
+  all its siblings', so its damage over time ticks before theirs (cmb1453 rt 2045).
+- P-SPAWNGLOBALORDER (2026-12-23, `RRBTD6_NO_SPAWNGLOBALORDER`; DamagePercentOfMax.OnBloonSpawned @0x180cb5d40, one listener per shot): of two Sabotages the older
+  takes a bloon as it is sent, also in its last frame (combo7_ninja_paragon_pop rt 719).
+- P-GONEEJECT (2026-12-23, `RRBTD6_NO_GONEEJECT`; RotateToTarget.ApplyRotation @0x18110ce60, HasValidTarget): a Village 5-0-0's ballista whose bloon died in the
+  windup starts from the launcher's last facing (cmb2117 rt 2071).
+- P-SELLBIRDFREE (2026-12-23, `RRBTD6_NO_SELLBIRDFREE`; TowerManager.DestroyTower, GyrfalconPattern.ReleaseBloons, as at a merge): a sold Beast Handler's bird
+  lets go of its bloons; they stood still for the rest of the game (cmb3024 rt 1973).
+- P-LTROUTESEG (2026-12-23, `RRBTD6_NO_LTROUTESEG`; Path.Process @0x1812af4b0): a splitting bolt finds a bloon a Splitter moved to another path this frame
+  on its old path's segment, as P-SEEKROUTESEG / P-AIMROUTESEG (cmb3590 rt 2771).
+- P-VISIFTARGET (2026-12-23, VERIFIED-DECOMP GetVisibleTargets 58.2 @0x1810d7db0 with filterTarget; `RRBTD6_NO_VISIFTARGET`): Desperado's pistol sees no bloon for its
+  distance / Standoff bonuses while its shotgun or rifle has a target (cmb1683 rt 3277: 12 frames, not 20).
+- P-RATESEGSMOAB (2026-12-23, `RRBTD6_NO_RATESEGSMOAB`; with P-RATESEGS): a buff change counts on the old range's path segments but takes MOAB circles by the new
+  range, as Vigilante starts too (cmb1683 rt 3277: 25 frames, not 28).
+- P-CLEANSEKIDS (2026-12-23, VERIFIED-DECOMP Slow.Collide 58.2 @0x181004cf0 -> Bloon.AddMutator @0x1812eec30; `RRBTD6_NO_CLEANSEKIDS`): a Cleansing Foam splat's slow
+  goes on both Blacks of the Lead it strips (cmb0570 rt 421).
+- P-WLCOPYFIRST (2026-12-23, on again since 2026-12-24, `RRBTD6_NO_WLCOPYFIRST`; BM lines, with P-WLCOPYWIND): a copy pushed by the lash's own Wind has that Wind first in its list, so P-WINDDOTLIST
+  doesn't let its burn tick first (cmb3383 rt 109).
+- P-GONEEFFECTBUFF (2026-12-23, `RRBTD6_NO_GONEEFFECTBUFF`; VERIFIED-DECOMP ProjectileOverTime.Emit 58.2 @0x18135dcf0: the living tower's projectile of that name, else the mutator's own model): the emitting effects (Sticky Bomb) of a sold or sacrificed tower keep the buffs it last had; P-DESTROYEMITBUFF
+- P-WLCOPYFIRST (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_WLCOPYFIRST`; BM lines, with P-WLCOPYWIND): a copy pushed by the lash's own Wind has that Wind first in its list, so P-WINDDOTLIST
+  doesn't let its burn tick first (cmb3383 rt 109).
+- P-GONEEFFECTBUFF (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_GONEEFFECTBUFF`): the emitting effects (Sticky Bomb) of a sold or sacrificed tower keep the buffs it last had; P-DESTROYEMITBUFF
+- P-GONEEFFECTBUFF (on again 2026-12-24: ProjectileOverTime.Emit @0x18135dcf0 emits the model its behaviour holds; bloonarius_elite_t4 rt 224; RRBTD6_NO_GONEEFFECTBUFF): the emitting effects (Sticky Bomb) of a sold or sacrificed tower keep the buffs it last had; P-DESTROYEMITBUFF
+  had the two blasts the wrong way round (ch_paragon_ninja rt 239: the sacrificed 0-0-5's 10.8, the paragon's 10).
+- P-ABILLISTLATE (2026-12-23, `RRBTD6_NO_ABILLISTLATE`; Entity.AddBehaviorsOrUpdateModels @0x1812735f0, as P-LEVELATTACKS): the track point lists of an ability that a level or
+  an upgrade adds are remade behind the towers placed before it, on every model change (cov_pairs/cov_pair_038 rt 1787: Ninja 15 draws + 2, then Ezili's Totem Spawner 15).
+- P-PSINOIGN, P-PSIKEEPS (2026-12-23, `RRBTD6_NO_PSINOIGN`, `RRBTD6_NO_PSIKEEPS`; Bloon.RemoveAllMutators @0x1812f46c0, IsMutatorIgnoredForRemoval @0x18130bad0): a bloon Psi
+  holds no longer rolls for Silas's / Jones's immunity removal, and the ids RemoveAllMutators leaves stay on it (rt_0420 rt 195: an extra draw, the Dartling's spread off from 204).
+- P-SPEEDSLOWLIFE (2026-12-23, `RRBTD6_NO_SPEEDSLOWLIFE`, VERIFIED-DECOMP: BehaviorMutator.MutateFromCache 58.2 @0x1812703c0 clones the current model for every mutator (TravelStraitSlowdownModel.Clone @0x181550320 works maxDistance out again), and Mutable.AddMutator @0x181275420 puts a new one before those of equal priority (binary search @0x180181fa0), so an earlier mutator copies the model after the speed one; VERIFIED-RECORDING): under a projectile speed support a TravelStraitSlowdown shot's maxDistance is lifespanFrames x speedFrames
+  of the buffed model (rt_0642 rt 1802, cov_pairs/cov_pair_088 rt 1809: Dartling 0-0-4 / 1-0-3 pellets under Ezili's Totem). Which of the Totem's mutators makes the copy isn't known.
+- P-SPEEDSLOWLIFE (2026-12-24, on, `RRBTD6_NO_SPEEDSLOWLIFE`; VERIFIED-DECOMP BehaviorMutator.MutateFromCache 58.2 @0x1812703c0, TravelStraitSlowdownModel.Clone @0x181550320, Mutable.AddMutator @0x181275420,
+  SortMutators @0x181277880): every mutator changes a Clone of the model before it, and that Clone sets maxDistance = lifespanFrames x speedFrames again. Priority high to low, a new one goes in front of an equal
+  one: Ezili's Totem's rate mutator (0, added first) comes after its speed one (0), so the shot goes the longer way; a Village's rate mutator has priority 1, its speed one is last and the loaded maxDistance stays.
+  rt_0642 rt 1802, cov_pairs/cov_pair_088 rt 1809 (Dartling 0-0-4 / 1-0-3 pellets), rt_0416 rt 2607 (Skywarden 4-1-0). Only the Totem's speed is marked so; two speed sources with another priority 0 mutator aren't modelled.
+- P-ARROWBUFF (2026-12-24, `RRBTD6_NO_ARROWBUFF`; VERIFIED-DECOMP PierceSupport @0x1810a2fc0, ProjectileSpeedSupportMutator @0x1810ad450, ProjectileSpeedMutator @0x181152130: GetDescendants): a Windlash's
+  WindlashArrow gets the tower's pierce and speed supports too. rt_0416 rt 3029: 4 pierce, 14.06 a frame under Ezili's Totem, not 3 and 11.25.
+- P-POPTICKORDER (2026-12-24, `RRBTD6_NO_POPTICKORDER`; VERIFIED-DECOMP Bloon.RemoveAllMutators @0x1812f46c0): P-POPTICKBONUS exact: a DamageOverTime's last tick has only the bonuses behind it in the list and those
+  that RemoveAllMutators leaves.
+- P-MKPOWERS (2026-12-24, `RRBTD6_NO_MKPOWERS`, game_data step 150; VERIFIED-DECOMP the eight *ModModel.Mutate, addresses at powers.rs `mk_powers`): the Powers' Monkey Knowledge (Bigger Camo Trap, Just One More,
+  Supersize Glue Trap, Mauling Moab Mines, Longer Boosts, Longer Dart Time, Supa Thrive, Powerful Monkey Storm) was not applied at all. cov_mkcash_06 rt 3999: 600 pierce, not 500; cov_mkcash_07 rt 10597: 15 s Dart Time.
+  Every game/mk file and game_mk_all.json has to be made again (mk_mutate.py puts the mutators in mk_sim). Supa Thrive's + 0.05 goes to ThriveModel.cashScale, which ThriveMutator (58.2 @0x181281d20) puts on the towers'
+  CashModels; bloons stay at x 1.25 (cov_mkcash_07 rt 28008). That mutator isn't modelled yet: see open-issues.
+- P-YOUNGCIRCLE (2026-12-24, `RRBTD6_NO_YOUNGCIRCLE`; VERIFIED-DECOMP Target 58.2 @0x180d06950): a weapon that an upgrade brought aims at the Target's collision circle as the others do, not at the MOAB's middle
+  (cov_economy/cov_cash_04 rt 73036, a Buccaneer 1-1-2's Grape Shot).
+- P-PSIINVULNCOLL (2026-12-23, `RRBTD6_NO_PSIINVULNCOLL`; VERIFIED-DECOMP IsCollisionValid @0x180fb2dc0): a shot with ignoreNonTargetable (Grand Sabotage) doesn't collide with a bloon Psi holds
+  or one knocked out of bounds, IsInvulnerable both (rt_0533 rt 1188; cov_pairs/cov_pair_140 rt 1189 looks the same).
+
+## First differences in `_toplevel` (2026-12-23, claude/sim-combo2)
+
+Every rule has its switch `RRBTD6_NO_<NAME>`. Data step 136 (Target Focus).
+
+- P-LOSTLIFT / P-LOSTLIFTSTART (VERIFIED-DECOMP Emission.BaseEmit 58.2 @0x180f2dd80, Target.GetPosition @0x180d063e0): a throw at a Target
+  destroyed while it was coming still flies at that Target's height, the one it had when the throw started (cmb1756 rt 2089; rt_0210 rt 576).
+- P-DRAWMADEORDER (INFERRED from the draws): towers are looked through in the order they were made, pets and Phoenixes last (rt_0103, rt_0510 rt 1).
+- P-GALVSEEKTARGET: a Galvanized bloon turns a seeking shot toward the Target its TrackTarget last took, or the map's middle once it has let go
+  (rt_0394 rt 184, 219). P-GALVLATE: a Galvanized behaviour made after the shot turns it after the shot's own turn (rt_0421 rt 539).
+  P-GALVCARRIED: a Target carried by something newer than the behaviour (a trance, a wind) is where the frame began (rt_0394 rt 224).
+  P-GALVLASTSPOT (VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0): a Target destroyed that frame is where it was last read, not where
+  it was at the throw (rt_0394 rt 364).
+- P-MORPHKEEPRAGE (INFERRED from the W lines): a transformed Skywarden keeps the attack-speed stacks it had, frozen, and has none after
+  (rt_0421 rt 793-1992, 3194-4393).
+- P-PHXCREATEDBUFF: the buffs a Phoenix has at its first turn are no model change; only later ones are (rt_0198 rt 3593).
+- P-MARKERHEIGHT (VERIFIED-DECOMP TowerModel.GetPrimaryWeaponThrowMarkerHeight 58.2 @0x1814ff900): a tower's lines of sight start at the ejectZ of its
+  first attack's first weapon; with an eject of zero, at its first EmissionWithOffsets marker's (Super xx4+, Engineer xx3+, Sub xx1+, Dartling x5x,
+  Desperado 4xx+, Bloonscrapper xx5; checked over the raw models) (rt_0061 rt 1133).
+- P-WINDDROPSKNOCK (VERIFIED-DECOMP Wind.Collide 58.2 @0x18101ddd0, PsiPsionicScream.Collide @0x180ff9a00): a wind takes the bloon's Knockbacks off
+  first, so it is carried at full speed (rt_0116 rt 1895).
+- P-MORPHCAMOSHARED (HYPOTHESIS for the sharing; the filters are cleared on the form, MorphMutator.Mutate @0x1815e39d0): once a camo-seeing tower has
+  transformed, every tower in that form sees camo (rt_0277 rt 1262; seven recordings with such a tower see it, rt_0195 without one doesn't).
+- P-CDREFRACBREW (VERIFIED-DECOMP AddBerserkerBrewToProjectile.Exhausted 58.2 @0x180c83170, Ability.UpdatedModel @0x181127ef0): a brew landing on
+  a tower or running out puts its cooldowns through their fraction in f32 (rt_0665 rt 395).
+- P-GLUELEVELOWN (VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0): a higher glue doesn't raise the level of the bloon's first Glue mutator;
+  a glob's CorrosiveDot has its own level, a splash's Glue:CorrosiveDot none (rt_0481 rt 1141).
+- P-PHXZONEPOS is now on by default (process list in creation order; rt_0041, rt_0073 rt 376, cmb2649 rt 2828) and P-CIRCLEZONE, the same rule, is gone.
+- P-SEEKSNATCHED (VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): a seeking shot's search still finds a bloon a bird snatched that same frame
+  (rt_0537 rt 1409).
+- P-BREWLAST (VERIFIED-DECOMP, the mutators' priorities): a berserker brew's pierce is added after the multipliers (rt_0335 rt 56: 5 x 1.25 + 3).
+- P-POINTNOTRACK: with a selected point as its target, Gwendolin's Cocktail of Fire draws nothing for a track point (rt_0198, rt_0499 rt 594).
+- P-TARGETFOCUS (VERIFIED-DECOMP TempTargetPrioMutator.Mutate 58.2 @0x1815eb210, CanUseAbility @0x181144790; game_data 136): Striker Jones's Target
+  Focus takes 30% off the Mortars' scatter, and needs a Mortar of the same player. OPEN: its FollowTouch aiming (open-issues.md).
+- P-RANGESUBS (VERIFIED-DECOMP TowerManager.GetTowersInRange 58.2 @0x180e29de0): Heat It Up and Pierce Up reach created towers too.
+- P-GUNPARENTROT (VERIFIED-DECOMP RotateToPointer.SetRotation 58.2 @0x18110fb90): guns that turn by themselves (Dartling 0-0-4 and up)
+  hang on their tower, so a gear that turns the tower turns them (rt_0168 rt 1). Their volleys leave the tower's own Rotation
+  alone (W lines of cmb2979: 0 throughout); without that, seven Dartling 0-0-4 / 0-0-5 recordings were an ulp off.
+- Off by default, refuted as a general rule: P-PLANEPIERCE (`RRBTD6_PLANEPIERCE=1`): rt_0454 rt 307 wants (6 x 1.25) + 3, hr_strikerjones_l10_team rt 283
+  (6 + 3) x 1.25. The order in the temple's whole buff list decides (open-issues.md).
+
+- P-SEEKGRIDEDGE (CollisionGrid ctor 58.2 @0x182abfcf0, `RRBTD6_NO_SEEKGRIDEDGE`): an off-track search reaches no further than
+  the grid's own size (rt_0178 rt 3726, now matches).
+- P-BOUNCENONTARGET (RetargetOnContact.Process 58.2 @0x180ffdf80, `RRBTD6_NO_BOUNCENONTARGET`): a delayed bounce doesn't take a
+  bloon newer than the shot's search (rt_0624 rt 1681, rt_0061 rt 1284).
+- P-HASOFFTRACK (Targetting.GetTargets @0x18131ac50, PathManager.Process @0x1812abd80, `RRBTD6_NO_HASOFFTRACK`): off-track bloons
+  are only searched when there was one at the frame's PathManager.Process (rt_0285 rt 843).
+- P-MIDDLECLEAR (RotateToMiddleOfTargets.ApplyRotation @0x180dd5530, `RRBTD6_NO_MIDDLECLEAR`): a hand that lost its Target is left
+  out of the sum (rt_0387 rt 2610).
+- P-WINDTOWERCOPY (as P-SHREDCOPY, `RRBTD6_NO_WINDTOWERCOPY`): a blown copy an instant shot made in the towers' turn isn't in the
+  next pass's grid (rt_0293 rt 2074). P-LINETOWERKIDS (`RRBTD6_NO_LINETOWERKIDS`): nor does a placed tower's line of the same
+  turn meet such copies (rt_0309 rt 252).
+- P-GLUELEVELOWN also for a second TimedMutator of the id (rt_0455 rt 3473: Glue Storm's level 1, then a glob; its Ceramic a target).
+- P-EFFECTPIERCE (`RRBTD6_NO_EFFECTPIERCE`): pierce supports reach the projectiles of AddBehaviorToBloonModels (rt_0678 rt 134,
+  SplatOnPop 12). P-JONESDESC (`RRBTD6_NO_JONESDESC`): Striker Jones's x1.25 on held projectiles too (rt_0569 rt 34).
+- P-REFRESHBREW (Tower.GetTotalRateModifier @0x180c0ef90, `RRBTD6_NO_REFRESHBREW`): a brew's rateUp shortens RefreshPierce (rt_0602
+  rt 80). P-CHIPSLOT (`RRBTD6_NO_CHIPSLOT`): a held bloon's chipping mutator counts in the mutator list's slots, on it and on its
+  copies (rt_0641 rt 206 / 296).
+- P-DOTTOWER (VERIFIED-DECOMP GetMutatorForTower @0x181505c20, DamageOverTime.DealDamage @0x181323f90, `RRBTD6_NO_DOTTOWER`): a
+  burn's cash is staged on the plane or sentry that fired it, not on its owner; the frame's float sum differs in the last digit
+  (rt_0326 rt 1402). `EffectKind::Dot::by`, last field of `DotTick`.
+- P-MORPHORDER (`RRBTD6_NO_MORPHORDER`): the forms of one Total Transformation act nearest tower first (their Attacks are made in that
+  order at the activation), not in the towers' order (rt_0536 rt 793 on, cash at 820). `Tower::morph_rank`.
+- P-MORPHRANGENAME (VERIFIED-DECOMP RangeSupport.MutatorTower.Mutate 58.2 @0x1810a3210, `RRBTD6_NO_MORPHRANGENAME`): a range support
+  changes only the attacks whose name the tower's own model has too, so Total Transformation's form takes no Village range (rt_0325
+  rt 802: ATR 72, 16 from a Village).
+- P-RAGEDIV (VERIFIED-DECOMP DamageBasedAttackSpeed.RateMutator.Mutate @0x18104e340, `RRBTD6_NO_RAGEDIV`): rate / (bonus + 1), one
+  division: 0.03 / 1.75 gives a transformed Skywarden's missed-frame double at rt_0421 rt 828.
+  P-RAGEBASE: the other buffs' product is taken from before that division (cov_pair_054 rt 473: 42.5 frames is 42, not 43).
+- P-TAKEDOWNSTAGED (`RRBTD6_NO_TAKEDOWNSTAGED`): a hooked bloon's worth is staged in the ship's f32 pop cash of the frame (rt_0282 rt 596).
+- P-CHIPTWIN (`RRBTD6_NO_CHIPTWIN`): a second DamageOverTime of an id on a held bloon takes its slot with the chipping mutator counted, and
+  of two with one `seq` only as many as listed are ahead of it (rt_0641 rt 201).
+- P-MORPHCAMONINJA (from the recording, `RRBTD6_NO_MORPHCAMONINJA`): a transformed Ninja sees camo only when the form's filters were off
+  before its own turn (rt_0314: not at 794, at 3900 after the second cast). `Tower::morph_sees`.
+- P-MORPHKEEPECHO (HYPOTHESIS, `RRBTD6_NO_MORPHKEEPECHO`): a transformed Mermonkey's Echosense range stays on (rt_0620 matches, 794 before).
+- P-EFFECTPIERCE leaves "emit" effects out: they get the tower's buffs as they go off (P-EFFECTBUFF; combo/combo2_big rt 603, 13 not 16).
+- P-NECROBREW (from the recording, `RRBTD6_NO_NECROBREW`): a wave of undead uses up one of a brew's shots (rt_0596: a dip of 12 = 10 bolts + 2 waves).
+- P-BONUSNOTARGET (VERIFIED-DECOMP, ScaleProjectileOverTime.CreateBonusProjectile 58.2 @0x180fffa00): a trident's bonus pair is made with an
+  empty Target, so no lift (mapmech_luminouscove_cave_clicks_first_r40, lost to P-REUSEDLIFT). P-SPLITKEEPTARGET (BaseEmit): other splits
+  keep their shot's Target for their own splits. These replace P-SPLITNOTARGET, which was wrong.
+- P-CDREFRACBREWEND: when a brew's time runs out, P-CDREFRACBREW's fraction is taken after that frame's Ability.Process, of the cooldown already counted
+  down (cov_pair_193: brews off at rt 1759 and later, Technological Terror at 3592; matches on 726a626e1).
+- P-DROPSPOT: a homing shot older than a bloon a Gyrfalcon lets go still steers for its carried spot that frame (cov_pair_204 rt 411).
+- P-DRONEOLDERFIRST: a drone's turn moves only the bloons older than every tower Attack still to come (cov_pair_198 rt 657).
+- P-UNARMORLAYERS (VERIFIED-DECOMP RemoveDamageTypeModifier.Collide 58.2 @0x180ffc3d0, `RRBTD6_NO_UNARMORLAYERS`): the damage type a bloon loses to Embrittlement / Glue Strike has no layer count, only its time (cmb0054, lost to P-BRITTLEDUP).
+- P-ROUTNEWPATH (2026-12-23, completes P-MOABROUT; RRBTD6_NO_ROUTNEWPATH): a path the map turns on later gets its id in `track_ids`, so the
+  MoabOnlySplitter's pick knows it (cmb0368 rt 241, Workshop in Reverse: the MOAB goes up MoabRamp). It matches on cfaedc105; 87 recordings on
+  maps with such paths: none lost.
+- P-CDREFRACYOUNG (2026-12-23, VERIFIED-DECOMP Ability.UpdatedModel 58.2 @0x181127ef0, order from recordings; RRBTD6_NO_CDREFRACYOUNG): the zones of
+  younger towers reach a tower after its abilities' first count and round what is left again, so Spike Storm (3000 x 0.33 = 990.00006) is
+  ready a frame sooner (rt_0299 rt 989, rt_0578 rt 989; rt_0698 with an older Village: 990). Not replayed yet.
+- P-CURVEINV (2026-12-23, VERIFIED-RECORDING, 59 of 59 frames of cmb2681; RRBTD6_NO_CURVEINV): an animation curve's cubic takes 1 / dx once and
+  squares it, where the clone had 1 / (dx x dx): Sanctuary's PlatformLH1 (the only turning one with sloped keys) carried its towers a last digit off from
+  the 2nd frame, and the Spike Factory's point list came out in another order (cmb2681 rt 92, perhaps cmb3982). Not replayed yet.
+- P-UCAVENDCAMO (2026-12-23, recordings rt_0074 / rt_0191 rt 2685, UCAV.Process as P-UCAVBACKTURN; RRBTD6_NO_UCAVENDCAMO): as Etienne's UCAV
+  ends, the towers older than him keep its camo support for that frame's turn (their track lists were reshuffled a frame early). Not replayed yet.
+- P-PLATTHROWCACHE (2026-12-23, VERIFIED-DECOMP MovingPlatformAction.Process 58.2 @0x1812c7ca0, Map.EndTowerMovementOnArea @0x181296600,
+  Tower.UpdateThrowLocation @0x180d17960; RRBTD6_NO_PLATTHROWCACHE): as a Sanctuary platform's ride ends, its towers' track lists are remade for
+  the last step's turn, for its move, and once more the frame after (cmb2681 3 + 2 shuffles, cmb3953 2 + 2). Not replayed yet.
+- P-RECENDROUND (2026-12-23, harness; RRBTD6_NO_RECENDROUND): a replay takes `endRound` from the recording's `# xpscale` line (cov_bosses: 139, a boss
+  event's), not the mode's: BossBloonManager.OnRoundEnd set the clone's lives to 0 at the first round end with a tier 2+ boss out.
+- P-BOSSPATHDATA (2026-12-23, VERIFIED-DECOMP Spawner.Emit 58.2 @0x1812b2220, SplitterModel.overriddenBossPath +0x38; map_mechanics 32; RRBTD6_NO_BOSSPATHDATA):
+  a boss comes on the spawn splitter's own boss path (map.json boss_path / reverse_boss_path), else by the splitter's route for emission 0 of round 0
+  (cov_bosses on Ravine, Underground, Ancient Portal, Cargo, Bloonarius Prime: another path from frame 1). Not replayed yet.
+- P-DEGREEPIERCE (2026-12-23, VERIFIED-DECOMP PowerDegreeMutator.MutateTower 58.2 @0x18157f700; RRBTD6_NO_DEGREEPIERCE): a Paragon's pierce is
+  ((int)(pierce x percent x 0.01) + pierce) + flat, two additions (cov_bosses: 20000006 at degree 100, was 20000008; the first recordings above
+  degree 1, 32 of 51 have such a Paragon). Not replayed yet.
+- P-BOSSPATHDATA addenda (2026-12-23, cov_bosses, the first boss games on many maps):
+  - P-BOSSSETPATH (VERIFIED-DECOMP Bloon.SetPath 58.2 @0x1812f4c10; RRBTD6_NO_BOSSSETPATH): a boss whose spawnDist + 40 is past its path's end starts
+    on the next split path but stands at that distance along the first until its first move (Ravine).
+  - P-BOSSPATHOFF (RRBTD6_NO_BOSSPATHOFF): a boss path that is off joins the tracks for the boss alone (Ancient Portal's PathBoss).
+  - P-BOSSPRESPAWN (VERIFIED-DECOMP Spawner.Emit 58.2 @0x1812b2220 raises OnPreBloonSpawn first; RRBTD6_NO_BOSSPRESPAWN): a boss sets off the
+    map's PreBloonSpawn events (Bloonarius Prime: Boss; Cargo, Quarry, Sunset Gulch, Workshop: Moabs).
+- P-DEGREETRACK (2026-12-23, harness, VERIFIED-RECORDING; RRBTD6_NO_DEGREETRACK): the recorder's `# degree` makes a
+  Paragon's track points again the frame after it counts: bloonarius_t3, dreadbloon_elite_t5, dreadbloon_t5, phayze_t4
+  (cov_bosses) shuffle at 11, 12 and 13, a Paragon without `# degree` (spike_paragon_*) twice. Not replayed yet.
+- P-RECPARAGON (2026-12-23, harness; RRBTD6_NO_RECPARAGON): a recorded `# upgrade i 3` happens also when one of the three
+  tier 5s was refused at the start (bloonarius_elite_t5: no SpikeFactory-005). Not replayed yet.
+- P-CHARGEUNMADE (VERIFIED-DECOMP, as P-CHARGETHROUGH: Bloon.Degrade makes only the bloons the whole hit leaves): a child the hit goes on
+  through to nothing takes no pooled object, so the charge entry left on that object waits for the next bloon in it. types_t46/ice_025_t46
+  rt 1250 (the clone lost object 130's entry to copies the Icicles pop outright at 1239-1245; White 4139's freeze goes at 1284).
+- P-SLOWDOWNSPEED (VERIFIED-DECOMP, ProjectileSpeedMutator.Mutate 58.2 @0x181152130): Thunder Charge's + 200 speed reaches a
+  TravelStraitSlowdown shot as well (a Skywarden 4xx's bolt), its maxDistance unchanged, no ricochet. more_combo0/cmb0018 rt 893.
+- P-GALVLASTFRAME (VERIFIED-DECOMP, GalvanizedBehavior.Process 58.2 @0x18132dd80): a galvanized state ends in the behaviour's own Process,
+  behind the collision pass, so a hit in its 180th frame still chains / raises the stage. cmb1715 rt 1924.
+- Off/on on 294841313 (data 128) of P-CHARGECASCADE, P-TRANCEGROW, P-SEEKLEAKHIT, P-POPKEEPLATE, P-INTERVALEXPIRE, P-WLDOTPUSH over the
+  knowledge session's sets + _zz_mix1 + _zz_wide: nothing newly differs; newly match cmb0203, cmb1233, cmb3383, cmb3710.
+- P-LTTRANCEEND (VERIFIED-DECOMP, as P-AIMTRANCEEND / P-SEEKTRANCEEND): a lightning bolt doesn't jump to a bloon whose MermonkeyTrance ended
+  that frame. cmb0261 rt 1479.
+- P-YOUNGLOOK (process list order, as P-NEWWEAPONS / the heli's young weapon): with no Target yet, a weapon an upgrade added looks after the bloons
+  have moved, so a MOAB-class bloon whose circle comes into range by that move is found a frame before the older weapons find it. cmb0944 rt 3171
+  (Druid 5-0-1's Superstorm throws at 3172, the rest at 3173).
+- P-WLFIRSTWAIT (as P-WLNESTED, for P-WLFIRSTWIND; WM lines): the lash's Wind on a bloon another Wind carries sets the carry's speed only once the
+  bloon's mutators are next applied (a pop, a mutator added or gone, the lash's end), not in a hit that pops nothing. cmb2507 rt 718.
+- P-CHARGEGONE (VERIFIED-DECOMP, Bloon.RemovedMutator 58.2 @0x1812f48c0; the half of P-CHARGEORDER that P-DUPLAYERS lacked): a mutator that goes
+  by itself takes its entry along on an object with other entries too, before a copy or the next hit, and one whose entries are gone goes on
+  without. types_t62/ice_205_t62 rt 555 (needed once P-CHARGEUNMADE keeps leftovers), ice_025_t62, ice_205_t60.
+- P-SCRAPKIDLASHED (VERIFIED-RECORDING, BM / WM / R lines): a copy let go by a full Bloonscrapper that took over a Wind from its parent isn't pushed
+  a second time by the ejecting Wind. cmb0131 rt 390.
+- P-ZAPTIE (as the towers' lines, CollisionGrid.GetInLine + a stable OrderBy): a lightning rod zap hits bloons equally far in their grid cell's
+  order, not by age. cmb2565 rt 2794. Corrected 2026-12-24: only among those the same check of the line met (gaps_boss/lych_sky_050 rt 2943).
+- P-YOUNGRELEASE (with P-YOUNGLOOK): at the release a weapon an upgrade added turns the tower to its bloon after that has moved. cmb0253 rt 2129. The
+  look itself moves the bloons early only in the frame whose step brings a MOAB-class one into range.
+- P-WLCOPYWINDGONE (corrects P-WLCOPYWIND): copies of a lashed bloon go back the lash's distances only while the older Wind the lash found is still
+  the one carrying the bloon; blown again later, they take that new Wind's. cmb2507 rt 786.
+- P-FREEZEMUTR (VERIFIED-DECOMP Mutable.RemoveMutator, by the mutator object): two freezes of one lifespan and other layer counts are two mutators, so
+  an emptied entry of the one no longer takes the other. cmb1102 rt 1467 (lost by P-CHARGEUNMADE). (Copies a hit makes get it without an entry, but it is the same
+  mutator: the first form, by the entry's 0 layers, lost 28 Ice x-x-5 recordings in the off/on on a040a9da3.)
+- P-TRANCEWINDLIST (VERIFIED-DECOMP 58.2 Mutable.CopyMutatorsFrom @0x181275fb0, then ApplyMutation): a copy of a bloon with a Wind and a Trance
+  makes the two behaviours in its own mutator list's order (binary insertion, wind_before), and moves by them so. cmb0025 rt 890, cmb0005 rt 2715
+  (its first form, "the other way round than its source", lost cmb0005).
+- P-LTROUTESEG (as P-SEEKROUTESEG): a lightning bolt's search sees a bloon that changed path this frame on its old path's segment. cmb3590 rt 2770.
+- P-SCRAPLIFT: a shot at a scrapped bloon destroyed that same frame still starts at the bloon's height less its base (BaseEmit asks only Target's position). cmb2767 rt 457.
+- P-CARRYHELD: an icicle on a bloon in a bird's claws follows it after the bird has moved it that frame, not a frame behind. cmb3067 rt 1171.
+- P-SETDOWNFLAG: a bloon a wind sets down in a tunnel can still be hit until its next Process (nonTargetable is cleared while off the track). cmb0136 rt 2205.
+- P-TICKSPAWNLIST (completes P-TICKSPAWNORDER): Path.bloonsList and the factory's list follow the ticks' order too, not only the clone's own bloon order. cmb0959 rt 810, cmb3156 rt 2077, cmb0239 rt 611.
+- P-ZONEKINDLATE: a bloon older than a slow zone (or its upgrade) is slowed for one more move by its type before the pop. cmb3219 rt 913.
+- P-SCRAPWINDSTEP (VERIFIED-RECORDING, WM lines; RRBTD6_NO_SCRAPWINDSTEP): a bloon held by a Bloonscrapper with a wind on it too makes both moves each frame, in the order the two behaviours were made. cmb0131 rt 390.
+- P-WLCOPYBACK (VERIFIED-RECORDING, with P-WLCOPYOFCOPY; RRBTD6_NO_WLCOPYBACK): copies of a blown lash copy that took no new lash go back the lash's distances. cmb2507 rt 787.
+- P-BIRDFROZEN (VERIFIED-DECOMP GyrfalconPattern.DamageBloon 58.2 @0x1810f49e0, UpdateGrappleDamage @0x1810f8d00; RRBTD6_NO_BIRDFROZEN): a Beast
+  Handler's bird can't hurt a frozen bloon (immuneBloonProperties Lead | Frozen), it only carries it. cmb0944 rt 3597.
+- Off/on on a040a9da3 (data 128) of the twelve rules P-CHARGEUNMADE .. P-FREEZEMUTR over the sim-knowledge sets, _zz_mix1 and _zz_wide: + cmb0261, cmb2565,
+  ice_004_mkhalf0/1/2, ice_025_t46; 28 Ice x-x-5 lost, by P-FREEZEMUTR's first form alone as far as checked (ice_105: back with its switch).
+- P-WLGALVCOPY (VERIFIED-RECORDING, BM / R lines; RRBTD6_NO_WLGALVCOPY): a copy whose lash push is waiting (P-WLNESTED) and that the same hit galvanizes is
+  pushed at once; a new Galvanized stage applies a bloon's mutators again too. more_combo0/cmb0018 rt 1031.
+- P-TOTEMSPLASH (VERIFIED-DECOMP 58.2 TranceTotemSpawner.Process @0x1810e7b80 -> SyncMutators @0x1810e7fa0; RRBTD6_NO_TOTEMSPLASH): the Trance Totem
+  gets its Mermonkey's mutators every frame, Make a Splash's added behaviour (AddBehaviorToTowerWithFilters) too, so each x-x-4+ gives two stacks.
+  Trident burst reach in recordings: x-x-2 one stack (3.09), x-x-4 two (4.24). more_combo7/cmb3916 rt 1309.
+- P-SCRAPEJECTBLOWN (VERIFIED-RECORDING, BM / WM / R lines; RRBTD6_NO_SCRAPEJECTBLOWN): a Bloonscrapper letting go of a bloon that a wind already carries
+  doesn't push it again: the second Wind mutator makes no new MoveWithWind. more_combo/cmb0131 rt 508.
+- P-CASCADEDUP (VERIFIED-DECOMP 58.2 Bloon.AddMutator @0x1812eec30; RRBTD6_NO_CASCADEDUP): a hit's freeze that goes on one of its own copies as a second
+  mutator has no charge entry (as P-CASCADECHARGE), so no pop takes it off. cmb2767 rt 826 / 845. (It was in use with P-CHARGEORDER only.)
+- P-ZONEKINDLATE and P-ZONELATEORDER: a bloon that was the last thing made before the zone counts as older than it (<=, not <). cmb3219 rt 914.
+- P-LTDOTCOPY (VERIFIED-DECOMP CopyMutatorsFrom @0x181275fb0; RRBTD6_NO_LTDOTCOPY): P-LTDOTLATER's age of a tick on a copy is the copy's own, so an older bolt still
+  finds the copies the tick destroys. druid_250_t62 rt 3183.
+- P-LTPAYORDER (recording order of M deplete; RRBTD6_NO_LTPAYORDER): a bolt's pay and the DamageOverTime ticks' pay go into the f32 appliedCash in the order they were
+  made, not ticks first. druid_250_t60 rt 1064 (last digits of the cash only).
+- P-CHILLCIRCLE (VERIFIED-DECOMP EmitIceShrapnel @0x180fb96a0, BloonManager.GetTargets; RRBTD6_NO_CHILLCIRCLE): an ice shard at a MOAB-class bloon reached only by a
+  collision circle flies at that circle, not the bloon's centre. cmb2353 rt 622.
+- P-ROTLISTNEW (VERIFIED-DECOMP RotateToTarget.Initialise @0x18110d420, Process @0x18110d630; RRBTD6_NO_ROTLISTNEW): the weapons of an attack an upgrade brings turn
+  the attack all through their throw (P-ROTLIST only for a weapon added to an attack that was there). cmb2117 rt 2068, the 5-0-0 Village's ballista.
+- P-ZAPCELL (VERIFIED-DECOMP CollisionGrid.Fill @0x182abf670, as P-LINEKIDS; RRBTD6_NO_ZAPCELL): the lightning rod zap meets the bloons in the cells of where they are
+  now, not last frame's. sky_250_t93 rt 1396, sky_250_t46 rt 2561 (PinkCamo 2484, in the zap's cell only by its old spot, is not met).
+- P-RIMEMOABTOMOAB (VERIFIED-DECOMP SilasApplyRime.Collide @0x1810020b0, as P-RIMEMOABKIDS; RRBTD6_NO_RIMEMOABTOMOAB): the MOABs a Silas shot pops out of a BFB
+  get its Rime too. silas_l20_t93 rt 3095.
+- P-SUNACID (recording cov_pairs/cov_pair_152 rt 2251; the dip's rule for every DamageOverTimeModel under the tower, `acid_mods`;
+  RRBTD6_NO_SUNACID): an Acidic Mixture Dip's DamageModifierForTags reach the Blazing Sun's burns too: a tick takes 76 off a MOAB, not 75.
+- P-SUNAREAPIERCE (VERIFIED-DECOMP, BeserkerBrewMutator.Mutate 58.2 @0x1811bf5d0, GetDescendants; RRBTD6_NO_SUNAREAPIERCE): the Blazing Sun's burn area
+  gets the tower's pierce buffs (a 5-1-0 Alchemist's brew: 11, not 8). cov_pair_152 rt 2160.
+- P-BOUNCESPEED (VERIFIED-DECOMP, RetargetOnContact.Retarget 58.2 @0x180ffdfe0; RRBTD6_NO_BOUNCESPEED): a bounce turns the shot but keeps the random speed
+  its emission gave it. cov_pair_036 rt 625 (Desperado 1-0-5).
+- P-VOLLEYLISTS (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_VOLLEYLISTS): an ability that goes off by itself throws its
+  first volley at the points it already has; a buff that changed the model meanwhile (range 2000 -> 2003) has every list
+  made again after it, the tower's own attack's first (cov_bosses bloonarius_elite_t3, lych_t5 rt 1). Not replayed yet.
+- P-GOLDCITY (2026-12-23, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_GOLDCITY): Monkey City also multiplies GiveCashOnPop's flat
+  cash and multiplier (Lead / Rubber to Gold, the Desperado's DesperadoCashGain): cov_boss_lych_elite_t2 rt 1749, 1.35 not
+  1.25. Closes the OPEN note of current-notes.md (58.0 @0x1810727c0). Not replayed yet.
+- P-SPIRITLATE, P-SPIRITRANGE (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_<NAME>): a SpiritOfTheForest added by an upgrade (the
+  Spike / Druid Paragon, x-5-x) grows after every older behaviour, later towers' too, and starts at the buffed range
+  (cov_bosses bloonarius_t3, dreadbloon_elite_t5, phayze_t4 rt 10). Not replayed yet.
+- P-SQUEEZEYOUNG (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_SQUEEZEYOUNG): an Attack newer than a bloon Pat squeezes can target
+  it the frame before it is carried back (cov_boss_lych_elite_t2 rt 4575). Not replayed yet.
+- P-BOSSROUNDPILES (2026-12-23, VERIFIED-RECORDING; on since 2026-12-24, research/sim/unproven-rules.md: RRBTD6_NO_BOSSROUNDPILES): a Spike Factory Paragon's live piles make their
+  points again at every round end, a boss out or not (cov_boss_bloonarius_t3 rt 883, 2642). Not replayed yet.
+  it the frame before it is carried back (cov_boss_lych_elite_t2 rt 4575). Off/on on 84ca4b913: that recording
+  newly matches; the bloon is not invulnerable in that frame any more (2026-12-24).
+- P-BOSSROUNDPILES (2026-12-23; on by default since 2026-12-24, VERIFIED-DECOMP; RRBTD6_NO_BOSSROUNDPILES): a Spike Factory Paragon's live piles make
+  their points again at every round end, a boss out or not. InGame.RoundEnd 58.2 @0x180dddb60 saves the map (CreateMapSave @0x180dcd270), and
+  CreateProjectilesOnTrackOnExhaustFraction.GetSaveMetaData @0x180fd0080 calls GeneratePoints @0x180fcfb70, no condition. Recordings
+  cov_boss_bloonarius_t3 rt 883, 2642, bloonarius_elite_t3 1899, phayze_t4 486, dreadbloon_elite_t4 2808 (its differing state frames 3918 -> 57).
+- P-BLASTZONEFRAME (2026-12-23, VERIFIED-DECOMP 2026-12-24: Simulation.Simulate 58.2 @0x180c0c130 runs every root's ProcessRootObject @0x181279e00 in creation order, so the zone made with the boss processes the frame after and the towers see it the next, born + 2; on again, RRBTD6_NO_BLASTZONEFRAME): the Blastapopoulos's range cut is on the towers a
+  frame earlier than P-BLASTZONELATE had it: rt 2's turns (cov_boss_blastapopoulos_t4, gaps_boss/blastapopoulos_spike_050). Not
+  replayed yet.
+- P-LEVELSUPPORTS, P-LEVELLISTTURN (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_<NAME>): what a hero's levels add before the first
+  frame is at the end of the process list: its Supports reach no tower before that tower's first turn (cov_boss_bloonarius_t2,
+  12 acid points, then 15), its ability attacks' lists are remade after the later towers' (blastapopoulos_t4 rt 2). Not replayed yet.
+- P-POINTNOTRACK (2026-12-23, `RRBTD6_NO_POINTNOTRACK`; VERIFIED-RECORDING): Gwendolin's Cocktail of Fire, aimed at its own point, looks for no track point in its windup, so draws nothing
+  (rt_0693 and rt_0061 rt 594: two extra draws a frame with no bloon in range moved the Mortar's spread).
+- P-VIGSPEED (2026-12-23, `RRBTD6_NO_VIGSPEED`, VERIFIED-DECOMP: VigilanteMutator..ctor 58.2 @0x1815b75f0 gives priority 1, ProjectileSpeedSupport.Initialise @0x1810addf0 gives its mutator 0, and Mutable.SortMutators @0x181277880 runs the higher first: always before the speed; VERIFIED-RECORDING): Vigilante's range lengthens the shotgun pellets by the speed they have without a speed support (cov_pair_038 rt 1809).
+- P-WLIGNCOPY (2026-12-23, `RRBTD6_NO_WLIGNCOPY`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420 + CopyMutatorsFrom @0x181275fb0): with Silas's map-wide zone on, a Windlash copy's waiting push comes as the zone's WhiteResist goes on it (rt_0420 rt 280).
+- P-NOMOABS (2026-12-23, on since 2026-12-24, see P-NOMOABS below; VERIFIED-DECOMP Projectile.HasValidBloonCollision 58.2 @0x180fb2770, CalcOnlyTargetsMoab @0x180fb0c20): a MOAB-only shot checks no bloons while PathManager.hasMoabs is off, so it draws nothing for Silas's zone (rt_0662 rt 407).
+- P-FPPSIEND (2026-12-23, off by default since 2026-12-24, not found in the decompile yet, `RRBTD6_FPPSIEND=1`; VERIFIED-RECORDING): a carrier plane's target search skips a bloon in the last frame of Psi's hold (rt_0533 rt 1482).
+- P-NOMOABS (2026-12-23, on since 2026-12-24 without FilterWithTags, which lost cov_pair_122 and rt_0677, `RRBTD6_NO_NOMOABS`; VERIFIED-DECOMP Projectile.HasValidBloonCollision 58.2 @0x180fb2770, CalcOnlyTargetsMoab @0x180fb0c20): a MOAB-only shot checks no bloons while PathManager.hasMoabs is off, so it draws nothing for Silas's zone (rt_0662 rt 407).
+- P-FPPSIEND (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_FPPSIEND`; VERIFIED-RECORDING): a carrier plane's target search skips a bloon in the last frame of Psi's hold (rt_0533 rt 1482).
+- P-GAPFIRST (2026-12-23, `RRBTD6_NO_GAPFIRST`; VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30, CollideBloons @0x180fb1290): in a CreateProjectileOnExhaustPierce gap the next bloon touched ends the shot's loop before its filters are asked (rt_0662 rt 1349).
+- P-MARKERHEIGHT (2026-12-23, `RRBTD6_NO_MARKERHEIGHT`; VERIFIED-DECOMP TowerModel.GetPrimaryWeaponThrowMarkerHeight 58.2 @0x1814ff900): every attack's line of sight starts at the height of the tower's first attack's weapon, ejectZ or, without an eject, its emission's first marker (Super x-x-4, Dartling x-5-x, Sub x-x-1+, Engineer x-x-3+, Desperado 4-x-x; the second attacks of Dartling x-x-4, Silas, Boomerang 5-x-x). rt_0061 rt 1133.
+- P-SEEKCARRYZ (`RRBTD6_NO_SEEKCARRYZ`; VERIFIED-DECOMP Map.IsTargetLineClear @0x18129bd30 takes the bloon's Vector3; on since 2026-12-24: later rules match rt_0013 and rt_0264 with it, cov_pair_014 1310 -> 2721): a homing shot's sight test takes a bloon lifted by a wind or Bloonscrapper made after the shot at the frame's first height, as it already took its spot (cov_pair_014 rt 1309).
+- P-PATHSPEED (2026-12-23, `RRBTD6_NO_PATHSPEED`; VERIFIED-DECOMP ProjectileSpeedSupportMutator.Mutate 58.2 @0x1810ad450): a projectile-speed support (Primary Training) speeds up a boomerang's FollowPath too (rt_0305 rt 1207: 4.739 a frame, not 3.791).
+- P-SQUEEZESAMESTEP (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_SQUEEZESAMESTEP`): a Big Squeeze's bloons are invulnerable for everything processed after the squeezing hit in its own frame (cov_pair_051 rt 398).
+- P-RETARGETSEEK (2026-12-23, off by default since 2026-12-24, not found in the decompile yet, `RRBTD6_RETARGETSEEK=1`): RetargetOnContact's new Target is also the one a homing shot steers for (cov_pair_186 rt 1404, a Neva-Miss dart).
+- P-SQUEEZESAMESTEP (2026-12-23, `RRBTD6_NO_SQUEEZESAMESTEP`, VERIFIED-DECOMP: DelayBloonChildrenSpawning.Collide 58.2 @0x180fdd4b0 adds its mutator through Bloon.AddMutatorForNumLayers @0x1812ee900 with applyMutation set, so BloonModel.isInvulnerable, which Bloon.get_IsInvulnerable @0x1812f7290 reads, holds at once): a Big Squeeze's bloons are invulnerable for everything processed after the squeezing hit in its own frame (cov_pair_051 rt 398).
+- P-RETARGETSEEK (2026-12-23, `RRBTD6_NO_RETARGETSEEK`, VERIFIED-DECOMP: RetargetOnContact.Retarget 58.2 @0x180ffdfe0 sets the projectile's Target (+0x7e8), which TrackTarget.Process @0x18101a570 steers by (+0x7d8)): RetargetOnContact's new Target is also the one a homing shot steers for (cov_pair_186 rt 1404, a Neva-Miss dart).
+- P-CAMORESET (2026-12-23, `RRBTD6_NO_CAMORESET`; VERIFIED-DECOMP EmissionCamoIfTargetIsCamo.UpdatedModel 58.2 @0x180f29780): a Sub's camo dart clone goes with every model change, Call to Arms on or off too; the next dart at a camo bloon is the plain one (rt_0511 rt 910, 1793).
+- P-ARRIVELTTURN (VERIFIED-DECOMP ArriveAtTarget.OnBloonDestroyEvent 58.2 @0x180facb50, process list in creation order; `RRBTD6_NO_ARRIVELTTURN`):
+  a lightning bolt hits in its own Process, so when it destroys a bloon the shots made after the bolt fly at the spot it died that same frame,
+  those made before it from the next. cov_pair_092 rt 1337.
+- P-RAGEFIRST (INFERRED order; LifeBasedAttackSpeed.GetRate VERIFIED-DISASM 58.2 @0x180fa1070, a plain division; `RRBTD6_NO_RAGEFIRST`): the attack-speed
+  stacks divide the rate before the other buffs multiply it: 1.1 / 1.2 x 0.85 / 1.1 is exactly 42.5 frames, so 42 (cov_pair_054 rt 473).
+- P-PHXMADETYPE (INFERRED from Tower.UpdateTargetType @0x180d17460; `RRBTD6_NO_PHXMADETYPE`): a Phoenix standing there from its tower's first frame has its
+  target type from the buffs it starts with, a summoned one only from a zone's range; so a later buff, or that one going off, doesn't turn it to the
+  closest point again. cov_pair_007 rt 911, cov_pair_161 rt 595, rt_0198 rt 371 and 4055. Replaces P-PHXCREATEDTYPE.
+- P-CHIPZONESLOT (P-ZONESLOT on a held bloon; `RRBTD6_NO_CHIPZONESLOT`): the zone slows a held bloon is in count for the slot of a new mutator, with the
+  chipping one. cov_pair_082 rt 42 (glue on a held Ceramic), seen at 58 in a copy's tick.
+- P-LEAPLIVE (VERIFIED-DECOMP LeapingSword.Process 58.2 @0x18116edd0, TrackedBloon.get_Live; `RRBTD6_NO_LEAPLIVE`): Sauda's Leaping Sword no longer follows a
+  bloon that frame's collisions destroyed; the spot stays the frame before's, and is always the one before that frame's move. rt_0246 rt 624, rt_0556 rt 2423.
+- P-PARAGONTIER (2026-12-23, FilterHighestTowerTier 58.2 @0x180e16b40 + Paragon models' tier 6, timing INFERRED; `RRBTD6_NO_PARAGONTIER`): in the frame of a
+  Paragon's purchase the older towers' supports with a tier limit have let it go already. cov_boss_lych_elite_t3 rt 26 (Skywarden's +3 range on the Tack Paragon).
+- P-WINDDOTLIST (2026-12-23, VERIFIED-RECORDING, `RRBTD6_NO_WINDDOTLIST`; narrows P-WINDDOTCOPY): a blown copy's burn ticks before the wind's step when it is listed
+  ahead of the Wind, after it when behind (20 of 20 cases, BD and BM lines). rt_0373 rt 1251.
+- P-CAMOEMITTER (2026-12-23, VERIFIED-RECORDING, `RRBTD6_NO_CAMOEMITTER`): a shot sees Camo by the buffs of the tower that fired it (a Phoenix or sentry),
+  not of the tower credited with its pops. cov_pair_115 rt 1660 (Village 0-3-2).
+- P-ENTRYSEGLATE (2026-12-23, VERIFIED-RECORDING, `RRBTD6_NO_ENTRYSEGLATE`; replaces the hypothesis P-ENTRYSEG): a bloon moved up to the track's entrance stays
+  on its old track segment until the next Path.Process. super_400_mkown / mkhalf0 rt 2194 (temple shot's new target); etienne_l11_r60 matches either way.
+- P-LASTROTATE (2026-12-23, 58.2 model + recordings, game_data 140, exporter only): SuperMonkey-401's main attack has two RotateToTargetModels; the second, without
+  useThrowMarkerHeight, turns it last, so it aims from height 10, not its ejectZ. super_401 rt 222, cov_pair_015 rt 236. No other tower has two.
+- P-STRIPDOT (2026-12-23, VERIFIED-DECOMP AddToScrapper.Collide 58.2 @0x180fa9490, Mutable.ApplyMutation @0x1812758b0, Bloon.UpdatedModel @0x1812f6220;
+  `RRBTD6_NO_STRIPDOT`): a bloon the Bloonscrapper strips of Camo/Regrow loses its DamageOverTimes with the mutated model; they are made anew, with a new
+  clock, when it pops or another mutator comes or goes. cov_pair_129 rt 1067; six of six cases in the BD lines (rt_0064). Not modelled: a tick due then, EmitOnPop.
+- P-ICEFRAGMENTS is on (RRBTD6_NO_ICEFRAGMENTS): cov_pair_138, x_int_h_silas12/13, silasfreeze_l5_icemonkey050/205 need Silas's ice fragments.
+- P-ICEFRAGRESET (VERIFIED-DECOMP AddBehaviorToTowerTypeSupport.UpdatedModel @0x181008d00, SilasIceFragments.Initialise @0x1810bfa50; RRBTD6_NO_ICEFRAGRESET):
+  Frostbite going on or off renews Silas's support, so his Ice Monkeys' fragments go and the orbits start at angle 0. silasfreeze_l5_icemonkey205_r40 rt 400 / 880.
+- P-GALVPIERCE (as P-ARROWPIERCE; RRBTD6_NO_GALVPIERCE): pierce buffs reach the galvanized chain's projectile too. cov_pair_197 rt 513 (3.75 for 3).
+- P-GALVDESTROYED (VERIFIED-DECOMP WillDamageBloon @0x1812f66c0; RRBTD6_NO_GALVDESTROYED): a hit that destroys its bloon doesn't use up a shot's one new Galvanized.
+  cov_pair_130 rt 313.
+- P-ZONELATEPOP (recording order; RRBTD6_NO_ZONELATEPOP): a bloon popped by a weapon later in the process list than a slow zone keeps the zone's slow for one more step.
+  cov_pair_052 rt 1700: Churchill's machine gun came with a level bought after the Ice Monkey 1-4-0; all 5 such pops keep Arctic Wind to the next frame.
+- P-PETSLAST (as P-DRONEPROCESS; RRBTD6_NO_PETSLAST): the pets of towers placed together (Corvus's Spirit, Etienne's drones, beasts) come after all of those
+  towers in the process list. cov_pair_126 / 210 rt 3: a Druid's vine took the first bloon a frame early.
+- Off/on of P-TRANCEWINDLIST to P-CASCADEDUP on 16dc99817 (data 128): + cmb0025, cmb2767, cmb3219, none lost. Of P-LTDOTCOPY, P-LTPAYORDER, P-CHILLCIRCLE,
+  P-ROTLISTNEW, P-ZAPCELL, P-RIMEMOABTOMOAB on ac81a4cf3: + cmb2353, cmb0428, druid_250_t62, silas_l20_t93, sky_250_t46, none lost (full140 82/82, _zz_mix1 610/618,
+  _zz_wide 750/776, _simk_druid 928/962, _simk_skyc 411/445).
+- P-WLCLEANSE (VERIFIED-DECOMP Mutable.UpdateRootModel @0x181277920 applies the mutators again; RRBTD6_NO_WLCLEANSE): a bloon that loses its camo, regrow or
+  fortified to a cleanse is carried by a Windlash Wind that waited for its mutators to be applied again. cov_pair_030 rt 154.
+- P-GALVLASTOFF (with P-GALVLAST, P-LTOFFTRACK; RRBTD6_NO_GALVLASTOFF): the galvanized chain takes a bloon just pushed off the track only after those on it.
+  cov_pair_006 rt 1380.
+- (cov_pair_116 rt 806 is P-UNARMORLAYERS too: all 237 bloons six layers down keep Glue Strike's embrittlement. A hit that destroys
+  its bloon leaves no charge entry of it behind either, same switch.)
+- P-PETSLAST, corrected: all the new pets move together. Before, the first handler's went behind the second's (off/on on 38ba73762:
+  6 beast_merge recordings lost). The other five of that run gain cov_pair_060, 167, 197 and lose none.
+- P-CARRYSCRAPKID (2026-12-23, VERIFIED-DECOMP CarryProjectile.Emit 58.2 @0x1813204a0; that the chipping mutator has moved the copy
+  by then is INFERRED): the Icicle of a copy of a bloon in the Bloonscrapper's chipper is made at the held spot, not at the copy's
+  track distance. cov_pair_114 rt 507. RRBTD6_NO_CARRYSCRAPKID.
+- P-SUBTIMEDMUT (VERIFIED-RECORDING; RRBTD6_NO_SUBTIMEDMUT): a Sentry made while its Engineer has Gwendolin's Heat It Up / Fire Storm buff has it too, until it
+  ends for the Engineer. rt_0693 rt 1533, rt_0142 rt 1247, cov_pair_076 rt 1363. (Where the game copies it wasn't found in the decompile.)
+- P-COMANCHEDRAW (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_COMANCHEDRAW): a Comanche Commander's helis are towers from its own
+  turn on: a later Alchemist's acid throw that frame draws for them too (cov_boss_bloonarius_t5 rt 1). Not replayed yet.
+- P-ALONGOFFSET (2026-12-23, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_ALONGOFFSET): Spikeageddon spaces its spikes by
+  (path length - 60) / 25 (cov_boss_dreadbloon_elite_t4 rt 2652: every 13 frames, not 15). Not replayed yet.
+- P-SINGLEPOOL, P-SINGLEMARK (2026-12-23, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_SINGLEPOOL, RRBTD6_NO_SINGLEMARK): the Sniper
+  Paragon's Insights objects are trimmed at each factory flush, so a later shot can mark again; the mark is on one bloon at a
+  time (cov_boss_phayze_elite_t4 201, vortex_elite_t5 256, dreadbloon_elite_t5 262, bloonarius_t4 200). Not replayed yet.
+- P-CAMOBLOCKPHAYZE (2026-12-23, VERIFIED-DECOMP CamoBlockZone.BloonEnterZone 58.2 @0x181030500; RRBTD6_NO_CAMOBLOCKPHAYZE): a
+  4-x-x Skywarden's zone gives a Phayze no CamoBlock; it only takes the boss's own camo mutator, and one born in the zone keeps
+  it (gaps_boss/phayze_sky_500, cov_boss_phayze_t4: Boomerang and Alchemist don't see it at rt 182). Not replayed yet.
+- P-DEFERAIR (2026-12-23, VERIFIED-RECORDING; on since 2026-12-24, research/sim/unproven-rules.md: RRBTD6_NO_DEFERAIR): an air tower's new attack whose turn waits behind older attacks
+  of later towers acts after its own plane / heli / hover move, as it does with no other tower on the map (Goliath Doomship's
+  seeking shots, rt 131 in seven cov_bosses files). Not replayed yet.
+- P-RECPLACELIVES (2026-12-23, replay only; now pubsync's P-LIFEPIERCE, RRBTD6_NO_RECPLACEDLIVES): the recorder places the start towers at 1e6 lives and
+  sets the scenario's lives afterwards, so a Druid x-2-x's PierceFromLivesGained counts from 1e6 (cov_boss_lych_t2 rt 85,
+  phayze_t5 355, vortex_t4 740: vine pierce 9999999, not x 1.4). Not replayed yet.
+- P-OFFTRACKINVULN (2026-12-23, `RRBTD6_NO_OFFTRACKINVULN`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, IsInvulnerable in the grid pass): a carried bloon Psi holds is no target (cov_pair_107 rt 1685).
+- P-LINESTANDZ (2026-12-23, `RRBTD6_NO_LINESTANDZ`; Simulation.EmitLine / Map.FindBlockerIntersection): a Plasma Accelerator / Ray of Doom beam starts at the tower's own height plus ejectZ, so blockers no taller don't stop it (rt_0364 rt 16, rt_0351 rt 12).
+- P-PETLISTEND (2026-12-23, `RRBTD6_NO_PETLISTEND`; BeastHandlerLeash.ProcessLeashedTower, TargetFriendly.MutatedOrder): an Alchemist's brew draws list a Beast Handler's pet after the towers placed before it was made, not beside its handler (rt_0546 rt 1 / 16).
+- P-LTSCRAPPREV (2026-12-23, `RRBTD6_NO_LTSCRAPPREV`; Lightning.Process, ScrapperBloonBehavior.Process): a lightning / Galvanized jump on to a bloon a Bloonscrapper took after the shot was made lands on its spot of the frame before (rt_0321 rt 107).
+- P-BIRDDROPUNFILED (2026-12-23, `RRBTD6_NO_BIRDDROPUNFILED`; Path.Process 0x1812af4b0): a bounce passes over a bloon a bird let go that same frame, on no segment yet (rt_0271 rt 610).
+- P-SINGLEKIDS (VERIFIED-DECOMP, RRBTD6_NO_SINGLEKIDS): the Sniper Paragon's Insights mark goes on the bloons its hit makes too.
+  Bloon.AddMutator (58.2 @0x1812eec30) gives each other bloon of childrenCreatedOut the mutator whatever cascadeMutators says
+  (cov_boss_lych_elite_t5 rt 131: three MOABs of a marked BFB, +5 a hit). Not replayed yet.
+- P-PLATFORMSCENE (harness, RRBTD6_NO_PLATFORMSCENE): in rt_0086, rt_0099 and rt_0531 Sanctuary's platforms were still in the scene's
+  pose when the towers went on (the `# area` lines: PlatformRH2 at 87.7, 64.72; the others 102.83, 71.41), so the round set carried
+  the tower at (76, 86) from there: 15.127, 6.688 off in the clone from frame 1. Not replayed yet.
+- P-ACIDBARE (HYPOTHESIS, one recording, RRBTD6_NO_ACIDBARE): an acid-pool Alchemist (x-x-4, x-x-5) set down beside Etienne makes its first
+  point list with its own range (cov_pair_123: 22 points then 26, the clone 26 twice; first difference rt 5 -> 1424). A Village's range
+  support counts at once (overclock/bloodsac_census), so not with a Village on the map.
+- P-SPEEDADDDESC (VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130, RRBTD6_NO_SPEEDADDDESC): Thunder Charge's + 200 speed is
+  on a shot's child projectiles too (cmb0699 rt 611: Sniper Shrapnel at 6 a frame, not 2.667). Not replayed yet.
+- P-WINDDOTCOPYPLACE (recording; RRBTD6_NO_WINDDOTCOPYPLACE): a blown copy's burn that ticks ahead of its Wind (P-WINDDOTLIST) does so in its
+  place among the other blown bloons' ticks. rt_0373 rt 1250. Off -> on (first differing rt, build 32b070a23, data 145): rt_0373 1251 -> matches.
+- P-RODDESCENDANT (VERIFIED-DECOMP LightningRodManager.OnBloonDamaged 58.2 @0x180d32ea0; RRBTD6_NO_RODDESCENDANT): a Lightning Rod answers to any
+  DamageModel under the hitting projectile's model, so a Totem's trance (fakeDamage Plasma) sets it off. r101 rt 128. Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r101 128 -> 1305.
+- P-WINDDOTGROW (process order as P-TRANCEGROW, recording; RRBTD6_NO_WINDDOTGROW): a blown regrow bloon's Grow runs before a burn that ticks ahead of
+  its wind, so the copies made there grow back with it. rt_0650 rt 2819. Off -> on (first differing rt, build 32b070a23, data 145): rt_0650 2819 -> matches.
+- P-AHEADONCE (recording; RRBTD6_NO_AHEADONCE): two acids of one bloon share a `seq`, so the one behind its Wind counted as ahead of it too, and its
+  copies had the Wind in the wrong place. rt_0373 rt 1251. Off -> on (first differing rt, build 32b070a23, data 145): rt_0373 1251 -> matches.
+- P-DOTBEHINDTICK (DamageOverTime.PostDegrade, recording; RRBTD6_NO_DOTBEHINDTICK): a burn ahead of a bloon's wind that pops it hands on the
+  old lastTick of one due behind the wind. rt_0650 rt 2729. Off -> on (first differing rt, build 32b070a23, data 145): rt_0650 2730 -> matches.
+- P-BREWLISTABIL (recording, process list's order; RRBTD6_NO_BREWLISTABIL): an acid brew gone with a tower's last shot has the point lists of its
+  abilities' attacks, listed after its own, made again the same frame. cov_mode_reverse_1 rt 1707 (Gwendolin's Wall). Off -> on (first differing rt, build 32b070a23, data 145): cov_mode_reverse_1 1709 -> 2191.
+- P-RODPIERCE (recording, GetDescendants<ProjectileModel>; RRBTD6_NO_RODPIERCE): a flat pierce buff reaches the rod of a Skywarden's
+  LightningRodEmit. cov_late_r101 rt 125 (rods of 3, model 0). Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r101 125 -> 1305.
+- P-LTMOABPREV (VERIFIED-DECOMP Targetting.CanHitMoab 58.2 @0x181319ff0, the bloon's position of that moment; Lightning.Process @0x180ff06d0; Simulation.Simulate @0x180bf99d0, creation order; RRBTD6_NO_LTMOABPREV): a bolt looking for its next target finds a
+  MOAB-class bloon made after it where the frame began. cov_late_r128 rt 412. Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r128 413 -> 456.
+- P-PHOENIXNOAREA (VERIFIED-DECOMP TowerCreateTower.Process 58.2 @0x1810e22c0, AbilityCreateTower.Activate @0x181121710;
+  RRBTD6_NO_PHOENIXNOAREA): a Phoenix is made on no area, so a moving platform or gear doesn't carry it (rt_0099 rt 2). Off -> on (first differing rt, build 32b070a23, data 145): rt_0099 31 -> 1026.
+- P-TRANCEDOTENDLESS (VERIFIED-DECOMP TranceBloon.DetonateDamageOverTime 58.2 @0x18101ab70; RRBTD6_NO_TRANCEDOTENDLESS): a trance doesn't
+  set off damage over time that has no end, the Spirit of the Forest's vines (cov_late_r101 rt 123). Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r101 124 -> 1305.
+- P-EATGRAVE (VERIFIED-DECOMP EatBloon.Collide 58.2 @0x180fdf570, NecromancerZone.OnBloonDegrade @0x18107beb0; RRBTD6_NO_EATGRAVE): a bloon
+  a Bloon Trap eats in a Necromancer's zone fills the graveyard (cov_late_r128 rt 162, 37 draws). Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r128 163 -> 456.
+- P-RETARGETZ (VERIFIED-DECOMP RetargetOnContact.Retarget 58.2 @0x180ffdfe0, Map.IsTargetLineClear @0x18129bd30; RRBTD6_NO_RETARGETZ): a
+  bounce looks for an off-track bloon from the shot's own height, so lower blockers hide none (Close only; from the code alone, no recording shows it: rt_0195 matches either way).
+- P-RETARGETNOLOS (VERIFIED-DECOMP BloonManager.GetTargets 58.2 @0x18130b070, Targetting.GetTargets @0x18131ac50; RRBTD6_NO_RETARGETNOLOS): a
+  bounce with any other target type takes an off-track bloon without a line check (super_400_t93 rt 321, matches in full).
+- P-SHREDGALV (recording cmb1096 rt 452-457, 1158-1162; RRBTD6_NO_SHREDGALV): the bolt of P-SHREDSPARK stays where it was made while it
+  waits, also when its bloon is blown off, its delay running from the next frame on (cmb1096 matches in full).
+- P-GALVTWICE (VERIFIED-DECOMP Galvanized.Collide 58.2 @0x180cbf710; RRBTD6_NO_GALVTWICE): a copy made by a galvanizing hit's pops has
+  the older stage ahead of the new one, and the next hit goes by the older (cmb1889 rt 2838 to 2944, matches in full).
+- P-EXPIRYPLACE (process list order; RRBTD6_NO_EXPIRYPLACE): what a damage-over-time tick leaves as its mutator runs out joins the
+  bloon list by the bloon's own age among that frame's ticks (cmb2215 rt 1130, matches in full).
+- P-SUBLIFESPED (VERIFIED-DECOMP RangeSupport.MutatorTower.Mutate 58.2 @0x1810a3210; RRBTD6_NO_SUBLIFESPED): the range buff's longer
+  life also reaches a sub-projectile whose speed is buffed (cmb1889 rt 631, a Sniper's Shrapnel under Thunder Charge; rt 2943, just after it).
+- P-REFRESHRATEEND (VERIFIED-DECOMP CallToArms.Process 58.2 @0x18114d720; RRBTD6_NO_REFRESHRATEEND): a shot's pierce refresh goes by
+  the unboosted rate in the frame after Homeland Defense's or Call to Arms' last (rt_0068 rt 2092; at 1791, its last, cov_pair_174 still has the boost).
+- P-POPTICKBONUS (VERIFIED-DECOMP Bloon.RemoveAllMutators 58.2 @0x1812f46c0, one by one; Bloon.UpdatedModel @0x1812f6220, model before behaviours; DamageOverTime.OnDestroy @0x181324270; GetModifiedBloonDamage @0x1812f1a10;
+  RRBTD6_NO_POPTICKBONUS; not yet as the game: a bonus taken off before the burn no longer counts there, ours still adds it): the damage-over-time tick due as
+  a MOAB pops takes the bloon's bonus damage per hit too (rt_0111 rt 970: 12, not 10; matches in full).
+- P-GRABREGROWN (VERIFIED-DECOMP GetCashForLayers 58.2 @0x181307330; RRBTD6_NO_GRABREGROWN): a held bloon's children that aren't made
+  pay by the hit bloon's lowest layer, also under a regrown one (cmb0877 rt 3124), and only those whose own layer is under it
+  (UpdateDamageResult @0x181308e40; cmb3964 rt 649, cmb3514 rt 1923).
+- P-WINDHITPLACED (VERIFIED-DECOMP MoveWithWind.Attatched 58.2 @0x18135a3e0 writes the distance only, Bloon.SetPath @0x1812f4c10 the flag; recording cmb2433 rt 3432, RRBTD6_NO_WINDHITPLACED): a new bloon blown away before its first Process
+  keeps the nonTargetable flag of the distance it was placed at. Off -> on (first differing rt, build 32b070a23, data 145): cmb2433 3433 -> matches.
+- P-POPDOTHAND (recording _toplevel/rt_0068, Mutable.ApplyMutation as in P-DOTHANDSEQ, RRBTD6_NO_POPDOTHAND): the first damage-over-time
+  mutator of an id that a pop takes off hands its lastTick and place on to the next of that id that stays. Off -> on (first differing rt, build 32b070a23, data 145): rt_0068 1227 -> matches.
+- P-PARAGONZONE (VERIFIED-DECOMP ParagonTower.StartSacrifice 58.2 @0x181085370, RangeReductionZone.AddDebuff @0x18135fce0,
+  RRBTD6_NO_PARAGONZONE): a tower made a Paragon inside Blastapopoulos's range zone loses the cut after the purchase frame
+  (cov_boss_blastapopoulos_elite_t4 rt 146). Off -> on (first differing rt, build 32b070a23, data 145): cov_boss_blastapopoulos_elite_t3 427 -> 1171, _t3 192 -> 715.
+- P-SLOWMUTR (VERIFIED-DECOMP Mutable.RemoveMutator 58.2 @0x181277250, Bloon.AddMutatorForNumLayers @0x1812ee900, RRBTD6_NO_SLOWMUTR): two slow
+  models of one lifespan but other layer counts are two mutators, as P-FREEZEMUTR: Glue Strike's 5-layer entry takes nothing off a bloon
+  that has Glue Storm's Glue (rt_0111 rt 903). Off -> on (first differing rt, build 32b070a23, data 145): rt_0111 903 -> matches.
+- P-MORPHCAMOCLONE (VERIFIED-DECOMP TowerModel.CopyFrom @0x1814ff4b0, FilterInvisible.FilterBloon @0x180f302b0, BehaviorMutator.MutateFromCache
+  @0x1812703c0; RRBTD6_NO_MORPHCAMOCLONE): transformed towers share the form's camo filter, but one with another mutator on it has its own copy, as
+  the filter was when it transformed. rt_0536 rt 793-1992 (the buffed Mermonkey, transformed before the camo-seeing one). Off -> on (first differing rt, build 32b070a23, data 145): rt_0536 1270 -> matches.
+- P-TEMPSAMENAME (clone bookkeeping, RRBTD6_NO_TEMPSAMENAME): two ability attacks with the same names keep their own weapon state when one ends
+  (cov_par_tackshooter_high rt 2187).
+- P-FRACSPENT (VERIFIED-DECOMP Weapon.Emit 58.2 @0x180f40350, RRBTD6_NO_FRACSPENT): a shot its own instant hits use up still adds its
+  fraction to the weapon's fractional pierce (cov_par_wizardmonkey_low rt 3352).
+- P-RETARGETFILTER (VERIFIED-DECOMP RetargetOnContact.BloonFilter 58.2 @0x180ffdd00 -> Projectile.FilterBloon @0x180fb1f10,
+  RRBTD6_NO_RETARGETFILTER): a bouncing shot takes no new target it couldn't hit (tags, damage type, pierce needed; cov_par_dartmonkey_mid).
+- P-CDFRAMES (VERIFIED-DECOMP Ability.Process 58.2 @0x181127a00, RRBTD6_NO_CDFRAMES): a used ability's cooldown restarts from whole frames (a
+  Paragon's degree leaves a fraction; cov_par_wizardmonkey_high, cov_par_tackshooter_mid).
+- (Replaced: pubsync's P-CTAMUTHELD took its place in the merge of 2026-12-25; the switch is gone.) P-CTAROUNDS (VERIFIED-DECOMP CallToArms.MutateTower 58.2 @0x18114d5f0, Mutable.RemoveExpiredMutators @0x181277070, RRBTD6_NO_CTAROUNDS): the buff Call to Arms /
+  Homeland Defense gives doesn't count down between rounds; the ability's own lifespan does (P-CTAFRAMES). Checked 2026-12-24 on 8a5ff0fe9: cov_par_wizardmonkey_low,
+  cov_pair_008 and rt_0458 differ without it, village_050_t46 and village_050_bad match either way.
+- P-CAMOPARENT (VERIFIED-DECOMP VisibilitySupport MutatorTower.Mutate 58.2 @0x1810dbfd0, CreateProjectileOnContact.Collide @0x180fc89d0,
+  RRBTD6_NO_CAMOPARENT): a projectile's children see camo as it did when thrown (cov_par_tackshooter_high rt 78).
+- P-DEGREEAFTER (replay harness, RRBTD6_NO_DEGREEAFTER): `# degree` takes effect after the step of the frame it is written before.
+- P-PARAGONBREW (VERIFIED-DECOMP ParagonTower.StartSacrifice 58.2 @0x181085370, Tower.AddMutator @0x180d084c0, RRBTD6_NO_PARAGONBREW): the
+  purchase takes off every mutator not made for Paragons, brews too, and no brew lands on one later (cov_par_tackshooter_high).
+- P-TOWERSLOTS (VERIFIED-RECORDING, W lines' order; flush Simulation.Simulate 58.2 @0x180c0c130; RRBTD6_NO_TOWERSLOTS): TowerManager's list fills a
+  destroyed tower's place with the last one at the next 60-frame flush; an Alchemist's target draws go in that order.
+- P-LOSTOWNROT (VERIFIED-DECOMP RotateToTarget.ApplyRotation 58.2 @0x18110ce60, RRBTD6_NO_LOSTOWNROT): a throw whose target died ejects along the
+  attack's own kept facing where rotateTower is off (cov_par_dartmonkey_low rt 1631, a Village 5-2-0's bolt).
+- P-BASEOFFTRACK (VERIFIED-DECOMP Path.FindBestBloon 58.2 @0x1812a6ce0, RRBTD6_NO_BASEOFFTRACK): with every bloon off the track the turning base
+  (Churchill, Brickell, Dart Paragon) pauses (cov_par_dartmonkey_mid rt 1124).
+- P-HOOKPOPEMIT (VERIFIED-DECOMP MoabTakedown.Collide 58.2 @0x180ff61e0, RRBTD6_NO_HOOKPOPEMIT): a MOAB taken out by a Takedown hook sends
+  out what a popped one does, Unstable Concoction's explosion included (rt_0641 rt 599). Not replayed yet.
+- P-RICOCHETDESC (VERIFIED-DECOMP RicochetMutator.Mutate 58.2 @0x181153be0, RRBTD6_NO_RICOCHETDESC): Thunder Charge's bounce is on child
+  projectiles too (cmb1889 rt 614). Not replayed yet.
+- P-BOUNCESAMESPOT (VERIFIED-DECOMP RetargetOnContact.Retarget 58.2 @0x180ffdfe0, RRBTD6_NO_BOUNCESAMESPOT): an instant shot bouncing
+  between two bloons on one spot at different heights ends with Rotation 0 (cmb1889 rt 160: the Shrapnel leave about 0, not -89.27).
+  Not replayed yet.
+- P-VOLLEYLISTS (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_VOLLEYLISTS): an ability that goes off by itself throws its
+  first volley at the points it already has; a buff that changed the model meanwhile (range 2000 -> 2003) has every list
+  made again after it, the tower's own attack's first (cov_bosses bloonarius_elite_t3, lych_t5 rt 1). Not replayed yet.
+- P-GOLDCITY (2026-12-23, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_GOLDCITY): Monkey City also multiplies GiveCashOnPop's flat
+  cash and multiplier (Lead / Rubber to Gold, the Desperado's DesperadoCashGain): cov_boss_lych_elite_t2 rt 1749, 1.35 not
+  1.25. Closes the OPEN note of current-notes.md (58.0 @0x1810727c0). Not replayed yet.
+- P-SPIRITLATE, P-SPIRITRANGE (2026-12-23, VERIFIED-RECORDING; RRBTD6_NO_<NAME>): a SpiritOfTheForest added by an upgrade (the
+  Spike / Druid Paragon, x-5-x) grows after every older behaviour, later towers' too, and starts at the buffed range
+  (cov_bosses bloonarius_t3, dreadbloon_elite_t5, phayze_t4 rt 10). Not replayed yet.
+- P-CHARGEFIRST (2026-12-23, VERIFIED-DECOMP Bloon.DepleteMutatorsForNumLayers 58.2 @0x1812f0aa0): a freeze that came by cascade has no
+  charge entry; one of its own put on beside it brings one entry, and that takes the first of the two in the list. The clone's
+  P-CHARGECASCADE gave both the new count. cmb1066 rt 2182 (what P-DUPLAYERS had cost there). RRBTD6_NO_CHARGEFIRST.
+- Off/on on dc6ccb9e9 (ICEFRAGMENTS, ICEFRAGRESET, GALVPIERCE, GALVDESTROYED, ZONELATEPOP, PETSLAST, WLCLEANSE, GALVLASTOFF): cov_pairs 60 ->
+  65/216 (060, 070, 141, 167, 197); merge 17/17, beast 35/35, etienne, corvus, _etchk_rec, _simk_leads the same; none newly differ.
+- P-SILASPREVZ (2026-12-23, VERIFIED-DECOMP Target.Position / SilasTrackTarget.Process 58.1 @0x180cdc970): a Silas shot that heads for a
+  bloon which has not moved yet uses that spot's height too, not the one it moves to. cov_pair_138 rt 1652. RRBTD6_NO_SILASPREVZ.
+- P-SILASLASTPOS (2026-12-23, from the recording; that a dead Target keeps its spot is INFERRED): a Silas shot whose Target leaked or died
+  between the throw and its first Process still faces where it was. cov_pair_059 rt 2358 / 2390. RRBTD6_NO_SILASLASTPOS.
+- P-WLSPAWNONLY (2026-12-23, VERIFIED-DECOMP IsBloonValidForPushback 58.2 @0x1812f28a0, as P-WINDSPAWNONLY): a Windlash also pushes a bloon
+  within 10 of the start of a path that bloons only reach from another. cov_pair_030 rt 295. RRBTD6_NO_WLSPAWNONLY.
+- P-TRANCECOPYZ (2026-12-23, VERIFIED-RECORDING BZ lines): the copies of a tranced bloon stay at its height, not at the track's.
+  cov_pair_180 rt 753 / 754: the next trident blast is made at one and sees over the cliff. RRBTD6_NO_TRANCECOPYZ.
+- Harness (2026-12-23): a recorded `# herolevel` tells P-ZONELATEPOP which weapons the level made, so the hero's place in the order is
+  found. cov_pair_052 rt 1701.
+- P-CARRYGONENOW (2026-12-23, VERIFIED-RECORDING X lines; P-CARRYDESTROY): an Icicle whose bloon a later shot of the same pass destroys is
+  gone that frame, not the next. cov_pair_064 rt 172. RRBTD6_NO_CARRYGONENOW.
+- Off/on on d54d498fe, data 132 (ICEFRAGMENTS, ICEFRAGRESET, GALVPIERCE, GALVDESTROYED, ZONELATEPOP, PETSLAST, WLCLEANSE, GALVLASTOFF,
+  CARRYSCRAPKID): cov_pairs 65 -> 70/216 (060, 070, 141, 167, 197); full140 82/82, _zz_mix1 611/618, _zz_wide 753/776, druid 935/962,
+  skyc 410/445, merm 263/287, casc 198/209, l132 105/129 the same; none newly differ.
+- P-SCRAPAFTERBOLT (2026-12-23, `RRBTD6_NO_SCRAPAFTERBOLT`, VERIFIED-DECOMP: ScrapperBloonBehavior..ctor 58.2 @0x181300800 and the Lightning's join Simulation's process list (+0x138) as they are made; Process @0x181300660 draws the chip, from the recording's R lines; ScrapperBloonBehavior.Process 0x1812f9690): on a frame an older bolt hits a held bloon, the bloons held since are chipped after it, so one it pops takes no draws (rt_0321 rt 107).
+- P-SNATCHBEHIND (2026-12-24, INFERRED from MoveWithAirUnit.SetAirUnit @0x180ffddd0 and cov_pair_110; RRBTD6_NO_SNATCHBEHIND): a bloon a
+  Gyrfalcon or Condor snatches is first at the spot the bird came from, for the towers after it that frame (cov_pair_110 rt 1740).
+- P-VISOFFCIRCLE (2026-12-24, recording _toplevel/rt_0514 rt 3148; RRBTD6_NO_VISOFFCIRCLE): a MOAB carried off the track counts for Standoff,
+  the distance bonus and the vagrant rate only with one of its circles in reach, as P-OFFTRACKCIRCLE has it for the tower's target.
+- P-REMOVEZONES (2026-12-24, RemoveMutatorsFromBloon.Collide 58.2 @0x180ffc5c0, recording _toplevel/rt_0691 rt 1570; RRBTD6_NO_REMOVEZONES):
+  a removal by key (Downdraft, Tornado: "Ice") takes a zone's slow (Arctic Wind) off as well, until the bloon leaves the zone.
+- P-YOUNGHELIAIM (2026-12-24, VERIFIED-RECORDING cmb1779 rt 2284; RRBTD6_NO_YOUNGHELIAIM): a Heli gun added by an upgrade fires at its Target's
+  circle on a blimp, not at the middle.
+- P-SETPATHFLAG (2026-12-24, Bloon.SetPath as at `child.cell_dist`; RRBTD6_NO_SETPATHFLAG): a blown copy with no Process yet keeps the
+  nonTargetable flag of the spot it was placed at (rt_0678 rt 3348, cmb2433 rt 3432). Covers P-CARRIEDFLAG's case.
+- P-HACKROUNDTIME (2026-12-24, VERIFIED-DECOMP DelayedShutoff.Process 58.2 @0x181047900; RRBTD6_NO_HACKROUNDTIME): Biohack and its shut-off
+  count on the round clock, a held frame not counted (rt_0531 rt 2993: every hacked tower fired a frame early).
+- P-AIMBIRDDROP (2026-12-24, VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0, as P-BIRDDROPUNFILED; RRBTD6_NO_AIMBIRDDROP): a tower whose
+  turn comes after the bird's doesn't find the bloons it let go that frame, on no segment yet (cmb1353 rt 1414).
+- P-STORMMUTR (2026-12-24, VERIFIED-DECOMP Bloon.AddMutatorForNumLayers 58.2 @0x1812ee900; RRBTD6_NO_STORMMUTR): a slow without layers
+  and one with them are two mutators, so Glue Strike's 5 layers over Glue Storm's glue end without taking it (rt_0111 rt 903).
+- P-PINLAYERS (2026-12-24, VERIFIED-DECOMP Slow.Collide 58.2 @0x181004cf0, matchLayersWithDamage; RRBTD6_NO_PINLAYERS): an Engineer's pin holds
+  1 + the nail's buffed damage in layers, so it stays on what a stronger nail leaves (rt_0504 rt 2673).
+- P-WARCRYBREW (2026-12-24, recording cov_pair_164 rt 1226, as P-BREWLAST; RRBTD6_NO_WARCRYBREW): a berserker brew's pierce goes on DanD's
+  Warcry slash too, 18 + 3.
+- P-STRIPWIND (2026-12-24, VERIFIED-DECOMP MoveWithWind.Attatched 58.2 @0x18135a3e0, as P-STRIPDOT; RRBTD6_NO_STRIPWIND): a wind-blown bloon the
+  Bloonscrapper's suction strips of Camo / Regrow walks on from where the wind put it, and is blown back anew (another draw) once
+  its mutators change (rt_0064 rt 410, 430).
+- P-CHILLOFFTRACK (2026-12-24, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x181313c00; RRBTD6_NO_CHILLOFFTRACK): a Skywarden's ice shards also
+  go to bloons a condor carries, off-track ones by grid cell and then the factory's list order (cov_late_r141 rt 1122).
+- P-ROTSQUEEZE (2026-12-24, VERIFIED-DECOMP Attack.HasValidTarget 58.2 @0x1810d80f0, as P-ROTINVULN; RRBTD6_NO_ROTSQUEEZE): a tower doesn't
+  turn to a bloon in Pat's Big Squeeze (or on a grapple hook) without a boss game either (cov_late_r135 rt 427).
+- P-WARCRYCTA (2026-12-24, VERIFIED-DECOMP CallToArmsMutator.Mutate @0x181274ad0; RRBTD6_NO_WARCRYCTA): Call to Arms / Homeland Defense
+  doubles the pierce of DanD's Warcry slash too (cov_late_r150 rt 894, 60 for 30).
+- P-HELDSHOTSTAYS (2026-12-24, recording cov_late_r141 rt 533; RRBTD6_NO_HELDSHOTSTAYS): a Beast Handler Dino's shot at a bloon Psi
+  took during the windup is refused, keeps its pierce and, with no AgeModel, stays where it was aimed.
+- P-SEEKONLYCAMO (2026-12-24, VERIFIED-DISASM TrackTarget.GetNewTarget 58.2 @0x181019de0, recording cov_late_r135 rt 127;
+  RRBTD6_NO_SEEKONLYCAMO): a homing shot that can't see camo (or MOABs) finds nothing in a frame that began with only such bloons out.
+- P-YOUNGOFF (2026-12-24, recording cmb1779 rt 2285; RRBTD6_NO_YOUNGOFF): what a young weapon's own search finds on a MOAB is the
+  circle in range for its shots too, not only for the heli's turn.
+- P-STUNRESIST (2026-12-24, ProgressiveDifficultyManager.ChangeStunResistance @0x1812e5710; RRBTD6_NO_STUNRESIST): from round 150 stuns,
+  knockbacks, Snowstorm, Maim MOAB and Sabotage last 10 % less on a bloon that is no boss, 20 % from 200, 30 / 40 / 50 % from 250 /
+  300 / 350. Recordings cov_late_r150, r163, r175.
+- P-YOUNGBRACKET (2026-12-24, Targetting.GetTargets @0x180fdbe70; recording cmb0508 rt 2391; RRBTD6_NO_YOUNGBRACKET): the search of
+  a Heli's weapon an upgrade added picks by segment and list order, as the attack's own, not the bloon furthest along.
+- P-CAMOZONESEEK (2026-12-24, recording cov_late_r135 rt 44; RRBTD6_NO_CAMOZONESEEK): a Skywarden's CamoBlockZone acts before the
+  frame's seeking shots and collisions, not after them.
+- P-INSTANTPSI (2026-12-24, 58.2 Target.IsValid @0x180d06b60, Instant.Process @0x180fe79d0; recording cov_late_r141 rt 273;
+  RRBTD6_NO_INSTANTPSI): a destroyIfInvalid Instant shot goes when Psi takes its target, as P-INSTANTINV for bosses.
+- P-HAUNTMARK (2026-12-24, recording _toplevel/rt_0064 rt 140; RRBTD6_NO_HAUNTMARK): Corvus' Haunt ahead of a Desperado's mark in the bloon's
+  list no longer hides the mark's x 2.
+- P-SUBHACKDMG (2026-12-24, recording _toplevel/rt_0504 rt 2415; RRBTD6_NO_SUBHACKDMG): a sub-tower made during Biohack has its +damage too
+  for the time left (the Sentry of 2410 takes 2 off a MOAB, not 1).
+- P-ZONEDOTPOP (2026-12-24, recording cov_pairs/cov_pair_152 rt 2729, 2818; RRBTD6_NO_ZONEDOTPOP): a bloon popped by a damage over time made
+  after a zone, itself older than the zone, meets the zone as its old kind once more: one full step as a Ceramic in the Totem's slow.
+- P-ZONEKINDMOAB (2026-12-24, recording cov_pairs/cov_pair_152 rt 2665; RRBTD6_NO_ZONEKINDMOAB): P-ZONEKINDLATE for a popped MOAB too: a
+  bloon older than Obyn's Totem makes its first step as a Ceramic unslowed (the zone's turn comes after it), all four such pops.
+- P-PLATHELIONCE (2026-12-24, recording _toplevel/rt_0613; RRBTD6_NO_PLATHELIONCE): a grounded Heli on a Sanctuary platform moves with the
+  platform once as the round is set, not once with its tower and once more with the area (started at -39.18, the game's at -9.58).
+- P-HACKBORNSUBS (2026-12-24, INFERRED from DelayedShutoff.Attatched @0x181047830 and recording _toplevel/rt_0504; RRBTD6_NO_HACKBORNSUBS):
+  a sub-tower made while its tower is biohacked counts the shut-off's delay from when it was made, so it stays shut off that much longer
+  (Sentry 7351, made at 610 in a hack of 593, misses the target the other three fire at in 1073 / 1074).
+- Proof (2026-12-24, off/on on build d002700d2, data 145p): P-SUBFROZEN, P-PLANESPINORDER, P-TURNSPOTS, P-STARTWOWN, P-SUBSPINORDER,
+  P-SWARMLEVEL, P-MODELSHUFFLE, P-HACKNEWSUBS, P-UNFILTERPLANE: cov_pairs 96 -> 98/216 (084, 171), Engineer / Ace / Heli set 256 -> 257/274,
+  Geared set 82 -> 85/111 (cmb2942, map_geared_engineer_204_r40, rt_0168), update58 1103 -> 1104/1180 (hr_etienne_l5_team); _zz_wide 754/776,
+  cov_paragons, beast and gaps_boss the same; none newly differ. A tenth, P-SNATCHBEHIND (a snatched bloon at the bird's old spot), changed
+  nothing and is taken out.
+- P-HACKNEWSUBS (2026-12-24, VERIFIED-DECOMP DelayedShutoff.Process @0x181047900; RRBTD6_NO_HACKNEWSUBS): Biohack's shut-off also stops
+  the sub-towers made since the cast (rt_0504, the Sentry of 910).
+- P-PSIROT (2026-12-24, the process list's order, as P-DOTROT; RRBTD6_NO_PSIROT): a held MOAB-class bloon Psi's end destroys doesn't leave its
+  children's rotation on the family's circles when newer MOABs move after it (rt_0120 rt 2903, a Desperado's Standoff).
+- P-MODELSHUFFLE (2026-12-24, VERIFIED-DECOMP TrackTargetSupplier.UpdatedModel @0x180e09ed0, Attack.UpdatedModel @0x1810da040;
+  RRBTD6_NO_MODELSHUFFLE): Heat It Up's mutators and Biohack's shut-off shuffle a tower's track or acid points again, as they go on and off
+  (rt_0504 rt 953, rt_0102 rt 1191). Not replayed yet.
+- P-SWARMLEVEL (2026-12-24, VERIFIED-DECOMP DroneSwarm.UpdatedModel @0x180e2d670; RRBTD6_NO_SWARMLEVEL): Drone Swarm's duration is the
+  current level's, a level gained while the drones are out included (cov_pair_198 rt 2496).
+- P-SUBSPINORDER (2026-12-24, as P-SPINORDER, from the recordings; RRBTD6_NO_SUBSPINORDER): a Sentry made after the gear's first turn is
+  turned before it shoots (cmb2994 rt 1224, cmb2942 rt 2669).
+- P-AREAPIVOT (2026-12-24, VERIFIED-DECOMP Area.ToModel 58.2 @0x181812ba0; data, map_mechanics 33): an area turns about its pivot in simulation space
+  (z + y / tan 60). Geared's inner gear turned about (-1.83, 48.9), the game's about (-1.83, 46.937): 78 turns of recorded outlines
+  (cov_pair_171 rt 601, a Sentry's spot at the gear's edge).
+- P-TURNSPOTS (2026-12-24, VERIFIED-DECOMP Tower.PositionTower @0x180c15230 -> UpdateThrowLocation; RRBTD6_NO_TURNSPOTS): Geared's turn works a
+  tower's random spots out again in its last frame (rt_0168 rt 1801, cmb2942 rt 1201, cmb2994 rt 1501).
+- P-STARTWOWN (2026-12-24, harness; RRBTD6_NO_STARTWOWN): a beast's W line no longer stands for its weaponless Handler's on a map that turns
+  (cov_pair_171: the Handler stood where Silas does).
+- P-SUBFROZEN (2026-12-24, VERIFIED-DECOMP Map.IsPlaceableInAreaType 58.2 @0x18129b900; RRBTD6_NO_SUBFROZEN): Special Poperations' Marine may
+  land on or beside water an Ice Monkey has frozen (cov_pair_198 1501 -> 2496).
+- P-PLANESPINORDER (2026-12-24, from the recording, as P-SPINORDER; RRBTD6_NO_PLANESPINORDER): a grounded plane on Geared's gear takes its
+  path step first, then the gear's turn (_toplevel/rt_0168 rt 1489, an Ace's plane 0.48 off its path in each frame of the turn). Not replayed yet.
+- P-TADBRACKET (now P-TADLEAD, sim-bosses' same rule, RRBTD6_NO_TADLEAD; 2026-12-24, VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0 -> Targetting.GetTargets @0x181313c00): the Sniper
+  Paragon's shrapnel (TrackTargetAfterDelay) with First / Last takes GetGlobalBest's leader if it passes, then the segments by what is
+  left to the exit, not by how far through its own path each bloon is (cov_par_snipermonkey_high rt 193, Quad). RRBTD6_NO_TADBRACKET.
+- P-TURRETLOST (2026-12-24): dropped; P-LOSTOWNROT is the same rule. Without that one's condition two Dart Paragon recordings differ
+  (dart_paragon_pop, rerec/dart_paragon_deg_r40.old).
+- P-CDWHOLE (2026-12-24): dropped; sim-combo2's P-CDFRAMES is the same rule. The Ace, Engineer and Wizard Paragon files of cov_paragons need it.
+- P-DEGREECDLATE (2026-12-24, harness): dropped; P-DEGREEAFTER covers it.
+- P-SINGLEKIDS (VERIFIED-DECOMP, RRBTD6_NO_SINGLEKIDS): the Sniper Paragon's Insights mark goes on the bloons its hit makes too.
+  Bloon.AddMutator (58.2 @0x1812eec30) gives each other bloon of childrenCreatedOut the mutator whatever cascadeMutators says
+  (cov_boss_lych_elite_t5 rt 131: three MOABs of a marked BFB, +5 a hit). Not replayed yet.
+- P-DEFERNEWER (2026-12-24, VERIFIED-RECORDING; off by default: RRBTD6_DEFERNEWER=1): a placed tower's attack newer than one that already waits
+  waits behind it too, the last tower's as well (Ace Paragon before Sniper Paragon, cov_boss_phayze_elite_t4 / bloonarius_t4
+  rt 131: other pooled shrapnel, other random targets at 143). Not replayed yet.
+- P-WRATHZONE (2026-12-24, VERIFIED-RECORDING + DECOMP; RRBTD6_NO_WRATHZONE): Primordial Wrath's cash stop comes from its Zone's
+  first turn, so a Jungle's Bounty used in the same frame still pays (cov_boss_dreadbloon_t5, bloonarius_elite_t5 rt 327).
+  Not replayed yet.
+- P-SPAWNHITORDER (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_SPAWNHITORDER): the Ninja Paragon's Sabotages meet a bloon just
+  spawned oldest first, one bloon at a time (cov_boss_lych_t5 rt 246, pierce 20000004 on the older one). Not replayed yet.
+- P-BOSSNORAMP (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_BOSSNORAMP): the freeplay health ramp (round 81+) leaves every
+  Boss-tagged model alone: bosses, Lych's souls, Dreadbloon's rocks. The Lych's heal and everything by % of a boss's maximum
+  was up to x 1.4 (round 100) too big (cov_boss_lych_elite_t4 rt 361). Not replayed yet.
+- P-WRATHOFFPAY (2026-12-24, harness, VERIFIED-RECORDING; on since 2026-12-24, research/sim/unproven-rules.md: RRBTD6_NO_WRATHOFFPAY): the replay's ability list is made from the
+- P-WRATHOFFPAY (2026-12-24, harness, VERIFIED-RECORDING, on by default with decompile backing since 2026-12-24; RRBTD6_NO_WRATHOFFPAY): the replay's ability list is made from the
+  unmutated models, and what a Primordial Wrath hides is asked at its own turn, so the Jungle's Bounty behind the Wrath that
+  switches off pays in the same frame (cov_boss_dreadbloon_t5 rt 643, + 280, + 1 life). PrimordialWrath.Activate 58.2 @0x181182570 destroys the
+  cash zone in the call (RootObject.Destroy @0x181280ca0), RemoveDebuff @0x181183eb0 applies the tower's model again at once; the Zone's own
+  OnDestroy in between wasn't read. dreadbloon_t5's first state difference 643 -> 1158.
+- P-PHAYZEJAM (2026-12-24, VERIFIED-DECOMP PhayzeBehavior.UpdateCamoDetectionRemoval 58.2 @0x18135cee0, RemoveCamoDetectionTowerMutator.Mutate
+  @0x1814ca2b0; RRBTD6_NO_PHAYZEJAM): in the 12 s of each 24 where Phayze keeps its camo, towers lose the camo sight something else
+  gave them (Radar Scanner, abilities); a tower's own stays (cov_boss_phayze_elite_t4 rt 232). Not replayed yet.
+- P-SCRAPAFTERBOLT (2026-12-23, `RRBTD6_NO_SCRAPAFTERBOLT`, from the recording's R lines; ScrapperBloonBehavior.Process 0x1812f9690): on a frame an older bolt hits a held bloon, the bloons held since are chipped after it, so one it pops takes no draws (rt_0321 rt 107).
+- P-SCRAPAFTERBOLT (2026-12-23, on since 2026-12-24 (VERIFIED-DECOMP, method in research/sim/unproven-rules.md), `RRBTD6_NO_SCRAPAFTERBOLT`, from the recording's R lines; ScrapperBloonBehavior.Process 0x1812f9690): on a frame an older bolt hits a held bloon, the bloons held since are chipped after it, so one it pops takes no draws (rt_0321 rt 107).
+- P-PARAGONBREW (2026-12-24, `RRBTD6_NO_PARAGONBREW`, ParagonTower.StartSacrifice 0x181085370): an Alchemist's brew goes as the tower becomes a Paragon and none lands on one (cov_par_boomerangmonkey_low rt 61: range 60 and 180 frames, not 69 / 153).
+- P-LOWZ (2026-12-23, VERIFIED-RECORDING BZ lines; MoveWithWind.Process 58.2 @0x18135a620 goes by the whole Position): a carried bloon's
+  height may go below 0 (a sunken track); it isn't "not set" then. cov_pair_063 rt 2438. RRBTD6_NO_LOWZ.
+- P-MERMRANGEORDER (2026-12-23, HYPOTHESIS from ATR lines): a Mermonkey x-x-2+'s own stacking range goes on before the range of a Village
+  placed earlier (32 x 1.075 + 3.2) and after one placed later; her sub-tower the other way round. The shot's life is rounded in that
+  order too: cov_pair_114 rt 716, 108 frames, not 110. RRBTD6_NO_MERMRANGEORDER.
+- P-ACIDORIG (2026-12-23, VERIFIED-DECOMP AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640): the acid dip takes Lead off a shot's
+  type, not off its original type, so a dipped Sharp shot still sets off galvanized chain lightning. cov_pair_092 rt 2444. RRBTD6_NO_ACIDORIG.
+- P-REFRESHRATENOW (2026-12-23, VERIFIED-RECORDING P and W lines; RefreshPierce.Process @0x180cd54b0): a rate buff from an ability used in the
+  frame before already shortens the pierce refill of a trance zone or vine. cov_pair_180 rt 893. RRBTD6_NO_REFRESHRATENOW.
+- P-LIFERAW (2026-12-23, VERIFIED-DECOMP TravelStraitModel.set_Lifespan 58.2 @0x1815502e0): the setter keeps the seconds unrounded beside the
+  frames, so two or more range buffs on one shot are rounded once, at the end. cov_pair_006 rt 1503 (trident 65 frames, not 66). RRBTD6_NO_LIFERAW.
+- P-RIMEONEKID, P-CASCADEONE (2026-12-23, VERIFIED-DECOMP Bloon.AddMutator 58.2 @0x1812eec30: `1 < childrenCreatedOut.Count`): a hit that destroys
+  the bloon and leaves a single copy hands neither its Rime nor its freeze on to that copy. cov_pair_191 rt 1326. RRBTD6_NO_RIMEONEKID,
+  RRBTD6_NO_CASCADEONE.
+- P-WLONELAYER (2026-12-23, VERIFIED-RECORDING): a hit that isn't distributed to the children (an Orbiting Glaive's 4 on a Blue) takes one
+  layer, so it doesn't destroy the bloon and the lash's waiting push still comes. more_combo5/cmb2952 rt 912. RRBTD6_NO_WLONELAYER.
+- P-WLLISTORDER (2026-12-23, VERIFIED-DECOMP SortedListLite.Add; VERIFIED-RECORDING, BM lines of more_combo3/cmb1826 rt 407-422): a lashed bloon's
+  mutator list (lash, each Wind, the rest) is kept in the game's order, copies' too; its first Wind sets the push and carry of a copy
+  (10 - 20 or 20 - 40) and whether the copy's lash asks after it. Falls back to the older P-WL* rules when the list isn't sure.
+  RRBTD6_NO_WLLISTORDER.
+  Off/on of these two with P-LOWZ to P-CASCADEONE on a7563f0e8 (data 137): cov_pairs 73 -> 75/216, _simk_skyc 411 -> 415/445, _simk_merm 267 -> 268/287,
+  _simk_leads 38 -> 39/45; full140 82/82, _simk_silas 40/40, _simk_ice 351/351, _simk_sky 112/114, _simk_casc 199/209, _zz_mix1 611/618, _zz_wide
+  754/776 as before; none newly differ. Newly match: cov_pair_006, 191, cmb1826, 1869, 2952, 3262.
+- P-ZAPVISIT (2026-12-23, VERIFIED-DECOMP CollisionGrid MoveNext, as P-LINEKIDS): P-ZAPCELL's new cell must still be one the zap's check looks through.
+  bad/sky_050_bad rt 2909, gaps_boss/lych_sky_050 rt 883 (lost to P-ZAPCELL). RRBTD6_NO_ZAPVISIT.
+- P-RETARGETEXHAUST (2026-12-24, `RRBTD6_NO_RETARGETEXHAUST`, VERIFIED-DECOMP: Retarget @0x180ffdfe0 -> Projectile.Expire @0x180fb1d20, which runs Expired and then Exhausted's body): a bouncing shot that finds no next bloon makes its end projectiles too (cov_par_boomerangmonkey_low rt 465, _mid rt 433: the Paragon's MoabDot).
+- P-PARAGONORBIT (2026-12-24, `RRBTD6_NO_PARAGONORBIT`, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels @0x1812735f0 / DoesBehaviorMatchModel @0x181273b50: same name and type is kept, O lines): a 5-0-0 Boomerang that becomes the Paragon keeps its Orbit and that Orbit's place in the process list, so it looks at newer bloons before they move (cov_par_boomerangmonkey_low rt 622). A Paragon made from another tower still gets a new one.
+- P-TOWERSLOTSROUND (2026-12-24, `RRBTD6_NO_TOWERSLOTSROUND`; VERIFIED-DECOMP Spawner.CheckForRoundEnd 58.2 @0x1812b1a70, FactoryFactory.Flush @0x1812e0580): P-TOWERSLOTS' list is flushed as a round ends too.
+- P-PCTMAXHALF (2026-12-24; since the merge with pubsync 723afa3ab one rule with P-PCTFLOAT, `RRBTD6_NO_PCTFLOAT`; VERIFIED-DECOMP DamagePercentOfMax.GetDamageAdditive 58.2 @0x180cb5b90): the Ascended Shadow's 25% of a sent MOAB's health is added as a float and the total rounded half to even: a Bfb of 854 loses 214 (cov_par_ninjamonkey_high rt 1436).
+- P-BUFFREMAKE (2026-12-24, `RRBTD6_NO_BUFFREMAKE`, VERIFIED-DECOMP Bloonscrapper.UpdatedModel 58.2 @0x18102d2f0 always calls UpdateProjectile @0x18102d200; which changes count: P-SHREDSAME): a Bloonscrapper's standing shredHit projectile is made again as any buff comes or goes (cov_pair_025 rt 2395 / 2935, Thunder Charge on and off; rt_0348 rt 633, a brew's 300 frames over).
+- P-SPAWNGLOBALLAST (2026-12-24, `RRBTD6_NO_SPAWNGLOBALLAST`, VERIFIED-DECOMP: the Spawner, made with the Map, is before every shot in the creation-ordered process list): the Ascended Shadow's Sabotage in its last frame still meets a bloon sent that frame, before a newer one (cov_par_ninjamonkey_high rt 1816, _mid rt 787).
+- P-DOTKILLWHOLE: now part of P-DESTROYNOEMIT (the Ascended Shadow's Sticky Bomb distributes its damage; cov_par_ninjamonkey_mid rt 961).
+- P-EXPIREDRAWS (2026-12-24, `RRBTD6_NO_EXPIREDRAWS`, VERIFIED-DECOMP Age..ctor 58.2 @0x180fabdb0 and ScrapperBloonBehavior..ctor @0x181300800 join one process list): an expiring shot's children draw their random ranges before the Chip of a held bloon whose behaviour is younger (cov_par_bombshooter_mid rt 991: 16 SecondCluster draws, then nine).
+- P-BOUNCEGRIDZ (2026-12-24, `RRBTD6_NO_BOUNCEGRIDZ`, VERIFIED-DECOMP Retarget @0x180ffdfe0, IsTargetLineClear @0x18129bd30): RetargetOnContact's search for an off-track bloon looks from the shot's own height, over lower blockers, not from the ground (cov_par_boomerangmonkey_low rt 2351).
+- P-SEEKEXPIREHIT (2026-12-24, `RRBTD6_NO_SEEKEXPIREHIT`, game_data 145: seek.expire_on_target; VERIFIED-DECOMP TrackTarget.Collide 58.2 @0x181019bc0): the Bomb Paragon's ISAB missile goes off as it hits the bloon it steers for (cov_par_bombshooter_mid rt 1357).
+- P-RANGEADDOWN (2026-12-24, `RRBTD6_NO_RANGEADDOWN`, VERIFIED-DECOMP RangeSupport's Mutate 58.2 @0x1810a3210): added range lengthens an ability attack's shot by that shot's own speed, not the same-named main attack's (Mermonkey 0-4-2's notes, cov_par_boomerangmonkey_high rt 1382).
+- P-RICOCHETSLOW (2026-12-24, `RRBTD6_NO_RICOCHETSLOW`, VERIFIED-DECOMP RicochetMutator.Mutate 58.2 @0x181153be0): Thunder Charge's bounce is on slowing and curving shots too (a Dartling x-x-3's, a Skywarden 4-x-x's bolt), and on Windlash's arrows, which also get its + 200 speed (cmb1266 rt 665, cmb0018 rt 1176). P-SLOWDOWNSPEED's "no ricochet" was a bolt that ended before the bounce's 3 frames.
+- P-SCRAPPOPFILED (2026-12-24, `RRBTD6_NO_SCRAPPOPFILED`, VERIFIED-DECOMP: the CollisionChecker is before Path.Process @0x1812af4b0, which files bloons with offTrackCount 0, narrows P-SCRAPUNFILED): a held MOAB-class bloon that a shot pops in the collision pass can be targeted that same frame, at the held spot; only one the shred itself pops can't (rt_0355 rt 1218 matches whole; gaps_boss/vortex_scrapper_500 rt 154 is the shred).
+- P-CTAFIRST (2026-12-24, `RRBTD6_NO_CTAFIRST`, VERIFIED-DECOMP CallToArmsMutator's priority 10 @0x181274980): Call to Arms multiplies a tower's own pierce before the other buffs add theirs (rt_0466 rt 1338: 300 x 2 + 1).
+- P-TOWERLIST (2026-12-24): the same rule as pubsync's P-TOWERSLOTS, which stays; from this one only: an expired sentry's draw is made at its own
+  place in that list.
+- P-ROUNDTOWERFLUSH (2026-12-24, VERIFIED-DECOMP FactoryFactory.Flush @0x1812e0580, forced by Spawner.CheckForRoundEnd @0x1812b1a70;
+  RRBTD6_NO_ROUNDTOWERFLUSH): the round's end takes destroyed towers out of the P-TOWERSLOTS list too.
+- P-STRONGPATHS2 (2026-12-24, VERIFIED-DECOMP PathManager.FindGlobalBest @0x1812a9ea0; RRBTD6_NO_STRONGPATHS2): P-STRONGPATHS for every other
+  Strong search (`strong_target_from`: the Sniper Paragon's shrapnel, drones): of equally dangerous bloons on two paths the earlier path's.
+  Recording cov_par_snipermonkey_low rt 192.
+- P-SEEKPREVZ (2026-12-24, recording-backed; RRBTD6_NO_SEEKPREVZ): a homing shot tests the line to a bloon that moves after it at the height the bloon
+  had when the frame began, as its spot: a MOAB just popped is still at 120 (fg_chimps_lostcrevasse rt 128624).
+- P-ENDNOFRAC (2026-12-24, recording-backed; RRBTD6_NO_ENDNOFRAC): Weapon.fractionalPierce goes to the line only, not the projectile at its end
+  (the Engineer Paragon's green sentry: cov_par_engineermonkey_low rt 1013, _mid rt 905).
+- P-CTAFIRST (2026-12-24): the same rule as P-BREWLAST, which stays (cov_par_engineermonkey_high rt 893: 23, not 26).
+- P-SENTRYPLACEZ (2026-12-24, VERIFIED-DECOMP ApplyCustomInputData @0x18113a1d0 + ArriveAtTarget.SetTarget @0x180fa6f60; RRBTD6_NO_SENTRYPLACEZ):
+  the Engineer Paragon's placed sentry flies to z 0 and its time counts the height (cov_par_engineermonkey_mid rt 859: 43 frames, not 42).
+- P-SUBMAKER (2026-12-24, recording-backed; RRBTD6_NO_SUBMAKER): a sentry made by a placed sentry goes when that one is replaced
+  (TowerExpireOnParentDestroyed; cov_par_engineermonkey_high rt 2930).
+- P-SENTRYPLACEFRAC (2026-12-24, recording-backed; RRBTD6_NO_SENTRYPLACEFRAC): the Engineer Paragon's ability weapon keeps its pierce fraction from
+  one use to the next (cov_par_engineermonkey_low rt 954 / 1840 / 2726: 3.5, 4.5, 3.5; _mid).
+- P-STARTPLATREST (2026-12-24): the same as P-PLATFORMSCENE, which stays.
+- P-CHILDCAMO (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_CHILDCAMO): a projectile made as another ends sees camo as that one did, not as its
+  tower does now (cov_boss_phayze_elite_t4 rt 187, with P-PHAYZEJAM). Not replayed yet.
+- P-SENTRYLATE (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_SENTRYLATE): a sentry thrown by an Engineer that is a Paragon by the time it
+  lands is destroyed that frame, its blast on the full 120-frame fuse (cov_boss_vortex_t5 rt 12, lych_t5 rt 12). Not replayed yet.
+- P-SINGLEFRESH (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_SINGLEFRESH), replaces P-SINGLEPOOL, whose reading was wrong: every Sniper
+  Paragon shot draws for Insights on the first bloon it hits unless that hit destroys it (bloonarius_t4 200, phayze_elite_t4 263,
+  vortex_elite_t5 320 in cov_bosses). Not replayed yet.
+- P-INSIGHTSPEED (2026-12-24, VERIFIED-DECOMP + RECORDING; RRBTD6_NO_INSIGHTSPEED): BuffAttackSpeedOnDamageWithFilters (58.2 @0x180fbe370),
+  not modelled before: a Sniper Paragon shot whose first bloon already has the Insights mark puts the tower at twice its attack speed,
+  one whose first bloon hasn't takes that off. The 0.5 is in the code (attackSpeedBuff isn't exported). Not replayed yet.
+- P-SENTRYLATE (2026-12-24, second version): only a sentry landing in the frame of the purchase or of a `# degree` goes; later ones stay
+  (dreadbloon_t3 rt 14, phayze_t5 17, blastapopoulos_t3 21); a `# degree` leaves a sentry's blast its fuse.
+- P-CTAPARAGON (2026-12-24, VERIFIED-RECORDING; RRBTD6_NO_CTAPARAGON): P-CTANOW's x2 pierce isn't for a Paragon (cov_boss_vortex_t5 rt
+  1419, Eruption's 170). Not replayed yet.
+- P-SKULLINSTANT (2026-12-24, VERIFIED-RECORDING; on since 2026-12-24, research/sim/unproven-rules.md: RRBTD6_NO_SKULLINSTANT): Vortex's timed blast takes an instant shot made that frame at
+- P-SKULLINSTANT (2026-12-24, VERIFIED-DECOMP InstantDamageEmission.Emit 58.2 @0x180f33870 puts the shot at its Target right after BaseEmit; RRBTD6_NO_SKULLINSTANT): Vortex's timed blast takes an instant shot made that frame at
+  its target's spot, not the muzzle (cov_boss_vortex_t4 rt 899). Not replayed yet.
+- P-DESTROYNOEMIT (2026-12-24, `RRBTD6_NO_DESTROYNOEMIT`, VERIFIED-DECOMP): a hit or tick that destroys the bloon object itself makes no on-destroy projectile:
+  RootObject.Destroy @0x181280ca0 sets isDestroyed before Entity.OnDestroy @0x181273c50 ends the behaviours, and Emission.BaseEmit @0x180f2dd80 returns nothing
+  for a destroyed entity. That is a bloon without children, or a MOAB whose hit spreads to its children (distributeDamageToChildren on the projectile or the bloon)
+  and leaves none. Without the spreading, UpdateDamageResult @0x181308e40 takes only the bloon's own health, its children come out and the mutator is removed from
+  a live entity (SpawnChildren.CreatedChildren @0x181008930), so it does emit (ninja_014 rt 975).
+- P-DESTROYNOEMIT (2026-12-24, VERIFIED-DECOMP SpawnChildren.CreatedChildren; RRBTD6_NO_DESTROYNOEMIT; on since only damage that goes on through every layer, distribute, counts: ninja_014 rt 975): a hit that takes all of a
+  bloon's layers makes no emitOnDestroy explosion (Ninja Paragon's sticky bomb; cov_boss_lych_t5 rt 332). Not replayed yet.
+- P-SEEKPREVZ (2026-12-24, VERIFIED-DECOMP; RRBTD6_NO_SEEKPREVZ): a homing shot's line of sight to a bloon newer than it goes by the
+  height the bloon had at the frame's start (a MOAB's, when it was popped to a Ceramic that frame): cov_boss_dreadbloon_t4 rt 172,
+  vortex_elite_t5 567, bloonarius_t4 284. Not replayed yet.
+- P-TADINVULN (2026-12-24, VERIFIED-DECOMP TrackTargetAfterDelay.Process; RRBTD6_NO_TADINVULN): Sniper Paragon shrapnel looks for a new
+  target when its own has become invulnerable (cov_boss_phayze_elite_t4 rt 353). Not replayed yet.
+- P-SACRIFICEMAKE (2026-12-24, VERIFIED-RECORDING; on since 2026-12-24, research/sim/unproven-rules.md: RRBTD6_NO_SACRIFICEMAKE): the blast a Paragon Engineer's old sentry leaves is made at
+- P-SACRIFICEMAKE (2026-12-24, VERIFIED-DECOMP ParagonTower.UpdateDegree @0x181087860, from Process -> StartSacrifice; RRBTD6_NO_SACRIFICEMAKE): the blast a Paragon Engineer's old sentry leaves is made at
+  the end of the purchase's frame, after the towers' shots, so the pooled objects go to the same projectiles as in the game (their
+  emission index seeds the Sniper Paragon's shrapnel: cov_boss_dreadbloon_elite_t5 rt 507). Harness: after P-DEGREEAFTER a `# degree`
+  comes after the step, so what the destroyed sentries leave gets no extra frame (cov_boss_lych_t5 rt 132). Not replayed yet.
+- P-TADLEAD (2026-12-24, VERIFIED-DECOMP GetGlobalBest; RRBTD6_NO_TADLEAD): Sniper Paragon shrapnel on First / Last takes the leader GetGlobalBest
+  finds (cov_boss_dreadbloon_t4 rt 182). P-TARGETUNFILED (RRBTD6_NO_TARGETUNFILED): a bloon that has just landed from a boss is no target until
+  the path files it (cov_boss_bloonarius_t4 rt 282). In the full run of 636ffe0e1.
+- P-REFLECTSTART (on since 2026-12-24, proof in the entry "Bosses, 2026-12-24 evening"; RRBTD6_NO_REFLECTSTART), P-REFLECTBLOCKER (on, RRBTD6_NO_REFLECTBLOCKER; VERIFIED-DECOMP
+  ProjectileBlockerCollisionRebound.Process 58.2 @0x180ff6fd0 sets the shot's direction in its own turn; vortex_elite_t3 rt 1321) (2026-12-24): a Vortex skull's Reflect also reads shots at their life's end from its first
+  frame, and one bounced off a blocker by its direction before the bounce (cov_boss_vortex_t3 rt 390). Off / on over all 114 Vortex
+  recordings: nothing changes sides.
+- P-PHAYZEKEEPCAMO (2026-12-24, VERIFIED-DECOMP RemoveBloonModifiers.GetCleansed 58.2 @0x180ffbc10, PhayzeBehavior.RemoveCamo @0x18135c930;
+  RRBTD6_NO_PHAYZEKEEPCAMO): a camo-stripping shot's own +Camo damage counts on Phayze during its camo-immunity phase, when the camo stays
+  (narrows P-DECAMOFIRST): cov_boss_phayze_t4 rt 330, Ninja 2-5-0. gaps_boss, boss_582, bad: nothing changes sides.
+- P-DIPLISTS (2026-12-24, VERIFIED-DECOMP AcidicMixtureCheck.UseAcidicMixture 58.2 @0x1810072e0, TrackTargetSupplier.UpdatedModel @0x180e09ed0 /
+  Process @0x1811347d0; RRBTD6_NO_DIPLISTS): a brew that ends with a shot has every attack behind that one remake its point list as it acts the same frame,
+  the attack itself and those before it on the next (Spike Factory 0-4-2: cov_par_monkeybuccaneer_low rt 785, an acid dip; rt 1029, between the four
+  spikes of a Spike Storm volley). Off / on over 11 sets on 82c836930: nothing changes sides; that recording's first difference goes from rt 799 to 1924.
+- P-TOTEMOWNRANGE (2026-12-24, VERIFIED-RECORDING; since 2026-12-24 replaced by P-IGNOREMUTATORS, RRBTD6_NO_IGNOREMUTATORS): Ezili's Totem doesn't take its own 20% range by way of
+  her (78, not 93.6): cov_boss_bloonarius_elite_t1 rt 1787, the Desperado 85.1 away gets none of it. Why isn't known: she takes it with
+  AddMutatorIncludeSubTowers 58.2 @0x180d23bb0, the Totem is her child without dontAddMutatorsFromParent, and Zoned.Run reads the range anew each frame.
+  Not enough alone: on, that recording's first bloon difference comes earlier (rt 2117, not 2251). On / off over 7 sets: nothing changes sides.
+- P-NEWFILED (2026-12-24, VERIFIED-RECORDING; now sim-modes' P-FILEDNEXT, RRBTD6_NO_FILEDNEXT): the closest-bloon search after the collision pass finds a bloon made in
+  an earlier frame that hasn't moved yet (cov_boss_blastapopoulos_t5 rt 2, Glaive Lord's orbit). Not replayed yet.
+- P-SECONDINDEX (2026-12-24, VERIFIED-DECOMP MultiEmission.Emit @0x180f378f0; RRBTD6_NO_SECONDINDEX): a volley's secondary projectile (the
+  Ice Monkey's freeze pulse) has emission index 1 (cov_boss_dreadbloon_elite_t5 rt 507). Not replayed yet.
+  Off/on (build dd9f285ea, data 137m32): bad 111 to 112/113, gaps_boss 585 to 586/594, _simk_sky 112 to 113/114, none lost (sky_050_bad,
+  phayze_sky_050, types_xpath_t93__sky_250_t93). lych_sky_050 (rt 2943) has a second cause.
+- P-SHARDLIFE (2026-12-24, INFERRED from RangeSupport's Mutate, the attack's first TravelStrait descendant): a range buff lengthens an Ice Monkey
+  3-x-x's Shards, its pulse having no TravelStrait. _toplevel/rt_0658 rt 304 (6 frames, not 5). RRBTD6_NO_SHARDLIFE.
+- P-OFFSETSTANDZ (2026-12-24, INFERRED from RotateToTargetAttackOffset.GetOrigin and the recorded angles): the origin of an attack with its own
+  offset (the Mermonkey's tentacles) stands at the tower's height + the offset's, not at 0. rt_0413 rt 414, cov_pair_218 rt 875
+  (one float step). RRBTD6_NO_OFFSETSTANDZ.
+- P-CASCADETIER (2026-12-24, VERIFIED-DECOMP <FindTowersToAffect>d__10.MoveNext @0x180e43870): Silas's Frozen Cascade blasts at a Skywarden only
+  from x-x-3 (the string compared isn't readable; the Skywarden by the recording). rt_0444 rt 1253. RRBTD6_NO_CASCADETIER. Off/on of SHARDLIFE + OFFSETSTANDZ + CASCADETIER (c5e8962af, 137m32): _zz_rtf 70 -> 72/588, cov_pairs 75 -> 76/216,
+  _simk_merm 268 -> 269/287, _simk_silas 40/40, full140 82/82; none newly differ (new: rt_0413, rt_0444, cov_pair_054, cmb1325).
+- Replay only (2026-12-24, RRBTD6_NO_RECPLACEDLIVES): the recorder places the towers at 1e6 lives and sets `# lives` after that, so P-LIFEPIERCE's
+  starting lives are 1e6 there (the rule itself stands). cov_boss_lych_t2, phayze_t5, vortex_t4: no bonus on vines or shots from 100000 lives up.
+- P-LATEHEROLISTS (harness order, as P-TWOLEVELLED; 2026-12-24, RRBTD6_NO_LATEHEROLISTS): of two heroes levelled before the first frame the first
+  is through with its ability point lists too before the second's new attacks act. rt_0535 / rt_0539 rt 1 (the draws' order; the Ice Wall's spot).
+- P-LEVELORDER (harness order, 2026-12-24, RRBTD6_NO_LEVELORDER): the same two heroes keep that order in every frame, their throws and their point
+  lists. rt_0242 rt 3600, rt_0659 rt 892.
+- P-SILASDROPOFF (2026-12-24, VERIFIED-DECOMP SilasTrackTarget.Process @0x180cdc970, Target.set_bloon 58.2 @0x180d06c90, RRBTD6_NO_SILASDROPOFF): a
+  Silas shot that loses its Target gets an all-zero one, the aimed circle's offset too; a bounce later then aims at the centre. (A bounce with the
+  Target still valid keeps the offset: set_bloon changes only the bloon.) rt_0597 rt 1017.
+- P-SILASREADPOS (2026-12-24, VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0, RRBTD6_NO_SILASREADPOS): corrects P-SILASLASTPOS, the dead Target's
+  spot is the one the throw read. rt_0677 rt 999, still cov_pair_059.
+- P-SILASCARRYZ (2026-12-24, recording, RRBTD6_NO_SILASCARRYZ): a carried bloon seen at its spot of a frame ago is seen at that height. rt_0627 rt 3934.
+- P-SHAREDTYPEIN (2026-12-24, VERIFIED-DECOMP PressTheGridsTogether 58.2 @0x181130be0, RRBTD6_NO_SHAREDTYPEIN): corrects P-SHAREDTYPE. Silas
+  6+'s shared range counts only Ice Monkeys and himself for inRange, but any tower's entry for line of sight and camo. rt_0651 rt 80, rt_0100 rt 166.
+- P-MAPEVENTLISTS (2026-12-24, VERIFIED-RECORDING R lines, RRBTD6_NO_MAPEVENTLISTS): the onlyTargetPathsWithBloons lists of a new round are made
+  after the map's round-end events, so on the paths these open. rt_0096 rt 999 (Town Centre, round 71).
+- P-LEVELABILLISTS (harness order, 2026-12-24, RRBTD6_NO_LEVELABILLISTS): P-LEVELORDER for the second hero's ability lists. rt_0659 rt 892.
+- Off/on (1fb895269, 137m32) of LATEHEROLISTS, LEVELORDER, RECPLACEDLIVES, SILASDROPOFF, SILASREADPOS, SILASCARRYZ over the two-hero and team files,
+  _simk_silas 40/40, _zz_rtf 97/588, cov_pairs 82/216, cov_bosses 2/53: rt_0242, rt_0597, rt_0627 newly match, none newly differ.
+- P-HEXDESTROY (2026-12-24, VERIFIED-DECOMP ArriveAtTarget.OnBloonDestroyEvent 58.2 @0x180facb50, RRBTD6_NO_HEXDESTROY): a bloon that dies under Ezili's
+  hex is destroyed like any other, so shots flying at it are retimed to its last spot. rt_0609 rt 1199.
+- P-STOREDHELD (2026-12-24, VERIFIED-DECOMP Weapon.Emit 58.2 @0x180f40350, Target.get_IsValid @0x180d06b60, RRBTD6_NO_STOREDHELD): a Skywarden's bolt whose
+  bloon Psi took during the windup is thrown at the stored spot, from that spot's height, with no bloon. rt_0696 rt 318, rt_0416 rt 294.
+- P-GALVSLOWDOWN (2026-12-24, GalvanizedBehavior.ProjectileFilter @0x180fef1f0 + recording, RRBTD6_NO_GALVSLOWDOWN): a galvanized bloon's magnet turns the
+  Skywarden's slowing lashes (4-1-0: Plasma) as well as straight shots. rt_0688 rt 884.
+- P-LTZONEPOP (2026-12-24, process order as P-ZONELATEPOP, VERIFIED-RECORDING, RRBTD6_NO_LTZONEPOP): a pop by lightning, which hits in its own Process, is met
+  by an older tower's slow zone the next frame only. rt_0401 rt 648, rt_0383 rt 133.
+- P-RIMEBYPASS (2026-12-24, as P-CHILLFROZEN, VERIFIED-RECORDING, RRBTD6_NO_RIMEBYPASS): Silas's Rime goes by the damage type of the DamageModel itself, so a
+  Skywarden x-x-1's Sharp shots, which hurt frozen bloons, get no bonus. rt_0138 rt 359. The 1- and 2-tier shots need the exporter's wider
+  `immune_bypass` (new game_data step); 3-0-3 and up have it already.
+- P-RETIMEFLIGHT (2026-12-24, VERIFIED-DECOMP ArriveAtTarget.Process 58.2 @0x180face00, RRBTD6_NO_RETIMEFLIGHT): a shot retimed as its bloon dies collides
+  again only from its new arrival frame. rt_0561 rt 153. Not yet proven off/on.
+- P-DRUIDWRATHSTART (2026-12-24, VERIFIED-DECOMP DruidOfWrathBuff.OnRoundStart 58.2 @0x18104eeb0, OverrideMaxStacksAndPops @0x181045780, RRBTD6_NO_DRUIDWRATHSTART):
+  Obyn from level 18: each round every Druid x-x-3+ on the map starts with 200 damage of attack speed (all its stacks), kept till 2 s after its first hits.
+  rt_0240 rt 22, rt_0225 rt 63. Data: `druid_wrath_start` (game_data 144). Not yet proven off/on.
+- P-COLDCHAIN (2026-12-24, VERIFIED-DECOMP ColdChainBuff.ApplyBuff 58.2 @0x181033ce0, its Mutate @0x18155c620, RRBTD6_NO_COLDCHAIN): Obyn from level 18: the
+  frozen-bloon bonus of every Skywarden x-x-3+ on the map counts for Black, White, Purple, Lead and Zebra too. Data: `cold_chain` (game_data 144). No
+  recording picked it out yet; not yet proven off/on.
+- P-WATERLAST (2026-12-24, DERIVED from Mutable.AddMutator 58.2 @0x181275420 (in at count / 2, P-RANGEORDER), ATR lines agree; PlacementAreaTypeRangeBuffModel.GetMutator 58.2 @0x1815a4c50 has priority 1 too,
+  RRBTD6_NO_WATERLAST): a Mermonkey's x 1.3 on water multiplies what a support adds to its range. rt_0671 rt 1 (45.5, not 44.6).
+- 2026-12-24 off/on, build 3a8bbca98: LATEHEROLISTS LEVELORDER LEVELABILLISTS RECPLACEDLIVES SILASDROPOFF SILASREADPOS SILASCARRYZ SHAREDTYPEIN MAPEVENTLISTS
+  SHARDLIFE OFFSETSTANDZ CASCADETIER over _zz_rtf cov_pairs _simk_silas update58 full140 _zz_mix1 _zz_wide: +7 (cov_pair_054 rt_0100 0242 0413 0444 0597 0627), none lost.
+- 2026-12-24 off/on, build d306cac3d, data 144simk: HEXDESTROY STOREDHELD GALVSLOWDOWN LTZONEPOP RIMEBYPASS over _zz_rtf cov_pairs _simk_two _simk_sky _simk_silas:
+  rt_0138 and silasfreeze_l5_skywarden003_r40 newly match, none lost.
+- P-WLCAMOLIST (2026-12-24, VERIFIED-DECOMP SortedListLite.Add as P-WLLISTORDER; BM / WM lines, RRBTD6_NO_WLCAMOLIST): a lashed bloon's mutator list stays
+  known as its CamoBlock comes or goes, and the older Wind stays the carry's model when that list has it first. rt_0427 rt 964.
+- P-ZONELATEMOAB (2026-12-24; on by default since 2026-12-25, `RRBTD6_NO_ZONELATEMOAB`; VERIFIED-DECOMP: only Zoned<Bloon>.Process 58.1 @0x1829b7710 tests the filter and calls BloonEnter; update58/lg_87 rt 3307): a MOAB popped after the turn of a zone that leaves MOABs
+  out makes its first Ceramic step without the zone's slow. rt_0145 rt 1060.
+- P-LASHFROZEN (2026-12-24, VERIFIED-DECOMP Windlash.Collide 58.2 @0x18101e160 -> Bloon.WillDamageBloon @0x1812f66c0, as P-CHILLFROZEN; WI lines,
+  RRBTD6_NO_LASHFROZEN; needs `immune_bypass` of data step 144): a Skywarden x-x-1's shot pops a frozen bloon without lashing (or galvanizing) it, and
+  keeps its first-hit wind for the next. rt_0671 rt 626.
+- P-INTVNEWCOPY (2026-12-24, HYPOTHESIS, OFF) is replaced by P-INTVUNFILED (on; VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): over _toplevel, cov_pairs,
+  cov_paragons, _zz_mix1, _zz_wide nothing newly differs with it, rt_0170 and rt_0189 newly match.
+- P-CARRYGONELATE (2026-12-24, VERIFIED-DECOMP CarryProjectile.OnDestroy 58.2 @0x181320a10, extends P-CARRYGONENOW, RRBTD6_NO_CARRYGONELATE): an Icicle whose bloon is popped after the frame's collisions is gone at
+  that frame's end too (CarryProjectile.OnDestroy). rt_0077 rt 2244.
+- P-ZONENAMETWIN (2026-12-24, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, RRBTD6_NO_ZONENAMETWIN): two Spirit of the Forest
+  druids of different crosspaths put the Middle zone's DamageOverTime on under two mutator ids but one behaviour name: when the older one's zone is left,
+  its behaviour takes the other's model and ticks at once (rt_0621 rt 426, BD lines); the entry side (a new one placed before the old) follows from the
+  same code, no recording seen.
+- P-SPENTASKS (VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30, CollideBloons @0x180fb1290): a shot that
+  stays at 0 pierce (ignorePierceExhaustion, `keep_spent`) still has the next bloon in reach see its contact (PreCollision: one
+  synced draw with Silas's or Jones's map-wide IgnoreDmgImmunity), then its loop ends. Recording rt_0164 rt 1425, the Wizard's Wall of Fire.
+- P-INTERVALDEGREE (2026-12-24, VERIFIED-DECOMP Tower.GetTotalRateModifier 58.2 @0x180c0ef90, RRBTD6_NO_INTERVALDEGREE): the rate a buffed
+  CreateProjectileOnInterval goes by is over the game model's own tower, so a Paragon's degree counts: an Ice Paragon's ShardSpawner every 7
+  frames at 141 / 240, not 12. cov_boss_lych_elite_t5 rt 195, bloonarius_elite_t4 rt 203, cov_par_icemonkey_*.
+- P-MADEWATER (2026-12-24, VERIFIED-DECOMP Map.ZoneAllowsPlacement 58.2 @0x1812a1380, CreateNearbyWater.IsInZone @0x18103f860, data: `pool_fx`, step 156,
+  RRBTD6_NO_MADEWATER): land within 32 of a Mermonkey 5-x-x takes water towers (placing, pets, RandomPosition), and a Mermonkey there has her water
+  range (ApplyBuff @0x1810dc570, area type 6). cov_late_r175 rt 1.
+- PROVEN (2026-12-24, build 3e88a55ec, data 151simk = 148 + create_water patched in by hand, one off/on for all ten): P-WATERLAST P-LOSTLIFTKIND P-WLCAMOLIST P-ZONELATEMOAB P-LASHFROZEN P-CARRYGONELATE P-ZONENAMETWIN P-SPENTASKS P-INTERVALDEGREE P-MADEWATER
+  over _zz_rtf (206 -> 210 of 588), cov_pairs (135 -> 136 of 216), cov_bosses, cov_paragons (22 -> 23 of 40), cov_late, cov_modes, cov_shop, _simk_two (30 -> 34 of 120),
+  _simk_sky / merm / druid / ice / silas, full140, _zz_mix1 (612 of 618), _zz_wide (754 of 776): newly match cov_pair_061, cov_par_icemonkey_low, rt_0164, rt_0358, rt_0427,
+  rt_0655; none newly differ. Not split by switch, so a rule whose own recording isn't in that list is only shown to do no harm.
+  range (ApplyBuff @0x1810dc570, area type 6). cov_late_r175 rt 1. Not yet proven off/on.
+- P-ARROWSPEED (2026-12-24, VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130, as P-SPEEDADDDESC, RRBTD6_NO_ARROWSPEED): Thunder Charge's + 200 (and a
+  support's speed) reaches a Windlash's arrows and WindVacuum too. cmb0018 rt 1173. Not yet proven off/on.
+- P-ORDERBASE (2026-12-24, RRBTD6_NO_ORDERBASE): P-RANGEORDER's mutator list also decides when P-MERMRANGEORDER keeps the
+  Village's part in `range_base`. For cmb1808 (totem 44.935, not 44.65) and cov_pair_053 (37.1, not 37.415).
+- P-ZONESTAMP, second form (2026-12-26, ON, RRBTD6_NO_ZONESTAMP; IncreaseAttackSpeedWhileAttacking.UpdateRate 58.2 @0x18105ea50, CreateMutators @0x18105e520):
+  the Druid Paragon's 5% a throw is this stack, not DamageBasedAttackSpeed as the first form had it: one kept mutator per count, none at 0, the old one off and
+  then the new one on, each a new model for the zones, at once in the tower's own turn; order by sorted_slot. Bloons first differ, off / on: cov_boss_lych_t3 226 / 485,
+  blastapopoulos_t5 1144 / 1311, dreadbloon_t5 1920 / 2626, cov_par_druid_mid 498 / 516, _low 683 / never; 18 other Druid Paragon recordings match both ways.
+- P-ZONESTAMP (2026-12-24, mechanism VERIFIED-DECOMP, mutator order HYPOTHESIS; OFF by default, RRBTD6_ZONESTAMP=1): a Druid Paragon's zones
+  are made again when its new model isn't stamped with the tower's id as the held one is. See the comment at `zone_stamps`
+  and open-issues.md, "Druid Paragon: its damage zones made again". Only Paragons so far; a 0-5-0 works the same way.
+- P-BREWREFRESHNOW (2026-12-24, VERIFIED-DECOMP order as P-OCREFRESHTICK; RRBTD6_NO_BREWREFRESHNOW): RefreshPierce reads a brew
+  the frame after it lands, not after the tower's next turn (cov_par_icemonkey_mid rt 2906).
+- P-FREEZEMODEL (VERIFIED-DECOMP FreezeModel.get_mutator 58.2 @0x181534d90, one mutator per model object; off RRBTD6_NO_FREEZEMODEL): a
+  freeze thrown from a buffed (brewed, ...) tower model is another mutator than the unbuffed one's, so a pooled bloon object's leftover
+  layer count of the one runs out without taking the other. cov_mode_reverse_1 rt 2171-2191.
+- P-SILASSPEED (VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130; off RRBTD6_NO_SILASSPEED): Thunder Charge's + 200 raises
+  the minimum and maximum speed of Silas's shots. cov_pair_036 rt 630. (It also walks LinearTravel, TrackTargetOrOrbitTower and
+  TravelTowardsEmitTower models: not done, no recording has one under it.)
+- P-BOUNCEDIR (VERIFIED-DECOMP RetargetOnContact.Retarget 58.2 @0x180ffdfe0 sets the Direction; off RRBTD6_NO_BOUNCEDIR): a shot that
+  tracks and bounces (Thunder Charge's ricochet) turns on from the bounce's direction. cov_pair_077 rt 1124.
+- P-SILASINVULN (VERIFIED-DECOMP SilasTrackTarget.UpdateRotation 58.2 @0x1810036d0, Target.get_IsValid @0x180d06b60; off
+  RRBTD6_NO_SILASINVULN): Silas's shot doesn't turn to a bloon Psi or Pat holds, it keeps its direction and its Target. rt_0473 rt 679.
+- P-FORCEDSTILL (2026-12-25, harness only, `logic_forced_still`): a start tower the recorder forced stands on no area (`# placedarea` -1), so
+  Geared's catch-up doesn't mark it on the move. RRBTD6_NO_FORCEDSTILL.
+- P-LEVELFIRSTLIST (2026-12-25, VERIFIED-DECOMP TargetTrack.Initialise 58.2 @0x1811325b0): a hero with no track list yet also waits for the round's
+  XP, so the first list its level brings is shuffled twice (rt_0096). RRBTD6_NO_LEVELFIRSTLIST.
+- P-LEVELLISTSLOT (2026-12-25, VERIFIED-DECOMP, P-LEVELLISTTURN's process list; rt_0122 rt 2, rt_0539 rt 1789): of two heroes levelled before the first frame, the first one's
+  ability lists come before the second's new attacks. RRBTD6_NO_LEVELLISTSLOT.
+- P-NOWEAPONDIR (2026-12-25, VERIFIED-DECOMP FrozenBurial.Process 58.2 @0x181168820, Emission.GetDirection @0x180f2e790): Silas's Burial and Cascade
+  emit with no weapon, so the shot's Direction is its place normalised, and a Vortex's Reflect draws for it. RRBTD6_NO_NOWEAPONDIR.
+- P-SPEEDSLOT (2026-12-25, VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420, RangeSupport.MutatorTower.Mutate @0x1810a3210): replaces P-SPEEDFIRST's
+  guess. A + range divides its extra lifespan by the speed that holds at its place in the mutator list, where each new mutator goes in at count / 2.
+  A sub-tower's list starts with its maker's, in order, without what leaves sub-towers out (CreateTower.Exhausted @0x180fd4f30 re-adds the entries
+  with +0x1e set): lg_24 rt 6319 range first, rt_0593 rt 943 speed first. rt_0122 rt 596:
+  two + 3 ranges, Thunder Charge's speed lands between them. RRBTD6_NO_SPEEDSLOT.
+  Call to Arms has priority 10 (CallToArmsModel.get_Mutator @0x1815d6860) and stays in front, the others 1.
+- P-FREEZESECONDARY (2026-12-25, VERIFIED-DECOMP MultiEmission.Emit 58.2 @0x180f378f0, MultiEmissionModel.IsEqualAfterReferenceCheck @0x1815a2dc0,
+  Weapon.UpdatedModel @0x180f43470): narrows P-FREEZEMODEL, which lost cmb1081 (rt 2492). Snowstorm's wave comes from the emission's own model, replaced
+  only when it differs by value, so a buff that doesn't change the wave keeps its freeze's mutator. RRBTD6_NO_FREEZESECONDARY.
+- P-ABILLISTSTART (2026-12-25, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): narrows P-ABILLISTLATE. An ability a tower came with
+  stands in the process list since the tower does, though its list is first made a frame later, so a buff remakes it in the tower's own turn
+  (rt_0279 rt 1192: 11 points, Spike Storm's 4 x 170, then the later factory's 27). RRBTD6_NO_ABILLISTSTART.
+- P-ABILSTAMPTWO (2026-12-25, VERIFIED-DECOMP Ability.Initialise 58.2 @0x181126160, ActivateAttack.Initialise @0x18112a410, Entity.
+  AddBehaviorFromModelAndBox @0x1812730a0; RRBTD6_NO_ABILSTAMPTWO): an ability's attacks are made in the same call as the tower's own, so they
+  have the same stamp (P-ABILATTACKPLACE gave them the frame's, one too late with two levelled heroes). rt_0597 rt 1135, rt_0095 rt 942.
+- P-SKYRANGESLOT is gone: pubsync's P-RANGEORDER with P-WATERLAST gives rt_0260's 52.2665.
+- PROVEN (2026-12-24, build c0ddac72f, data 144simk2, one off/on for all): P-HEXDESTROY, P-STOREDHELD, P-GALVSLOWDOWN, P-LTZONEPOP, P-RIMEBYPASS, P-RETIMEFLIGHT,
+  P-DRUIDWRATHSTART, P-COLDCHAIN over _zz_rtf (131 -> 136 of 588), cov_pairs (88), _simk_two (22 -> 24 of 120), _simk_sky (113 of 114), full140 (82 of 82),
+  _zz_mix1 (611 of 618), _zz_wide (754 of 776): newly match rt_0138, rt_0225, rt_0505, rt_0561, silasfreeze_l5_skywarden003_r40; none newly differ.
+- P-SEEKTARGETPOS (2026-12-24, `RRBTD6_NO_SEEKTARGETPOS`, VERIFIED-DECOMP CreateProjectileOnExpire.Expired 58.2 @0x180fca970): the Bomb Paragon's ExplosionFinal goes off where the bloon its missile steers for began the frame, not at the missile (cov_par_bombshooter_mid rt 1357, cov_boss_phayze_t5 rt 1167; found by sim-bosses).
+- P-STOREDINVULN (2026-12-24, `RRBTD6_NO_STOREDINVULN`, VERIFIED-DECOMP Target.get_IsValid 58.2 @0x180d06b60, Bloon.get_IsInvulnerable @0x1812f7290): narrows P-STOREDHELD to invulnerable bloons; one on a covered stretch of track is still a valid Target (cmb0783 rt 881, DarkCastle).
+- P-MOABCANCELFILTERS (2026-12-24, `RRBTD6_NO_MOABCANCELFILTERS`, VERIFIED-DECOMP Attack.GetVisibleTargets 58.2 @0x1810d7db0 with filterTarget, FilterTarget @0x1810d5f70): MOAB Assassin isn't cast at a bloon its attack's filters refuse (rt_0133 rt 2675, a DDT without camo).
+- P-STRONGOFFCAMO (2026-12-24, `RRBTD6_NO_STRONGOFFCAMO`, VERIFIED-DECOMP TargetStrongPrioCamo.GetTarget 58.2 @0x18112f370, OrderByCamoThenStrong @0x18112f660): Strong with the camo priority on takes a carried bloon over a weaker one on the track too, as P-STRONGOFF (cov_target_3 rt 783).
+- BOSS BATCH, RULES BY EVIDENCE (2026-12-24). Only what the decompile backs is on. OFF by default, seen in recordings only
+  (`RRBTD6_<NAME>=1` turns one on; BLASTZONEFRAME is on again, see its entry): BOSSROUNDPILES, DEFERAIR, DEFERNEWER, LEVELLISTTURN, SACRIFICEMAKE, SKULLINSTANT,
+  REFLECTSTART, REFLECTBLOCKER, WRATHOFFPAY (replay harness), TOTEMOWNRANGE (now P-IGNOREMUTATORS). LATER THAT DAY all of these but DESTROYNOEMIT were found in the
+  decompile and are on (research/sim/unproven-rules.md; DEFERNEWER is in P-DEFERCHAIN). DESTROYNOEMIT is off because it loses 39 Ninja recordings.
+  (`RRBTD6_<NAME>=1` turns one on; BLASTZONEFRAME, BOSSROUNDPILES and WRATHOFFPAY are on again, see their entries): DEFERAIR, DEFERNEWER, LEVELLISTTURN, SACRIFICEMAKE,
+  TOTEMOWNRANGE (REFLECTSTART has a decompile too since: on) (SKULLINSTANT and REFLECTBLOCKER have a decompile since: on).
+  Decompile found for (58.2; these stay on): SINGLEFRESH (AddBehaviorToSingleBloon.Initialise @0x180fa7820 clears hasCollided),
+  CTAPARAGON (Tower.AddMutator @0x180d084c0: a Paragon takes only an isArtifactMutator one), BOSSNORAMP
+  (ProgressiveDifficultyManager.ChangeSpeedAndHealth @0x1812e5460 skips isBoss, isFixedMaxHealth and two tag bits, read as the Boss tag's),
+  SENTRYLATE (ParagonTower.UpdateDegree @0x181087860 destroys the child towers), CHILDCAMO (CreateProjectileOnExpire.Expired
+  @0x180fca970 emits the projectile in its own model), SPAWNHITORDER (DamagePercentOfMax.Initialise @0x180cb5c20: one listener per
+  shot), COMANCHEDRAW (ComancheDefence.Process @0x181039080 makes the helis), LEVELSUPPORTS (Entity.AddBehaviorsOrUpdateModels
+  @0x1812735f0), TARGETUNFILED and FILEDNEXT (Path.Process @0x1812af4b0 files every bloon that is on the track, moved or not).
+- P-SUBZONEFIRST (2026-12-24, process list in creation order, RootObject.Create 58.2 @0x181279bf0; RRBTD6_NO_SUBZONEFIRST): a sub-tower's
+  support zone made in one frame processes in the next one before any newer sub-tower, so its mutator is on that one's first shot:
+  cov_late/cov_late_r121 rt 2, the Trance Totem's Conch (+ 3 pierce) on the Phoenix, by way of its Wizard. Off/on on 85d914c79: cov_late 0/12, cov_pairs 96/216, _zz_wide 754/776,
+  combo 16/17, no result changes; r121's first pierce difference goes from rt 2 to 287.
+- **P-PIERCELIST** (`Buff::model_hash`, RRBTD6_NO_PIERCELIST): PierceSupport's + pierce (@0x1810a2fc0) is a model change like the other supports, so the track
+  points (Caltrops, acid pools, Spike Factory) are made again; it fell out of the signature when P-PIERCEALL moved it to `pierce_all`. Recording
+  cov_bosses/cov_boss_dreadbloon_elite_t2 rt 3: the Trance Totem's Conch on a Ninja-015 and an Alchemist-105, 56 and 27 points.
+- **P-TOTEMZONEFIRST** (`supports_at_for`, RRBTD6_NO_TOTEMZONEFIRST): with P-HEROSET, a hero levelled before the first frame had the Trance Totem's
+  Conch at rt 1, not at 2, and again from 3; the totem is made in its tower's first turn, so its zone comes a frame later. Recording
+  cov_bosses/cov_boss_phayze_t2 (DanD's Net Trap). P-PIERCELIST + P-HEROSET + P-BLASTZONEFRAME off/on on 369d6bf30: cov_bosses 3/53,
+  gaps_boss 587/594, cov_pairs 124/216, paragon 12, ninja 35, alch 35, spike 29, combo 16/17, bad 112/113, hero_maps2 65: none newly differ.
+- OPEN (sim-knowledge): Mermonkey 5-x-x's CreateNearbyWaterModel (water within 32 of it) isn't modelled; cov_late/cov_late_r175: the Piranha
+  of a Beast Handler 5-2-0 stands on land beside the Mermonkey, ours is never made.
+- P-APOPSOR (2026-12-24, `RRBTD6_NO_APOPSOR`, VERIFIED-DECOMP Spawner.Process 58.2 @0x1812b3e60, Simulation.OnRoundEmissionEnd @0x180bf4fc0): in Apopalypse the next round's StartOfRoundRateBuff goes on in the frame of the last round's last bloon, before the towers, not a frame later (cov_mode_apopalypse_0 rt 2812).
+- P-UPSUPPORTNEXT (2026-12-24, `RRBTD6_NO_UPSUPPORTNEXT`, VERIFIED-DECOMP SupportShinobiTactics.Attatched 58.2 @0x1810ce600 makes the support's zone as the behaviour attaches): a support an upgrade adds is on from the next frame, as on placing (cov_economy/cov_cash_07 rt 35243/35244: the Ninja's points shuffled for 0-3-2 and again for its Shinobi Tactics).
+- P-SHREDSAME (2026-12-24, `RRBTD6_NO_SHREDSAME`, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, CallToArmsMutator.Mutate @0x1815d69b0): narrows P-BUFFREMAKE. A behaviour gets a new model only when its own differs by value, so the Bloonscrapper's standing projectile is remade only when a buff changes the shredHit projectile; Call to Arms multiplies its pierce of 0 (rt_0141, cmb0538 0666 0982 2117 3284).
+- MODES BATCH 10 (2026-12-24, claude/sim-modes-later): P-RETARGETEXHAUST to P-SHREDSAME plus eight of batch 9's rules (SCRAPAFTERINTERVAL, SCRAPAFTERBOLT,
+  RETARGETSEEK, SPEEDSLOWLIFE, VIGSPEED, COPYHOLDEFF, SQUEEZESAMESTEP, RETARGETMROT), decompile found. Off/on of all 29 switches, build 07364f862, data 145, 23 sets:
+  28 recordings newly match, none newly differ. Then five without a proof went OFF: RETARGETEXHAUST, PARAGONORBIT, SPAWNGLOBALLAST, DOTKILLWHOLE, SCRAPPOPFILED.
+  That gives up seven of the 28 (build d5f403d01): combo7_ninja_paragon_pop, cov_pair_018 (1332), cov_par_boomerangmonkey_mid (434), cov_par_ninjamonkey_high,
+  cov_par_ninjamonkey_mid (961), lg_19 (7675), rt_0355 (1218). cmb0783 and cmb3907 were not replayed on that build.
+- P-LASTREADLIFT (2026-12-24, `RRBTD6_NO_LASTREADLIFT`, VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0: a destroyed bloon's Target gives its LastPosition,
+  +0x34, as last read; BaseEmit @0x180f2dd80): a throw whose Target died in the windup is raised to the height P-LOSTLIFT keeps, not to the one it died at. Replaces
+  P-GONELIFT and P-SCRAPLIFT's part for the throw (each alone hid the other). mapmech_luminouscove_cave_r1 rt 2112.
+- P-STOREDINVULN (2026-12-24, `RRBTD6_NO_STOREDINVULN`, VERIFIED-DECOMP Target.get_IsValid 58.2 @0x180d06b60, Bloon.get_IsInvulnerable @0x1812f7290): narrows P-STOREDHELD to invulnerable bloons; one on a covered stretch of track is still a valid Target (cmb0783 rt 881, DarkCastle).
+- P-COPYLAYERS (2026-12-24, OFF, `RRBTD6_COPYLAYERS=1`: it moves cov_mode_magiconly_1 from rt 580 to 587 but loses cmb3818 rt 2079; VERIFIED-DECOMP in part Bloon.CopyMutatorsFromBloon 58.2 @0x1812ef650): a copy gets the layer entries in list order and
+  its equal mutators the other way round, so the layers stay with the place and the first listed goes first. cov_mode_magiconly_1 rt 562 (two Mermonkey freezes).
+- P-DRONEOFFTRACK (2026-12-24, `RRBTD6_NO_DRONEOFFTRACK`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): the off-track bloons (wind, trance, claws) come
+  after the segments' in the list an Etienne drone's Strong order sorts. cov_mode_deflation_1 rt 737. Their order among themselves (grid) is inferred.
+- P-SHAREDTOWERPOS (2026-12-24, `RRBTD6_NO_SHAREDTOWERPOS`, VERIFIED-DECOMP Attack.InitTargetPathSegments 58.2 @0x1810d8100, GetPathSegmentsInRange @0x1810d6ab0):
+  the shared grid (Silas) has an air unit's segments round its pad, never where it flies. cov_mode_standard_easy_1 rt 5143.
+- Merge note (2026-12-24): P-SPEEDSLOWLIFE went into sim-heroes-maps' P-SLOWCOPY (`RRBTD6_NO_SLOWCOPY`), and its P-MOABCANCELFILTER into P-MOABCANCELFILTERS
+  (`RRBTD6_NO_MOABCANCELFILTERS`): the same rules found twice.
+- P-RODFIRST (2026-12-24, VERIFIED-DECOMP Bloon.RecieveDamage 58.2 @0x1812f43d0; RRBTD6_NO_RODFIRST): a hit tells the towers
+  (UpdateTowerAndStats, so LightningRodManager.OnBloonDamaged) before it degrades the bloon, so a rod's Lightning is made before
+  what the pop sends out (EmitOnPop, EmitOnDestroy): cov_late/cov_late_r101 rt 220, Lightning 4720 then Linger 4731. Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r101 222 -> 1305.
+- P-STOREDINVULN (2026-12-24, `RRBTD6_NO_STOREDINVULN`, VERIFIED-DECOMP Target.get_IsValid 58.2 @0x180d06b60, Bloon.get_IsInvulnerable @0x1812f7290): narrows P-STOREDHELD to invulnerable bloons; one on a covered stretch of track is still a valid Target (cmb0783 rt 881, DarkCastle).
+- P-RANDPOSHEIGHT (2026-12-24, VERIFIED-DECOMP RandomPosition.CheckPositions 58.2 @0x1811077c0; RRBTD6_NO_RANDPOSHEIGHT): a thrown sub-tower's
+  spot keeps the terrain height of when the spots were listed: rt_0099 rt 301, an Engineer's Sentry thrown to a spot Sanctuary's
+  platform (1 up) stood on then. Off -> on (first differing rt, build 32b070a23, data 145): rt_0099 302 -> 1026.
+- P-EATEMIT (2026-12-24, VERIFIED-DECOMP EatBloon.Collide 58.2 @0x180fdf570 -> Bloon.Damage; RRBTD6_NO_EATEMIT): a bloon a trap eats sends out
+  its mutators' EmitOnPop and EmitOnDestroy shots: cov_late/cov_late_r101 rt 402, a glued MoabFortified leaves its Linger. Off -> on (first differing rt, build 32b070a23, data 145): cov_late_r101 403 -> 1305.
+- P-ACIDTWICE (2026-12-24, VERIFIED-DECOMP AcidPoolEmission.OnEmit 58.2 @0x180f260e0, Entity.AddBehaviorsOrUpdateModels @0x1812735f0; RRBTD6_NO_ACIDTWICE): an Alchemist that leaves 0-1-2 counts its
+  always-pooling potions from 0 again: its throw has one AcidPoolEmission there and two on every other x-x-2 and later tier, and the last one decides. pending/cov_economy/cov_cash_04 rt 71762. It moves the file's first difference to rt 73036 (a Buccaneer).
+- P-RECSAMEFRAME (2026-12-24, replay harness only; RRBTD6_NO_RECSAMEFRAME): of several upgrades recorded for one tower in one frame, one that the recording's own cash shows was not paid is skipped (what was
+  left didn't cover it, and the frame's drop is less than with it): the recorder (SimRecorder UpgradeChecks) judges by the model's name a frame later, so it logs a refused one as done when another went
+  through. Never by the clone's cash, so a wrong income still shows. pending/cov_economy/cov_cash_01 rt 50453 (Farm x-3-x, 3650 with 3232 cash), _11 rt 48224.
+- P-RECPADPLANE (2026-12-24, replay harness only; RRBTD6_NO_RECPADPLANE): a Heli Pilot set down between two frames, still at height 0 on its pad, may be missing in the clone's positions for that frame. pending/cov_economy/cov_cash_10 rt 46591. Off -> on (first differing rt, build 32b070a23, data 145): cov_cash_10 matches.
+- P-STALEINORDER (2026-12-24, the process list's order, as P-EXPIRESORT; RRBTD6_NO_STALEINORDER): the blast of an expiring shot whose target is gone waits for the frame's spawn only when there is one (the new
+  bloon may take the target's object); else it goes off in creation order. pending/_toplevel/rt_0099 rt 874: a Submarine 1-5-0's missile before three newer Bomb Shooter clusters. Off -> on (first differing rt, build 32b070a23, data 145): rt_0099 876 -> 1026.
+- P-SINGLEFREE (2026-12-24, VERIFIED-DECOMP Projectile.FilterBloon 58.2 @0x180fb1f10; RRBTD6_NO_SINGLEFREE; replaces P-SINGLEANY): the Ballistic Missile's SingleTarget has no filter: its FilterAllExceptTargetModel
+  is in ProjectileModel.filters only, and the hit check asks the projectile's behaviours alone (a ProjectileFilterModel, which it lacks). It takes the first bloon it meets, target alive or not. _toplevel/rt_0099 rt 928. Off -> on (first differing rt, build 32b070a23, data 145): rt_0180 954 -> matches, also rt_0277, 0436, 0487, 0500.
+- P-MORPHSTAMP (2026-12-24, corrects P-MORPHORDER; RRBTD6_NO_MORPHSTAMP): the forms of a Total Transformation used between two frames are younger than the bloons the frame before popped out, so those have moved when the
+  forms aim. cmb0898 rt 3230. 3ca7dc2f2, data 148: cmb0898 and rt_0536 both match.
+- P-ZAPSAMPLE (2026-12-24, corrects P-ZAPTIE, CollisionGrid.GetInLine 58.2 @0x182abfb70 and a stable OrderBy; RRBTD6_NO_ZAPSAMPLE): of bloons equally far along a rod's zap, the one met by an earlier sample of the line comes first;
+  only those of one sample go by their place in the cell. lych_sky_050 rt 2943. The towers' own lines (the `place` tie in the plain Line emission) still ignore the sample. 3ca7dc2f2, data 148: lych_sky_050 and cmb2565 both match.
+- P-OVERTIMEPLACE (2026-12-24, `RRBTD6_NO_OVERTIMEPLACE`, process list order, recording-backed): a volley that goes on (EmissionOverTime) of
+  an attack an upgrade brought acts after the towers that were there by then, not at the start of its own tower's turn
+  (cov_par_snipermonkey_low rt 3001, _mid rt 2493: the Village's two draws come before the Sniper Paragon's crate).
+- P-ABILATTACKPLACE (2026-12-24, `RRBTD6_NO_ABILATTACKPLACE`; ActivateAttack.AddProcess 58.2 @0x181129860, RootObject.add_process
+  @0x181281750): an ability's attacks have their place in the process list from when the ability came, not from its use.
+- P-ZONESTANDS (2026-12-24, `RRBTD6_NO_ZONESTANDS`; Zoned.Process 58.1 @0x1829b7710): a heli that stands still keeps its list of helis
+  near it (cov_pointer/cov_pointer_11 rt 39: the 2-0-5's Comanches, on the Heli since rt 1, are pushed off it on their first move).
+- P-CDREFRACBEFORE (2026-12-24, `RRBTD6_NO_CDREFRACBEFORE`, recording-backed): the fraction a landing brew takes (P-CDREFRACBREW) is of the
+  cooldown before that frame's count (cov_late_r135: Special Poperations at 496, not 495; rt_0665's Blade Maelstrom stays at 395).
+- P-HELDCHILDSEEK (2026-12-24, `RRBTD6_NO_HELDCHILDSEEK`, recording-backed): a homing dart (AdoraTrackTarget) older than a bloon popped in a
+  bird's claws steers for where the bird had it as the frame began (cov_shop/cov_powers_3 rt 1305).
+- P-RANDPOSZ (2026-12-24, VERIFIED-DECOMP RandomPosition.CheckPositions 58.2 @0x1811077c0, `RRBTD6_NO_RANDPOSZ`): a Sentry spot keeps the
+  terrain height it had when the spots were worked out, also once the platform under it has left (_toplevel/rt_0531, Sanctuary: all 13
+  Sentries land at z 1, a frame sooner than on the bare ground).
+- P-BIRDLETSGO (2026-12-24, `RRBTD6_NO_BIRDLETSGO`, process list order): bloons a Gyrfalcon lets go this frame are no off-track targets any more
+  for an Attack made after the bird (more_combo2/cmb1353 rt 1414, a Sentry).
+- P-OVERTIMEPLACE now covers an ability's volleys too (the Supply Drop of a Sniper Paragon is one): OverTime.place.
+- P-SCRAPBEFORECOPY (2026-12-24, VERIFIED-DECOMP AddToScrapper.OnBloonDegrade 58.2 @0x180fa9dc0, `RRBTD6_NO_SCRAPBEFORECOPY`): the scrap of a
+  hit on a carried bloon draws its three numbers before the copies' Winds draw their distances (_toplevel/rt_0064 rt 463).
+- P-DESTROYTICKBONUS (2026-12-24, VERIFIED-DECOMP as P-HITBONUS, Bloon.ExecuteDamageTask 58.2 @0x1812f1020, `RRBTD6_NO_DESTROYTICKBONUS`): the
+  last tick of a DamageOverTime that goes with its MOAB (or with a stripped bloon) takes the bloon's damage boost (_toplevel/rt_0111 rt 970).
+- P-STRIPDOTHAND (2026-12-24, as P-DOTHANDSEQ, `RRBTD6_NO_STRIPDOTHAND`): a MOAB-class pop that strips the first of two mutators of one
+  DamageOverTime leaves the behaviour going on the second, its lastTick kept (cov_late/cov_late_r141 rt 1159, Glue-250). With more than two, the
+  first one's lastTick, not the last stripped one's (rt_0068 rt 1227).
+- P-LASTBLOCKER (2026-12-24, recording's XS stack + CollisionChecker.Process 58.2 @0x181271b20 before the shot's Process, `RRBTD6_NO_LASTBLOCKER`):
+  a TrackTargetAfterDelay shot still meets a map blocker on the frame its lifespan ends (cov_paragons/cov_par_snipermonkey_mid rt 2492).
+- P-INSIGHTAFTER (2026-12-24, VERIFIED-DECOMP Bloon.WillDamageBloon 58.2 @0x1812f66c0 + recording, `RRBTD6_NO_INSIGHTAFTER`): the Sniper
+  Paragon's P-INSIGHTSPEED is decided after the shot's damage, and not on a bloon that destroyed (cov_paragons/cov_par_snipermonkey_high rt 761).
+- P-GLUEMUTR (2026-12-24, as P-FREEZEMUTR: Mutable.RemoveMutator 58.2 @0x181277250 compares the object, `RRBTD6_NO_GLUEMUTR`): glues of one
+  lifespan but other layer counts are different mutators, so one's leftover entry doesn't end the other (_toplevel/rt_0111 rt 2199).
+- P-FANLATE (2026-12-24, VERIFIED-DECOMP MonkeyFanClub.Mutator..ctor 58.2 @0x18117cd20, as P-BREWLAST, `RRBTD6_NO_FANLATE`): the Fan Club's
+  pierce is added after Call to Arms doubles (cov_late/cov_late_r150 rt 992).
+- P-INSTANTGAMEGRID (2026-12-24, CollisionChecker.Process 58.2 @0x181271b20 as P-INSTANTGRIDMARGIN, `RRBTD6_NO_INSTANTGAMEGRID`): an instant
+  shot with a Target asks the game's grid, so it meets a wind-held bloon popped that frame (cov_late/cov_late_r163 rt 147).
+- P-ABILATTACKPLACE repaired (2026-12-24): an ability's attacks get the stamp of the attacks made with them, not a step later (it broke
+  cov_pairs/cov_pair_149 and cov_pair_205).
+- P-PSIKEEPMARK (2026-12-24, VERIFIED-DECOMP Bloon.RemoveAllMutators 58.2 @0x1812f46c0, `RRBTD6_NO_PSIKEEPMARK`): a bloon Psi takes keeps the
+  mutators a pop doesn't remove (Desperado's marks, Glue Storm's; cov_late/cov_late_r141 rt 273, 1171).
+- P-HELDTARGET (2026-12-24): dropped at the merge with claude/heroes-hand, whose P-INVULNTARGET, as widened there (`RRBTD6_NO_INVULNHELD`, `RRBTD6_NO_INVULNGRAPPLE`) is the same rule.
+- P-EMITPIERCE (2026-12-24): dropped at the merge with claude/heroes-hand, whose P-DESCMORE is the same rule.
+- P-WINDUNRAW (2026-12-24, VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0, as P-STRIPRAW, `RRBTD6_NO_WINDUNRAW`): a Wind put on a stripped
+  bloon makes its slows and burns count again (rt_0064 rt 466). Not replayed yet.
+- P-STOREDINVULN (2026-12-24, `RRBTD6_NO_STOREDINVULN`, VERIFIED-DECOMP Target.get_IsValid 58.2 @0x180d06b60, Bloon.get_IsInvulnerable @0x1812f7290): narrows P-STOREDHELD to invulnerable bloons; one on a covered stretch of track is still a valid Target (cmb0783 rt 881, DarkCastle).
+- P-BOUNTYEVENTS (2026-12-24, `RRBTD6_NO_BOUNTYEVENTS`, VERIFIED-DECOMP CashPerTowerInRange.OnBadPopped 58.2 @0x181155e10, OnBossSkull @0x181155e70;
+  raised by Bloon.Degrade @0x1812f0160 / DestroyBloon @0x1812f0db0 for a Bad-tagged bloon, not a Tombstone, and HealthPercentTrigger.Trigger @0x181352a20):
+  the Druid Paragon's Jungle's Bounty pays x 0.5 as a BAD pops and x 2.5 at each of a boss's skulls (model badPopMultiplier, bossSkullMultiplier; 0 for
+  ordinary Druids). cov_boss_lych_t4 rt 254, + 130. NEEDS game_data step 149 (`bad_pop`, `boss_skull`): with older data it does nothing.
+- P-SPIRITAFTERBOSS (2026-12-24, `RRBTD6_NO_SPIRITAFTERBOSS`, VERIFIED-RECORDING, order VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180c0c130): a boss
+  out before a Spike Factory Paragon was made takes its turn before that Paragon's ring grows, so the boss's thrown bloon draws first.
+  cov_boss_bloonarius_elite_t3 rt 777 / 795. It only went wrong where no younger attack had already brought the boss's turn forward. Only in
+  frames whose ring draws (in every frame it made cov_boss_phayze_t4 differ from 424 on).
+- P-DASHLOSTTGT (2026-12-24, `RRBTD6_NO_DASHLOSTTGT`, VERIFIED-DECOMP DashForwardsAction.PreCollision 58.2 @0x181365a30): the dashing Phayze expires
+  every damaging shot whose Target names a bloon, and a bloon already popped when the shot was thrown still counts (as P-DASHDEADTGT for blasts);
+  so do the children of such a shot. cov_boss_phayze_t4 rt 544, four Juggernauts.
+- 2026-12-24: P-ONLYCAMOAIM (`RRBTD6_NO_ONLYCAMOAIM`; VERIFIED-DECOMP Targetting.QuickTargetCheck 58.2 @0x18131b7a0): with only camo bloons on the map an attack that can't target camo has no targets, a Sub without Advanced Intel too (P-INTELOFFTRACK let it fire: cov_pair_067 rt 936). Replayed on 905ac1af0 (cov_pair_067, cov_powers_0 / _1 and cov_map_coveredgarden_r78 past those frames).
+- 2026-12-24: P-THRIVEPLANE (`RRBTD6_NO_THRIVEPLANE`; Thrive.Activate @0x180f42a60): Thrive's mutator makes the towers' planes pick their path again (cov_powers_0 rt 1100). P-DARTTIMEMOVE (`RRBTD6_NO_DARTTIMEMOVE`; VERIFIED-DECOMP TowerTimeSlowMutatorClass.Mutate 58.2 @0x18145d260): Dart Time slows planes and Helis too (cov_powers_1 rt 1101). Replayed on 905ac1af0 (cov_pair_067, cov_powers_0 / _1 and cov_map_coveredgarden_r78 past those frames).
+- 2026-12-24: P-CYCLEFORWARD (`RRBTD6_NO_CYCLEFORWARD`; VERIFIED-DECOMP CycleAreasAction.PerformAction @0x180f7b680): Covered Garden's open window goes (round - 1) % 4 through lower left, upper left, upper right, lower right; the clone went backwards, right only in odd rounds. AA lines of 40 recordings; cov_map_coveredgarden_r78 rt 1. Replayed on 905ac1af0 (cov_pair_067, cov_powers_0 / _1 and cov_map_coveredgarden_r78 past those frames).
+
+### sim-types: what is on and off by default (2026-12-24, the code decides, not the recordings)
+
+- Off by default, only recordings behind them, no 58.2 decompile (`RRBTD6_<NAME>=1` turns one on; the `RRBTD6_NO_<NAME>` of their entries is gone):
+  P-CDREFRACBEFORE, P-ENDNOFRAC, P-HELDCHILDSEEK, P-PHXNOAREA, P-PLATHELIONCE, P-SENTRYPLACEFRAC, P-SHIELDVIGIL,
+  P-SUBHACKDMG, P-SUBTIMEDMUT, P-SUNACID, P-VIGSPEED, P-VISOFFCIRCLE, P-YOUNGHELIAIM, P-YOUNGOFF.
+- On, by code their entries didn't cite. Creation order of the process list (Simulation.process @0x180bf99d0, RootObject.add_process
+  @0x181281750): P-DEFERCHAIN, P-DEFERPLANE, P-OVERTIMEPLACE, P-PLANEMUTORDER, P-PLANEZONEEND, P-SUBSPINORDER, P-PLANESPINORDER, P-ZONEKINDMOAB,
+  P-ZONEDOTPOP, P-CAMOZONESEEK, P-SEEKDOTLATER, P-LINESPAWNROT. Mutable.ApplyMutation @0x1812758b0 (an equal model is no new model):
+  P-STRIPDOTHAND, P-UNFILTERPLANE. Attack.UpdatedModel @0x1810da040: P-RATECHARGE. IsCollisionValid @0x180fb2dc0: P-HELDSHOTSTAYS.
+  Target.IsValid @0x180d06b60: P-PSIENDSNAP, P-ADORAPSIEND. Map.DestroyArea @0x181295230: P-AREASELLSENTRY. Bloon.SetPath @0x1812f4c10:
+  P-SETPATHFLAG. TowerExpireOnParentDestroyed.TowerDestroyed @0x1810e2d30 (the tower's own parent id): P-SUBMAKER. PierceSupport
+  @0x1810a2fc0 (every GetDescendants<ProjectileModel>): P-DESTROYBUFF. Bloon.GetModifiedBloonDamage @0x1812f1a10: P-HAUNTMARK.
+- P-STARTATE, P-STARTPLATFORM, P-STARTWOWN set up a replay and aren't game rules: on.
+- Proof on b2250a100, data 145p, 14 rules off / on, all sets but full140: newly match cmb1353, cov_par_snipermonkey_low / _mid / _high, rt_0111;
+  none newly differ.
+- Merge note 2 (2026-12-24): sim-types' P-BOUNCELINEZ is P-BOUNCEGRIDZ and its P-BOUNCESEEK is P-RETARGETSEEK (kept: the latter names, `RRBTD6_NO_BOUNCEGRIDZ`,
+  `RRBTD6_NO_RETARGETSEEK`); its P-VIGSPEED (off) is ours (on, proven); P-SPEEDADDDESC and P-RICOCHETDESC are one version with both sides' children.
+- P-ROSAUNFILED (2026-12-24, `RRBTD6_NO_ROSAUNFILED`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, Path.Process @0x1812af4b0): Rosalia's flight
+  doesn't see a child popped out earlier in the same frame. cov_mode_militaryonly_0 rt 4251 (its RM lines; seen at 4305).
+- P-DRONEWEAPONKEEP (2026-12-24, `RRBTD6_NO_DRONEWEAPONKEEP`, VERIFIED-DECOMP DroneSupport.UpdatedModel 58.2 @0x18104c640 -> Mutable.UpdateRootModel): Etienne's
+  drones keep their weapon (last emission, place in the process list) through his level-ups. cov_economy/cov_cash_02 rt 16884.
+- 2026-12-24: P-THRIVEGOLD (`RRBTD6_NO_THRIVEGOLD`; VERIFIED-DECOMP ThriveMutator.Mutate 58.2 @0x181281d20): while Thrive is on, GiveCashOnPop's flat cash and multiplier (Desperado's gold, Lead to Gold) are x cashScale (1.25): cov_powers_0 rt 1113 to 1213. Not a Village's CashIncrease (cov_powers_2 rt 1558).
+- 2026-12-24: P-THRIVEGOLD (now part of P-THRIVETOWERS, `RRBTD6_NO_THRIVETOWERS`; VERIFIED-DECOMP ThriveMutator.Mutate 58.2 @0x181281d20): while Thrive is on, GiveCashOnPop's flat cash and multiplier (Desperado's gold, Lead to Gold) are x cashScale (1.25): cov_powers_0 rt 1113 to 1213. Not a Village's CashIncrease (cov_powers_2 rt 1558).
+- 2026-12-24: P-ICEFRAGFIRST (`RRBTD6_NO_ICEFRAGFIRST`; PROCESS ORDER + RECORDING): an Ice Monkey's orbits start in the frame Silas's support first reaches it, not a frame later. cov_map_highfinance_r78 rt 96, silasfreeze_l5_icemonkey050 / 205_r40 rt 85 / 80. Replayed on 62c243171: these three now match up to the next Frostbite (rt 594 / 400, open-issues.md).
+- 2026-12-24: P-INSTANTPRECOLL (`RRBTD6_NO_INSTANTPRECOLL`; VERIFIED-DECOMP InstantDamageEmission.Process 58.2 @0x180f33bc0, Projectile.CollideBloon @0x180fb0f30): the Sub's Ballistic Missile, which hits nothing itself, still rolls Silas's White Resist (Jones's Black Resist) on its target at launch. cov_map_floodedvalley_r78 rt 44. Replayed on 08e8b4003: that one matches up to rt 594 (Silas's Frostbite, open-issues.md).
+- 2026-12-24, the merge with sim-types: P-SLOWMUTR gave way to its P-STORMMUTR / P-GLUEMUTR (the same rule, glue only: rt_0111), P-ZONEMOABPOP to its P-ZONEKINDMOAB. P-FLAGMOVED holds in a tower's own turn only, not in the collision pass (cmb2948 rt 612). P-CDREFRACBREWEND was in twice (two sessions): once now, `RRBTD6_CDREFRACENDTURN=1` for both (cov_pair_164 rt 3121).
+- On again, now read in the 58.2 decompile (their switch is `RRBTD6_NO_<NAME>` as before; the list above is older):
+  - P-ENDNOFRAC (LineProjectileEmission.Emit @0x180f4db70): emissionAtEnd emits into a pooled list of its own and gives those shots the line's
+    pierce; Weapon.Emit (@0x180f50450) adds fractionalPierce (+0x80) only over the weapon's own created list.
+  - P-SENTRYPLACEFRAC (ActivateAttackCreateTowerPlacement.Initialise @0x18113ac00 / Activate @0x181139f70): the attacks are made once, Activate
+    unpauses them and calls Weapon.Process; only Weapon.Emit writes fractionalPierce, so it lasts from one use to the next.
+  - P-PLATHELIONCE (Map.MoveArea @0x18129c780): Tower.MoveTower over areaTowers, then AirUnit.GroundedMoveBy (@0x18100cd10) over
+    groundedAirUnits, each by the step once.
+  - P-YOUNGHELIAIM, P-YOUNGOFF (Target.GetPosition @0x180d063e0: bloon.Position + the Target's circle offset; Weapon.Emit @0x180f50450 hands the
+    Attack's Target to the emission for every weapon, however it was added).
+  - P-HELDCHILDSEEK (MoveWithAirUnit.Process @0x180ffdbe0): the behaviour on the bloon puts it at the bird in its own turn of the process list, so a
+    shot older than that behaviour still sees the last frame's spot.
+- Still open: P-CDREFRACBEFORE. The CollisionChecker runs first (Simulation.Simulate @0x180bf99d0), before Ability.Process, but whether a brew's
+  Exhausted comes from that pass or from ArriveAtTarget.Process (@0x180face00, after the count) wasn't found.
+- cov_bosses, Ace 5-0-0's ring at rt 131 (six recordings): P-DEFERPLANE fixes it. Build cbc80cc7f, data 148, first position difference on / off:
+  blastapopoulos_elite_t4 146 / 131, blastapopoulos_elite_t5 182 / 131, bloonarius_t4 336 / 131, dreadbloon_t4 382 / 131, lych_elite_t4 424 / 131,
+  phayze_elite_t4 358 / 131. None matches yet.
+- And six more read in the 58.2 decompile, on (`RRBTD6_NO_<NAME>`):
+  - P-SHIELDVIGIL (Bloon.Leaked @0x1812f2f80): with damage above 0 it calls Simulation.TakeDamage, then Tower.OnLivesLost on every tower; what
+    the shield held (TakeDamage @0x180bfbe40) isn't asked.
+  - P-SUBTIMEDMUT, P-SUBHACKDMG (TowerManager.CreateTower @0x180e3b390): a new tower gets each of its parent's TimedMutators with
+    includeSubTowers (+0x1e), removeAt and all. Tower.AddMutatorIncludeSubTowers (@0x180d08150) sets that flag on the parent's;
+    HeatItUpDamageBuff.Expired (@0x180fe6680) and Biohack.Activate (@0x18114a250) add theirs through it.
+  - P-SUNACID (AddAcidicMixtureToProjectileMutator.Mutate @0x181504640): every DamageOverTimeModel under the tower model gets the brew's
+    modifiers (damageModifierModels +0x70); TheBlazingSunModel.burnBehaviorModel (+0x38) holds one.
+  - P-VISOFFCIRCLE (Attack.GetVisibleTargets @0x1810d7db0): calls Targetting.GetTargets (@0x18131ac50), the function behind the tower's own
+    target, so an off-track bloon passes the same grid test (P-OFFTRACKGRID).
+  - P-PHXNOAREA (TowerCreateTower.Process @0x1810e22c0, AbilityCreateTower.Activate @0x181121710): with isAirBasedTower (+0x38) the new tower's
+    area id is the invalid one, not that of the area below (the flag of the Phoenix itself is taken from cmb2368, not read).
+  - P-VIGSPEED (`RRBTD6_NO_VIGSPEED`; VERIFIED-DISASM): VigilanteMutator..ctor (@0x1815b75f0) gives BehaviorMutator..ctor (@0x181271650) priority 1,
+    ProjectileSpeedSupport.Initialise (@0x1810addf0) passes 0, and Mutable.SortMutators puts the higher first: the Vigilante's lifespan is worked
+    out on the speed before the village's.
+- Still off: P-CDREFRACBEFORE. Projectile.Expire (@0x180fb1d20) runs the brew's Exhausted, called from ArriveAtTarget.Process (@0x180face00) in the
+  potion's own turn, so after Ability.Process counted; the recordings (cov_late_r135 rt 36, rt_0665) say before. The one frame may lie in when our
+  cooldown starts instead.
+- Merge with claude/heroes-hand f95b1035d: 39ebc15aa applied P-WARCRYBREW twice (both branches' blocks, one switch; cov_pair_164 rt 1226, pierce 24
+  for 21). 4333020e8 has it once, heroes-hand's version, after Call to Arms' x 2. Don't land 39ebc15aa on its own.
+- sim-combo2, 2026-12-24 (second batch). Build 1023b443c, data 148, P-TIMEDMUTCLOCK, P-RANDTBEST, P-EXPIRECARRYLAG, P-TROJANNOEXTRA, P-CARRYLATEDEATH and
+  P-PINMUTR off / on over _toplevel, cov_pairs, cov_late, cov_paragons, cov_economy, _zz_mix1, _zz_wide: 9 newly match (cov_pair_064, cov_pair_180,
+  rt_0113, 0157, 0274, 0434, 0506, 0535, 0631), none newly differs. Then three more, on (`RRBTD6_NO_<NAME>`):
+  - P-CTAFRAMES (VERIFIED-DECOMP CallToArms.Activate 58.2 @0x18114cca0, Process @0x18114d720): the ability's own lifespan, which keeps it from being used
+    again, counts every frame; its mutator goes by roundTime (P-CTAROUNDS, whose reason was wrong). types_t46/village_050_t46 rt 1318.
+  - P-WHOLELIFT (VERIFIED-DECOMP Bloon.Degrade 58.2 @0x1812f0160, Emission.BaseEmit @0x180f2dd80): a MOAB destroyed whole keeps its model, so a throw at
+    where it was isn't raised by 100. more_combo6/cmb3276 rt 2411 (seen at 2428).
+  - P-EATSTRIP (VERIFIED-DECOMP DestroyOnDegrade.ModifyDamageResult 58.2 @0x181324ec0): a Bloon Trap pays only the first layer of a bloon under Benjamin's
+    Trojan. rt_0647 rt 3867 (0.5, not 47.5), rt_0618 rt 842.
+  - P-BIRDHELDLATE (VERIFIED-DECOMP GyrfalconPattern.UpdateTargeting 58.2 @0x1810fa530): a held bloon newer than the bird that dies of its own damage
+    over time is still carried that frame and let go the next. rt_0280 rt 3817.
+  - P-PETSHUTEND (VERIFIED-DECOMP BeastHandlerLeash.SyncMutators @0x181027b40): Biohack's shut-off on a pet ends with its handler's. cov_pair_068, 085,
+    161 rt 1254, rt_0682 rt 1074.
+  - P-BIRDSETDOWN (VERIFIED-DECOMP Path.Process @0x1812af4b0): a bloon whose wind ends this frame isn't filed on its path yet, so no bird's target.
+    rt_0648 rt 232, rt_0116 rt 2525.
+  - P-BIRDROUTESEG (the same): the bird's search goes by the path and distance filed as the frame began. rt_0399 rt 125.
+  - P-DRONEWINDLAST (VERIFIED-DECOMP Path.Process, Targetting.GetTargets @0x18131ac50, BloonManager.GetTargets @0x18130b070; refines P-DRONEWIND):
+    off-track bloons are a drone's target only after every one on the track. rt_0173 rt 3403.
+  - P-UCAVENDDRAW (VERIFIED-DECOMP UCAV.Process @0x1811a29c0): the UCAV goes and the UAV comes in Etienne's turn, so an Alchemist before him draws
+    MutatedOrder for the UCAV only, one after him for the UAV only. rt_0443 rt 2863 (14 draws, not 15).
+  - P-COSTLIVESLOST (VERIFIED-DECOMP Ability.Activate @0x1811248c0): an ability's cost in lives calls every tower's OnPreLivesLost before it and
+    OnLivesLost after it, as a leak does. rt_0445 rt 1782, Ezili's totem starts a Desperado's Vigilante.
+- P-NOMOABS is on (2026-12-24, `RRBTD6_NO_NOMOABS`; VERIFIED-DECOMP): only FilterMoab (@0x180f308e0) and FilterWithTag (@0x180f32600) override Filter.OnlyTargetsMoab,
+  FilterWithTags doesn't (the Bloonscrapper's MoabDamageProjectile), which is what cov_pair_122 and rt_0677 lost by. rt_0509 matches; rt_0245 goes from rt 2292 to 3954.
+- P-CDREFRACSAME (2026-12-24, `RRBTD6_NO_CDREFRACSAME`; VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): a behaviour gets its new model only if Model.IsEqual finds a difference,
+  so a projectile boost ending doesn't round the cooldown of an ability without projectiles (Biohack's end and MOAB Barrage, rt_0520 rt 1307).
+- P-LEVELFIRSTLIST (2026-12-24, `RRBTD6_NO_LEVELFIRSTLIST`; VERIFIED-DECOMP TargetTrack.Initialise 58.2 @0x1811325b0 and OnRoundSet @0x180db23b0 each make a list, the timing from the recording): P-LEVELROUNDLISTS and P-LEVELNEWLIST also for a hero with no track list yet: Silas's level 4 as a round ends brings the Ice Wall,
+  two shuffles of its points in that frame (rt_0096 rt 999).
+- P-CDREFRACLANDONCE (2026-12-24, `RRBTD6_NO_CDREFRACLANDONCE`; VERIFIED-DECOMP AddBerserkerBrewToProjectile.Exhausted @0x180c83170 adds one mutator, so one UpdatedModel; its place from the recording): a brew landing on a hero rounds the cooldowns once, after the count (P-CDREFRACBREWLAND), not before it too (rt_0300: Biohack at 2395).
+- (Replaced: pubsync's P-VISOFFLOS (same method, rt_0370 rt 267) took its place in the merge of 2026-12-25; the switch is gone.) P-VISOFFLINE (2026-12-24, `RRBTD6_NO_VISOFFLINE`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): the visible targets also need a clear
+  line to a bloon that is off its track (Map.IsTargetLineClear), unless the attack goes through walls. rt_0379 rt 176. Replayed 2026-12-24: nothing newly differs.
+- P-RANDTINV (2026-12-24, `RRBTD6_NO_RANDTINV`; VERIFIED-DECOMP, same function): RandomTarget doesn't count a nonTargetable or invulnerable bloon
+  (P-VISINVULN for Benjamin's Trojan). rt_0365 rt 230. Replayed 2026-12-24: nothing newly differs.
+- P-FREEZERADIUS (2026-12-24, `RRBTD6_NO_FREEZERADIUS`; VERIFIED-DECOMP FreezeNearbyWater.GetRange 58.2 @0x18103f510, IsInZone @0x1810537b0): an Ice
+  Monkey freezes water only within its model's radius, 0 without Arctic Wind (not the tower's range). rt_0584 rt 2195. Replayed 2026-12-24: nothing newly differs.
+- P-WLZONEPEND (2026-12-24, `RRBTD6_NO_WLZONEPEND`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420 + BM / WC lines): a lash's waiting Wind
+  (P-WLNESTED) is also applied when a zone's slow comes on or goes. rt_0603 rt 240, 304. Replayed 2026-12-24: nothing newly differs.
+- P-BIRDGRAVE (2026-12-24, `RRBTD6_NO_BIRDGRAVE`; VERIFIED-DECOMP BloonDegradeStepper.UpdateDamageResult 58.2 @0x181308e40): a hit that may not make
+  children (a bird's prey) gives a Necromancer's graveyard the layers of the dropped children too. rt_0596 rt 596 (90, not 15); probably cmb1623
+  rt 282 (P-SNATCHGRAVE in open-issues.md). Replayed 2026-12-24: nothing newly differs.
+- P-SNATCHSPARED (2026-12-24, `RRBTD6_NO_SNATCHSPARED`; VERIFIED-DECOMP Bloon.WillDestroyBloon 58.2 @0x1812f6770): a bloon the bird's damage can't
+  hurt (frozen) is never one it would destroy, so it is snatched. rt_0600 rt 2410. Replayed 2026-12-24: nothing newly differs.
+- P-SPLASHONE (2026-12-24, `RRBTD6_NO_SPLASHONE`; VERIFIED-DECOMP Entity.DoesBehaviorMatchModel 58.2 @0x181273b50, ProjectileOverTime.UpdatedModel
+  @0x18135e7c0; the order at the pop is from the recording): the StickyBombSplash mutators of two Ninjas on one MOAB share one emitter: one timer, and
+  at the pop the last one's explosion. rt_0524 rt 563. Replay pending.
+- P-EMPTYPRECOLL (2026-12-24, `RRBTD6_NO_EMPTYPRECOLL`; VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30): the bloon's PreCollision (Jones's
+  and Silas's IgnoreDmgImmunity roll) comes before the pierce test, so a Mermonkey x-x-3's trance with no pierce left still rolls for the first
+  bloon it touches each frame. rt_0655 rt 3987. Replayed (69a9b4850): rt_0655 matches.
+- P-PRINCEBREWED (2026-12-24, `RRBTD6_NO_PRINCEBREWED`; VERIFIED-DECOMP PrinceOfDarknessZombieBuffMutator..ctor 58.2 @0x1810ac000, priority 1; brews 0):
+  a brew on the Prince of Darkness is applied after the zombie buff and clones the model, so the undead have their plain life, as under a rate
+  stack (P-PRINCESTACKED). rt_0335 rt 3385. Berserker brews only: the acid dip has priority 1 too (@0x1815054a0), rt_0574 rt 2308. Not modelled: the Prince's own weapon keeping an older model after the brew ends. Replayed (69a9b4850): rt_0335 matches; without the acid dip not replayed yet.
+- P-IGNONE (2026-12-24, `RRBTD6_NO_IGNONE`; VERIFIED-DECOMP IgnoreDmgImmunity.PreCollision 58.2 @0x181353600, BehaviorMutator..ctor @0x181271650,
+  Mutable.ApplyMutation @0x1812758b0): Silas's / Jones's and Ezili's RemoveBloonProperty mutators have one id with a limit of one, so only the
+  first in the mutator list takes properties off; Ezili's now goes in at its place in the list. rt_0659 rt 959. Replayed (69a9b4850): rt_0659 past this, next rt 1189.
+- P-INTVUNFILED (2026-12-24, `RRBTD6_NO_INTVUNFILED`; VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): a Ball Lightning's look for a target
+  passes over a bloon popped out that very frame (on no segment yet, as for the towers, P-AIMUNPLACED). rt_0397 rt 1465. Off/on: nothing newly differs, rt_0170, rt_0189 newly match.
+- P-ICEZONEKEEP (2026-12-24, `RRBTD6_NO_ICEZONEKEEP`; VERIFIED-DECOMP as P-ZONECOUNTKEEP and Mutable.GetMutatorsByKey): a popped bloon keeps its
+  Arctic Wind mutator until its next Process, so a second hit that frame still does its +damage to "Ice" (Snowstorm +4). rt_0329 rt 3497. Replay
+  pending. Replayed (69a9b4850): rt_0329 matches.
+- P-ABILBORNTIE (2026-12-24) is pubsync's P-ABILSTAMPTWO since the merge of 2026-12-25 (also VERIFIED-DECOMP MarkedToPop.Initialise 58.2 @0x181170c80,
+  Activate @0x181170a10: Marked To Pop's marking and execution attacks are made with the tower's own; _toplevel/rt_0618 rt 977).
+- P-SUPPLIEROFF (2026-12-24, `RRBTD6_NO_SUPPLIEROFF`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50): Vine Crush's target list
+  ends with the off-track bloons, in the grid's order from the tower (P-MULTIINSTANT listed only the segments'). rt_0603 rt 594. Replayed (69a9b4850): rt_0603 past this, next rt 2113.
+- P-BARRAGEROT (2026-12-24, `RRBTD6_NO_BARRAGEROT`; process list order, as P-DOTROT; MoabBarrageBloonBehavior.Process @0x180ffd100): a BFB that MOAB
+  Barrage pops turns the family's shared circles in the behaviour's own place, before the newer MOABs' moves. rt_0078 rt 1289. Replayed (69a9b4850): rt_0078 matches.
+- (Replaced: pubsync's P-RETIMEPASS (same recording, rt_0563 rt 3317) took its place in the merge of 2026-12-25; the switch is gone.) P-RETIMELATEPASS (2026-12-24, `RRBTD6_NO_RETIMELATEPASS`; VERIFIED-DECOMP ArriveAtTarget.Process 58.2 @0x180face00): a shot
+  retimed as its bloon dies arrives at the earliest in its next Process and collides from the pass after that one, whatever killed the
+  bloon (P-RETIMEFLIGHT let it collide in the pass of its arrival). rt_0563 rt 3317. Replay pending.
+- P-GRIDMAXRADIUS (2026-12-24, `RRBTD6_NO_GRIDMAXRADIUS`; VERIFIED-DECOMP CollisionState.Initialize 58.2 @0x182ac0640): a CollisionGrid query's radius is at most the grid's
+  collisionWidth, 404. An off-track bloon further off is no target, however far the search goes. rt_0123 rt 3187. Replayed (69a9b4850): rt_0123 matches.
+- P-INSTANTHOOKED (2026-12-24, `RRBTD6_NO_INSTANTHOOKED`; VERIFIED-DECOMP GrappleTagMutator.Mutate 58.2 @0x180f33420, Target.IsValid): a direct hit's shot doesn't follow
+  a MOAB with a takedown hook on it, which is invulnerable. rt_0087 rt 2959. Replayed (69a9b4850): rt_0087 matches.
+- P-WINDDOTTIE (2026-12-24, `RRBTD6_NO_WINDDOTTIE`; process list order, as P-WINDDOT): a damage over time put on in the frame a wind takes the bloon, before it,
+  ticks before the wind's step. rt_0038 rt 1570. Replayed (69a9b4850): rt_0038 past this, next rt 2818.
+- P-ARRIVEDOTKILL (2026-12-24, `RRBTD6_NO_ARRIVEDOTKILL`; process list order, as P-ARRIVEDOT): a potion or bolt whose bloon an older behaviour of it (a burn, Psi's end)
+  destroys arrives that frame when the new spot is near enough. rt_0598 rt 1244. Replayed (69a9b4850): rt_0598 matches.
+- P-MORPHBACKWAIT (2026-12-24, `RRBTD6_NO_MORPHBACKWAIT`; process list order, as P-MORPHBORN): in the frame a tower's form ends its new Attacks don't move
+  the bloons ahead of an older Attack of a later tower. rt_0325 rt 4394. Replayed (69a9b4850): rt_0325 matches.
+- P-PURSUITENDWRAP (2026-12-24, `RRBTD6_NO_PURSUITENDWRAP`; PursuitSetting.GetPursuitDestination @0x180dd1730, same code in Rosalia's 58.2 @0x1810ad850): a drone or
+  pursuing heli whose point ahead of the bloon is past the path's end and off the map keeps its last destination. rt_0615 rt 3865 (destination worked back from HM speeds,
+  -32.90747 in five frames). Also makes P-ROSAHEADWRAP VERIFIED-DECOMP. Replayed (69a9b4850): rt_0615 matches.
+- P-SNATCHTUNNEL (2026-12-24, `RRBTD6_NO_SNATCHTUNNEL`; GyrfalconPattern.SnatchBloon 58.2 @0x1810f87c0, DamageBloon @0x1810f49e0): a bloon the bird sets down on a protected
+  stretch of track takes no damage from the grab. rt_0280 rt 3795. Replayed (69a9b4850): rt_0280 matches.
+- Replays 2026-12-24 (data 148, _toplevel, cov_*, more_combo6, types_t46, _zz_mix1, _zz_wide). Newly differ: none in both runs.
+  - Build 1023b443c, off/on of TIMEDMUTCLOCK, RANDTBEST, EXPIRECARRYLAG, PINMUTR, CARRYLATEDEATH, TROJANNOEXTRA. Newly match 9: cov_pair_064, 180, rt_0113, 0157, 0274, 0434, 0506, 0535, 0631.
+  - Build 8a5ff0fe9, off/on of CTAFRAMES, WHOLELIFT, EATSTRIP, BIRDHELDLATE, PETSHUTEND, BIRDSETDOWN, BIRDROUTESEG, DRONEWINDLAST, UCAVENDDRAW, COSTLIVESLOST, NOMOABS, CDREFRACSAME,
+    LEVELFIRSTLIST, CDREFRACLANDONCE, VISOFFLINE, RANDTINV, FREEZERADIUS, WLZONEPEND, BIRDGRAVE, SNATCHSPARED. Newly match 15: cmb3276, cov_pair_068, village_050_t46, rt_0096, 0116, 0259,
+    0300, 0443, 0445, 0453, 0509, 0520, 0584, 0600, 0647.
+- 2026-12-24, build 69a9b4850: P-SPLASHONE doesn't fix rt_0524 rt 564 and changes no result: off by default, RRBTD6_SPLASHONE=1 turns it on.
+  P-INTVUNFILED doesn't fix rt_0397 rt 1465, but rt_0170 and rt_0189 newly match by it, none newly differ: on.
+- UNPROVEN RULES READ (2026-12-24): the rules that were off for want of evidence, one by one against the 58.2 decompile, with addresses and verdicts:
+  docs/dev/research/sim/unproven-rules.md.
+- P-WORTHBUFF (2026-12-24, VERIFIED-DECOMP BuffTowerSellValueInRadius.Process 58.2 @0x18102ffe0, Calculate @0x18102ef70; RRBTD6_NO_WORTHBUFF; data `worth_buff`,
+  game_data 163): Rosalia from level 11 gets a stack per 5000 of the worth of the towers in range (10, from level 17 20): attack rate / (1 + 0.05 a stack), movement x (1 +
+  0.025 a stack), at level 20 1 % a stack off tier 5 upgrades.
+- P-ZONEFILTERS (2026-12-24, DiscountZone.Filter 58.2 @0x1810482b0, asked by GetZoneDiscount @0x180e23e90): the menus session built the same rule, RRBTD6_NO_ZONEFILTER, game_data 159; theirs is kept.
+- P-OBYNBUFF (2026-12-24, VERIFIED-DECOMP ObynBuffMutator.Mutate 58.2 @0x18107c880; RRBTD6_NO_OBYNBUFF; data `obyn_buff`, game_data 163): a Druid Paragon gives every Obyn
+  x 11 damage, 3 x the Wall of Trees' capacity, 35 % faster abilities, a wider and faster totem.
+- P-DESPERADOCAMO (2026-12-24, VERIFIED-DECOMP TargetDesperado.SortTarget 58.2 @0x1811131a0; RRBTD6_NO_DESPERADOCAMO): camo priority works for the Desperado.
+- P-ELITESUPPORT (2026-12-24, VERIFIED-DECOMP TargetSupplierSupport 58.2 @0x1810d1860, its mutator @0x1815a3570, Tower.UpdateTargetType @0x180d17460;
+  RRBTD6_NO_ELITESUPPORT; data `elite_for`, game_data 163): while a Sniper x-5-x stands every Sniper may pick Elite; the last one gone, they are back on First.
+
+## Ace, Heli, bloon types, update58 / cov_late batch, 2026-12-24 (claude/sim-types-next)
+
+Each has its switch `RRBTD6_NO_<NAME>`; the comments in game.rs hold the full reasoning. Addresses are 58.2.
+
+- P-DRONEWIND (changed, VERIFIED-DECOMP Targetting.GetTargets @0x18131ac50): the off-track bloons come after those on the track, in the grid's
+  order, so Etienne's drones go for a blown one only with nothing else (cov_pair_030 rt 175; cmb0263 rt 2343, which the first version broke).
+- P-BOUNCECOVERED (changed): a bloon newer than the shot or light that looks is covered or not by its spot before the move, as in P-ORBITNONTARGET
+  (mapmech_darkdungeons_statue_r60_u0 rt 2462, which the first version broke).
+- P-PATHPLACE (VERIFIED-DECOMP PathManager.Process @0x1812abd80): P-STRONGPATHS / P-STRONGPATHS2 go by the map's own path order; a path turned on
+  later is last in the clone's tracks only (cmb1543 rt 2797, Workshop's MoabRamp, which P-STRONGPATHS broke).
+- P-BIRDTURN (VERIFIED-DECOMP order, RootObject.add_process @0x181281750): a bird flies in its tower's turn (lg_59 rt 543, cmb3201 rt 1337,
+  cmb3811 rt 1213). The later towers' target index is made anew after it. What it pops there leaves new objects as an instant shot's do, idle and
+  off the grid for the frame (cmb0514 rt 1515); what it takes stays on the segment and path it was filed on (cmb1353 rt 2110); what it holds takes
+  no step at all (P-GRABHOLD, lg_90 rt 1821).
+- P-AIMSNATCHED (as P-SEEKSNATCHED, P-AIMWINDSEG): a bloon a bird took in this frame's turn is still on its segment for later towers (cov_late_r150 rt 1018).
+- P-HELDCLAMP (Bloon.Process @0x1812f42b0): no entrance clamp on a held bloon (lg_59 rt 2567, with P-BIRDTURN).
+- P-BIRDLEADCAMO (VERIFIED-DECOMP GetBloonTarget @0x1810f4b60): no camo flag, so a camo leader blocks and the segment's list decides (lg_46 rt 3158).
+- P-BIRDDESTROY (SnatchBloon @0x1810f87c0, WillDestroyBloon @0x1812f6770): a bloon the grab's hit takes whole goes where it stands (lg_89 rt 778).
+- P-ORBITTURN (Orbit.Process @0x180d6da00): the glaives in their tower's turn (lg_55 rt 831).
+- P-CHARGECLOCK (HoverMovement.Charge @0x18105c1e0; lg_91 rt 6324). P-LEAPPSI (Targetting.GetTargets @0x181313c00; rt_0025 rt 593).
+- P-CHILLPLACE (Chilled.Collide @0x180fb9180; rt_0035 rt 606). P-CAMOZONEPLACE (CamoBlockZone.InitZone @0x1810307c0; lg_63 rt 406).
+- P-CDREFRACCTA (CallToArms.Activate @0x18114cca0, Ability.UpdatedModel @0x181127ef0; rt_0019 rt 1400).
+- P-CDREFRACLAND taken out: cmb0702 rt 891 refutes it (pubsync's P-CDREFRACBREWLAND: a tower takes the potion before the frame's count).
+- P-SEEKREUSEDHIT (TrackTarget.Collide @0x181019bc0): a shot whose dead Target's object a new bloon has looks again as it hits that one (lg_17 rt 5061).
+- P-MORPHRAGEGONE (DamageBasedAttackSpeed.OnDestroy @0x181045680): a second Total Transformation on a Skywarden takes its kept stacks (lg_23 rt 794).
+- P-DOTHANDTICK (DamageOverTime.Process @0x181324450, UpdatedModel @0x181324460): the next dot of an id goes by its own interval in the frame the first runs out (lg_06 rt 1792).
+- P-BIRDTUNNELKEEP (`RRBTD6_NO_BIRDTUNNELKEEP`, VERIFIED-DECOMP GyrfalconPattern.IsBloonValid @0x1810fa9e0, Bloon.get_IsInvulnerable @0x1812f7290): a bird keeps a target that has gone into
+  a track's untargetable stretch; only a new target is not looked for there. IsBloonValid tests +0x241, the stretch sets +0x218. _modes91/cmb0514 rt 3374.
+- P-BIRDKIDGRID is on by default now (`RRBTD6_NO_BIRDKIDGRID`): proven by the grid's own filing (BloonGrid @0x182abf670, once a frame after the collision
+  pass, as P-SHREDCOPY); a carried copy's step no longer clears the mark. rt_0048 rt 1006.
+- P-UNCAMOTAG, off by default (`RRBTD6_UNCAMOTAG`), OPEN with the mechanism read: Bloon.get_ReceivesCamoBonusDamage @0x1812f72c0 = isCamo (+0x92) or
+  camoBlockCount (+0x210) or isCamoBlocked (+0x93, set by RemoveCamoMutator.Mutate @0x18156bb20). BloonModel.Clone @0x1814b6bf0 doesn't copy +0x93 and
+  BehaviorMutator.MutateFromCache @0x1812703c0 works on a clone, so the bonus goes while any mutator stands after CamoBlock (lg_59: rt 8335, 8924 lost;
+  rt 122, 8235, 8921 kept). To do: give the bird's snatch mutator a place in the list (as `lash_before`), then apply it by position.
+  Settled by P-BLOCKEDBONUS (2026-12-25).
+- P-CTASHUT (`RRBTD6_NO_CTASHUT`, VERIFIED-DECOMP CallToArms.Activate @0x18114cca0, MutateTower @0x18114d5f0): a Call to Arms used as Homeland Defense ends goes on no
+  tower for its whole time (lg_41 rt 2097).
+- P-SPIRITOLDERPOP (`RRBTD6_NO_SPIRITOLDERPOP`, process order): copies an older tower's instant shot makes are in a Druid's zones that frame (lg_27 rt 5600).
+- P-BITEWINDPREV and P-SCRAPTOWERCOPY are on by default now (`RRBTD6_NO_...`): MoveWithWind.Process @0x18135a620 is a root of its own in creation
+  order; the grid is filed once a frame after the collision pass (@0x182abf670).
+- P-AIMSNATCHED also holds for the layer the bird's grab pops the bloon to (the same Bloon object): cmb1353 rt 2110.
+- P-NECROSEGOK (Path.IsSegmentInRange @0x1812af0a0): a bloon on a covered segment doesn't give the Necromancer a path (lg_92 rt 3121).
+- P-DOTBEFORECARRY (MoveWithAirUnit.Process @0x180ffdbe0): a dot older than a bird's hold takes its bloon before the bird moves it (lg_46 rt 4538).
+- P-ABILCRITKEPT (CritMultiplier.GetProjectile @0x180c71010, ActivateAttack.Initialise @0x18112a410; lg_09, lg_76).
+- P-ZOMBIETAIL (VERIFIED-DECOMP, 58.2): any mutator after the Prince of Darkness's ends the undead's longer life (MutateFromCache
+  @0x1812703c0). The list falls by priority (BehaviorMutator..ctor @0x181271650, 4th argument): the Prince's 1 (@0x1810ac000), a Temple's
+  or Sun God's rate 0 (RateSupportModel.priority; a Village's 1), a berserker brew 0 (get_Mutator @0x1811bc0e0), an acid dip 1
+  (@0x1815054a0). Priority 0 is always after it; of priority 1 a new one goes in at count / 2, so only the first stays last. The Prince
+  puts his own on as he is made (Attatched @0x1810ac0d0), before any zone. Recordings: the md_*_cargo set, md_reverse_ravine, rt_0335
+  (brew), rt_0574 rt 1888 (acid), cov_pair_033 rt 607 (older Village). Replaces the three limits taken from recordings. P-CAMOBLOCKKEEP (RemoveAllMutators @0x1812f46c0).
+- P-CTAOTHER, P-CTAHOMELAND (CanUseAbility @0x18114d300, MutateTower @0x18114d5f0, by mutatorId: get_IsHomelandDefense @0x181274940;
+  lg_41 rt 891), P-PCTCTA (CreateMutator @0x1810ce610; lg_26 rt
+  1051), main's P-CTAFIRST does P-SUPPORTAFTERCTA's work (rt_0026 rt 1788).
+- P-ONLYCAMOQUICK (VERIFIED-DECOMP Targetting.QuickTargetCheck @0x18131b7a0): no attack that can't see camo has a target in a frame that began with
+  camo bloons only, even one a Skywarden's zone has just uncovered (cov_late_r135 rt 127, lg_59 rt 395).
+- P-HOVERGROUNDED (AirUnit.LateSetSaveMetaData @0x18100d200, Map.MoveArea): a Bloonscrapper's air unit rides its platform (lg_29 matches).
+- P-NEWZONEFIRST (process order): a sub-tower summoned after an ability zone of the same frame has the mutator, and loses it, a frame before older
+  towers (lg_81 rt 893, 1433).
+- P-ZONEDOTSAMESTEP, 2026-12-25 (DamageOverTimeZone/Mutator.Mutate 58.2 @0x18104e170, TrackTarget.Process @0x18101a570): a burn a tower's zone
+  puts on ticks after the shots made earlier in that same step have turned, so a Spectre dart turns once more for the bloon it kills
+  (cov_boss_lych_t2 rt 1688, exact; cov_boss_bloonarius_elite_t5 rt 1165).
+- P-FREEPLAYSCORE, 2026-12-25 (FreeplayBloonGroupModel.CalculateScore 58.2 @0x1813fb1d0): a freeplay group's score is worked out when
+  asked, from the models of now: past round 80 a Super Ceramic leaks 65, not 104, so more groups fit (fp_r163, r251, r275, r300, r350, r401, r800).
+- P-FREEPLAYOFFSET, 2026-12-25 (FreeplayRoundManager.GetRoundEmissions 58.2 @0x1812a4c30): a group's emission times are its own, in frames,
+  plus the last time of the group before (fp_r151's first BfbFortified on 61, not 60).
+- P-RAMPBONUS, 2026-12-25 (ProgressiveDifficultyManager.GetSpeedMultiplier 58.2 @0x1812e60b0): each speed bonus is added to the ramp's sum in
+  turn (last bit of every step: fp_r160, r450, r500, r501, r600, r700).
+- P-WINDCHILDFILED, 2026-12-25 (Path.Process 58.2 @0x1812af4b0): a bloon made in this collision pass is on no segment, also when it copied
+  its parent's wind (True Sun God's bounces, fp_r180).
+- P-AIRCLOSETIE, 2026-12-25 (TargetCloseAirUnit.GetTarget 58.2 @0x181110ad0, BloonManager.GetTarget @0x18130ada0, GetClosestTarget @0x181309fb0):
+  a Spectre's Close walks the segments path by path, only a strictly nearer one wins: of two paths over the same ground the first (cov_boss_
+  bloonarius_elite_t5 rt 440, dreadbloon_t2, lych_elite_t1).
+- P-COPYDEPLETED, 2026-12-25: the mutators the hit takes off on the way count for no place in the copy, the Wind's, lash's, galvanize's
+  and chipping's included (retake/cmb0025 rt 1653: [Freeze, Freeze, Trance, Wind] copies as [Freeze, Wind, Trance]).
+- P-RODORIGTYPE (OnBloonDamaged @0x181061700; rt_0033), P-SEEKBIRDEND (Path.Process @0x1812af4b0; rt_0029), P-COPYDEPLETED and P-WHOLEPOPLIFT
+  (Bloon.Degrade @0x1812f0160; rt_0047, rt_0022), P-RETARGETHELDLATE (MoveWithAirUnit.Process @0x180ffdbe0; rt_0054), P-WINDSHOVE
+  (MoveWithWind.Process @0x18135a620; rt_0059), P-INTVREFILL (@0x182abf670; rt_0045), P-CARRYDOTNOW (lg_39), P-WINDTWIN (lg_06; landed by the boss session, same rule),
+  P-ICEZONEPOP (lg_99), P-BLITZCOVERED (PreCheckDamageOutcome @0x1812f3d20; lg_57), P-ARRIVETOWER (lg_71); lg_18 is main's P-LASTREADLIFT and P-DEADBASE (Target.GetPosition
+  @0x180d063e0; lg_18).
+- OFF by default, seen in recordings only (`RRBTD6_<NAME>` puts it on; P-CARRYCOPYLAG gave way to main's P-CARRYCOPYLIST, lg_39 rt 820): P-RODLASTFRAME (rt_0039 rt 2740). (P-ZONELATEMOAB is on since 2026-12-25.)
+## 2026-12-24: heroes, Beast Handler, Village, maps (after hand-over 9033d997f)
+
+Each has a switch `RRBTD6_NO_<NAME>`; the evidence (address, recording, frame) is at the rule in `renderer/src/game.rs` / `map_logic.rs`.
+
+- Heroes: P-ADORALATER, P-ADORALIST, P-ADORACAST (what stands behind Long Arm of Light in Adora's mutator list; cov_pair_091), P-RANDTLEAD (047),
+  P-ROSAOFFTRACK (146), P-ROSAPIVOT (056, Geared), P-BRACKETSPAWNROT (010), P-ICEFRAGNOW, P-ICEFRAGLATE (Silas's fragments; highfinance_r78,
+  floodedvalley_r78), P-DAMAGEUPID (119), P-ARTILLERYCMD now on (044; 799 Jones recordings, one more matches), P-SILASSPEEDADD (036), P-BOTHBUFFS (173:
+  Rosalia's second projectile takes the tower's buffs), P-NOBOSSPATH (155: Balance's PathBoss is none of the round's paths).
+- Beast Handler: P-PETSHUTOFFEND (090), P-BIRDDOTLATER (097), P-LEAPNEWER, P-INTVHELDCELL (175), P-GYRTUNNELCHASE: P-GYRTUNNEL (f95b1035d) also dropped
+  the bird's current target as it entered a tunnel; IsBloonValid doesn't ask the path's flag, so only the choice skips it now. It had lost cmb1044, cmb2870
+  and cmb3737 (found by switching the batch's 117 rules off one at a time).
+- Supports and buffs: P-SUPPORTREMAKE, P-SUPPORTREMAKENOW (124), P-SUPPORTRANGENOW (104), P-RANGESUM (058: range + base x each multiplier), P-LIFESUM
+  (179: the same for a lifespan, the frames rounded at the end), P-ARROWDAMAGE (118).
+- Zones, holds, passes: P-ZONEGALVSLOT, P-ZONEFIRSTBUFF (106), P-DROPZONESAMEID, P-KNOCKSEQ, P-OFFTRACKGRID, P-CARRYGONEEND (064), P-RETARGETHELD refined,
+  P-ARRIVEINVALID (034), P-ARRIVEZAP (130), P-TRANCEIMMUNE (053), P-EFFECTPOOLGONE (126), P-EXHAUSTDRAWS (211).
+- Random draws of the map-wide resistance zone (Silas, Jones): P-SHREDIGN (122), P-SPENTPRECOLL (061: a shot staying at 0 pierce still rolls once a pass).
+- Rounding: P-TURNRAD2DEG (165: Tower.RotateTower uses 57.29578).
+- Clocks and holds: P-BUFFROUNDTIME (041, rt_0142: a tower's timed mutators end by roundTime, held for a frame as a round ends; Mutable.RemoveExpiredMutators
+  58.2 @0x181277070), P-SCRAPAFTERINTERVAL now on (114: only when the interval shot really shoots), P-INSTANTPSI (034: a shot on a bloon Psi takes stops
+  following it), P-SQUEEZECHILDINV (172).
+- Bloonscrapper: P-CAMOKEEPSHRED (179: Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0 updates a behaviour only when its own model changed, and
+  VisibilitySupport's Mutate @0x1810dbfd0 only turns FilterInvisibleModels off: a camo support coming or going keeps the shred shot).
+- Geraldo's bolt: P-LTNOSPLITS (cov_map_cornfield_r40: Lightning.Process 58.2 @0x180ff06d0 asks BloonManager.GetTargets @0x18130b070 for `splits` targets, and
+  it gives none for 0, so a bolt whose pierce a chilled bloon gave back expires on its next Process).
+- Morphs: P-MORPHBASERANGE (114: a range support's Mutate 58.2 @0x1810a3210 adds the BASE model's range x its multiplier, from the base attack of the same
+  name: Dan D. Monke's Masquerade beside a Village has 34.5 + 3). Its lifespan half (the base TravelStrait) isn't done.
+- Ruled out: P-SQUEEZEOWNTURN (a second frame sooner for a bloon there before Pat's Big Squeeze). cov_pair_172 and cov_boss_lych_elite_t2 show the same
+  timing, P-SQUEEZEYOUNG's: newer attacks throw at the hold's end (760, 4575), older ones a frame later. OPEN in 172: weapon 0 of the Buccaneer 5-0-1's
+  planes (545, 854, 1442) throws at 760, ours a frame late. P-ARROWDAMAGE was in the merge twice (118): one kept.
+- Ability start points: P-ABILSTARTPOINT (165: TargetSelectedPoint.Process @0x18111c5b0 finds the point in the first step, ThrowCacheUpdated @0x18111d570
+  looks again only when it is out of the attack's range; Gwendolin on Sanctuary's platform). Explains P-ABILOLDPATHS.
+- Corvus: P-SPIRITMODELDMG (201: a body made from a cached model hits with the Attunement damage last written into that model).
+- Galvanized: P-LTWINDTIE (185: OnBloonDamaged @0x18132d960 sparks inside RecieveDamage, before the same shot's wind).
+- Corvus: P-REBODYRANGE also leaves out `range_ms` / `life_ms`, which P-RANGESUM / P-LIFESUM added to `Buff`: a Skywarden's + 3 range cost the Spirit its body
+  (011, 109, 201). Any new `Buff` field that is a range or a rate belongs in that list in `corvus.rs`. Found with `DBGREM=<uid>` (which line removes a shot).
+- Process order, held bloons: P-HELDZ (086: a held bloon's height, MoveWithAirUnit.Process @0x180ffdbe0), P-LATCHMROT (131: LatchToBloon.SetTarget @0x180cc7670),
+  P-BOUNCEHELDCELL (194: CollisionGrid.Fill @0x182abf670), P-SCRAPPOPFILED (018: a held MOAB popped in the collision pass is still a target that frame),
+  P-GRAVEBEFOREPUSH (104: the graveyard's draw comes before a lash's waiting push; Bloon.Degrade @0x1812f0160).
+- Model updates: Entity.AddBehaviorsOrUpdateModels (@0x1812735f0) updates a behaviour only when its own model changed: P-ZONEKEEP (186: a brew or charge leaves the slow
+  zone standing), P-REMAKERATE (more_combo1/cmb0538: a rate or range support leaves the shredHit projectile standing; without it P-SUPPORTREMAKE loses
+  cmb0538, cmb0666, cmb0982, cmb2117), P-ABILLISTBEFORE (012), P-ZONEFIRSTBUFF's tie with the frame's last bloon (106).
+- Rates and speeds: P-RATEROAR (cornfield_r78), P-SPEEDCOMPOUND (143: two speed supports multiply, @0x1810ad450), P-MTPSTUN (085: MarkedToPop.Process @0x180e3c0b0),
+  P-RATEHEAT (cov_powers_0). P-PENDINGGONE (000: Weapon.Process @0x180f52080), P-OFFTRACKSPAWNROT (119), P-DIPLISTSACTED (080: @0x1810072e0).
+- Open: 082 rt 57: a copy listed [LiquifierDot, chipping, Slow, LiquifierDot, Glue] burns away before its chip draws, here after; its age-51 tick is the one ahead.
+  014, 052, 058, 108, 161, 176: ruled-out lists in the side-session note heroes-next.md.
+- **SIM-MODES, 2026-12-24 (branch claude/sim-modes-later; counts with the hand-over):**
+  - P-ARTILLERYCMD is ON (`RRBTD6_NO_ARTILLERYCMD`; VERIFIED-DECOMP). ArtilleryCommandDamageMutator.Mutate (58.2 @0x1811486b0) doubles every DamageModel's
+    damage, DamageModifierForTagModel's addition, DamageOverTimeModel's damage and ProjectileModel's pierce; priority 999 (.ctor @0x181148ec0), so before every
+    other buff. rt_0563 rt 1646 (pierce 90, not 45). It also refreshes the Bomb's and Mortar's abilities: cov_pair_009 rt 1854, MOAB Assassin twice.
+  - P-FREEZERADIUS (`RRBTD6_NO_FREEZERADIUS`; VERIFIED-DECOMP FreezeNearbyWater.GetRange @0x18103f510, IsInZone @0x1810537b0): the ice's reach is the zone
+    model's own radius, 0 = its own spot, not the tower's range. rt_0584: Erosion's round-53 melt sells the Mortar 5-0-2 beside an Ice 5-0-0.
+  - P-CTAMUTHELD (`RRBTD6_NO_CTAMUTHELD`; VERIFIED-DECOMP CallToArms.MutateTower @0x18114d5f0, Mutable.RemoveExpiredMutators @0x181277070): Call to Arms' mutator
+    on each tower counts on round time, which holds for a frame at a round's end; the ability itself counts frames. rt_0127 rt 1791.
+  - P-CTAONE (`RRBTD6_NO_CTAONE`; VERIFIED-DECOMP CallToArms.CanUseAbility @0x18114d300): a Call to Arms can't be used while any Village's (or a Homeland
+    Defense) is active; Homeland Defense always can. rt_0127: the second Village's goes off at 1791, not with the first at 891.
+  - Single Out: a merge had left its charge counted twice a frame (test single_out; no recording has it).
+  - P-OFFTRACKNOW (`RRBTD6_NO_OFFTRACKNOW`; VERIFIED-DECOMP CollisionGrid.Fill @0x182abf670): a hover's, plane's or Spirit's search for off-track bloons goes by the
+    cells they stood in as this frame began (as P-BOUNCEGRID). rt_0320 rt 81, solved from the shot's place at 89: one frame's target, 1171 for 848.
+  - P-WINDLISTED (`RRBTD6_NO_WINDLISTED`; VERIFIED-DECOMP Mutable.IsMutatedBy @0x181276b20): a filter for "Wind" sees a Skywarden lash's Wind from the hit on,
+    before the bloon is carried. rt_0176 rt 713.
+  - P-LASHZONE (`RRBTD6_NO_LASHZONE`; VERIFIED-DECOMP SortedListLite.Add @0x1825c0700): a zone's slow and a Skywarden's lash count for each other's place
+    in the bloon's one mutator list. rt_0176 to rt 1934.
+  - P-KNOCKSEQ (`RRBTD6_NO_KNOCKSEQ`; same list): Knockbacks are numbered as the other mutators. rt_0176 to rt 2041.
+  - P-KNOCKSLOT (`RRBTD6_NO_KNOCKSLOT`; same list): a Knockback's place counts the lash, Wind, Galvanized and chipping mutators. rt_0176 to rt 4321.
+  - P-DOTKIDZONE (`RRBTD6_NO_DOTKIDZONE`; VERIFIED-DECOMP Zoned<Bloon>.Process @0x1828be8d0): a burn's copies come into a zone the frame after they are made
+    (0 of 132 have the slow in their first frame, 1512 of 1650 of a hit's). cov_pair_014 to rt 3490.
+  - P-RETIMEPASS (`RRBTD6_NO_RETIMEPASS`; VERIFIED-DECOMP ArriveAtTarget.SetTarget @0x180fad7e0, Process @0x180face00): a bolt retimed in the collision pass
+    before its own turn arrives after the pass, so it meets nothing that frame. rt_0563.
+  - P-ORBITTURN (`RRBTD6_NO_ORBITTURN`; process list @0x180bf99d0, Orbit.Process @0x180d6da00): a Glaive Lord's orbit runs in its tower's turn, so a bloon
+    an older tower's instant shot destroyed that frame isn't seen: the orbit turns again after `instant_pass`. rt_0076 matches.
+  - P-CTAMUTHELD again: Call to Arms' own lifespan counts idle frames too (it is a process-list object of its own). rt_0127 matches.
+  - Counts (build e50dbd3d1, the 16 rules DESTROYNOEMIT to KNOCKSLOT off / on, 32 sets, without RETIMEPASS): newly differ none; newly match
+    combo7_ninja_paragon_pop, cov_pair_018, cov_pair_044, cov_par_boomerangmonkey_mid, cov_par_ninjamonkey_mid, lg_19, rt_0005, rt_0127, rt_0320, rt_0355,
+    rt_0584.
+  - P-DRONEWEAPONKEEP replayed (drone recordings, data 148): 353 -> 356 of 546, newly match cmb2784_mortar_dartling_tack_bucc_etienne, cov_pair_198,
+    cov_pair_210; none newly differ; cov_cash_02 differs later. Stays on. cmb3818 matches with P-COPYLAYERS off.
+  - After the hand-over 6086b02bf (with P-ORBITTURN above):
+  - P-PERDISTLAG (`RRBTD6_NO_PERDISTLAG`; CheckFraction @0x180fc38a0 + the process list): a Skywarden blast's distance count takes a bloon carried by something
+    newer than the shot where it was before that move. rt_0271 rt 823.
+  - P-CHILLZONELAG (`RRBTD6_NO_CHILLZONELAG`; process list): Chilled.SlowNearby's zone fills in the shot's Process, before bloons newer than the shot move.
+    rt_0271 rt 931.
+  - P-WHOLEEMIT (`RRBTD6_NO_WHOLEEMIT`; VERIFIED-DECOMP EmitOnDestroy.LayersExhaused @0x18132b8b0): a MOAB-class bloon destroyed with all its line in one hit
+    sends out its EmitOnDestroy (Desert Phantom fire, Glue Linger). A Ceramic or less did already, by its first child, the same object. rt_0515 rt 736.
+  - P-PUSHFLAG (`RRBTD6_NO_PUSHFLAG`; VERIFIED-DECOMP Bloon.Process @0x1812f42b0): a knock back in the collision pass doesn't change nonTargetable until the
+    bloon's next Process. rt_0254 rt 1133.
+  - P-BOLTFLAG (`RRBTD6_NO_BOLTFLAG`; process list): a Lightning's hit goes by the flag its older Target's move of that frame has left. rt_0254 rt 1137.
+  - P-SUBBASEID (`RRBTD6_NO_SUBBASEID`; VERIFIED-DECOMP FilterInBaseTowerId): a sub-tower is filtered by its own baseId: a Phoenix isn't a Wizard for the
+    Sacrificial Totem's second + 1 pierce and its rate. rt_0364 rt 1984.
+  - P-PHXZONENEWER (`RRBTD6_NO_PHXZONENEWER`; process list): a support newer than the Phoenix reaches its shots a frame after it is in range. rt_0364 rt 3035.
+  - P-CHARGEZ (`RRBTD6_NO_CHARGEZ`; VERIFIED-DECOMP HoverMovement.Process 58.2 @0x18105ced0, Map.IsTargetLineClear @0x18129bd30): the Bloonscrapper's Charge looks
+    for its bloon from the tower's own height, over blockers no higher than it stands. cov_pair_014 rt 3490 -> match. A tell-tale: "X destroy" and a new
+    ShredHitProjectile in one step, with all held bloons off by one and the same vector, is a Charge.
+  - P-WHITERESIST (`RRBTD6_NO_WHITERESIST`; IsMutatorIgnoredForRemoval 58.2 @0x18130bad0): Silas's zone's "WhiteResist" goes with a MOAB's pop, Jones's
+    "BlackResist" stays. The first child, the same object, is left without and rolls no more; the copies get one each. rt_0515 rt 1551 -> 4203 (the list's
+    length decides the knock backs' order), rt_0662 rt 228.
+  - P-RIMEPRIO (`RRBTD6_NO_RIMEPRIO`; VERIFIED-DECOMP SilasApplyRimeModel.get_mutator 58.2 @0x18154a3a0, the value from BM lines): Silas's Rime mutators have a
+    priority between the freezes' 5 and the others' 1. rt_0515 rt 4203.
+  - P-ZONECAMO (`RRBTD6_NO_ZONECAMO`; VERIFIED-RECORDING BM lines, SlowBloonsZone.FilterBloon 58.2 @0x180d91ad0): camo support on a tower (a Radar Scanner
+    village) opens its slow zone to camo bloons too, as it does the MoabShoveZone. cov_par_boomerangmonkey_low rt 2371.
+  - P-WLWAITFIRST (`RRBTD6_NO_WLWAITFIRST`; VERIFIED-RECORDING BM / WM / R lines): P-WLWAITWIND for a WindModel listed before the DamageModel (the Super
+    Monkey's blasts with a Skywarden's blowback). rt_0089 rt 1812: pushed by the lash's 13.443, not the blast's draw.
+  - P-SCRAPEJECTFIRST (`RRBTD6_NO_SCRAPEJECTFIRST`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): the eject's Wind goes in at half the list's
+    length, so on a held bloon a lash's wind carries it may come first and give its 3 x speed. rt_0176 rt 4320 (`WlState::held_list`).
+  - P-SEEKEXPIRENOW (`RRBTD6_NO_SEEKEXPIRENOW`; VERIFIED-DECOMP TrackTarget.Collide 58.2 @0x181019bc0): the Bomb Paragon's missile makes its
+    ExplosionFinal in the collision pass, before any tower acts. cov_par_bombshooter_mid rt 1357.
+  - P-VISOFFLOS (`RRBTD6_NO_VISOFFLOS`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, Q lines): Standoff and the distance bonus don't count an
+    off-track bloon behind a blocker. rt_0370 rt 267.
+  - P-DEADBASE (`RRBTD6_NO_DEADBASE`; VERIFIED-DECOMP Emission.BaseEmit 58.2 @0x180f2dd80, Target.GetPosition @0x180d063e0): the raise at a Target destroyed while
+    the throw was coming takes off the height of the layer its object died as (20 for a DDT popped through its Ceramic), not the DDT's 120.
+    cov_par_ninjamonkey_high rt 844.
+  - P-KNOCKPOPSTEP (`RRBTD6_NO_KNOCKPOPSTEP`; Bloon.get_TotalSpeedFrames, KnockbackMutator.Mutate @0x1811e7110): a bloon popped before its move of the frame
+    makes that move as its first child under the knockbacks it still has. cov_mode_deflation_1 rt 782.
+  - P-ZONETWINPLACE (`RRBTD6_NO_ZONETWINPLACE`; VERIFIED-RECORDING BM lines, SortedListLite.Add 58.2 @0x1825c0700): a second burn of an id counts the place of a
+    zone's slow that does nothing too. rt_0370 rt 2962, which matches whole.
+  - P-WLCOPYFIRST is on now (`RRBTD6_NO_WLCOPYFIRST`; VERIFIED-DECOMP CopyMutatorsFrom 58.2 @0x181275fb0, the list order worked out for cmb3383 rt 109 and cmb0131 rt 389):
+    a copy gets all the mutators, then the lash adds its Wind in the middle. cmb3383 matches.
+  - P-SCRAPWINDTIE (`RRBTD6_NO_SCRAPWINDTIE`; the same): a held bloon's copy goes with its wind first, then is pulled in. cmb0131 rt 391.
+  - P-THUNDERSLOWLIFE (`RRBTD6_NO_THUNDERSLOWLIFE`; VERIFIED-DECOMP MutateFromCache 58.2 @0x1812703c0): Thunder Charge's ricochet mutator copies the model after
+    its speed one, so a slowing shot's maxDistance follows the new speed. cmb0018 rt 1178. Its + 200 went on Windlash's arrows twice (P-ARROWBUFF and P-RICOCHETSLOW), cmb0018 rt 1173.
+  - P-TRANCEHOLDZ (`RRBTD6_NO_TRANCEHOLDZ`; VERIFIED-RECORDING BZ lines): a bloon a scrapper takes as its Trance ends is pulled in from the Trance's height. cov_pair_140 rt 2382.
+  - P-SECONDARYDESC (`RRBTD6_NO_SECONDARYDESC`; VERIFIED-DECOMP DamageSupport.MutatorTower.Mutate 58.2 @0x18104d790): Rallying Roar and the like go on a MultiEmission's
+    second shot too (the Bloonscrapper's SuctionProjectile). cov_pair_093 rt 904.
+  - P-SHREDPRECOLL (`RRBTD6_NO_SHREDPRECOLL`; VERIFIED-DECOMP Projectile.CollideBloon 58.2 @0x180fb0f30): the Bloonscrapper's shred hit rolls for Silas's / Jones's
+    map-wide IgnoreDmgImmunity as any projectile. cov_pair_122 rt 673.
+  - P-CHIPZONESLOT works now (it was never reached: its caller turned it away with a zone's slow in the list): cov_pair_082 rt 42 / 58.
+  - P-SCRAPKIDLASH (`RRBTD6_NO_SCRAPKIDLASH`; VERIFIED-DECOMP CopyMutatorsFrom 58.2 @0x181275fb0, WindlashBehavior.Attatched @0x181372df0): a held lashed bloon's
+    copy the scrapper lets out is blown by the lash's own Wind, not the ejecting one. cmb0131 rt 882.
+  - P-LTPOPCELL (`RRBTD6_NO_LTPOPCELL`; P-LTCELLFILE's refill, CollisionChecker.MakeGrids 58.2 @0x181271a80): a blown bloon an older bolt popped this frame is still
+    looked for in the cell it was filed in. cmb0018 rt 2383.
+  - P-WLPOPSTEP (`RRBTD6_NO_WLPOPSTEP`): a waiting lash Wind put on by a hit after the bloons' moves carries the first child on the next
+    frame too, as its copies (cov_pair_004 rt 3317).
+  - P-SCRAPKIDLASHSPEED (`RRBTD6_NO_SCRAPKIDLASHSPEED`; SortedListLite.Add): a held lashed bloon's copy has the eject's speed when its Wind
+    lands ahead of the lash's, an even number of mutators copied (cmb0131 rt 882).
+  - P-LTREFUSEDWL (`RRBTD6_NO_LTREFUSEDWL`; Bloon.RecieveDamage 58.2 @0x1812f43d0: UpdateTowerAndStats, then Degrade): the lash Wind the
+    pop applies is newer than the chain bolt that hit made, so the bolt sits where its Target was before that push's step (cmb0018 rt 2453).
+  - P-RECREFUSED (harness, `RRBTD6_NO_RECREFUSED`): recordings from before 2026-12-23 list refused upgrades as done; one whose cost the
+    recorded cash never pays is skipped (cmb1748 rt 1656).
+  - (P-HOVERAREA was P-HOVERGROUNDED again, so the hover moved twice, lg_29 rt 7: gone.)
+  - P-WLGALVNEXT (`RRBTD6_NO_WLGALVNEXT`, as P-WLGALVCOPY): the copies of a bloon galvanized before get the next stage by AddMutator too,
+    so their waiting lash Wind pushes them at once (cmb0018 rt 2804).
+  - P-DEADLIFT (`RRBTD6_NO_DEADLIFT`; Emission.BaseEmit 58.2 @0x180f2dd80): what a used up shot makes is raised to its dead Target's last
+    height less the base height of the bloon that object has become, 120 - 20 for a blimp (cmb2360 rt 1465, 1549: Superstorm balls at 100).
+  - P-GALVBLOWN (`RRBTD6_NO_GALVBLOWN`; Path.Process 58.2 @0x1812af4b0, MoveWithWind.Attatched @0x18135a3e0): a bloon blown in this frame's pass
+    is still on its track segment's list for a galvanized chain's next target (cmb0018 rt 2905).
+  - P-HELDLATERWIND (`RRBTD6_NO_HELDLATERWIND`; SortedListLite.Add 58.2 @0x1825c0700): the Wind a lash starts later on a held bloon is listed at half
+    its mutator list too, so the scrapper's eject knows which Wind comes first (cmb0131 rt 1054).
+  - P-TOTEMFOLLOW (`RRBTD6_NO_TOTEMFOLLOW`; TranceTotemSpawner.CreateSubtower 58.2 @0x1810e6d70, Process @0x1810e7b80): the Mermonkey's trance
+    totem is made where its tower is then, so a moving platform (Sanctuary) carries it too (cmb3374 rt 102).
+  - P-SCRAPSEEKLATE (`RRBTD6_NO_SCRAPSEEKLATE`; ScrapperBloonBehavior..ctor 58.2 @0x181300800, creation order of the process list): a shot made after a
+    Bloonscrapper's hold turns for the held bloon after its step, also when that step waits for an older shot's draws (cov_pair_114 rt 518).
+  - P-SEEKPROCKID (`RRBTD6_NO_SEEKPROCKID`; Path.Process 58.2 @0x1812af4b0 files the segments first): a shot's look doesn't find a bloon that a tower's
+    turn popped out in the same frame, though it has moved (cmb2821 rt 1031, a Bloonscrapper's shred).
+  - P-GALVMADESPOT (`RRBTD6_NO_GALVMADESPOT`; VERIFIED-DECOMP Target..ctor 58.2 @0x180d06610, TrackTarget.CalculateDirection @0x181019aa0):
+    corrects P-GALVLASTSPOT: a gone Target's LastPosition is its bloon's spot when the Target was made (the throw, or the shot's own look), as later reads
+    go through a copy. A Galvanized bloon turns the shot toward that (cov_pair_144 rt 1541).
+  - P-HELDLASHTURN (`RRBTD6_NO_HELDLASHTURN`; the process list's creation order, ScrapperBloonBehavior..ctor 58.2 @0x181300800, WindlashBehavior.Process
+    @0x181372ee0): a held bloon's lash steps after the chip draws of the holds made before the lash (cmb0131 rt 1225).
+  - P-LTCOPYWIND (`RRBTD6_NO_LTCOPYWIND`; Mutable.CopyMutatorsFrom 58.2 @0x181275fb0, creation order of the process list): a bolt hits a blown copy made after
+    it in the same frame before that copy's wind moves it (cmb0018 rt 3190).
+  - P-MORPHRANGESUP (`RRBTD6_NO_MORPHRANGESUP`; VERIFIED-DECOMP RangeSupport.MutatorTower.Mutate 58.2 @0x18107af30): a transformed tower's range support
+    is a share of its own tier's shot lifespan, not the form's (the range itself is P-MORPHBASERANGE's).
+  - P-STALETWICE (`RRBTD6_NO_STALETWICE`; VERIFIED-DECOMP Bloonscrapper.HasRoom 58.2 @0x18102bfd0 over P-SCRAPPOOL's list): a bloon the list
+    holds twice leaves both entries when the shred pops it, so it counts twice until the Flush (cmb2821 rt 1971: a 5-0-1 refuses a Bfb).
+  - P-RAGEABILEQ (`RRBTD6_NO_RAGEABILEQ`; VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812738d0, Model.IsEqual): the Skywarden's rate stacks
+    round only an ability with weapons of its own (x-5-x), not the x-4-x's Thunder (cov_pair_144 rt 3595; AB lines of 35 recordings, 66 of 66).
+    The same test holds for every other P-CDREFRAC* rule: a mutator that leaves the ability's model as it was rounds nothing.
+  - P-LASHBEFOREHOLD, P-COPYLASHFIRST (`RRBTD6_NO_…`; process list order, VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0): a lash older than the
+    Bloonscrapper's hold draws its push just before the bloon's own chip draws, a younger one just after; a copy keeps its parent's order (cmb0131 rt 1887).
+  - P-CARRYCHIPPED (`RRBTD6_NO_CARRYCHIPPED`; VERIFIED-DECOMP CarryProjectile.Process, as P-CARRYHELD): the icicles of a held bloon follow its chip step
+    also in a frame that step waits for an older draw (cov_pair_114 rt 1657).
+  - P-POOLTHRICE (`RRBTD6_NO_POOLTHRICE`; VERIFIED-DECOMP Bloonscrapper.HasRoom 58.2 @0x18102bfd0 over P-SCRAPPOOL's list): a pooled behaviour whose
+    old bloon had two entries brings both to its next bloon, which then counts three times (cmb2821 rt 2003).
+  - P-ARRIVESHRED (`RRBTD6_NO_ARRIVESHRED`; VERIFIED-DECOMP as P-ARRIVEDOT: OnBloonDestroyEvent 58.2 @0x180facb50, Process @0x180face00): a shot
+    about to arrive at a bloon a Bloonscrapper older than it holds waits for that tower's turn; a shred there retimes it (rt_0641 rt 2895).
+  - P-STARTWROTNEAR (harness, `RRBTD6_NO_STARTWROTNEAR`): a gear's turning tower takes its first W line's rotation after frame 1 when within
+    0.01 of it, the gear's float error (cmb0365, cmb3073 rt 4).
+  - P-CARRYCOPY (`RRBTD6_NO_CARRYCOPY`; as P-CARRYLAG and P-COPYDOTLIST): what a held bloon's copy carries follows it a frame behind when its
+    mutator is listed ahead of the chipping one (cov_pair_114 rt 2668).
+  - P-WINTEREND (`RRBTD6_NO_WINTEREND`; as P-FANEND, Mutable's countdown runs before the tower's attacks): a Winter's Mercy stack is gone in the
+    frame its 360 run out (cmb2255 rt 2938).
+  - P-SCRAPOLDPLACE (`RRBTD6_NO_SCRAPOLDPLACE`; VERIFIED-DECOMP Bloonscrapper.Process 58.2 @0x18102c820, over the list front to back): a bloon that gets the
+    behaviour object of an old entry (P-SCRAPPOOL) is shredded at the old entry's place, before those taken since. cmb0289 rt 2776 (cash rounding only).
+  - P-TRANCEDUEBY (`RRBTD6_NO_TRANCEDUEBY`; VERIFIED-DECOMP DamageOverTime.DealDamage 58.2 @0x181323f90): the due tick a Trance's cash-out sets off (P-TRANCEDOTDUE)
+    pays and counts for the tower the damage over time is from. cmb1838 rt 2522.
+  - P-ORBITMADE (`RRBTD6_NO_ORBITMADE`; VERIFIED-DECOMP Simulate 58.2 @0x180bf99d0, creation order): a Glaive Lord's Orbit bought after a bloon was sent looks at that
+    bloon after its move. x_chain_boomerangmonkey rt 933.
+  - P-BREWTOWERPOS (`RRBTD6_NO_BREWTOWERPOS`; VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0): a brew leaves for where its tower is as it goes out, not where it
+    was as the throw began (Geared's towers move). cmb0841 rt 3391.
+  - P-CHIPZONETWIN (`RRBTD6_NO_CHIPZONETWIN`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): the chipping mutator's place counts a zone's slow that does nothing
+    behind a timed one of its id (P-CHIPZONESLOT with P-ZONETWINPLACE). cov_pair_114 rt 489, which pubsync's P-CARRYCOPYLIST had uncovered.
+  - P-TOTEMRANGEPAIR (`RRBTD6_NO_TOTEMRANGEPAIR`; VERIFIED-DECOMP TranceTotemSpawner.SyncMutators 58.2 @0x1810e7fa0): a Trance Totem's two range mutators stand the other
+    way round than its Mermonkey's (P-RANGEORDER's totem half). cmb1808 rt 109: 44.935, not 44.65.
+  - P-BARRAGEROT (`RRBTD6_NO_BARRAGEROT`; process order as P-DOTROT, MoabBarrageBloonBehavior.Process): the MOABs a Moab Barrage explosion lets out leave the shared circle
+    rotation to the newest MOAB made after the Barrage. cov_pair_128 rt 1433.
+  - P-SEQONCE (`RRBTD6_NO_SEQONCE`; a bug of ours): two mutators could get the same number, so the zone's place among them was off. cov_pair_186 rt 2362.
+  - Merge of 853ca0471: two rules stood twice, so Thunder Charge's + 200 was added twice. P-ARROWSPEED leaves the shot's own Windlash arrow to P-ARROWBUFF
+    (cmb0018 rt 1173); P-SILASSPEED went, P-SILASSPEEDADD stays (cov_pair_036 rt 630 -> 3166).
+  - P-SEEKLIFT (`RRBTD6_NO_SEEKLIFT`; VERIFIED-DECOMP TrackTarget.Process 58.2 @0x18101a570, GetNewTarget @0x181019de0): a homing shot's Target is the one it seeks
+    now, so what it leaves is raised by that one, not by the dead bloon it was thrown at (P-DEADLIFT). rt_0335 rt 165.
+  - P-SPENTLIFT (`RRBTD6_NO_SPENTLIFT`; Emission.BaseEmit 58.2 @0x180f2dd80; that it runs inside the hit INFERRED from the recording): that height is the one at
+    the hit that used the shot up, before later shots of the pass pop its Target. rt_0335 rt 4994.
+  - P-POSITIONTOWER (`RRBTD6_NO_POSITIONTOWER`; VERIFIED-DECOMP Tower.PositionTower 58.0 @0x180c15230): Redeploy and the Hovercraft move a tower by the difference, so 40
+    becomes 40.000004. chinook/ch_sub_dartling_aim, ch_sub_mortar_point.
+  - P-DROPTHROWCACHE (`RRBTD6_NO_DROPTHROWCACHE`; VERIFIED-DECOMP Redeploy.DeployTower 58.2 @0x181184970, Tower.UpdateThrowLocation @0x180d17960): a tower set down lists its
+    track points and its sentries' spots from there. chinook/ch_sub_spikes, _spike_mines, _sentries, _sentry_champ.
+  - P-PURSUITOFFTRACK (2026-12-25, `RRBTD6_NO_PURSUITOFFTRACK`, VERIFIED-DECOMP BloonManager.GetTargets 58.2 @0x18130b070, PursuitSetting.GetPursuitTarget
+    @0x181106850): Pursuit goes after an off-track bloon when no segment has a target. chinook/ch_t_chinook_pursuit rt 422.
+  - P-WINDKIDKNOCK (`RRBTD6_NO_WINDKIDKNOCK`, VERIFIED-DECOMP Wind.Collide 58.2 @0x18101ddd0): a copy made in the wind's own hit keeps its Knockbacks.
+    cov_mode_deflation_1 rt 1622, cov_mode_magiconly_1 rt 3540.
+  - P-HOMEONLYROUND (`RRBTD6_NO_HOMEONLYROUND`, VERIFIED-DECOMP DroneSwarm.StartMovingBack 58.0 @0x180e2d470): Etienne's swarm drones on the way home stand
+    still in a frame between rounds. cov_mode_deflation_1 rt 2405.
+  - P-TAUNTWINDFIRST (`RRBTD6_NO_TAUNTWINDFIRST`, the model's order: Wind, AddBonusDamage taunt, AddBehavior ReduceLeakDamage): a taunt goes in behind the
+    wind of the same hit. cov_mode_magiconly_1 (matches in full).
+  - P-VISTAKENOFF (`RRBTD6_NO_VISTAKENOFF`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50), P-DRONETAKENNOW (`RRBTD6_NO_DRONETAKENNOW`): a bloon a
+    bird took this frame is seen where it is now too, and stays on its segment in the drones' lists; one set down this frame is on none.
+    cov_mode_deflation_1 rt 4717, 5225.
+  - P-DRONEAIMOFF (`RRBTD6_NO_DRONEAIMOFF`, as P-DRONESUPPLIERORDER): a drone's weapon takes the first of its supplier's list, off the track too. rt 5463.
+  - P-BIRDCOPYONCE (`RRBTD6_NO_BIRDCOPYONCE`): P-BIRDCOPYTICK's extra frame isn't for a pop in the bird's own turn (P-BIRDTURN). rt 6547; the game then
+    matches in full. P-DRONEOFFTRACK was the same rule as P-DRONEWIND: removed.
+  - Batch 2026-12-25 b (modes; each switch is `RRBTD6_NO_<NAME>`):
+  - P-DEPLOYMUL (VERIFIED-ASM FindDeploymentLocation.FindValidLocation 58.2 @0x1811670d5): a Marine's spot is sin x (i x step), not (sin x i) x step. cov_pair_207 rt 499.
+  - P-SCRAPBETWEENBOLTS (process list order): held bloons that wait for an older bolt (P-SCRAPAFTERBOLT) move before the bolts made after their hold.
+    cov_map_coveredgarden_r40 rt 5656.
+  - P-LTUNMOVEZNEG (as P-LTUNMOVEZ): also for a blown bloon below 0. cov_pair_211 rt 2732.
+  - P-EZILISUBS (VERIFIED-DECOMP EziliSupport.AddMutator 58.2 @0x1810509c0): her necro pierce goes on the Wizard alone, not on its Phoenix, whose first model
+    change is then a later one (P-PHXFIRSTMODEL). cov_pair_207 rt 1788.
+  - P-BUFFSHIFT (ours, no rule of the game): last frame's buffs lose the entry of a sub-tower that runs out, so the next tower doesn't have its range for a
+    frame. cov_pair_207 rt 2092.
+- Batch after 4732de7d6 (cov_pairs, planes, Psi; game_data step 171):
+  - P-BREWBLOCKTIME (RRBTD6_NO_BREWBLOCKTIME): the time before the same brew can land again is the Alchemist's own rebuffBlockTime (4 s for 3-2-0 / 4-2-0, else 5).
+    x_buff_monkeyace rt 259 (matches with the new data, step 171; rt_0308 with 5 s too).
+  - P-CANCELRETREAT: two sessions wrote it; the version kept gives the mini its target type 'Pursuit' back (CancelRetreat 58.2 @0x181037620, string 0x185701cf0) if it has it, else FollowTouch (recording more_combo0/cmb0247, a 0-0-4's). See below.
+  - P-HITSBEFOREMOVE (RRBTD6_NO_HITSBEFOREMOVE; process list order): an older weapon's instant shot lands before a newer attack's turn moves the bloons. cov_pair_128 rt 1306.
+  - P-SENTRYMODEL (INFERRED, as P-PINMODEL; RRBTD6_NO_SENTRYMODEL): sentries made before and after a support came to their Engineer pin with different mutators, so
+    one's stun over the other's starts afresh. cov_pair_057 rt 2886 (13 such pins agree). Watch out: the recorder's "after 60" is before the old charge
+    goes; only the next frame's BM line tells whether the stun was renewed.
+  - P-CHARGEOWN (OFF, RRBTD6_CHARGEOWN=1: broke 22 recordings with an Ice Monkey, whose freezes are one mutator object, and cov_pair_122 is the same without; Bloon.AddMutatorForNumLayers 58.2 @0x1812ee900): a mutator held without a layer count keeps having none when it's put on again
+    with one. cov_pair_122 rt 2928 (a freeze outlives the three layers popped).
+  - P-EFFECTPROJDMG (RRBTD6_NO_EFFECTPROJDMG; as P-EFFECTPROJBUFF): damage buffs reach the shots an effect leaves on a bloon (EmitOnPop, Unstable Concoction's blast). cov_pair_142 rt 1392: 142 off a Zomg under Biohack.
+  - P-BIRDBIOHACK (RRBTD6_NO_BIRDBIOHACK; DamageMutator.Mutate 58.2 @0x1815a0130): Biohack adds to a Gyrfalcon's grab damage. cov_pair_085 rt 2446, 2621, 2723.
+  - P-DROPZ (RRBTD6_NO_DROPZ; Bloon.Process 58.2 @0x1812f42b0, the end of P-HELDZ): a bloon a bird lets go has its own height in that frame. cov_pair_086 rt 2181.
+  - P-WLDYING (RRBTD6_NO_WLDYING; Bloon.AddMutator 58.2 @0x1812eec30): a mutator put on by the hit that destroys a bloon whole still sets off the lash's waiting Wind (one draw). cov_pair_030 rt 2234.
+  - P-LEAKWIPETURN (RRBTD6_NO_LEAKWIPETURN; process order, Simulation.Simulate 58.2 @0x180bf99d0): Bomb Blitz set off by a leaking bloon newer than a shot in flight retimes the shot for its next Process, not this frame's. cov_pair_073 rt 1188.
+  - P-SLAPSTUN (now P-SLAPUNSTUN, `RRBTD6_NO_SLAPUNSTUN`: pubsync had written the same rule, BloonSlap.Collide 58.2 @0x180fae230): a new slap takes the old "Stun:Normal" off, then pushes. Not Big
+    Squeeze's stun. x_int_h_pat14.
+  - P-VISHELDCOPY (`RRBTD6_NO_VISHELDCOPY`, CollisionGrid.Fill @0x182abf670): Standoff doesn't count a held bloon's copies of this frame.
+    cov_pair_072 rt 1465 (its throws still differ).
+  - P-KCROUTEFLAG (`RRBTD6_NO_KCROUTEFLAG`, IsBloonValid 58.2 @0x180feb1d0): a resting Kinetic Charge sees the old path's nontarget flag.
+    cov_pair_053 rt 1920.
+  - P-SNATCHFLAGPATH (`RRBTD6_NO_SNATCHFLAGPATH`, Bloon.SetPath 58.2 @0x1812f4c10): a let-go bloon's flag is read on the path it is put on. rt_0399.
+  - P-BIRDTURNLAST (`RRBTD6_NO_BIRDTURNLAST`, the process list in creation order, as P-BIRDTURN): a Gyrfalcon has its own turn with no newer
+    tower after it too; before, it flew after the newer bloons had moved, turned their shared circles and leaked. cov_powers_3, cov_pair_185.
+    What its claws make has its first Process next frame: cmb1895 rt 307.
+  - P-PETHACKDMG, second half: the beast's Biohack damage counts as DamageMutator's (every DamageModel, the snatch's too). rt_0682 rt 2683.
+  - P-WINDGRABSLOW (`RRBTD6_NO_WINDGRABSLOW`): the wind step of a carried bloon leaves out our stand-in slow for the claws. rt_0269 rt 1339.
+  - P-RODZAPLAST (`RRBTD6_NO_RODZAPLAST`): P-RODZAPTURN for the last tower too, when attacks wait for their place, before them (not without any: sky_050_a0_twin). rt_0033 rt 2919.
+  - P-SCRAPBEFOREEJECT (`RRBTD6_NO_SCRAPBEFOREEJECT`, OnBloonDegrade 58.2 @0x180fa9dc0, PostDegrade @0x181300260): the scrap's three draws come
+    before an ejected copy's distance. rt_0033 rt 3166.
+  - P-EFFECTDAMAGE is gone: P-EFFECTPROJDMG, P-SHARDDAMAGE, P-LINGERBREW and P-ROARZERO give the same damage, together it counted twice
+    (rt_0217 rt 1095: 22 for 21). An acid dip's tag damage was doubled there as well. rt_0217, cov_pair_142, x_buff_gluegunner match.
+  - P-BIRDSTUNNED (`RRBTD6_NO_BIRDSTUNNED`, GyrfalconPattern.IsBloonValid live 58.2 @0x1810f67d0, StunTower @0x181270ac0): a stunned Gyrfalcon
+    takes no bloon and drops the one it goes for. rt_0682 rt 2874.
+  - P-SELLBIRDFREE runs before the sold handler's sub-towers go (a merge had put it after, so no bird was left to let go). cmb3024 rt 1974.
+  - P-HELDLAYERS (`RRBTD6_NO_HELDLAYERS`, UpdateDamageResult 58.2 @0x181308e40, as P-BIRDLAYERS): any hit on a carried bloon counts the layers of
+    the children never made ("M deplete 79" = 4 + 15 x 5). cmb2632 rt 1619.
+    Not for a morph, which P-MORPHLAYERS charges: cmb0056 rt 676.
+  - P-HOOKLISTED (`RRBTD6_NO_HOOKLISTED`): MOAB Takedown's and the grapple's hooks have a place in the projectile list; one that goes puts the
+    last shot there, as any shot. cov_pair_031 rt 1856.
+  - P-GALVFILTERORIG (`RRBTD6_NO_GALVFILTERORIG`, GalvanizedBehavior.ProjectileFilter live 58.2 @0x18132dfd0 reads +0x48,
+    immuneBloonPropertiesOriginal): the magnet turns a shot whose immunity a Monkey Intelligence Bureau took off. rt_0033 rt 3197.
+  - P-GALVNEWATTACK (`RRBTD6_NO_GALVNEWATTACK`, process list order 58.2 @0x181281750): it sees a shot in the frame it is thrown only if the
+    tower's Attack is older than the magnet (an Alchemist transformed since throws after it). rt_0033 rt 3196 -> 3467.
+  - P-BIRDIDLEPATH (`RRBTD6_NO_BIRDIDLEPATH`, GetDestinationPathSegment @0x1810f51c0, PathManager.GetPathSegmentsInRange 58.2 @0x1812ab0a0 leaves
+    out only hidden inactive paths): a bird carries bloons to an inactive path too, and they go on along it (Ancient Portal, Workshop,
+    Bloonarius Prime). The path joins the tracks as P-BOSSPATHOFF's. cmb1226 matches.
+  - P-PLANELOSTROT (`RRBTD6_NO_PLANELOSTROT`, FireFromAirUnit.EmitRotation 58.2 @0x180f9caf0): a carrier plane's shot whose Target is gone or held
+    leaves along the plane's rotation, not the plane tower's last one. cov_pair_172 rt 761.
+  - P-SIBHELDPOP (`RRBTD6_NO_SIBHELDPOP`, MoveWithAirUnit.Process 58.2 @0x180ffdbe0): a sibling held for the frame of a snatch and popped in it
+    stays held for the next. cmb1638 rt 663.
+  - Merge with pubsync 3f7d7a4ed, one rule per cause: P-INTVUNFILED is now P-INTVNEWCOPY, P-GRIDMAXRADIUS is P-GRIDRADIUS, P-SEEKSQUEEZEEND is
+    P-SQUEEZEYOUNGSEEK (`squeeze_out`, with one more frame for the copies made at the grab).
+  - P-PSILEAFCAP (`RRBTD6_NO_PSILEAFCAP`, PsiBloonBehavior.OnBloonDegrade 58.2 @0x18135eac0): a pop whose children were none of them made still gives
+    Psi's leaf when the bloon has one of its mutators. cov_pair_065 and 140 match.
+  - P-CDREFRACSUMMON (`RRBTD6_NO_CDREFRACSUMMON`, RateSupportMutator.Mutate 58.2 @0x1815a85f0, Model.IsEqual): a rate or range zone changes nothing
+    in an ability that only summons a tower, so its cooldown keeps its fraction. cov_pair_207 matches (Lord Phoenix beside a Totem, rt 3593).
+  - P-WLEFFECTLIST (`RRBTD6_NO_WLEFFECTLIST`, SortedListLite.Add 58.2 @0x1825c0700, CopyMutatorsFrom @0x181275fb0): the first Wind of the mutator
+    list is the model of a Skywarden's push, and effects put on since the push have their place in that list. cov_pair_104 rt 1523 -> 2163.
+  - P-KCFLYREFUSED (`RRBTD6_NO_KCFLYREFUSED`, Projectile.IsCollisionValid 58.2 @0x180fb2dc0, KineticChargeProjectile.Collide @0x180fea050): a flying
+    Kinetic Charge goes through a Target nothing can hit just then and explodes on its spot. cov_pair_053 matches (rt 1936).
+  - The hover and the helis in the frame Biohack's shut-off comes (cov_pair_106 rt 1074): P-HELISHUTLAST.
+  - P-SHOVESTUN (`RRBTD6_NO_SHOVESTUN`, MoabShoveZone.Process 58.2 @0x18106bc00 returns on a flag of its tower; INFERRED: isStunned): a stunned or
+    shut-off heli's MOAB Shove takes no bloon. cov_pair_106 rt 1077.
+  - P-GALVOWNWIND (`RRBTD6_NO_GALVOWNWIND`, Bloon.RecieveDamage 58.2 @0x1812f43d0, then Galvanized.Collide): the Wind a galvanizing hit lets loose is
+    older than the magnet, for the magnet's Target too. rt_0143 rt 501.
+  - P-CHILLZONETIE (`RRBTD6_NO_CHILLZONETIE`, SortedListLite.Add 58.2 @0x1825c0700): a Skywarden's Chilled stage at the same place as a zone's slow is
+    kept ahead of it when it was put in there, and counts for what goes in ahead of the zone's. cov_pair_106 rt 3055.
+  - P-PSILASHGONE (`RRBTD6_NO_PSILASHGONE`, Bloon.RemoveAllMutators 58.2 @0x1812f46c0): Psi's hold takes a Skywarden's lash, Galvanized's and
+    Chilled's stages off; a Wind still waiting is let loose as Psi's mutator goes on. rt_0143 rt 530.
+  - P-IGNCOPYOWN (`RRBTD6_NO_IGNCOPYOWN`, IgnoreDmgImmunity.PreCollision 58.2 @0x181353600, addedMutator +0x80): a copy's behaviour is new, so its first
+    contact puts a second RemoveBloonProperty on, which lets a waiting Wind loose. cov_pair_104 rt 2162.
+  - P-SHOVEFREEZETWIN (`RRBTD6_NO_SHOVEFREEZETWIN`, Mutable.ApplyMutation 58.2 @0x1812758b0): P-SHOVEFREEZE not for a second freeze of an id already
+    ahead of the shove; only the first of an id is applied. cov_pair_106 rt 3280.
+  - Merged with sim-types (2026-12-25 evening), rules both had built: P-THRASHPIERCE is P-SHARKPIERCE, P-RANGEWATER P-WATERSLOT, P-SHOVEINVULN
+    P-SHOVENOTARGET, P-SHOVEFREEZE P-SHOVEFROZEN (with P-SHOVEFREEZETWIN's list order), P-BIRDTURNSTUN P-BIRDSTUNLAST, P-WARCRYSUPPORT
+    P-WARCRYPIERCE, P-KCMODEL P-KCTHROWNMODEL; P-EFFECTDAMAGE is gone (P-EFFECTPROJDMG, P-SHARDDAMAGE, P-LINGERBREW, P-ROARZERO), its P-GALVDAMAGE stays.
+  - P-BLOCKEDBONUS (`RRBTD6_NO_BLOCKEDBONUS`, get_ReceivesCamoBonusDamage 58.2 @0x1812f72c0, RemoveCamoMutator.Mutate @0x18156bb20; settles
+    P-UNCAMOTAG): a bloon under a Skywarden's CamoBlock, camo or not, has the Camo bonus while no mutator stands behind that one, else none;
+    P-STRIPCOVERED (`RRBTD6_NO_STRIPCOVERED`): of a shot that strips it too. P-CAMOBLOCKSLOT (`RRBTD6_NO_CAMOBLOCKSLOT`): CamoBlock goes into
+    the list at its middle like the others. cov_pair_104 rt 2387, 2416. Of what stands behind only an id not ahead as well counts
+    (Mutable.ApplyMutation 58.2 @0x1812758b0 applies the first of an id; BM lines of cov_pair_104 rt 2181, 2245, still open there).
+  - P-GRABSLOT (`RRBTD6_NO_GRABSLOT`, SortedListLite.Add 58.2 @0x1825c0700): a Beast Handler bird's snatch mutator goes into the list at its middle, not its
+    end. update58/lg_59 rt 8226, BM lines.
+  - P-GROWBLOCKTOP (`RRBTD6_NO_GROWBLOCKTOP`, VERIFIED-RECORDING, BM lines of cov_pair_104 rt 2390, 2407): a Grow Blocker's zone puts its GrowBlock on a
+    CeramicRegrow (nothing to grow to) as well, and takes it off a bloon that loses its regrow in there.
+  - P-COPYLAYERS is on now (`RRBTD6_NO_COPYLAYERS`): an entry the rest of the same hit empties stays out of it (the game takes all the layers off, then copies).
+    cov_mode_magiconly_1 rt 562 / 580.
+  - P-ORBITANY (`RRBTD6_NO_ORBITANY`; VERIFIED-DECOMP Orbit.Process 58.2 @0x18107eb90, BloonManager.GetTarget @0x18130ada0): the Orbit's bloon is any one in range,
+    taken without a line check when it is off the track. rt_0370 rt 1995 (P-ORBITZ alone didn't mend it).
+  - P-LINEPASSKIDS (`RRBTD6_NO_LINEPASSKIDS`; CollisionGrid's Fill 58.2 @0x182abf670): a rifle's line meets a copy of this frame's pass at its own spot, not its
+    parent's cell. rt_0149 rt 1715.
+  - P-BIRDWINDEND (`RRBTD6_NO_BIRDWINDEND`; Path.Process 58.2 @0x1812af4b0): a Gyrfalcon's new target isn't a bloon whose wind ended this frame. rt_0271 rt 2510.
+  - P-BOUNCEHELDNEW (`RRBTD6_NO_BOUNCEHELDNEW`; process list): a glaive that bounces in its own Process to a bloon an older bird holds aims where it was a frame
+    ago. rt_0271 rt 2115.
+  - P-DOTWINDPREV (`RRBTD6_NO_DOTWINDPREV`; process list): the last bloon of a line, taken by a tick older than the wind carrying it, dies where it began the
+    frame (its Glue Linger). rt_0038 rt 1571.
+- BOSS RULES, SECOND BATCH (2026-12-24, claude/sim-bosses-cov; each on, `RRBTD6_NO_<NAME>`, 58.2 addresses; recordings are cov_bosses/cov_boss_* unless named):
+  - P-ZONETOWERFIELD (Mutator.Mutate @0x18104e170, MutateFromCache @0x1812703c0, UpdateModelIfDifferent @0x1812778d0): the Spike Factory Paragon's own
+    zone is made again only when its model differs from the one before (dreadbloon_elite_t4 2236, dreadbloon_t5 3074, bloonarius_elite_t3 1899).
+  - P-JONESCHILD (RateSupportBombExpert Mutate @0x1810a2850): Striker Jones's x1.25 pierce reaches child shots (phayze_elite_t1 188, dreadbloon_t3 264).
+    P-RODPIERCE: a Lightning Rod and its Lightning take the tower-wide pierce buffs (vortex_t2 1075).
+  - P-MINILYCHREACH (Targetting.GetTargets @0x18131ac50, BloonModel +0x90 isMoab): the Lych's souls are not isMoab, so no reach past the segments in
+    range (lych_elite_t1 590). P-SOULUNTIL (Path.get_MaxDistUntilSpawn @0x1812b0270, f32 order): where they spawn, one float off (lych_t2 634).
+  - P-PROJHEAT (AddHeatToBloon.Collide @0x180fac3b0; data `add_heat`, game_data 154): Ice, Mermonkey, Skywarden and Silas shots change the
+    Blastapopoulos's heat (blastapopoulos_elite_t1).
+  - P-ROCKREDUCED (Bloon.PreCheckDamageOutcome @0x1812f3d20): a hit on a Rock-tagged bloon that its reduction takes to 0 destroys the shot (dreadbloon_t2 614).
+  - P-PETHACKDMG (BeastHandlerLeash.SyncMutators @0x181027b40): Biohack's damage reaches the Handler's beasts (bloonarius_t3 1113).
+  - P-LEADPROPDOT (DamageModifierForTagModel.DoesApplyBonus @0x18152eb80): acid's bonus against Lead counts for a Lead-propertied bloon (Dreadbloon, DDT)
+    when a DoT is set off early (dreadbloon_elite_t2 1623).
+  - P-PARAGONRANGE: dropped at the merge for the stricter P-PARAGONZONE (a Paragon that enters the zone later does take the cut).
+  - P-RATEPIERCE (Attack.UpdatedModel @0x1810da040, UpdateModelIfDifferent): a pierce buff on or off has a Desperado's distance / Standoff / bloon-count
+    rates worked out again (cov_shop/cov_powers_0 1192). RATEDISTANY on 18d45effc: combo4_quincy matches now, desperado_002_a200_t28 still loses (an acid
+    brew's end falls in its last shot's own frame), so acid stays out.
+  - P-DARTABILITY (TowerTimeSlowMutatorClass.Mutate @0x18145d260): Dart Time leaves the weapons inside AbilityModels alone (cov_powers_0 1550: Gwendolin's
+    Wall points are not shuffled again). P-DARTREFRESH: it comes off before RefreshPierce's Process (cov_powers_4 1699).
+
+### Bosses, 2026-12-24 evening (sim-bosses)
+
+Off/on on 84ca4b913 (data 154b) of CARRYSCRAPSEQ, LTINVULN, INTERVALDEGREE, SQUEEZEYOUNG, ZOMBIENODESC, CUTNODRAW, BOSSSETPATHROT over cov_bosses, gaps_boss,
+bad, cov_shop, paragon, cov_paragons, druid, dand, jones, sky, beast, ice, scrapper, ninja, pat, combo, cov_pairs: cov_bosses 4 -> 5/53, cov_paragons 22 -> 23/40, the
+rest the same, none newly differ; newly match cov_boss_lych_elite_t2, cov_par_icemonkey_low. (AMBIENTONLY: adf299fed, none newly differ.) All VERIFIED-DECOMP 58.2:
+
+- P-AMBIENTONLY (RRBTD6_NO_AMBIENTONLY; FilterAllExceptTarget.FilterBloon @0x180e156e0): a seeking shot of an attack that fires without
+  a target hits nothing until its first look gives it one (the Ace Paragon's seeking darts pass through Lych: cov_boss_lych_elite_t4 rt 1492).
+- P-CARRYSCRAPSEQ (RRBTD6_NO_CARRYSCRAPSEQ; CarryProjectile.Process): an icicle put on a bloon in the same frame as, but before, the
+  Bloonscrapper's behaviour follows it a frame behind. cov_boss_bloonarius_elite_t2 rt 2140.
+- P-LTINVULN (RRBTD6_NO_LTINVULN; Lightning.Process @0x180fe9e50, Target.get_IsValid @0x180d1aac0): a bolt whose bloon has
+  turned invulnerable has no Target and goes. cov_boss_lych_elite_t3 rt 503.
+- P-INTERVALDEGREE (RRBTD6_NO_INTERVALDEGREE; Tower.GetTotalRateModifier @0x180c0ef90, CreateProjectileOnInterval.OnEmit @0x180fcb370): a Paragon's
+  degree speeds up what its shots make on an interval (the Ice Paragon's ShardSpawner every 7 frames, not 12: bloonarius_elite_t4 and lych_elite_t5 rt 196).
+- P-ZOMBIENODESC (RRBTD6_NO_ZOMBIENODESC; SpawnZombieOnBloonDestroyedModel..ctor @0x18154d0e0): cov_boss_lych_t4 rt 289.
+- P-CUTNODRAW (RRBTD6_NO_CUTNODRAW; Bloon.ExecuteDamageTask @0x1812f1020, HealthPercentTrigger.GetModifiedDamage @0x1813582a0): a hit cut short at a skull
+  is rounded without a random draw. cov_boss_phayze_elite_t4 rt 353.
+- P-BOSSSETPATHROT (RRBTD6_NO_BOSSSETPATHROT; Bloon.SetPath @0x1812f4c10): cov_boss_blastapopoulos_elite_t4 rt 182.
+
+Newer, VERIFIED-DECOMP 58.2 but for P-SYPHONMOAB. Two more off/ons (data 154b), none newly differ in either:
+RULEISBOSS to COPYHOLDEFF on 6f1b7bf61: cov_bosses 5 -> 6/53, cov_pairs 147 -> 148; newly match cov_boss_dreadbloon_t3, cov_pair_044.
+BOSSPMOLDER to RAYINITSTAYS on 29ce49b45: cov_bosses 6 -> 7/53, cov_pairs 137 -> 138; newly match cov_boss_lych_elite_t3, cov_pair_118; the other 18 sets the same
+(gaps_boss, bad, cov_shop, _bosses_vortex, sauda, hero_levels, paragon, cov_paragons, combo, cov_late, sniper, sky, scrapper, ice, druid, ace, ninja, dartling).
+DESTROYNOEMIT, DOTKILLCOPY, TADLATE, PARAGONCOOLZONE, SACRIFICEMAKE, LEADMOABFLAG: off/on on 4206c7127, no difference either way. PHXBOSSMODEL to SKINSLOT on 072404b3f:
+newly match bloonarius_elite_t2, lych_elite_t4. EMITHEAT, AIRCLOSETIE, SHAREDAIRHOME, TRANCESETIMMUNE, PSIDASHTGT, REDIRECTCACHE, LANDPOPSPOT, HEATGONE,
+BIRDSHUTLAST, TICKNOEMIT on db2da5451: cov_bosses 7 -> 10/53, gaps_boss 588 -> 589/594, 20 other sets the same; newly match cov_boss_bloonarius_t2,
+dreadbloon_elite_t2, phayze_elite_t2, bloonarius_desperado_005. From P-DOTROUND on: off/on on 72457f639 (data 161b), none newly differ, newly matches dreadbloon_t2.
+
+- P-RULEISBOSS (RRBTD6_NO_RULEISBOSS; RuleBossBloon.RulePassed @0x18182c640 returns BloonModel.isBoss, not the Boss tag): the Dreadbloon's rocks take the
+  round's path on Bloonarius Prime. cov_boss_dreadbloon_t4 rt 382.
+- P-REFLECTNODIR (RRBTD6_NO_REFLECTNODIR; Emission.BaseEmit @0x180f2dd80): standing blasts have the Direction (0, 1) too, so Vortex reflects them with a draw.
+  P-REFLECTSTART (PerformAction @0x181376120, Process @0x181376170): shots newer than the boss are read in the reflect's first frame. cov_boss_vortex_t3 rt 390.
+- P-ARTILLERYCMD (RRBTD6_NO_ARTILLERYCMD; ArtilleryCommandDamageMutator.Mutate @0x1811486b0): Striker Jones's Artillery Command doubles damage, tag bonuses,
+  burns and pierce for 600 frames. cov_boss_dreadbloon_t3 rt 1646 (blasts of 62.5 / 125 / 50 pierce).
+- P-EXPIREPOINT (RRBTD6_NO_EXPIREPOINT; CreateProjectileOnExpire.Expired @0x180fca970 passes on only the Target's bloon): what a shot aimed at a point leaves
+  at its lifespan's end has no Target, so a dashing Phayze doesn't expire it. cov_boss_phayze_t4 rt 546.
+- P-SAUDAISMOAB (RRBTD6_NO_SAUDAISMOAB; SaudaAfflictionDamageModifier.GetDamageAdditive @0x180ffe880 reads BloonModel.isMoab +0x90): Sauda's bonuses on Dread
+  Rocks, Tombstones and MiniLychs are the ones for normal bloons. cov_boss_dreadbloon_t2 rt 817 (12 off a rock, not 46).
+- P-STRONGVALID (RRBTD6_NO_STRONGVALID; Path.FindBestBloon @0x1812adca0): the global strongest bloon (planes' Strong, drones, the Sniper Paragon's shrapnel) is
+  never an invulnerable or untargetable one. cov_boss_lych_elite_t4 rt 2042.
+- P-CARRYCOPYLIST (RRBTD6_NO_CARRYCOPYLIST; Mutable.CopyMutatorsFrom @0x181275fb0, ApplyMutation @0x1812758b0): a held bloon's copy makes its behaviours in its
+  mutator list's order, so its icicle follows without a lag when the chipping mutator is listed first. cov_boss_bloonarius_elite_t2 rt 2150, its last difference.
+- P-BOSSPMOLDER (RRBTD6_NO_BOSSPMOLDER; Simulation.Simulate @0x180c0c130): a plane whose tower is older than the boss sees the boss's new mutator the frame
+  after, also when the boss's turn runs early for a newer attack. cov_boss_phayze_elite_t2 rt 2740, its first difference (110 frames, only the plane).
+- P-ARROWDAMAGE (RRBTD6_NO_ARROWDAMAGE; BeserkerBrewMutator.Mutate @0x1811bf5d0, GetDescendants<DamageModel>): a damage buff reaches a Skywarden's
+  WindlashArrows. cov_boss_lych_elite_t3 rt 833 (its only difference, health): 4 with the brew, 3 before it.
+- P-EMITTOWERSET (RRBTD6_NO_EMITTOWERSET; Bloon.WillDamageBloon @0x1812f66c0 tests properties and damage only): a shot refused by a Dreadbloon rock's
+  tower-set immunity still makes its EmitOnDamage projectiles (Shrapnel). cov_boss_dreadbloon_elite_t2 rt 2610.
+- P-RAMPMODEL (RRBTD6_NO_RAMPMODEL; Bloon.UpdatedModel @0x1812f6220, ProgressiveDifficultyManager.ChangeSpeedAndHealth @0x1812e5460): from round 81 on, a
+  bloon already out keeps its speed over a round's start until its mutators change; one that had a mutator on then also has its health scaled by new / old maxHealth.
+  cov_boss_bloonarius_elite_t3 rt 1900, elite_t4 362, t4 546, elite_t5 3076. Checked twice a frame, not at each mutator change: a hit in that very frame may
+  be scaled in the other order (not seen).
+- P-PLANEFLOWNZ (RRBTD6_NO_PLANEFLOWNZ; PathMovement.UpdatedModel @0x1810a6a90 writes only the model): a plane that has flown keeps its height, 250, in the frame a
+  mutator change has it pick its path again; its shots were made at 0 and stopped by blockers. cov_boss_lych_elite_t1 rt 596. Touches every Ace.
+- P-SAUDAZONEDOT (RRBTD6_NO_SAUDAZONEDOT; SaudaAfflictionDamageModifier.GetDamageAdditive @0x180ffe880): Sauda's level 11 bonus doesn't count the DoT of a
+  DamageOverTimeZone (vines, Carpet of Spikes), whose mutator is another class. cov_boss_lych_elite_t5 rt 633. Touches Sauda beside a 0-5-x Druid / Spike Factory.
+- P-SYPHONMOAB (OFF since 2026-12-25, `RRBTD6_SYPHONMOAB=1`: recordings only; what the decompile says is in unproven-rules.md): a MOAB-class layer under Syphon Funding
+  pays the plain 1, not 3. cov_boss_vortex_elite_t3 rt 1375, bloonarius_t3, blastapopoulos_elite_t5: every such kill.
+- P-PRIMORDIALSUM (RRBTD6_NO_PRIMORDIALSUM; Damage.Collide @0x180fdca20, as P-DMGSUM): the Druid Paragon's Primordial Wrath multiplies the sum with the
+  additives, not the base damage alone. cov_boss_lych_t4 rt 341 (9900, ours 3870). Touches every Druid Paragon with the ability on.
+- P-SINGLEINVULN (RRBTD6_NO_SINGLEINVULN; Bloon.WillDamageBloon @0x1812f66c0): a Sniper Paragon shot that takes a boss to a skull draws nothing for its
+  Insights mark. cov_boss_phayze_elite_t4 rt 353, what P-CUTNODRAW was wrongly read off (that rule stays, by the decompile, but no recording shows it).
+- P-PETZONEPOS (RRBTD6_NO_PETZONEPOS; creation order, RootObject.Create @0x181279bf0, as P-SUBZONEFIRST): the zone of an earlier tower's pet (Trance Totem)
+  sees a later Wizard's Phoenix where it was before the frame's move. cov_boss_blastapopoulos_elite_t3 rt 1171.
+- P-RAYINITSTAYS (RRBTD6_NO_RAYINITSTAYS; LineProjectileEmission.Emit @0x180f4db70, +0x1a4 = 0 on the line's projectile only): a ray's first-hit projectile
+  (Ice Paragon's beam, Dartling 5-x-x) goes on meeting bloons for its lifespan. cov_boss_vortex_elite_t4 rt 1287.
+- P-DOTKILLCOPY (RRBTD6_NO_DOTKILLCOPY; CopyMutatorsFrom @0x181275fb0, as P-LTDOTCOPY) and P-TADLATE (RRBTD6_NO_TADLATE; GetGlobalBest's leader is Path.Process's
+  of the frame's start): a copy's burn ticks after the shots older than the copy, so a Sniper Paragon's shrapnel on First / Last still takes a bloon it
+  destroys later that frame. cov_boss_dreadbloon_elite_t5 rt 883. That recording's pool matches the game's to rt 930 with P-SACRIFICEMAKE on
+  (`~/bosses_pool.py` on the Mac pairs PO and POLOG lines), to rt 11 without.
+- P-PARAGONCOOLZONE (RRBTD6_NO_PARAGONCOOLZONE; ParagonTower.StartSacrifice @0x181085370, AbilityCooldownZone.AddDebuff @0x181309cf0): a tower that becomes a
+  Paragon while a Blastapopoulos is out loses its ability slowdown too, as its range cut (P-PARAGONZONE). cov_boss_blastapopoulos_t5 rt 328.
+- P-LEADMOABFLAG (RRBTD6_NO_LEADMOABFLAG; Path.FindBestBloon 58.2 @0x1812a6ce0, BloonModel +0x90): the leader for an attack that can't target MOABs
+  leaves out isMoab bloons, not those tagged "Moabs"; Tombstones, Mini Lyches and Dreadbloon rocks have the tag only, so one ahead takes the
+  leader's place, is refused, and the segment lists decide. cov_boss_lych_t2 rt 661.
+- P-PHXBOSSMODEL (RRBTD6_NO_PHXBOSSMODEL; Tower.UpdateTargetType 58.2 @0x180d17460, PathMovementFromScreenCenter.Process @0x1810a44b0, as P-PHXFIRSTMODEL):
+  a boss's debuff gives a Phoenix its first model change, so a later zone's buff doesn't make it take the closest circle point again.
+  cov_boss_blastapopoulos_elite_t3 rt 1196. (The ATE lines stand still for a frame there and then jump two steps: the recording's, not the flight.)
+- P-WINDTWIN (RRBTD6_NO_WINDTWIN; SortedListLite.Add 58.2 @0x1825c0700, as P-WINDSLOT and P-ZONETWINSLOW): a second burn of the same id on a blown bloon
+  finds its place with the Wind counted, so the bloon's copies list a burn ahead of the Wind. cov_boss_dreadbloon_t5 rt 1097.
+- P-CARPETSTALE (RRBTD6_NO_CARPETSTALE; CarpetBombAbility.Activate 58.2 @0x18114d840): using Carpet Bomb destroys the last use's bombs, whose pooled
+  objects are other shots by then. cov_boss_lych_elite_t4 rt 4235, its only difference. Right only where ours' object pool matches the game's.
+- P-DASHSEEKNONE (RRBTD6_NO_DASHSEEKNONE; TrackTarget.Process 58.2 @0x18101a570, DashForwardsAction.PreCollision @0x181365a30): a seeking shot whose bloon is
+  gone has an empty Target from its next look, so a dashing Phayze doesn't expire it. cov_boss_phayze_elite_t2 rt 2865, its only difference. In the PT lines
+  -1 is an empty Target, 0 one with a bloon object no longer in use (that one does expire).
+- P-CLEANSEZONE (2026-12-25, `RRBTD6_NO_CLEANSEZONE`, VERIFIED-DECOMP RemoveAllMutatorsAction.PerformAction 58.2 @0x18131e240, BloonEnter
+  @0x181143260): that action takes a slow zone's mutator off the boss too, and it stays off until the boss comes in again. Only the Lych has the
+  action; no recording shows it. blastapopoulos_elite_t5, which it was written for, is P-SKULLICE.
+- P-SKULLICE (2026-12-25, `RRBTD6_NO_SKULLICE`, VERIFIED-DECOMP HealthPercentTrigger.Trigger 58.2 @0x181352a20, LychBossSuperScript.EnterEtherealState
+  @0x1813551b0, Mutable.RemoveMutatorsByKey @0x1812775d0): a skull takes every mutator whose id holds "IceParagon" off the boss before its
+  actions; a zone's stays off. cov_boss_blastapopoulos_elite_t5 rt 3318 (Eclipse), full speed from 3439.
+- P-SPIKEAGEDDONNOW (2026-12-25, `RRBTD6_NO_SPIKEAGEDDONNOW`, VERIFIED-DECOMP Spikeageddon.StartAttack 58.2 @0x18118f4c0): a second cast calls Expire on
+  every pile there and then, so their blasts are made in the cast's frame, not the next. cov_boss_phayze_t4 rt 5291.
+- P-DASHLINEVALID (2026-12-25, `RRBTD6_NO_DASHLINEVALID`, VERIFIED-DECOMP Projectile.CollideBloons(list) 58.2 @0x180fb1320): a line shot asks
+  IsCollisionValid before the bloon's PreCollision, so a dashing Phayze it can't hit (camo) doesn't end it. cov_boss_phayze_elite_t4 rt 1545, Adora's Ball
+  of Light. (A rule P-BOSSDESTROYNEWTOWER read that recording as a timed blast; wrong, it broke vortex_etienne_l20, removed the same day.)
+- P-ALONGORDER (2026-12-25, `RRBTD6_NO_ALONGORDER`; Simulation.Simulate 58.2 @0x180c0c130): several Spikeageddon carpet shots draw their next spots in
+  the order they were made, not in our list's. cov_boss_bloonarius_elite_t3 rt 2728: 40, 5, 8, 40 segments.
+- P-ALONGORDER also for the landings (2026-12-25): Spikeageddon piles thrown and landing in the same step land in creation order.
+  cov_boss_bloonarius_elite_t3 rt 2796 (90756 and 90828 were swapped, seen at 2823).
+- P-REFLECTONCE (2026-12-25, `RRBTD6_NO_REFLECTONCE`, VERIFIED-DECOMP ReflectProjectile 58.2 @0x181376630): the Vortex stores the turned Direction,
+  so a standing shot without an emitter (P-ORPHANROT) it has turned once keeps that one. cov_boss_vortex_elite_t5 rt 753: 5 draws, not 8.
+- P-ORBITPOOL (2026-12-25, `RRBTD6_NO_ORBITPOOL`, VERIFIED-DECOMP Orbit.AddProjectiles 58.2 @0x180d6d500, Orbit.Process @0x18107eb90): the Boomerang's
+  orbiting glaives are projectiles of the factory: pooled objects and places in its list, given back while stunned. cov_boss_blastapopoulos_elite_t5
+  rt 1313, 1432, 3653, 3772 (PO lines).
+- P-CHILLSHARDNEW (2026-12-25, `RRBTD6_NO_CHILLSHARDNEW`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x181313c00, as P-VISUNPLACED): the Skywarden's ice
+  shards pass over a bloon the same frame's hits made: it is on no path segment yet. gaps_boss/bloonarius_sky_005, blastapopoulos_sky_005, lych_sky_005
+  (27 of 27 cases).
+- P-CHILLSHARDSPAWN (2026-12-25, `RRBTD6_NO_CHILLSHARDSPAWN`, the same GetTargets): they also pass over a bloon the Spawner made at the end of the frame
+  before. gaps_boss/bloonarius_sky_005 rt 2966, blastapopoulos_sky_005 rt 2034; with it all 44 shard counts of the two fit.
+- P-BIRDBEFORELEAK (2026-12-25, `RRBTD6_NO_BIRDBEFORELEAK`, as P-BIRDTURN: RootObject.add_process 58.2 @0x181281750, creation order): a Beast Handler's
+  bird also has its own turn when a newer bloon leaks this frame, so it can still take it. cov_shop/cov_powers_3 rt 2540 (two Pinks, 10 lives).
+- P-TRACKLATEONE (2026-12-25, `RRBTD6_NO_TRACKLATEONE`, P-TRACKLATE's order, R lines, for a tower with one attack and one list): the Banana Farmer
+  Pro's points are shuffled after a later farm's draws. powers_pro/bfp_pro_top rt 2397.
+- P-INSIGHTRATENOW (2026-12-25, `RRBTD6_NO_INSIGHTRATENOW`, BuffAttackSpeedOnDamageWithFilters.Collide 58.2 @0x180fbe370): the Sniper Paragon's
+  Insights attack speed changes rateFrames in the hit itself, with that moment's danger, not a frame later. cov_boss_vortex_elite_t5 rt 1300.
+- P-PARACDFIRST (2026-12-25, `RRBTD6_NO_PARACDFIRST`, model order + ParagonTower.StartSacrifice 58.2 @0x181085370): a new Paragon's own abilities
+  tick their first frame without the old mutators (a Village's Primary Mentoring, +25%). cov_boss_vortex_elite_t5 rt 1406 (Bomb Blitz).
+- P-ZONEDEGREE (2026-12-25, `RRBTD6_NO_ZONEDEGREE`, DamageOverTimeModel equality 58.2 @0x1814c1020, UpdatedModel @0x181046770): a new degree
+  changes a Paragon's zones' damage, so they are made again, after the bloons already there. cov_par_spikefactory_high rt 188 (degree set at 90).
+  UpdatedModel's decompile stops early ("Changing call to branch"); the 58.2 machine code ends in a plain jmp to InitialiseZone (0x1810467f4).
+  Only the zones are new: a ring an upgrade added keeps its late turn (P-SPIRITLATE); the first form dropped it, cov_boss_bloonarius_elite_t3 rt 777.
+- P-DOTDRAW (2026-12-25, `RRBTD6_NO_DOTDRAW`, DamageOverTimeCustom.DealDamage 58.2 @0x1813235a0, ExecuteDamageTask @0x1812f1020): a
+  DamageOverTimeCustom tick isn't rounded before Bloon.Damage, so a fraction takes a synced draw. cov_par_spikefactory_low rt 476, _mid rt 280
+  (Spike Paragon's CarpetSpikes, 30 plus 1% a degree); the missing draws moved every later landing spot.
+  Also the ticks a pop lets through on the first child (_low rt 900: 39.5, draw 0.87, 39; _mid rt 784: 51.5).
+- P-HELIBORNORDER (2026-12-25, `RRBTD6_NO_HELIBORNORDER`, creation order, Simulation.Simulate 58.2 @0x180bf99d0): a heli that moves early, before its newer
+  Attack, still moves after the bloons older than itself. _zz_rtf/power_lakepro_hover_tw, power_lakepro_hoversell_tw rt 31.
+- P-HACKREMAKE (2026-12-25, `RRBTD6_NO_HACKREMAKE`, VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0, Bloonscrapper.UpdatedModel @0x18102d2f0): Biohack
+  on a Bloonscrapper makes its shredHit projectile again as it is cast, not a frame later. cov_boss_blastapopoulos_elite_t5 rt 772, 3112.
+- P-HITPLANEOLDER (2026-12-25, `RRBTD6_NO_HITPLANEOLDER`; Simulation.Simulate 58.2 @0x180c0c130, as P-BOSSPMOLDER): a fireball's hit shows in the plane of
+  a tower older than the boss a frame later. cov_boss_blastapopoulos_elite_t4 rt 1197.
+- P-SYPHONTROJAN (2026-12-25, OFF, `RRBTD6_SYPHONTROJAN=1`; one recording, see unproven-rules.md): P-SYPHONMOAB's plain pay doesn't hold for a MOAB with the
+  Bloon Trojan on it too: x 3, then the Trojan's 20. cov_boss_vortex_elite_t3 rt 1846.
+- P-ALONGTURN (2026-12-25, `RRBTD6_NO_ALONGTURN`; Simulation.Simulate 58.2 @0x180c0c130, CreateProjectilesAlongPathWhenClose.Process @0x180fcd8c0): the
+  carpet shot draws its next track spots in its own turn, after the older towers and the boss. cov_boss_bloonarius_elite_t3 rt 2688, 2690.
+- P-DASHTADKEPT (2026-12-25, `RRBTD6_NO_DASHTADKEPT`; TrackTargetAfterDelay.Process @0x180cf02c0, DashForwardsAction.PreCollision 58.2 @0x181365a30):
+  a delayed homing shot keeps a Target that died since its last 5-frame look, so the dashing Phayze ends it. cov_boss_phayze_elite_t4 rt 1544.
+- P-OVERKILLMODEL (2026-12-25, `RRBTD6_NO_OVERKILLMODEL`; SpawnChildren.CreatedChildren 58.2 @0x181362320, Bloon.Degrade @0x1812f0160): a bloon destroyed
+  together with all its children keeps the model it was hit as, so P-DEADLIFT takes a blimp's base (120) off. cov_boss_phayze_t4 rt 2850.
+- P-MAGMAPOOLTURN (2026-12-25, `RRBTD6_NO_MAGMAPOOLTURN`, evidence as P-MAGMAPOOLEND): a magma pool also holds the towers in it that are newer than the
+  boss through the frame it ends. cov_boss_blastapopoulos_t2 rt 1967 (Etienne's UAV).
+- P-LINEKEYSTART (2026-12-25, `RRBTD6_NO_LINEKEYSTART`, VERIFIED-DECOMP LineProjectileEmission.Emit 58.2 @0x180f4db70): the Ice Paragon's beam takes the
+  bloons on it in order of distance to its start, the tower, not to the shot that made it. cov_boss_vortex_elite_t4 rt 5228.
+- P-LANDPOPNEST (2026-12-25, `RRBTD6_NO_LANDPOPNEST`; P-LANDPOPSPOT's evidence): the same for a pop of several layers. cov_boss_bloonarius_elite_t1 rt 2043.
+- P-ZONETURBOBETWEEN (2026-12-25, `RRBTD6_NO_ZONETURBOBETWEEN`, VERIFIED-DECOMP RootObject.Create 58.2 @0x181279bf0): a Spike Factory zone that a
+  Controlled Burst used between two frames makes again (P-ZONETOWERFIELD) runs in the next frame, not the one after. cov_boss_bloonarius_elite_t3 rt 1902.
+- P-ORBITZONEPOS (2026-12-25, `RRBTD6_NO_ORBITZONEPOS`, VERIFIED-DECOMP process order as P-PHXZONEPOS): a support zone sees an orbiting sub-tower
+  (Adora's Ball of Light) where it stood before the frame's move. cov_boss_phayze_elite_t4 rt 1274 (camo sight from a Village 0-5-1).
+- P-ABILPOINTMODES (2026-12-25, `RRBTD6_NO_ABILPOINTMODES`, VERIFIED-DECOMP TargetSelectedPoint.Process 58.2 @0x18111c5b0): P-ABILSTARTPOINT also
+  for an ability attack with other target types beside Point (Ezili's Sacrificial Totem), and with every path open in that step, so
+  P-ABILOLDPATHS no longer leaves out a path open from the start. cov_boss_phayze_t4 rt 1783; hr_ezili_cargo_l15 rt 1784 must stay.
+- P-ROCKBASEFIRST (2026-12-25, `RRBTD6_NO_ROCKBASEFIRST`, VERIFIED-DECOMP Map.InsertArea 58.2 @0x18129b340, as P-AREABASEFIRST): Blastapopoulos's
+  rocks went in front of the base land (index 0 in ours, last in the game), so from the first rock on the whole map took towers and
+  RandomPosition spots. cov_boss_blastapopoulos_elite_t4 rt 828 (Darkshift to (0, 0) is refused every time).
+- P-CAMOBONUSFIRST (2026-12-25, `RRBTD6_NO_CAMOBONUSFIRST`, VERIFIED-DECOMP RemoveBloonModifiers.GetCleansed 58.2 @0x180ffbc10,
+  PhayzeBehavior.RemoveCamo @0x18135c930): a camo-stripping shot sets P-CAMOBONUSKEPT's flag before its own damage, camo on or not, so its hit
+  always has the +Camo bonus outside the immunity phase. cov_boss_phayze_t5 rt 2839.
+- P-SYPHONZ (2026-12-25, `RRBTD6_NO_SYPHONZ`, Syphon.OnBloonCreate @0x180d9f650 as P-SYPHONHOLD): a bloon Syphon Funding turns into a
+  lower one ends its spawn frame at the height of what it was sent as (MOAB to Ceramic: 120, then 20; 10 of 10 in the recording), so a
+  shot looks over blockers at it. cov_boss_blastapopoulos_elite_t5 rt 2358.
+- P-DASHSEEKKEPT (2026-12-25, `RRBTD6_NO_DASHSEEKKEPT`, VERIFIED-DECOMP TrackTarget.IsBloonValid 58.2 @0x18101a2d0): P-DASHSEEKNONE only
+  where the look really empties the Target: the shot has hit that bloon, or its seek angle is limited (Spectre 30). A shot seeking all
+  round without new targets keeps a bloon that is just gone, so the dashing Phayze expires it. cov_boss_phayze_elite_t4 rt 474.
+- P-LATEKILLGRID (RRBTD6_NO_LATEKILLGRID; BloonManager.GetClosestTarget 58.2 @0x181309fb0): P-LATEKILLSEEK for bloons held off the track: one destroyed
+  later in the frame is still in the grid when a shot looks. cov_boss_dreadbloon_elite_t2 rt 4129, its only difference.
+- P-SKINSLOT (RRBTD6_NO_SKINSLOT; AddBossSkinMutator.Mutate 58.2 @0x18131ce40, SortedListLite.Add @0x1825c0700): the skin mutator of a boss's own bloons is one
+  of their mutator list, so it counts for where the next ones go. cov_boss_bloonarius_elite_t2 rt 2150, its only difference.
+- P-RANGEPLUS (2026-12-24, `RRBTD6_NO_RANGEPLUS`; VERIFIED-DECOMP MutatorTower.Mutate 58.2 @0x18107af30, Striker Jones's @0x1810a2850): each range
+  support adds the base model's range x its multiplier, one after the other, not range x (1 + the sum): 60 + 60 x 0.05 is 63, not 62.999996. rt_0124 rt 671
+  (a Pouakai's idle spot is its handler's range x a draw). Checked by hand: 63 gives the game's 22 positions to the bit, its neighbours don't. Off/on: nothing newly differs, rt_0124, rt_0310 newly match.
+- P-SEEKKILLEDLOOK (2026-12-24, `RRBTD6_NO_SEEKKILLEDLOOK`; process list order, TrackTarget.Process 58.2 @0x18101a570, as P-SEEKKILLED): a seeking
+  shot whose own look falls in the frame an older expiring shot kills its bloon looks with that bloon gone and turns for the next at once.
+  rt_0060 rt 1886. Off/on: nothing newly differs, rt_0060 newly match.
+- (Replaced: pubsync's P-WLWAITFIRST (same recording, rt_0089 rt 1812) took its place in the merge of 2026-12-25; the switch is gone.) P-WINDFIRSTLIST (2026-12-24, `RRBTD6_NO_WINDFIRSTLIST`; mutator list order, as P-WLWAITWIND; MoveWithWind.Attatched 58.2 @0x18135a3e0 takes its own
+  model): a shot whose WindModel comes before its damage (a Sun Temple's) pushes by the first Wind of the bloon's list too, a lash's waiting one (10 to 20).
+  rt_0089 rt 1812: 13.443 = 10 + 0.3443 x 10. Replay pending.
+- 2026-12-24, off/on on build 69a9b4850, data 148 (_toplevel, cov_pairs, cov_paragons, _zz_mix1, _zz_wide). P-MORPHBACKWAIT, P-PURSUITENDWRAP,
+  P-SNATCHTUNNEL: newly match rt_0280, 0325, 0615, newly differ none. The twelve before them: newly match cov_pair_061, 128, rt_0078, 0087, 0095, 0123,
+  0140, 0163, 0164, 0213, 0329, 0335, 0410, 0480, 0597, 0598, 0655, x_stack_supermonkey; newly differ rt_0574, from P-PRINCEBREWED alone, since narrowed.
+- P-LINEVALIDFIRST (2026-12-24, `RRBTD6_NO_LINEVALIDFIRST`; VERIFIED-DECOMP Projectile.CollideBloons 58.2 @0x180fb1320, from LineProjectileEmission.Emit
+  @0x180f342f0): a line shot asks IsCollisionValid before the bloon's PreCollision, so a bloon it can't hit doesn't roll for a map-wide resistance zone.
+  rt_0184 rt 3383. Off/on: nothing newly differs, rt_0184 newly match.
+- P-PLACEDAREA (2026-12-24, `RRBTD6_NO_PLACEDAREA`; VERIFIED-DECOMP PlacementAreaTypeRangeBuff.ApplyBuff 58.2 @0x1810dc570): the range bonus on water
+  (and the Flagship's test for water) goes by the area a tower was placed on, not the one under it now. rt_0086 rt 262, Sanctuary. Off/on: nothing newly differs, rt_0086 newly match.
+- P-BIRDEMPTYTOWER (2026-12-24, `RRBTD6_NO_BIRDEMPTYTOWER`; VERIFIED-DECOMP GyrfalconPattern.UpdateMovement 58.2 @0x1810f92b0, refines P-BIRDEMPTY): a bird
+  whose last carried bloon others destroy lets go and cools down on its way to a handler too, not only to a bloon. rt_0317 rt 2656. Off/on: nothing newly differs, rt_0317 newly match.
+- P-ABTBMODEL (2026-12-25, `RRBTD6_NO_ABTBMODEL`; VERIFIED-DECOMP AddBehaviorToBloonModel.GetMutatorForTower 58.2 @0x181505c20, Mutable.RemoveMutator
+  @0x181277250, refines P-STALECHARGE): a model keeps one mutator per tower and they are compared as objects, so a glob's GlueDegradeSplat isn't its
+  Splat's. Recording _toplevel/rt_0402 rt 1605. Off/on: nothing newly differs, rt_0402 newly match.
+- P-BIRDDROPROT (2026-12-25, `RRBTD6_NO_BIRDDROPROT`; VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0, the other half of P-HELDNOROT): a bloon a
+  bird lets go of turns with its move of that frame, so its family's circles are its way in the next pass. Recording _toplevel/rt_0577 rt 4378. Off/on: nothing newly differs, rt_0577 newly match.
+- P-MROTSPAWNSET (2026-12-25, `RRBTD6_NO_MROTSPAWNSET`; process list order, as P-MROTSPAWN): the newest mover of a MOAB family, which turns its shared
+  circles, goes by (born, cseq): a MOAB the Spawner sends comes before those a BFB lets out in the same frame. Recording _toplevel/rt_0637 rt 4424. Off/on: nothing newly differs, rt_0637 newly match.
+- P-KNOCKSLOWSEQ (2026-12-25, `RRBTD6_NO_KNOCKSLOWSEQ`; VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0, KnockbackMutator.Mutate @0x18153f100): slows
+  and knockbacks change a bloon's speed in the order of its list, not all knockbacks first. Recording _toplevel/rt_0209 rt 4213 (the last bit). Off/on: nothing newly differs, rt_0209 newly match.
+- P-SYPHONSPAWNROT (2026-12-25, `RRBTD6_NO_SYPHONSPAWNROT`; VERIFIED-DECOMP Spawner.Emit 58.2 @0x1812b2220): a bloon Syphon Funding downgrades turns its new family's
+  circles by the heading at the spot of the model as sent. Recording _toplevel/rt_0618 rt 1578. Off/on: nothing newly differs, rt_0618 newly match.
+- P-BUFFALIGN (2026-12-25, `RRBTD6_NO_BUFFALIGN`; our own bug): last frame's buffs went by a tower's place in the list, so the frame after a sentry or
+  another tower was gone each later support reached with its neighbour's range. Recording _toplevel/rt_0450 rt 1820. Replay pending.
+- P-SUBBASEAREA (2026-12-25, `RRBTD6_NO_SUBBASEAREA`; VERIFIED-DECOMP TranceTotemSpawner.CreateSubtower 58.2 @0x1810e6d70, Map.GetAreaAtPoint @0x18129cc90):
+  a sub-tower made on bare ground is on the BaseArea, and no platform that passes takes it along. Recording _toplevel/rt_0086 rt 564, Sanctuary. Off/on: nothing newly differs, rt_0086 newly match.
+- P-SEEKWINDNEW (2026-12-25, `RRBTD6_NO_SEEKWINDNEW`; VERIFIED-DECOMP TrackTarget.CalculateDirection 58.2 @0x181019aa0; narrows P-SEEKWINDPREV): in the frame
+  a wind lands on a bloon that has had its step, a homing shot turns for where the bloon is now. Recording _toplevel/rt_0603 rt 2112. Replay pending.
+- P-SCRAPAFTERGRIP (2026-12-25, `RRBTD6_NO_SCRAPAFTERGRIP`; VERIFIED-DECOMP GyrfalconPattern.Process 58.2: UpdateGrappleDamage, then UpdateTargeting; as
+  P-SCRAPAFTERBIRD): a bird whose claws kill the last bloon it holds draws its idle timer that frame, ahead of the held bloons' chips. rt_0518 rt 430. Replay pending.
+- P-CDREFRACYOUNGSAME (2026-12-25, `RRBTD6_NO_CDREFRACYOUNGSAME`; VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, as P-CDREFRACSAME): a
+  younger tower's range or cash zone doesn't round the cooldown of an ability without an attack (Fan Club, rt_0086 rt 992). Off/on: nothing newly differs, rt_0086 newly match.
+- P-SWAPBOTHDAMAGE (2026-12-25, `RRBTD6_NO_SWAPBOTHDAMAGE`; VERIFIED-DECOMP BeserkerBrewMutator.Mutate 58.2 @0x1811bf5d0, as P-SECONDARYDAMAGE): the second
+  projectile of a weapon that throws both (Rosalia's Grenade under Flight Boost) takes a brew's and Biohack's damage. Recording _toplevel/rt_0298 rt 1194. Replay pending.
+- P-SEEKWINDNEW also covers a wind that lands after the bloon's own step (Windlash starts it in its Process; `wind_fresh`): rt_0603 rt 2112. Replay pending.
+- P-ZONEEXITUNFILED (2026-12-25, `RRBTD6_NO_ZONEEXITUNFILED`; VERIFIED-RECORDING, extends P-ZONEEXITNOW by P-DOTCHILD): copies made by the tick a Spirit of the
+  Forest zone's exit sets off aren't in the next frame's collision grid. Recording _toplevel/rt_0431 rt 526 (a Tornado passes over two of them). Replay pending.
+- P-LEASHRETRY (2026-12-25, `RRBTD6_NO_LEASHRETRY`; VERIFIED-DECOMP BeastHandlerLeash.Process @0x180d00340, ProcessLeashedTower @0x180cffd80): both beast slots
+  are tried every frame, so a beast with no spot when its handler was placed or upgraded is made once its RandomPosition has one. Ours was tried once.
+  Recording _toplevel/rt_0166 rt 118 (OneTwoTree: the 2-0-1's Barracuda 1189 on the water plot round 24 opens). Replay harness: made in slot order after the round is set.
+  Replay pending.
+- P-STOREDCIRCLE (2026-12-25, `RRBTD6_NO_STOREDCIRCLE`; VERIFIED-DECOMP Weapon.Process 58.2 @0x180f52080, Emit @0x180f50450; narrows P-LOSTNOCIRCLE): a weapon that
+  stores its target's position as the throw starts stores it with the collision circle's offset. Recording cov_pairs/cov_pair_047 rt 3482. Off/on: nothing newly differs, cov_pair_047 newly match.
+- P-PLANETURNSPOT (harness, 2026-12-25, RRBTD6_NO_PLANETURNSPOT): VERIFIED-DECOMP AirUnit.GroundedRotateAroundPivot (58.2 @0x18100cdd0) sets a grounded
+  plane to the turned point, while Tower.PositionTower adds a delta, so Geared's opening turn (rounds x 45 degrees at once) leaves the plane a float step
+  off its tower: update58/rt_0017 and rt_0044 rt 1. Both towers' recorded spots come out exactly. Off/on (2b55f9709): nothing newly differs, rt_0017 matches.
+- P-STUNBONUS (2026-12-25, RRBTD6_NO_STUNBONUS): VERIFIED-DECOMP Bloon.GetModifiedBloonDamage (58.2 @0x1812f1a10, every Bloon.Damage goes through it): a
+  Skywarden's Galvanized stun damage gets the bloon's per-hit bonus (Glue Strike's + 2) too. _toplevel/rt_0302 rt 1530. Off/on (2b55f9709): nothing newly differs.
+- P-DOTHANDNOW (2026-12-25, RRBTD6_NO_DOTHANDNOW): VERIFIED-DECOMP DamageOverTime.UpdatedModel (58.2 @0x181324460) and CheckTick (@0x181323da0): when the
+  first of two same-id burns runs out, the next one's interval and damage count in that same frame. _toplevel/rt_0079 rt 449. Off/on (2b55f9709): nothing newly differs, rt_0079 matches.
+- P-ROARZERO (2026-12-25, RRBTD6_NO_ROARZERO): VERIFIED-DECOMP Rallying Roar's DamageMutator.Mutate (58.2 @0x181150f30): + 1 on every DamageModel under the
+  tower, those with damage 0 and Unstable Concoction's blast too. _toplevel/rt_0217 rt 1095. Off/on (2b55f9709): nothing newly differs.
+- Merge of pubsync 1b12604e1 into sim-combo2 (2026-12-25): the same rules found twice, pubsync's kept: P-EMPTYPRECOLL = P-SPENTPRECOLL, P-TIMEDMUTCLOCK =
+  P-BUFFROUNDTIME, P-PETSHUTEND = P-PETSHUTOFFEND, P-SWAPBOTHDAMAGE in P-BOTHBUFFS; P-RANDTBEST now only lists the bloons off their track last
+  (the leader first is P-RANDTLEAD); P-BIRDROUTESEG moved into `bird_tunnel` (P-GYRTUNNELCHASE).
+- P-ZONEAHEADTWIN (2026-12-25, RRBTD6_NO_ZONEAHEADTWIN; our own bookkeeping): a Knockback and a timed Slow of one hit carry one seq, so only as many of them
+  as were ahead of the zone's mutator count as ahead. _toplevel/rt_0209 rt 3995. Off/on (2b55f9709): nothing newly differs, rt_0209 matches.
+- P-GALVDAMAGE (2026-12-25, RRBTD6_NO_GALVDAMAGE): VERIFIED-DECOMP Biohack's DamageMutator.Mutate (58.2 @0x1815a0130, every DamageModel under the tower): a
+  Galvanized shot's chain lightning gains it too. _toplevel/rt_0433 rt 853. Off/on (2b55f9709): nothing newly differs, rt_0433 matches.
+- P-SUPPORTZERO (2026-12-25, RRBTD6_NO_SUPPORTZERO): VERIFIED-DECOMP DamageSupport.MutatorTower.Mutate (58.2 @0x18104d790) and DamageUpMutator (@0x18152fe80)
+  add to every DamageModel under the tower, one with damage 0 and a secondary projectile's too (as P-BIOHACKZERO, P-SECONDARYDAMAGE). _toplevel/rt_0664 rt 186,
+  rt_0425 rt 1201. P-ROARZERO uses the same field (`damage_support`), so Psi's destroy shot doesn't count it twice. Off/on (2b55f9709): nothing newly differs, rt_0664 matches.
+- P-COPYLASTTICK (2026-12-25, RRBTD6_NO_COPYLASTTICK; our own bookkeeping, narrows P-CHARGECOPYLAST): a bolt's copy differs from its bloon by one frame only,
+  so it isn't made again, and one that is keeps that frame and its burns' lastTick. _toplevel/rt_0137 rt 2229 (matches with P-CHARGECOPYLAST off). Off/on (2b55f9709): nothing newly differs, rt_0137 matches.
+- P-THRASHPIERCE (2026-12-25, RRBTD6_NO_THRASHPIERCE): VERIFIED-DECOMP GetDescendants<ProjectileModel> (as P-JONESCHILD): pierce buffs reach the thrash and
+  the hanging shot a Great White's pull holds. _toplevel/rt_0417 rt 639 (25, data 20). Off/on (2b55f9709): nothing newly differs, rt_0417 matches.
+- P-NECROFRAC (2026-12-25, RRBTD6_NO_NECROFRAC): VERIFIED-DECOMP Weapon.Emit (58.2 @0x180f50450): the undead of a wave count towards the weapon's
+  fractionalPierce, every second one of 2.5 + share has one more. _toplevel/rt_0223 rt 925. Off/on (2b55f9709): nothing newly differs, rt_0223 matches.
+- P-RIMESHOT (2026-12-25, RRBTD6_NO_RIMESHOT): VERIFIED-DECOMP (P-PIERCEDESC; the explosion hangs under the thrown ProjectileModel): the explosion of a
+  Silas shot has the buffs of its throw, not of its hit. _toplevel/rt_0266 rt 934. Off/on (2b55f9709): nothing newly differs, rt_0266 matches.
+- P-RIMEDAMAGE (2026-12-25, RRBTD6_NO_RIMEDAMAGE): VERIFIED-DECOMP (BeserkerBrewMutator.Mutate 58.2 @0x18150b720, DamageMutator.Mutate @0x1815a0130, as
+  P-LEAPDAMAGE): that explosion also has the brew's or Biohack's damage and the brew's tag bonuses. An acid's too
+  (AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640). _toplevel/rt_0103 rt 1722. Replay pending.
+- P-RANDTUNFILED (2026-12-25, RRBTD6_NO_RANDTUNFILED): VERIFIED-DECOMP (as P-VISUNPLACED: GetVisibleTargets 58.2 @0x1810d0ea0, Targetting.GetTargets @0x18131ac50):
+  Benjamin's Trojan doesn't draw among bloons popped out earlier in that frame. _toplevel/rt_0579 rt 1053 (seen at 1230 by the shifted draws). Replay pending.
+- P-LTSTUNNED (2026-12-25, RRBTD6_NO_LTSTUNNED): process order (Lightning.Process 58.2 @0x180ff06d0, then the younger Bloon.Process), as for a frozen one: a stunned
+  bloon younger than the lightning bolt that takes its stun's layer moves in that frame. _toplevel/rt_0148 rt 2296 (one of seven, the only younger one). Replay pending.
+- P-WLPENDKILL (2026-12-25, RRBTD6_NO_WLPENDKILL): P-WLNESTED for a bloon the hit destroys whole: a stun the shot puts on before its damage attaches the lash's waiting
+  Wind (its draw). _toplevel/rt_0206 rt 2386 (R line between HP and M add). Replay pending.
+- P-SPLASHAHEAD (2026-12-25, RRBTD6_NO_SPLASHAHEAD): VERIFIED-DECOMP (as P-SPLASHONE, ProjectileOverTime.UpdatedModel 58.2 @0x18135e7c0): a second Ninja's
+  StickyBombSplash listed ahead of the first one's goes on from its tick. _toplevel/rt_0524 rt 1502. Replay pending.
+- P-BIRDNODRAW (2026-12-25, RRBTD6_NO_BIRDNODRAW): VERIFIED-DECOMP (as P-BIRDLAYERS: blockSpawnChildren, UpdateDamageResult 58.2 @0x181308e40): the siblings of a
+  blown bloon a bird's hit pops are never made and draw no wind distance. _toplevel/rt_0269 rt 525. Replay pending. Any other hit on a bloon the bird holds
+  too (rt 643, `blocked_from`).
+- P-BOUNCEDIRALL (2026-12-25, RRBTD6_NO_BOUNCEDIRALL): VERIFIED-DECOMP (as P-BOUNCEDIR: RetargetOnContact.Retarget 58.2 @0x180ffdfe0 sets the Direction): the
+  Galvanized magnet turns a bounced shot on from its new direction. _toplevel/rt_0222 rt 4224. Replay pending.
+- P-THUNDERSLOWADD (2026-12-25, VERIFIED-DECOMP; replayed 2026-12-26, fits; rt_0122 now differs first at rt 2581): the maxDistance a slowing bolt gets again under Thunder Charge (P-THUNDERSLOWLIFE) uses the
+  speed with its + 200, for the tower's own shot as for Windlash's arrows. rt_0122 rt 1017 (116.7, not 90).
+- P-BOUNCELANDLATER (2026-12-25, VERIFIED-DECOMP as P-SEEKLANDLATER; replayed 2026-12-26 (full lists), matches): a bounce in the shot's own Process still counts a bloon as off the track that a
+  wind newer than the shot sets down in that frame. rt_0568 rt 3619.
+- P-WLWINDPLACE (2026-12-25, `RRBTD6_NO_WLWINDPLACE`; SortedListLite.Add 58.2 @0x1825c0700): a lash put on a bloon another Wind carries beside other effects knows the list's order too.
+  cov_pair_104 rt 1522 (the copies go back the lash's 10 - 20). Replay pending.
+- P-LEAKNOTLATE (2026-12-25, `RRBTD6_NO_LEAKNOTLATE`): a Neva-Miss dart newer than its target doesn't turn once more as the target leaks. fp_r301 rt 304. replayed 2026-12-26 (full lists), matches.
+- (P-ZONETWINBOTH stands for the next one's new entry since the merge of 2026-12-26.) P-ZONETWINMOVED also for a bloon that has the zone's mutator already (rt_0621 rt 667); P-LETGOFLAG not for one a wind set down (cov_pair_030 rt 2750); P-DOTSBEFOREHOLD not
+  for a MOAB-class bloon's ticks (rt_0176 rt 2417). replayed 2026-12-26 (full lists), matches.
+- P-LEADFLAG (2026-12-25, `RRBTD6_NO_LEADFLAG`; Path.FindBestBloon 58.2 @0x1812a6ce0, the flag written by Bloon.SetPath @0x1812f4c10, Process @0x1812f42b0): the frame's leader goes by the
+  nonTargetable flag its last Process left, also for one a hit has just pushed back under cover. rt_0254 rt 2177. replayed 2026-12-26 (full lists), matches.
+- P-SNATCHBACKFLAG (2026-12-25, `RRBTD6_NO_SNATCHBACKFLAG`; Bloon.SetPath 58.2 @0x1812f4c10): a bloon the bird sets back past its path's start is on the path before, but the
+  protected flag is read on the bird's own path. rt_0399 rt 208 (matches with NO_SNATCHTUNNEL). replayed 2026-12-26 (full lists), matches.
+- P-STARTPOINTAGAIN (2026-12-25, `RRBTD6_NO_STARTPOINTAGAIN`; VERIFIED-DECOMP TargetSelectedPoint.ThrowCacheUpdated 58.2 @0x18111d570): a tower a
+  platform carried away from its start point looks for the nearest track point again. _toplevel/rt_0587 rt 3118 (Engineer 0-5-0). Replay pending.
+- P-HEATLAST (2026-12-25, `RRBTD6_NO_HEATLAST`; VERIFIED-DECOMP PierceUpTowersModel.get_Mutator 58.2 @0x181542d50): Gwendolin's Heat It Up
+  adds its pierce after Long Arm of Light's, Call to Arms' and Jones's multipliers. _toplevel/rt_0636 rt 1228. replayed 2026-12-26, fits; rt_0636 now differs first at rt 3362.
+- P-CTAFULLTRAP (2026-12-25, `RRBTD6_NO_CTAFULLTRAP`; VERIFIED-DECOMP CallToArmsMutator.Mutate 58.2 @0x181274ad0): a full Bloon Trap has the
+  pierce Call to Arms / Homeland Defense gave its trap. _toplevel/rt_0697 rt 1534. replayed 2026-12-26, fits; rt_0697 now differs first at rt 2160.
+- P-LTONCE (2026-12-25, `RRBTD6_NO_LTONCE`; VERIFIED-DECOMP Lightning.Process 58.2 @0x180ff06d0): a bolt without a delay (Geraldo's) that hits
+  doesn't look for its next bloon in that same frame. _toplevel/rt_0656 rt 2547. replayed 2026-12-26, fits; rt_0656 now differs first at rt 3545.
+- Merge note (2026-12-25): two sessions had built the same rules; pubsync's are kept. P-GRIDMAXRADIUS = P-GRIDRADIUS; P-SEEKSQUEEZEEND = P-SQUEEZEYOUNGSEEK
+  (now also not for copies made as the bloon was grabbed); P-INTVUNFILED = P-INTVNEWCOPY.
+- P-INTVKIDCELL (2026-12-25, corrects P-INTVREFILL): a Ball Lightning's look takes carried copies of the frame before only (rt_0045), not those this frame's collision pass
+  made: druid_520_t62 rt 1275, druid_502_t60 rt 3358, druid_500_t93 rt 1052 match without them (tried on 8f9c4fc74 with RRBTD6_NO_LTPASSKIDS).
+- P-CDREFRACTIMED (2026-12-25, `RRBTD6_NO_CDREFRACTIMED`, VERIFIED-DECOMP Mutable.ProcessMute 58.2 @0x181276ef0; replaces P-CDREFRACBREWEND; replayed 2026-12-26 (full lists), matches): a brew's
+  or its blocker's end takes the cooldown's fraction once, in the tower's turn before Ability.Process. lg_97 rt 5995, cov_map_peninsula_r40; cov_pair_026, 164, 193 still match.
+- P-VISTWICE (2026-12-25, `RRBTD6_NO_VISTWICE`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50; replayed 2026-12-26, fits; rt_0286 now differs first at rt 4644): the segment pass and the off-track grid pass
+  fill one list unchecked, so Standoff counts a bloon taken off the track since Path.Process twice. _toplevel/rt_0286 rt 4613.
+- P-SEEKSCRAPSEQ (2026-12-25, process-list order as P-SEEKCARRY; replayed 2026-12-26, fits; rt_0367 now differs first at rt 3593): a homing shot turns for the spot of a frame ago of a bloon a Bloonscrapper took later in
+  the very frame the shot was made. rt_0367 rt 2493.
+- P-STATEPIERCEORDER (2026-12-25, VERIFIED-DECOMP; replayed 2026-12-26, fits; rt_0450 now differs first at rt 2174): a Skywarden's x 1.5 on a frozen bloon stands in the tower's mutator list where AddMutator puts it,
+  so a + pierce support behind it is added after. rt_0450 rt 2099.
+- P-PSIWAITWIND (2026-12-25, VERIFIED-DECOMP PsiPsionicScream.Collide 58.2 @0x180ff9a00; replay pending): Psi's scream pushes a bloon by the lash's Wind when one is
+  waiting on it (as P-WLWAITWIND). rt_0671 rt 1188.
+- P-WLZONENEXT (2026-12-25, VERIFIED-RECORDING: draws and BM lines; replayed 2026-12-26, fits; rt_0588 now differs first at rt 2434): the push a lash has waiting on a copy made by a burn's pop comes in the
+  next frame, when Silas's / Jones's map-wide zone finds the copy (P-WLIGNCOPY had it at once). rt_0588 rt 2405.
+- P-GRIDRING (2026-12-25, VERIFIED-DECOMP CollisionGrid.GetInRange 58.2 @0x182abfc50, its constructor's five CollisionStates @0x182ac024b; replayed 2026-12-26 (full lists), matches): the
+  states are handed out in turn, so in one collision pass a shot's fifth bounce search on the BloonGrid (hits 5, 10, 15 with only off-track bloons left)
+  overwrites the walk over what the shot touches; it goes on behind the bounce's new Target, within the bounce's range (150 for a True Sun God). fp_r145 rt 1516.
+  Only searches made by bounces are counted; anything else a hit makes on that grid would count too.
+- P-WINDSEGPASS (2026-12-25, VERIFIED-DECOMP; replayed 2026-12-26 (full lists), matches): for a bounce in the collision pass, a bloon blown back earlier in that same pass is still on the
+  path segment the last Path.Process filed it on (its distance before its latest move), not on the one of its distance when it was blown. fp_r400 rt 2104.
+- P-FIGHTERCLEARED (2026-12-25, `RRBTD6_NO_FIGHTERCLEARED`): a carrier plane's shot at a target it may no longer hold (Pat's squeeze) leaves along
+  its usual rotation, 0 for the missile, not along its guns' last heading (cov_pair_172 rt 759). Replay pending.
+- P-STRIPWINDPOP (2026-12-25, `RRBTD6_NO_STRIPWINDPOP`; P-STRIPWIND's rule, Mutable.UpdateRootModel / ApplyMutation 58.2 @0x1812758b0): a blown
+  bloon a Bloonscrapper strips and pops draws a new distance, first child and copies alike (rt_0064 rt 535: five draws). replayed 2026-12-26 (full lists), matches.
+- P-SCRAPTRANCEORDER (2026-12-25, `RRBTD6_NO_SCRAPTRANCEORDER`): a held, tranced bloon's chip and Trance run in the order they were made,
+  a copy's in its list's order (rt_0272 rt 911: 3 off, one Trance step). replayed 2026-12-26, fits; rt_0272 now differs first at rt 2502.
+- P-HOVERSHUTLAST (2026-12-25, `RRBTD6_NO_HOVERSHUTLAST`): a Bloonscrapper's hover moves on in the frame Biohack's shut-off begins,
+  as the attacks still throw in it (P-SHUTOFFLAST; cov_pair_106 rt 1074). Replay pending.
+- P-ZONEREUSE (2026-12-25, `RRBTD6_NO_ZONEREUSE`; VERIFIED-DECOMP Zoned<Bloon> base Process 58.1 @0x1828be8d0, BehaviorCreated @0x1829b6cd0, BehaviorDestroyed @0x1829b6db0,
+  AddBehaviorToBloonInZone.RemoveMutator 58.2 @0x181008310): a new bloon in the object of one the map-wide zone (Silas, Jones) tracked the Process before ends without its mutator, so without
+  draws for its immunity. _toplevel/rt_0473 rt 3917 (Purple 50306). replayed 2026-12-26 (full lists), matches. The same must hold for any Zoned<Bloon> where old and new both stand in range (slow zones, DoT zones): not done.
+- P-EXPIRYTICKTAGS (2026-12-25, `RRBTD6_NO_EXPIRYTICKTAGS`; VERIFIED-DECOMP DamageOverTime.DealDamage 58.2 @0x180fe51a0): the second of two ticks dealt before a blown or held bloon's
+  move counts its tag bonuses on what the first one left. _toplevel/rt_0547 rt 1176. replayed 2026-12-26, fits; rt_0547 now differs first at rt 2985.
+- P-DOTSBEFOREHOLD (2026-12-25, `RRBTD6_NO_DOTSBEFOREHOLD`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0): free bloons' DamageOverTimes older than a hold tick before the
+  held bloon chips and draws its spot. _toplevel/rt_0524 rt 1279. replayed 2026-12-26, fits; rt_0524 now differs first at rt 1700.
+- P-THUNDERSHRED (2026-12-25, `RRBTD6_NO_THUNDERSHRED`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420): an ability's zone (Thunder Charge) makes a Bloonscrapper's standing
+  projectile again in the frame after the cast, not two after. cov_pair_186 rt 3593. replayed 2026-12-26 (full lists), matches.
+- P-WINDZONEBOTH (2026-12-25, `RRBTD6_NO_WINDZONEBOTH`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): a carried bloon's Wind and a zone's slow both count for a new
+  mutator's place, and for each other's. _toplevel/rt_0379 rt 4145. replayed 2026-12-26 (full lists), matches.
+- P-LASHCOPYORDER (2026-12-25, `RRBTD6_NO_LASHCOPYORDER`; VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0): a lash and its Winds count for the places of the
+  other mutators on a copy (where the bloon's whole list is known). _toplevel/rt_0632 rt 3949. replayed 2026-12-26 (full lists), matches.
+- P-GALVDURPOOL (2026-12-25, `RRBTD6_NO_GALVDURPOOL`; VERIFIED-DECOMP Galvanized.Initialise 58.2 @0x180fe5a00, TryAdd @0x182d717f0): a pooled Galvanized keeps the
+  stun times of the first shot that had it, so with two Skywardens (x-3-x beside x-4-x) one stuns for the other's time. _toplevel/rt_0503 rt 4024. replayed 2026-12-26 (full lists), matches.
+- P-WINDCOPYDROP (2026-12-25, `RRBTD6_NO_WINDCOPYDROP`; VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0): Glue:Linger, which copies don't get, doesn't count for the
+  places of the Wind, Chilled, Galvanized and the lash on them. _toplevel/rt_0397 rt 2983. replayed 2026-12-26 (full lists), matches.
+- P-SHOVEFREEZE (2026-12-25, `RRBTD6_NO_SHOVEFREEZE`; VERIFIED-DECOMP FreezeModel.Mutator.Mutate 58.2 @0x181537f40): a freeze behind a Comanche's shove in the bloon's list
+  sets its speed, the shove does nothing. _toplevel/rt_0171 rt 639. Replay pending.
+- P-LETGOFLAG (2026-12-25, `RRBTD6_NO_LETGOFLAG`; VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0): a bloon let go in a tunnel (a bird's, ...) stays a target until its next
+  Process writes the flag. _toplevel/rt_0420 rt 594. Replay pending.
+- P-VINESLOT (2026-12-25, `RRBTD6_NO_VINESLOT`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): the Spirit of the Forest's mutators go in with a zone's slow, a Wind,
+  Chilled and Galvanized counted, so a popped MOAB's children get the right one's timer. _toplevel/rt_0547 rt 546 (perhaps rt_0431 rt 982). Replay pending.
+- P-WAVESHRED (2026-12-25, `RRBTD6_NO_WAVESHRED`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420): Gwendolin's waves (Fire Storm, Heat It Up) make a Bloonscrapper's
+  standing projectile again in the frame they land. _toplevel/rt_0524 rt 1191. Replay pending.
+- P-PLACEDESC (2026-12-25, `RRBTD6_NO_PLACEDESC`; VERIFIED-DECOMP PlaceProjectileAt.EmitProjectile 58.2 @0x180e4d950): a placed projectile (Brickell's Mega Mine) has its tower's descendant
+  buffs as it is made, its explosion too. _toplevel/rt_0414 rt 1666. Replay pending.
+- P-RANGEBYNAME (2026-12-25, `RRBTD6_NO_RANGEBYNAME`; VERIFIED-DECOMP RangeMutator.Mutate 58.2 @0x1814e1290): a range buff's share is of the base model's first attack of the same name: Pat's
+  Big Squeeze (35) grows by a tenth of his slap's 30. cov_pairs/cov_pair_051 rt 2131. Replay pending.
+- P-HOOKWAYPRECOLL (2026-12-25, `RRBTD6_NO_HOOKWAYPRECOLL`; VERIFIED-DECOMP CollisionChecker.Process 58.2 @0x181271b20, Projectile.CollideBloon @0x180fb0f30): a MOAB Takedown hook
+  (a projectile of radius 4) runs the PreCollision of every bloon it touches on its way, so they roll for a map-wide IgnoreDmgImmunity. cov_pairs/cov_pair_031 rt 1852. Replay pending.
+- P-BIRDLETSGOTURN (2026-12-25, `RRBTD6_NO_BIRDLETSGOTURN`; own bookkeeping, P-BIRDLETSGO beside P-BIRDTURN): what a bird lets go next frame isn't counted as let
+  go this frame once it has had its turn. cov_pairs/cov_pair_161 rt 1547 (matches with P-BIRDLETSGO off). Replay pending.
+- P-FIGHTERLEAKER (2026-12-25, `RRBTD6_NO_FIGHTERLEAKER`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180c0c130, BloonManager.GetTarget @0x18130ada0): a carrier plane
+  goes for the leading bloon in the frame that one leaks, when the plane is the older of the two. cov_pairs/cov_pair_085 rt 2471. Replay pending.
+- P-SPARKFIRST (2026-12-25, `RRBTD6_NO_SPARKFIRST`; VERIFIED-DECOMP Bloon.RecieveDamage 58.2 @0x1812f43d0): a galvanized bloon's bolt is made before the hit pops the
+  bloon, so it is older than the copies and their holds, and has its turn first. _toplevel/rt_0321 rt 108. Replay pending.
+- P-COLDSENTRYSILAS (2026-12-25, RRBTD6_NO_COLDSENTRYSILAS): VERIFIED-DECOMP (FilterTowerModel 58.2 @0x180e2bca0): Silas's longer freeze (level 5+)
+  counts for an Engineer's Cold Sentry too: it has a FreezeModel. _toplevel/rt_0401 rt 2132. Replay pending.
+- P-GALVREUSED on (2026-12-25, now `RRBTD6_NO_GALVREUSED`; VERIFIED-DECOMP Target.GetPosition 58.2 @0x180d063e0): what went wrong in rt_0222 rt 4224 was the clone's own
+  book-keeping: a bounced shot's Target object was still the first one's. `aim_obj` follows the bounce. _toplevel/rt_0401 rt 720, rt_0106 rt 1570. Replay pending.
+- P-WLCASCADEPEND (2026-12-25, `RRBTD6_NO_WLCASCADEPEND`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420, extends P-WLZONEPEND): a zone's slow passed on to a
+  sibling (P-SLOWCASCADE) sets off its waiting lash Wind as well. cov_pairs/cov_pair_104 rt 1215. Replay pending.
+- P-LTREFUSEDHIT (2026-12-25, `RRBTD6_NO_LTREFUSEDHIT`; VERIFIED-DECOMP Bloon.RecieveDamage 58.2 @0x1812f43d0, narrows P-LTREFUSEDWL): a lash Wind an earlier hit of the
+  same step started is older than the Galvanized bolt a later hit makes, so that bolt goes along. _toplevel/rt_0143 rt 308. Replay pending.
+- P-CLOSECIRCLE (2026-12-25, `RRBTD6_NO_CLOSECIRCLE`; VERIFIED-DECOMP GetClosestTarget 58.2 @0x181309fb0, CollisionState.MoveNext @0x182ac0880): the off-track
+  search of a bounce or a homing shot also needs one of a MOAB's own circles within reach, as the attacks' (P-OFFTRACKCIRCLE). _toplevel/rt_0061 rt 1284. Replay pending.
+- P-ZONECHILLSLOT (2026-12-25, `RRBTD6_NO_ZONECHILLSLOT`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, P-CHILLPLACE for a zone's mutator): a Skywarden's Chilled
+  stage counts for the place a zone's slow goes in at. cov_pairs/cov_pair_106 rt 929. Replay pending.
+- P-GALVZONE (2026-12-25, `RRBTD6_NO_GALVZONE`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, P-GALVPLACE with P-ZONEORDER): Galvanized's mutator and a zone's slow
+  both count for a new mutator's place. cov_pairs/cov_pair_186 rt 3404. Replay pending.
+- P-WLGALVEND (2026-12-25, `RRBTD6_NO_WLGALVEND`; VERIFIED-DECOMP Mutable.RemoveExpiredMutators 58.2 @0x181277070, as P-WLNESTED): a lash's waiting Wind comes when the
+  bloon's Galvanized runs out. _toplevel/rt_0688 rt 3015. Replay pending.
+- P-KCDISPLAY (2026-12-25, `RRBTD6_NO_KCDISPLAY`; VERIFIED-DECOMP KineticChargeProjectile.AttachToBloon 58.2 @0x180fe9df0, get_BloonDisplayMutator @0x18153e4b0,
+  OnDestroy @0x180feb870): Rosalia's attached Kinetic Charge has a mutator in its bloon's list, which counts for the places of the others. _toplevel/rt_0430
+  rt 2134 (a Bloonscrapper's zone behind its do-nothing slow). Replay pending.
+- P-CHILLFIRSTPOP (2026-12-25, `RRBTD6_NO_CHILLFIRSTPOP`; VERIFIED-DECOMP Chilled.Collide 58.2 @0x180fb9180, extends P-CHILLKEEP): a Skywarden's chill slow stays
+  though the hit that puts it on pops two layers or more. _toplevel/rt_0471 rt 233. Replay pending.
+- P-BIRDSTUNLAST (2026-12-25, `RRBTD6_NO_BIRDSTUNLAST`; VERIFIED-DECOMP Mutable.RemoveExpiredMutators 58.2 @0x181277070, repairs P-BIRDSTUN beside P-BIRDTURN): the
+  bird flies again in the last frame of its stun. cov_pairs/cov_pair_085 rt 1074, 196 rt 1193, 161 rt 1254. Replay pending.
+- P-BIRDTAKESLEAKER (2026-12-25, `RRBTD6_NO_BIRDTAKESLEAKER`; VERIFIED-DECOMP GyrfalconPattern.UpdateMovement 58.2 @0x1810f92b0, Simulation.Simulate @0x180c0c130,
+  extends P-BIRDLEAKED): a bird older than its bloon snatches it in the frame it would have leaked. cov_pairs/cov_pair_020 rt 3492. Replay pending.
+  Not a bird that had its own turn this frame (P-BIRDTURN): cmb3514 rt 2200, cmb1443 rt 2344, lg_90 rt 364.
+- P-CDREFRACTURN on (2026-12-25, `RRBTD6_NO_CDREFRACTURN`; VERIFIED-DECOMP MorphTower.Process 58.2 @0x181176580, Simulation.Simulate @0x180c0c130): only when the
+  supporting tower that changed is younger than the one with the ability. cov_pairs/cov_pair_100 rt 3592 (matches with the old switch). Replay pending.
+- P-KNOCKUNRAW (2026-12-25, `RRBTD6_NO_KNOCKUNRAW`; VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0, extends P-WINDUNRAW): a Knockback on a bloon a
+  suction's strip left with its plain model brings its slows back. cov_pairs/cov_pair_093 rt 1504. Replay pending.
+- P-SHOVESLOT (2026-12-25, `RRBTD6_NO_SHOVESLOT`; VERIFIED-DECOMP MoabShoveZone.AffectBloon 58.2 @0x180d3b440, MoabShoveMutator..ctor @0x1815776a0, SortedListLite.Add
+  @0x1825c0700): with a freeze's priority 5, a Comanche's shove counts in the bloon's mutator list. cov_pairs/cov_pair_106 rt 529.
+  Replay pending.
+- P-FIGHTERSQUEEZEEND (2026-12-25, `RRBTD6_NO_FIGHTERSQUEEZEEND`; VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0, extends P-SQUEEZEYOUNG to carrier
+  planes): Pat's hold on a bloon older than the plane is over a frame earlier for it. cov_pairs/cov_pair_172 rt 759. Replay pending.
+- P-INSTANTBEFOREMOVE (2026-12-25, `RRBTD6_NO_INSTANTBEFOREMOVE`; VERIFIED-DECOMP InstantDamageEmission.Process 58.2 @0x180f33bc0, Simulation.Simulate
+  @0x180c0c130, extends P-SPIRITINSTANT/P-BASEINSTANT): an older tower's instant shots have hit before a bloon newer than it moves, also when a
+  younger attack's turn moves that bloon. cov_pairs/cov_pair_128 rt 1305. Replay pending.
+- P-SLOWLIFESTACK (2026-12-25, `RRBTD6_NO_SLOWLIFESTACK`; VERIFIED-DECOMP TravelStraitSlowdownModel.Clone 58.2 @0x181550320,
+  BehaviorMutator.MutateFromCache @0x1812703c0, extends P-SPEEDSLOWLIFE): with two range supports a slowing shot's maxDistance has the lifespan of all
+  but the last. cov_pairs/cov_pair_017 rt 27 (all 12 volleys up to rt 373 bound it to 147.3). Replay pending.
+- P-SCRAPBOLTOLDER (2026-12-25, `RRBTD6_NO_SCRAPBOLTOLDER`; VERIFIED-DECOMP Lightning.Process 58.2 @0x180ff06d0, ScrapperBloonBehavior.PostDegrade
+  @0x181300260; extends P-SCRAPAFTERBOLT): a bolt that hits a bloon held since before it was made too comes before the chips of the bloons held
+  since. _toplevel/rt_0321 rt 107. Replay pending.
+- P-SHREDBOLT (2026-12-25, `RRBTD6_NO_SHREDBOLT`; VERIFIED-DECOMP Lightning.Process 58.2 @0x180ff06d0, replaces P-SHREDGALV): a shred's galvanized bolt goes to its bloon in
+  its first own turn, as any other. cov_pairs/cov_pair_186 rt 3062, _toplevel/rt_0321 rt 99; cmb1096 still matches. Replay pending.
+- P-POPEMITFIRST (2026-12-25, `RRBTD6_NO_POPEMITFIRST`; VERIFIED-DECOMP Projectile.Exhausted 58.2 @0x180c8c570, extends P-EXHAUSTFIRST): what a spent shot leaves is
+  made before what a bloon popped later in the pass leaves (Unstable Concoction). cov_pairs/cov_pair_142 rt 3326 (seen at 3328). Replay pending.
+- P-PINSUBMODEL (2026-12-25, `RRBTD6_NO_PINSUBMODEL`; VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0, extends P-PINOTHER/P-PINSENTRY): Sentries made from
+  different models of their Engineer (a buff between), or buffed ones, pin with mutators of their own. cov_pairs/cov_pair_057 rt 2886 (seen at 2933). Narrowed: two buffed alike share one (MutateFromCache
+  @0x1812703c0; _toplevel/rt_0512 rt 3937, which the first version made differ). Replay pending.
+- P-PINBOTH (2026-12-25, `RRBTD6_NO_PINBOTH`; VERIFIED-DECOMP Bloon.AddMutatorForNumLayers 58.2 @0x1812ee900, extends P-PINMUTR): a pin on a bloon under a stun of other
+  layers leaves that one its own layers and time. cov_pairs/cov_pair_021 rt 2612. Replay pending.
+- P-PHXHACKTYPE (2026-12-25, `RRBTD6_NO_PHXHACKTYPE`; VERIFIED-DECOMP TowerManager.CreateTower 58.2 @0x180e3b390, Tower.UpdateTargetType @0x180d17460, extends P-PHXMADETYPE): a
+  Phoenix summoned while its Wizard is biohacked has its target type from the start. cov_pairs/cov_pair_161 rt 1133 (seen at 1253). Replay pending.
+- P-TRANCEWINDZ (2026-12-25, `RRBTD6_NO_TRANCEWINDZ`; VERIFIED-DECOMP MoveWithWind.Process 58.2 @0x18135a620, as P-TRANCEHOLDZ): a bloon blown before its first track move after
+  a Trance comes down from the Trance's height. cov_pairs/cov_pair_119 rt 3530. Replay pending.
+- P-FIGHTERSEGOK (2026-12-25, `RRBTD6_NO_FIGHTERSEGOK`; VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0, extends P-FIGHTERROUTESEG): a carrier plane's search has no
+  bloon whose track segment is untargetable. cov_pairs/cov_pair_108 rt 2163. Replay pending.
+- P-PLANEDOUBLESPOT (2026-12-25, `RRBTD6_NO_PLANEDOUBLESPOT`; VERIFIED-DECOMP EmissionWithOffsets.Emit 58.2 @0x180f3d350): the shots of a carrier plane's missed-frame Emit
+  all come from the marker its throw ended on. cov_pairs/cov_pair_003 rt 1242. Replay pending.
+- P-VISOFFUNFILED (2026-12-25, `RRBTD6_NO_VISOFFUNFILED`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, as P-LTUNFILED): a tower's visible targets (Standoff's
+  count, the distance bonus, random picks) don't have an off-track bloon made since the grid was filled. cov_pairs/cov_pair_072 rt 1465 (seen at 1819). Replay pending.
+- P-LTHELDCELL (2026-12-25, `RRBTD6_NO_LTHELDCELL`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, grid fill @0x182abf670 from CollisionChecker.MakeGrids @0x181271a80,
+  as P-LTPOPCELL): a lightning's search files a bloon in a bird's grip where it was as the grid was filled, before the bird's move. cov_pairs/cov_pair_175 rt 2354. Replay pending.
+- P-ADORASQUEEZEEND (2026-12-25; removed 2026-12-26, P-ADORASQUEEZEOUT is the same rule; VERIFIED-DECOMP AdoraTrackTarget.Process 58.2
+  @0x180fa4420 calls UpdateVelocity @0x180fa4ca0 right after the look, both by Target.IsValid; cov_late_r135 rt 653; extends P-SEEKSQUEEZEEND): a Neva-Miss dart turns for a bloon in the frame Pat's hold runs
+- P-ADORASQUEEZEEND (2026-12-25, `RRBTD6_NO_ADORASQUEEZEEND`; VERIFIED-RECORDING, extends P-SEEKSQUEEZEEND): a Neva-Miss dart turns for a bloon in the frame Pat's hold runs
+  out on it. cov_pairs/cov_pair_051 rt 625. Replay pending.
+- P-INTVDOTLATER (2026-12-25, `RRBTD6_NO_INTVDOTLATER`; VERIFIED-DECOMP process order, Simulation.Simulate 58.2 @0x180c0c130): a Ball Lightning's search sees a bloon as
+  it was before a DamageOverTime newer than the ball pops it that frame. _toplevel/rt_0397 rt 1465 (a Purple). Replay pending.
+- 2026-12-25, off/on of 16 rules (0c682950e, pubsync 8c8eff739, data 148; _toplevel 1476 to 1489/1666, cov_pairs 176/216, _zz_mix1 613/618, _zz_wide 754/776): newly
+  differ none; newly match rt_0110, 0215, 0235, 0279, 0298, 0323, 0328, 0344, 0448, 0526, 0560, 0572, 0653. Unit tests: 1146 passed, 0 failed. Rules: VACUUMTARGET,
+  GALVBLOWNPASS, SPLITAGE, CHILLUNFILED, WINDAFTERBIRD, WINDGROWEARLY, BIRDTRANCEDROP, ZONESTRENGTHS, TAKEDOWNONLYCAMO, LTUNFILED, HOOKIGN, GRABHELD, LEVELLISTPLACE,
+  ABILLISTSTART, ACIDFORMEND, AREABREW. Merged since: P-HOOKIGN is pubsync's P-HOOKPRECOLL, P-ABILLISTSTART pubsync's own `list_born` (same rule, found twice).
+- P-CHILLNEWCOPY (2026-12-25, `RRBTD6_NO_CHILLNEWCOPY`; VERIFIED-DECOMP Chilled.EmitIceShrapnel 58.2 @0x180fbff20 (GetTargets), Path.Process @0x1812af4b0): P-CHILLUNFILED
+  for the copies a shot's pop let out in the same collision pass. _toplevel/rt_0386 rt 2589. Replay pending.
+- P-REMOVEBYID (2026-12-25, `RRBTD6_NO_REMOVEBYID`; VERIFIED-DECOMP RemoveMutatorsFromBloon.Collide 58.2 @0x180ffc5c0, Mutable.GetMutatorsByKey): a Tornado's
+  "Ice" takes off only freezes with that in their id, not an Ice 0-0-2's fragments' (""), Silas's or the cascade's. _toplevel/rt_0656 rt 2382. Replay pending.
+- P-CHILLGAP (2026-12-25, `RRBTD6_NO_CHILLGAP`; VERIFIED-DECOMP IncreasePierceConsumption.PreCollision 58.2 @0x181353e30): a chilled bloon gives the pierce back
+  before CollideBloon asks canCollideWithBloons, so a rocket in its gap gets it too. _toplevel/rt_0656 rt 2308. Replay pending.
+- P-ARRIVEEXPIRE (2026-12-25, `RRBTD6_NO_ARRIVEEXPIRE`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180c0c130, ArriveAtTarget.Process @0x180fa6580): what an
+  older arrived shot leaves comes before what a bolt's hit or an interval makes, as P-LTEXPIRE / P-INTERVALEXPIRE. _toplevel/rt_0508 rt 3157. Replay pending.
+- P-CDREFRACYOUNGRATE (2026-12-25, `RRBTD6_NO_CDREFRACYOUNGRATE`; VERIFIED-DECOMP RateSupportMutator.Mutate 58.2 @0x1815a85f0): P-CDREFRACYOUNGSAME for a
+  younger tower's rate zone too (Fan Club beside a Village 2-0-3). _toplevel/rt_0473 rt 991. Replay pending.
+- P-DOTTWINPRIO (2026-12-25, `RRBTD6_NO_DOTTWINPRIO`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): a second burn of the same id goes
+  in by priority too, behind freezes and Rimes. _toplevel/rt_0651 rt 1885. Replay pending.
+- P-GALVWINDSPOT (2026-12-25, `RRBTD6_NO_GALVWINDSPOT`; VERIFIED-DECOMP RootObject.add_process 58.2 @0x181281750, GalvanizedBehavior.Process
+  @0x180feefb0): a Galvanized bloon blown (tranced, pulled) by something made later measures its magnet from where it was before that step.
+  _toplevel/rt_0688 rt 2930. Not when the galvanizing hit itself let the wind loose (_toplevel/rt_0206 rt 3323). Replay pending.
+- P-MIDROUNDBANANA (2026-12-25, RRBTD6_NO_MIDROUNDBANANA): VERIFIED-DECOMP (EmissionsPerRoundFilter.Initialise 58.2 @0x180c7ea30): a Banana Farm placed during a round gives that round's
+  remaining bananas. _toplevel/x_int_s_market rt 961. Replay pending.
+- P-WARCRYSUPPORT (2026-12-25, RRBTD6_NO_WARCRYSUPPORT): VERIFIED-DECOMP (PierceSupport.MutatorTower.Mutate 58.2 @0x1810a2fc0, DamageSupport's @0x18104d790): a support's pierce and
+  damage go on DanD's Warcry too. _toplevel/x_hero_dandmonke rt 894. Replay pending.
+- P-UPFLAGSHIP (2026-12-25, RRBTD6_NO_UPFLAGSHIP): VERIFIED-DECOMP (FlagshipAttackSpeedIncrease.Attatched 58.2 @0x180f9cfa0): P-UPSUPPORTNEXT for a Buccaneer's 5-0-0 bonus, on from
+  the frame after the upgrade's first. _toplevel/x_chain_monkeybuccaneer rt 301. Replay pending.
+- P-YOUNGLOOKALL (2026-12-25, RRBTD6_NO_YOUNGLOOKALL): VERIFIED-RECORDING, P-YOUNGLOOK for each of a tower's upgrade-added weapons, not the first alone: _toplevel/x_chain_druid
+  rt 943. Replay pending.
+- P-SPENTLOOK (2026-12-25, `RRBTD6_NO_SPENTLOOK`): VERIFIED-RECORDING, P-BREWSPENT for a brew with a rate: the rate after a Desperado's shot that spends it uses that shot's look at
+  the bloons, not the next frame's. _toplevel/x_buff_desperado rt 419. Replay pending.
+- P-BREWWEAPON (2026-12-25, `RRBTD6_NO_BREWWEAPON`): VERIFIED-RECORDING, as P-BREWATTACK: the weapons after the one whose shot spends a dip or brew fire without it.
+  _toplevel/x_buff_druid rt 515. Replay pending.
+- P-RAYBREW (2026-12-25, RRBTD6_NO_RAYBREW): VERIFIED-DECOMP (BeserkerBrewMutator.Mutate 58.2 @0x18150b720): a brew's or Biohack's damage goes on a Ray of Doom's
+  projectileInitialHitModel too. _toplevel/x_buff_dartlinggunner rt 400. Replay pending.
+- P-LINGERBREW (2026-12-25, RRBTD6_NO_LINGERBREW): VERIFIED-DECOMP (BeserkerBrewMutator.Mutate 58.2 @0x18150b720): a brew's or Biohack's damage goes on what an EmitOnDestroy
+  leaves (a Glue Gunner 4-x-x / 5-x-x's Linger) too. _toplevel/x_buff_gluegunner rt 1411. Replay pending.
+- P-AREABREW (2026-12-25, RRBTD6_NO_AREABREW): VERIFIED-DECOMP (BeserkerBrewMutator.Mutate 58.2 @0x18150b720, every DamageModel under the tower): a brew's or
+  Biohack's damage goes on what CreateProjectilesInArea makes too. _toplevel/rt_0298 rt 3631 (Rosalia's Scatter Missile). Replay pending.
+- P-LEVELLISTPLACE (2026-12-25, RRBTD6_NO_LEVELLISTPLACE): VERIFIED-DECOMP (Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): of what a hero got at once, an ability's
+  track lists are remade at the ability's place among the attacks. _toplevel/rt_0527 rt 1787. Replay pending.
+- P-GRABHELD (2026-12-25, RRBTD6_NO_GRABHELD): VERIFIED-DECOMP (GyrfalconPattern.IsBloonValid 58.2 @0x1810fa9e0): a bird's area grab leaves the bloons another bird
+  carries. _toplevel/rt_0653 rt 1582. Replay pending.
+- P-HOOKIGN (2026-12-25, RRBTD6_NO_HOOKIGN): VERIFIED-DECOMP (Projectile.CollideBloon 58.2 @0x180fb0f30): a Buccaneer's hook rolls Silas's IgnoreDmgImmunity as it
+  hits. _toplevel/rt_0473 rt 1643. Replay pending.
+- P-LTUNFILED (2026-12-25, RRBTD6_NO_LTUNFILED): VERIFIED-DECOMP (Targetting.GetTargets 58.2 @0x18131ac50, grid filled @0x182abf670): lightning doesn't go on to a
+  blown bloon made since the grid was filled. _toplevel/rt_0651 rt 1640. Replay pending.
+- P-TAKEDOWNONLYCAMO (2026-12-25, RRBTD6_NO_TAKEDOWNONLYCAMO): VERIFIED-DECOMP (TargetGrapplable.GetTarget 58.2 @0x1811165c0, BloonManager.GetTargets @0x18130b070):
+  no takedown without camo sight while the frame began with camo bloons only. _toplevel/rt_0688 rt 908. Replay pending.
+- P-ZONESTRENGTHS (2026-12-25, RRBTD6_NO_ZONESTRENGTHS): VERIFIED-DECOMP (SortedListLite.Add 58.2 @0x1825c0700): of two zones with one id and different slows the first in
+  the list counts, a new one goes in at len / 2. _toplevel/rt_0323 rt 1107 (Bloonscrapper 2-0-5 and 0-2-5). Replay pending.
+- P-BIRDTRANCEDROP (2026-12-25, RRBTD6_NO_BIRDTRANCEDROP): P-BIRDTRANCE's order (MermonkeyTrance.Process @0x180fbf560 newer than the bird's hold): a tranced bloon a
+  bird lets go takes its Trance step that same frame, from where it was carried. _toplevel/rt_0632 rt 209. Replay pending.
+- P-WINDGROWEARLY (2026-12-25, RRBTD6_NO_WINDGROWEARLY): P-WINDGROW's order (Grow, then MoveWithWind: RootObject.add_process 58.2 @0x181281750) also for a blown
+  bloon that moves before a younger tower's turn: it grows first and steps at the new layer's speed. _toplevel/rt_0235 rt 2953, rt_0448 rt 3055. Replay pending.
+- P-WINDAFTERBIRD (2026-12-25, RRBTD6_NO_WINDAFTERBIRD): VERIFIED-DECOMP (MoveWithAirUnit.Process @0x180ffdbe0, MoveWithWind.Process 58.2 @0x18135a620, list order
+  SortedListLite.Add @0x1825c0700): a carried bloon whose Wind is newer than the bird's grip stands one wind step beside the bird. _toplevel/rt_0269 rt 1338,
+  _corvus_hero/cmb1416 rt 1598; not cmb1416 rt 394. Replay pending.
+- P-CHILLUNFILED (2026-12-25, RRBTD6_NO_CHILLUNFILED): VERIFIED-DECOMP (EmitIceShrapnel 58.2 @0x180fb96a0 -> BloonManager.GetTargets, whose segments Path.Process @0x1812af4b0 fills):
+  ice shards pass over a bloon made since the paths were last filed. _toplevel/rt_0386 rt 2184. Replay pending.
+- P-SPLITAGE (2026-12-25, RRBTD6_NO_SPLITAGE): VERIFIED-DECOMP (Lightning.CreateSplit 58.2 @0x180fefee0): a lightning's split is a new projectile with a lifespan of its own.
+  _toplevel/rt_0656 rt 1790. Replay pending.
+- P-GALVBLOWNPASS (2026-12-25, RRBTD6_NO_GALVBLOWNPASS): P-GALVBLOWN's order (Path.Process 58.2 @0x1812af4b0) with the frame's order from the recordings: a bloon blown in the
+  collision pass is off its path's list before a galvanized chain looks; one blown by an earlier chain's hit is still on it. _toplevel/rt_0508 rt 2722. Replay pending.
+- P-VACUUMTARGET (2026-12-25, RRBTD6_NO_VACUUMTARGET): VERIFIED-DECOMP (EmissionAtClosestPathSegment.Emit 58.2 @0x180f27ea0, its order @0x180f3f390, Path.IsSegmentInRange
+  @0x1812af0a0): a Skywarden's wind vacuum goes along the nearest path piece that can be targeted. _toplevel/rt_0526 rt 1642. Replay pending.
+- P-FLASHLAYERS (2026-12-25, RRBTD6_NO_FLASHLAYERS): VERIFIED-DECOMP (Slow.Collide 58.2 @0x181004cf0, as P-PINLAYERS): the stun of a Ninja's Flash Bomb (and of the Ascended
+  Shadow's) has one layer more for each damage a buff adds to its blast. _toplevel/rt_0235 rt 2716. Replay pending.
+- P-RANDTGRID (2026-12-25, RRBTD6_NO_RANDTGRID): VERIFIED-DECOMP (Targetting.GetTargets 58.2 @0x18131ac50, CollisionState.MoveNext @0x182ac0880): the off-track bloons a
+  random target is drawn from come in the bloon grid's order (P-TOWERGRID), not the list's. _toplevel/rt_0579 rt 1864. Replay pending.
+- P-ACIDFORMEND (2026-12-25, RRBTD6_NO_ACIDFORMEND): as P-MORPHBORN (TargetTrackOrDefaultAcidPool.Initialise 58.2 @0x181131e70): an acid attack that is new as Total
+  Transformation ends makes its points in the next frame, once. _toplevel/rt_0572 rt 1993. Replay pending.
+- P-DOTBEFOREATTACK (2026-12-25, now pubsync's P-DOTTURN, RRBTD6_NO_DOTTURN): VERIFIED-DECOMP (RootObject.add_process 58.2 @0x181281750): burns and acids made before a tower's Attack
+  (bought or remade since) tick before it looks for a target. _toplevel/rt_0560 rt 819. Replay pending.
+- P-IMMUNEGONE (2026-12-25, RRBTD6_NO_IMMUNEGONE): VERIFIED-DECOMP (Projectile.CollideBloon 58.2 @0x180fb0f30): a shot an immune bloon destroyed rolls for no
+  bloon after it (P-SPENTPRECOLL narrowed). _toplevel/rt_0493 rt 4207. Replay pending.
+- P-GALVREUSED (2026-12-25, OFF by default, RRBTD6_GALVREUSED turns it on: _toplevel/rt_0222 rt 4224 goes wrong with it, cause not found): VERIFIED-DECOMP (Target.GetPosition 58.2 @0x180d063e0): a Galvanized bloon turns a shot whose dead Target's
+  object a new bloon has taken over toward that bloon. _toplevel/rt_0106 rt 1570. Replay pending.
+- P-LINEMAXHITS (2026-12-25, RRBTD6_NO_LINEMAXHITS): VERIFIED-DECOMP (LineProjectileEmission.Emit 58.2 @0x180f35860, Projectile.CollideBloons @0x180fb1320): a line
+  meets at most (int)pierce bloons, those that cost no pierce (chilled) too. _toplevel/rt_0149 rt 2717. Replay pending.
+- P-HOOKDESTROY (2026-12-25, RRBTD6_NO_HOOKDESTROY): VERIFIED-DECOMP (MoabTakedown.Collide 58.2 @0x180ff61e0 kills by Bloon.Damage; HoverMovement.OnBloonDegrade
+  @0x18105ca00, OnBloonDestroy @0x18105cbe0): a hooked MOAB raises the degrade and destroy events. _toplevel/rt_0254 rt 1981. Replay pending.
+- P-ABILLISTSTART (2026-12-25, RRBTD6_NO_ABILLISTSTART): VERIFIED-DECOMP (as P-ABILLISTLATE, Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): the point
+  lists of an ability a tower had before the first frame are remade in its own turn, not behind the newer towers. _toplevel/rt_0215 rt 892. With two heroes too (rt_0279 rt 1191). Replay pending.
+- P-FORGETMROT (2026-12-25, RRBTD6_NO_FORGETMROT): VERIFIED-DECOMP (as P-RETARGETMROT, Bloon.SetRotation 58.2 @0x1812f4e20): what a shot no longer touches
+  (P-FORGETLIST) goes by the MOAB circles as the family's last one listed before the shot turned them. _toplevel/rt_0238 rt 945. Replay pending.
+- P-MORPHBREWRANGE (2026-12-25, RRBTD6_NO_MORPHBREWRANGE): VERIFIED-DECOMP (BeserkerBrewMutator.Mutate 58.2 @0x18150b720 pairs attacks by name): a berserker
+  brew adds no range to Total Transformation's attack. _toplevel/rt_0235 rt 849. Replay pending.
+- P-WAVEAGAIN (2026-12-25, RRBTD6_NO_WAVEAGAIN): VERIFIED-DECOMP (HeatItUpDamageBuff.Expired 58.2 @0x180fe6680, Tower.AddMutatorIncludeSubTowers @0x180d08150,
+  Mutable.AddMutator @0x181275420 with updateDuration false): every Heat It Up / Fire Storm wave is its own TimedMutator; a plane picks its path again as each goes
+  on, and as one runs out where another wave's takes over. _toplevel/rt_0534 rt 949. Replay pending.
+- P-RANGEWATER also for the shot's life (2026-12-25): on water her own range goes first where the list says so. _toplevel/rt_0428 rt 2118. Replay pending.
+- P-ZONEGONEMADE (2026-12-25, RRBTD6_NO_ZONEGONEMADE): a copy made in the frame a zone's tower expires gets no slow from it (P-ZONEORDER, SlowBloonsZone.DestroyZone
+  58.2 @0x1810c1090). _toplevel/rt_0532 rt 2741. Off/on (2b55f9709): nothing newly differs, rt_0532 matches.
+- P-SHREDTAGS (2026-12-25, RRBTD6_NO_SHREDTAGS): VERIFIED-DECOMP DamageModifierForTag.DoesApplyBonus (58.2 @0x18152eb80): a modifier with several tags
+  (the Dip's Lead,Fortified +1) counts for the Bloonscrapper's shred. _toplevel/rt_0546 rt 3426. Off/on (2b55f9709): nothing newly differs, rt_0546 matches.
+- P-CDREFRACBLITZ (2026-12-25, RRBTD6_NO_CDREFRACBLITZ): P-CDREFRACSAME (Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0) for Bomb Blitz, whose
+  AbilityDamageAllModel holds no projectile. _toplevel/rt_0617 rt 1306. Replayed 2026-12-25 (none newly differ).
+- P-FREEZEMODEL extended (2026-12-25): the hash of the tower's model also has its own ability boosts that are on. _toplevel/rt_0633 rt 3630: Absolute
+  Zero's rate boost gives the freezes of rt 3108 to 3479 another mutator than the one rt 2572 left. Replay pending.
+- P-CDREFRACLANDALL (2026-12-25, RRBTD6_NO_CDREFRACLANDALL): P-CDREFRACLANDONCE for every tower: a landing brew rounds the ability cooldowns once,
+  after the count (AddBerserkerBrewToProjectile.Exhausted @0x180c83170; the place from four recordings). _toplevel/rt_0302 rt 3192. Replayed 2026-12-25 (none newly differ).
+- P-SHOVEKNOCK (2026-12-25, RRBTD6_NO_SHOVEKNOCK): VERIFIED-DECOMP Mutable.ApplyMutation (58.2 @0x1812758b0, list order) and KnockbackMutator.Mutate
+  (@0x18153f100, |share x speed| off): a knockback works on the speed a Comanche's shove left. _toplevel/rt_0217 rt 1318. Replayed 2026-12-25 (none newly differ).
+- P-LEADNOHEALTH (2026-12-25, RRBTD6_NO_LEADNOHEALTH): VERIFIED-DECOMP RemoveBloonModifiers.Collide (58.2 @0x180ffb6a0) with Bloon.UpdatedModel
+  (@0x1812f6220): cleanseLead deals the Lead's scaled health, so one left with 0 is popped by the next hit. _toplevel/rt_0566 rt 619. Replayed 2026-12-25 (none newly differ).
+- P-BRACKETTIE (2026-12-25, RRBTD6_NO_BRACKETTIE): VERIFIED-DECOMP BloonManager.GetTargets (58.2 @0x18130b070, List.Sort of the brackets in path
+  order): two segments as far from the exit on two paths go by that sort, not by each bloon's place in its own path's list. _toplevel/rt_0677
+  rt 3379. Replayed 2026-12-25 (none newly differ).
+- P-SEEKBIRDDROP (2026-12-25, RRBTD6_NO_SEEKBIRDDROP): VERIFIED-DECOMP Path.Process (58.2 @0x1812af4b0): a homing shot's search leaves out a bloon a bird
+  let go that frame, on no segment yet. _toplevel/rt_0418 rt 1477. Replayed 2026-12-25 (none newly differ).
+- P-ZONEREFRACLATE (2026-12-25, RRBTD6_NO_ZONEREFRACLATE): VERIFIED-DECOMP ActivateTowerSupportZone.Activate (58.2 @0x181145400) adds the zone's Process
+  when the ability is used, so the zone ends after every tower's own cooldown count, a later tower's too (P-CDREFRACZONE had only the older ones right).
+  _toplevel/rt_0217 rt 2875 (Pat's Roar over Benjamin's Biohack). Replay pending.
+- P-SHREDCHILL (2026-12-25, RRBTD6_NO_SHREDCHILL): ChilledModel.pierceCost -1 holds for a Bloonscrapper's shred too (Projectile.CollideBloon 58.2
+  @0x180fb0f30): it leaves the standing projectile's pierce. _toplevel/rt_0278 rt 3689, eight chilled Greens and one Pink that isn't. Replay pending.
+- 2026-12-25, off/on of BRACKETTIE, SEEKBIRDDROP, SHOVEKNOCK, LEADNOHEALTH, CDREFRACLANDALL, CDREFRACBLITZ (5eb6aa408 = c95744b25 on pubsync 853ca0471, data 148;
+  _toplevel 1381/1666, cov_pairs 166/216, cov_paragons 31/40, _zz_mix1 612/618, _zz_wide 754/776 with them off): newly differ none; newly match cov_pair_194,
+  rt_0302, rt_0418, rt_0559, rt_0617, rt_0677. Unit tests on the same build: 1146 passed, 0 failed.
+- P-UNFILTERSHRED (2026-12-25, `RRBTD6_NO_UNFILTERSHRED`, Model.IsEqual as P-UNFILTERPLANE; Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): Striker Jones'
+  SupportRemoveFilterOutTag (level 5) changes nothing in a shredHit projectile without tag filters: the standing one stays (rt_0245 rt 1807). Replay pending.
+- P-KCMODEL (2026-12-25, `RRBTD6_NO_KCMODEL`, VERIFIED-DECOMP KineticChargeProjectile.Explode @0x180cc42c0, the model it holds at +0x68): Rosalia's Kinetic Charge
+  explodes with the buffs of when it was thrown, not of when it goes off (rt_0518 rt 3290: 750 = 500 x Call to Arms' 1.5, over since 1491). Replay pending.
+- P-CARRYGONEBLITZ (2026-12-25, `RRBTD6_NO_CARRYGONEBLITZ`, VERIFIED-DECOMP CarryProjectile.OnDestroy 58.2 @0x181320a10): the Icicles of the bloons Bomb Blitz wipes
+  are gone with them (rt_0027 rt 1188). Replay pending.
+- P-SHREDCHILL narrowed (2026-12-25, VERIFIED-RECORDING): a standing projectile already below 0 pierce gets nothing back from a chilled bloon (rt_0278 rt 743). Replay pending.
+- 44d7177be (data 148): unit tests 1146 passed, 0 failed; rt_0217, rt_0566 match in full; INTVUNFILED off/on over _druid_all, _simk_druid, _simk_ball, _simk_regrow, druid: no change.
+- P-ZONELATEMOAB on by default (2026-12-25, `RRBTD6_NO_ZONELATEMOAB`): VERIFIED-DECOMP Zoned.Process 58.1 @0x1829b7710, the zone asks its filter in its own turn, so a MOAB
+  popped after it is out of it till the next. rt_0145 matches in full with it; the ten-switch off/on of 2026-12-24 lost nothing.
+- P-VAGRANTIDLE (2026-12-25, `RRBTD6_NO_VAGRANTIDLE`, VERIFIED-DECOMP VagrantWeaponBehavior.Initialise 58.2 @0x180fc09f0): an ability's Vagrant weapon keeps its zone from the
+  tower's making on: Marked to Pop's first shot goes by the bloons of the frame before (rt_0228 rt 893). Replay pending.
+- P-WINDZONESLOT (2026-12-25, `RRBTD6_NO_WINDZONESLOT`, VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, as P-LASHZONE): a zone's slow counts for the place of a Wind that
+  comes after it, and so for the order in a copy's list (rt_0299 rt 3102: the copy steps before its acid's tick). Replay pending.
+- P-CDREFRACMORPH (2026-12-25, `RRBTD6_NO_CDREFRACMORPH`, VERIFIED-DECOMP MorphTower.Process 58.2 @0x181176580, Ability.UpdatedModel @0x181127ef0): a self-morph's
+  mutator going on or off rounds the cooldowns of the abilities the tower keeps, as P-CDREFRAC (rt_0384 rt 4562: Magic Barrier, 26 of 720 left at 4537). Replay pending.
+- P-FORGETLIST (2026-12-25, `RRBTD6_NO_FORGETLIST`, VERIFIED-DECOMP ClearHitBloonsWhenNoLongerColliding.Collide / Process 58.2 @0x180fc1ba0 / @0x180fc1d90, CollisionState.MoveNext
+  @0x182ac0880): Sword Charge, Trample and the banana peel forget only the layers their own list has, the bloon's after the damage, and ask the grid where it is now. rt_0451 rt 3644,
+  rt_0556 rt 3718. Replaces P-FORGETGRID's and P-FORGETPREV's readings. (The peel's interval, 0.05 s from when it is made, isn't in the data.) Replay pending.
+- P-SPAWNZONEAFTER (2026-12-25, `RRBTD6_NO_SPAWNZONEAFTER`, VERIFIED-DECOMP DamagePercentOfMax.OnBloonSpawned @0x180fdbc40 from Spawner.Process @0x1812b3e60): a Sabotage's hit on a bloon being
+  sent comes before the towers' zones take it. P-SPAWNIGNLIST (`RRBTD6_NO_SPAWNIGNLIST`): Silas's and Jones's zone takes it that frame too. rt_0383 rt 1710 / 1791. Replay pending.
+- P-TOTALFIRSTCHILD (2026-12-25; the same as P-FIRSTCHILDHEALTH, whose code and switch `RRBTD6_NO_FIRSTCHILDHEALTH` stayed at the merge, VERIFIED-DECOMP BloonDegradeStepper.GetTotalBloonHealth 58.2 @0x181308130, GetTotalHealthForBloonModel @0x1813081a0): a bloon's
+  whole health counts one child a layer (Kinetic Charge, Great White, the paragon abilities). rt_0540 rt 1697. Replay pending.
+- P-FIGHTERUNFILED (2026-12-25, `RRBTD6_NO_FIGHTERUNFILED`, VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0): a carrier's planes don't see a copy made this frame (rt_0119 rt 146). Replay pending.
+- P-FIGHTERDOTGONE (2026-12-25, `RRBTD6_NO_FIGHTERDOTGONE`, DERIVED from the process list's order, P-TICKORDER, and that GetTarget): nor a bloon older than the plane whose last layer this
+  frame's damage over time takes (rt_0126 rt 168). Replay pending.
+- 2026-12-25, merge of pubsync 3cbf7ba11: the same rules came from two sides; kept are pubsync's P-SEEKBIRDEND (was P-SEEKBIRDDROP), P-DRONEWIND's offtrack_targets (P-DRONEWINDLAST),
+  P-WHOLEPOPLIFT (P-WHOLELIFT), P-BIRDDESTROY (P-SNATCHSPARED) and P-ZOMBIETAIL (P-PRINCEBREWED). P-DOTHANDTICK does nothing more beside P-DOTHANDNOW.
+- P-BIRDTRANCE (2026-12-25, `RRBTD6_NO_BIRDTRANCE`, VERIFIED-DECOMP MoveWithAirUnit.Process 58.2 @0x180ffdbe0, MermonkeyTrance.Process @0x180fbf560): a Trance put on a bloon in a bird's
+  claws moves it on from the bird's spot each frame, 3 toward the orbit. rt_0216 rt 194, rt_0632 rt 199. Replay pending.
+- P-SHARDDAMAGE, P-LEAPDAMAGE, P-HACKNOW (2026-12-25, `RRBTD6_NO_<NAME>`, VERIFIED-DECOMP DamageMutator.Mutate 58.2 @0x1815a0130, every GetDescendants<DamageModel>): Biohack's damage (and a brew's)
+  reaches the Shards an EmitOnPop leaves (rt_0265 rt 622), Leaping Sword's landing (rt_0579 rt 624) and an ability used in the same frame after it (rt_0082 rt 599). Replay pending.
+- P-SEEKSQDIST (2026-12-25, `RRBTD6_NO_SEEKSQDIST`, VERIFIED-DECOMP BloonManager.GetClosestTarget 58.2 @0x181309fb0): segments are compared by squared distance (rt_0572 rt 146). Replay pending.
+- P-ZEROSTATE (2026-12-25, `RRBTD6_NO_ZEROSTATE`, VERIFIED-DECOMP StatePoppedBasedPierce.OnBloonDamaged @0x180d990e0, as P-ZERORAGE): hits of damage 0 on frozen bloons (FrozenRemains' second blast) start the Skywarden's pierce second too (rt_0415 rt 452). Replay pending.
+- P-CDREFRACCAMO (2026-12-25, `RRBTD6_NO_CDREFRACCAMO`, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): a new tower that gives only camo detection (Etienne's UAV) doesn't round the cooldown of an ability without a camo filter (rt_0423 rt 496). Replay pending.
+- P-TARGETGAMEGRID (2026-12-25, `RRBTD6_NO_TARGETGAMEGRID`, VERIFIED-DECOMP CollisionChecker.Process 58.1 @0x181276b00): P-INSTANTGAMEGRID for every shot with a Target: a bloon popped out this frame is in no grid cell yet (rt_0126 rt 2273). Replay pending.
+- P-BIRDGRAVEONCE (2026-12-25, `RRBTD6_NO_BIRDGRAVEONCE`; own bookkeeping): P-BIRDGRAVE counted a dropped child once per layer it went through (145, not 90; rt_0596 rt 596, the undead's next wave 9 frames early). Replay pending.
+- P-ROUTEFILED (2026-12-25, `RRBTD6_NO_ROUTEFILED`, VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0): in the collision pass after a bloon went onto its next path it is still on the old path's segment (rt_0534 rt 581; before P-JUMPCLOSEST's guess, which left it on none). Replay pending.
+- P-DOTCARRYLEFT (2026-12-25, `RRBTD6_NO_DOTCARRYLEFT`; P-DOTBEFORECARRY's order, MoveWithAirUnit.Process 58.2 @0x180ffdbe0): a damage-over-time older than a bird's hold pops its bloon where it was before the bird's move, also one with something inside (rt_0381 rt 536, Desert Phantom's Explosion 1.33 off). Replay pending.
+- P-BIRDIDLEDROP (2026-12-25, `RRBTD6_NO_BIRDIDLEDROP`, VERIFIED-DECOMP GyrfalconPattern.Process 58.2 @0x1810f7b40): P-BIRDIDLETURN's early draw waits for the frame after the bird lets go (rt_0216 rt 99). Replay pending.
+- P-BIRDTRANCESPOT (2026-12-25, `RRBTD6_NO_BIRDTRANCESPOT`; MoveWithAirUnit.Process 58.2 @0x180ffdbe0, MermonkeyTrance.Process @0x180fbf560): a shot newer than the bird's hold and older than the trance steers for the spot the bird just put the bloon at (rt_0632 rt 199). Replay pending.
+- P-GRAVEPUSHT5 (2026-12-25, `RRBTD6_NO_GRAVEPUSHT5`, own bug in P-GRAVEBEFOREPUSH): the graveyard's draw comes before the push also with another tower's bottom tier 5 on the map; only a Prince of Darkness (GraveyardManager.towerNecroTier5) changes the order (rt_0568 rt 731). Replay pending.
+- P-SPLASHONE on (2026-12-25, `RRBTD6_NO_SPLASHONE`): the second Ninja's StickyBombSplash goes on as a second TimedMutator (AddBehaviorToBloon.Collide 58.2 @0x180fa6400 passes cascadeMutators, false), which the rule had missed: it had only one splash to look at (rt_0524 rt 447/563). Replay pending.
+- P-GRABOTHERS (2026-12-25, `RRBTD6_NO_GRABOTHERS`, VERIFIED-DECOMP GyrfalconPattern.UpdateMovement 58.2 @0x1810f92b0, IsBloonValid @0x1810fa9e0): the bloons a bird takes along leave out another bird's current target (rt_0269 rt 451). Replay pending.
+- P-LINEKIDCELL (2026-12-25, `RRBTD6_NO_LINEKIDCELL`, VERIFIED-DECOMP CollisionGrid.Fill 58.2 @0x182abf670, as P-LINEPASSKIDS): a copy this frame's pass made is on a line only by the cell it was placed in, not also by its parent's (rt_0103 rt 1081). Replay pending.
+- P-GROWCASCADE (2026-12-25, `RRBTD6_NO_GROWCASCADE`, VERIFIED-DECOMP AddBehaviorToBloonInZone.AddMutator 58.2 @0x181007df0, Bloon.AddMutator @0x1812eec30): a bloon entering a Grow Blocker's zone passes its GrowBlock on to all its last pop made, for good (rt_0601 rt 2353). A sibling that had its Grow tick earlier in the frame is blocked from the next one. Replay pending.
+- P-ZONEEXITKIDS (2026-12-25, `RRBTD6_NO_ZONEEXITKIDS`, process order, Simulation.Simulate 58.2 @0x180c0c130): P-SPIRITOLDERPOP doesn't take the copies a zone exit's tick made in the Druid's own turn (P-ZONEEXITUNFILED marks them unplaced); rt_0477 rt 2261, lost by the two rules together. Replay pending.
+- P-PRINCETWICE (2026-12-25, `RRBTD6_NO_PRINCETWICE`, VERIFIED-DECOMP PrinceOfDarknessZombieBuff.Attatched 58.2 @0x1810ac0d0, TowerEnter @0x1810ac8c0): the Prince himself has the
+  zombie buff twice, so an acid dip that comes after both stands behind the first and ends his undead's longer life (P-ZOMBIETAIL). rt_0596 rt 59. Dips only: counting
+  the supports too lost cov_pair_033, rt_0223, rt_0240 (and rt_0335 rt 1490), whose undead live on; why is open. Replay of that narrowing pending.
+- P-KNOCKCOVERED (2026-12-25, `RRBTD6_NO_KNOCKCOVERED`, VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0): a bounce in the collision pass goes by the nonTargetable flag of the bloon's last Process, also on its
+  segment, not by where a knockback has just put it (rt_0534 rt 1531). Replay pending.
+- P-FREEZEDAMAGE (2026-12-25, `RRBTD6_NO_FREEZEDAMAGE`, VERIFIED-DECOMP BiohackDamageMutator.Mutate 58.2 @0x1815d37c0, BeserkerBrewMutator @0x18150b720, DamageMutator (Pat's Roar) @0x181150f30,
+  DamageUpMutator @0x18152fe80, DamageSupport @0x18104d790): what raises every DamageModel under a tower also adds that to the layers of every FreezeModel (rt_0265 rt 618, Biohack on an Ice Monkey 3-2-0: 4 layers,
+  data 3). (Biohack's own mutator is @0x1815d37c0; notes that name @0x1815a0130 for it mean this one, whose DamageModel half is the same.) Replay pending.
+  Biohack's part is P-HACKFREEZE's; both gave a layer too many (cov_pair_000 rt 1793).
+- P-CHARGEDAMAGE (2026-12-25, `RRBTD6_NO_CHARGEDAMAGE`, as P-LEAPDAMAGE, BiohackDamageMutator.Mutate 58.2 @0x1815d37c0): Sauda's Sword Charge takes Biohack's and a brew's damage too (rt_0579 rt 939). Replay pending.
+- P-CDREFRACSPENT (2026-12-25, `RRBTD6_NO_CDREFRACSPENT`, VERIFIED-DECOMP AcidicMixtureCheck.UseAcidicMixture 58.2 @0x1810072e0): a brew out of shots leaves in the last shot's turn, so P-CDREFRACBREW's fraction is
+  of the cooldown before that frame's count, not the next frame's (rt_0572, Dartling 2-4-0's Rocket Storm at 891; perhaps cov_pair_155). (It did nothing until the tower's `cd_spent`: shots take a brew off its list themselves.) Replay pending.
+- P-ZONETWINMOVED (2026-12-25, `RRBTD6_NO_ZONETWINMOVED`, VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): extends P-ZONENAMETWIN's entry side to a bloon that has the id already, behind the other
+  Druid's: the two DamageOverTimes change places (rt_0621 rt 684). replayed 2026-12-26 (full lists), matches.
+- P-SEEKSQUEEZEEND (2026-12-25, `RRBTD6_NO_SEEKSQUEEZEEND`, VERIFIED-RECORDING, as P-SQUEEZEYOUNG): a homing shot newer than a bloon in Pat's Big Squeeze finds it in the frame its hold runs out, one before it is
+  carried back (rt_0250 rt 2158, BM and PT lines). Replay pending.
+- P-ONLYCAMOCAST (2026-12-25, `RRBTD6_NO_ONLYCAMOCAST`; VERIFIED-DECOMP Targetting.QuickTargetCheck 58.2 @0x18131b7a0, PathManager.onlyHasCamo +0x6c):
+  a cancelIfNoTargets ability whose attack sees no camo has no target while the path held only camo bloons as the frame began, as
+  P-ONLYMOABCAST for MOABs. rt_0545 rt 1541 (Striker Jones's Concussive Shell, a Camo Lead uncovered in frame 1540). Replay pending.
+- P-BASEINSTANT (2026-12-25, `RRBTD6_NO_BASEINSTANT`; VERIFIED-DECOMP BloonManager.GetGlobalBest 58.2 @0x18130aac0, as P-CHURCHLEAD): a turning
+  hull's "is there a bloon" comes after an older tower's instant shots of that frame (they land after the towers here). rt_0077 rt 684. Replay pending.
+- P-WINDCOPYEXIT (2026-12-25, `RRBTD6_NO_WINDCOPYEXIT`; VERIFIED-DECOMP Path.DistanceToPath 58.2 @0x1812ad580): a copied Wind that pushes a bloon
+  forward past its path's end takes it on to the next path. rt_0501 rt 2114 (Ancient Portal). Replay pending.
+- P-HELDTRACKMULT (2026-12-25, `RRBTD6_NO_HELDTRACKMULT`; VERIFIED-DECOMP Bloon.Process 58.2 @0x1812f42b0, offTrackCount > 0): a bloon a bird lets
+  go makes its first step without the track's speed factor, also when that step is its own Process. rt_0148 rt 2105 (Last Resort). Replay pending.
+- P-SEGZOFFSET (2026-12-25, `RRBTD6_NO_SEGZOFFSET`; VERIFIED-DECOMP PathSegment..ctor @0x180f8bb60, pointHeight): a track target's height is that of
+  the segment it was picked from, not of the one nearest its randomly moved point. rt_0583 rt 1004 (Quarry, Spike Factory 2-4-0). Replay pending.
+- P-BITETRANCEPREV (2026-12-25, `RRBTD6_NO_BITETRANCEPREV`; VERIFIED-DECOMP order, MermonkeyTrance.Process 58.2 @0x180fbf560, as P-BITEWINDPREV): a
+  shark's bite grabs a bloon whose Trance is newer than the bite where the frame began. rt_0555 rt 1574. Replay pending.
+- P-GALVDOTPOP (2026-12-25, `RRBTD6_NO_GALVDOTPOP`; VERIFIED-DECOMP order, RootObject.add_process 58.2 @0x181281750): a MOAB that a damage-over-time
+  older than its Galvanized pops this frame turns no shots any more. rt_0206 rt 1070. Replay pending.
+- P-PSIDEGRADECAP (2026-12-25, `RRBTD6_NO_PSIDEGRADECAP`; VERIFIED-DECOMP PsiBloonBehavior.OnBloonDegrade 58.2 @0x18135eac0): once the round is sent and
+  only bloons Psi holds are left, any bloon popped without children caps each hold at 180 frames, not only Psi's own hit. rt_0083 rt 3850. replayed 2026-12-26 (full lists), matches.
+- P-SHOVEINVULN (2026-12-25, `RRBTD6_NO_SHOVEINVULN`; VERIFIED-DECOMP BloonManager.GetTarget 58.2 @0x18130ada0, as P-FIGHTERINVULN): a Comanche's shove zone
+  doesn't pick a bloon Psi holds (or an invulnerable boss). rt_0414 rt 694. Replay pending.
+- P-EXHAUSTFIRSTMAP (2026-12-25, now pubsync's P-EXHAUSTMAP, `RRBTD6_NO_EXHAUSTMAP`; VERIFIED-DECOMP CollisionChecker.Process 58.2 @0x181271b20): what a shot used up earlier in the
+  collision pass leaves comes before what a shot at a map blocker leaves. rt_0687 rt 366. Replay pending.
+- P-RANGEWATER (2026-12-25, `RRBTD6_NO_RANGEWATER`; VERIFIED-DECOMP Mutable.AddMutator 58.2 @0x181275420, as P-RANGEORDER): on water the x 1.3 mutator counts for
+  where the range supports go into the list. rt_0428 rt 1787 (Mermonkey 2-0-2, Ezili's Totem). Replay pending.
+- P-SHAREDCANTMOAB (2026-12-25, `RRBTD6_NO_SHAREDCANTMOAB`; VERIFIED-DECOMP Attack.GetPathSegmentsInRange 58.2 @0x1810d6ab0): an attack that can't target
+  MOABs puts only the segments within its range (not range + 2) in the shared grid, as its own targeting already had. rt_0362 rt 4666. Replay pending.
+- P-PSIENDGROW (2026-12-25, `RRBTD6_NO_PSIENDGROW`; VERIFIED-DECOMP PsiBloonBehavior.OnDestroy 58.2 @0x181005390): a regrow bloon whose Psi hold ends takes
+  the damage of its whole health at once and doesn't grow back between. rt_0186 rt 3996. replayed 2026-12-26 (full lists), matches.
+- P-VAGRANTFIRST (2026-12-25, `RRBTD6_NO_VAGRANTFIRST`; VERIFIED-DECOMP VagrantWeaponBehavior.GetRateTowers @0x180cb6930): a Vagrant weapon's zone is empty
+  until its first Process, so a Desperado just placed has the rate for no towers near (first W line in every recording). rt_0695 rt 1189. Replay pending.
+- Heroes batch 4 (2026-12-25):
+  - P-SECONDARYSIDE (`RRBTD6_NO_SECONDARYSIDE`; VERIFIED-DECOMP ParallelEmission.Emit 58.2 @0x180c67930): the side shots lie along Emission.GetDirection,
+    the tower's rotation; only a weapon with EmissionRotationOffDisplay turns that, and the 2-x-x Buccaneer's "Weapon Secondary" has none. bucc_205_t28 rt 776.
+  - P-COMMANDERDESC (`RRBTD6_NO_COMMANDERDESC`; VERIFIED-DISASM SubCommanderSupport.MutatorTower.Mutate @0x180d910d0): the Commander's damage scale reaches
+    abilities' projectiles too, the FirstStrike model excepted. sub_paragon_totem*_r40 rt 125: Pre-emptive Strike's blast takes 6, data 3.
+  - P-SUPPORTZERO (`RRBTD6_NO_SUPPORTZERO`; VERIFIED-DECOMP DamageSupport.MutatorTower.Mutate 58.2 @0x18104d790): the support's damageIncrease goes on a
+    DamageModel of 0 as well. x_hero_silas rt 282, Silas's shot beside a True Sun God.
+  - P-LEVELTRACKLIST (`RRBTD6_NO_LEVELTRACKLIST`; VERIFIED-DECOMP TargetTrack.Initialise 58.2 @0x1811325b0, TrackTargetSupplier.Process @0x1811347d0): a track
+    attack of a hero's own that the round's XP brings makes its list in the frame between the rounds, before any tower acts. rt_0219 rt 2767 (DanDMonke's net).
+  - P-RECNORESTOCK (harness, VERIFIED-RECORDING, `RRBTD6_NO_RECNORESTOCK`): a take whose first frame is the simulation's first keeps Geraldo's stock unrestocked
+    by the recorder's levels: 10 of 10 *_paragon_totem2_r40 so, the 4 that open later buy the second totem.
+- P-EMITHEAT (RRBTD6_NO_EMITHEAT; EmitOnDamage.Collide @0x180cbb8c0 asks Bloon.WillDamageBloon 58.2 @0x1812f66c0): each shot that makes Shrapnel where it
+  damages (Sniper x-2-x, Desperado) heats a Blastapopoulos once more. cov_boss_blastapopoulos_elite_t3 rt 1438: the Overheat comes with Redeploy's heat.
+- P-AIRCLOSETIE (RRBTD6_NO_AIRCLOSETIE; TargetCloseAirUnit.GetTarget @0x181110ad0 -> BloonManager.GetClosestTarget 58.2 @0x181309fb0): Close of a plane's or
+  heli's attack takes the first of equally near segments in path order (no sort). cov_boss_dreadbloon_t2 rt 986, its only difference.
+- P-SHAREDAIRHOME (RRBTD6_NO_SHAREDAIRHOME; Attack.GetPathSegmentsInRange 58.2 @0x1810d6ab0, Attack.Initialise @0x1810d8430): corrects P-SHAREDAIR: a plane lends
+  shared range (Advanced Intel, Silas) the track round its airfield, never under the plane. cov_boss_lych_elite_t1 rt 610.
+- P-TRANCESETIMMUNE (RRBTD6_NO_TRANCESETIMMUNE; TranceBloon.DetonateDamageOverTime 58.2 @0x18101ab70 -> Bloon.PreCheckDamageOutcome @0x1812f3d20): a trance
+  that sets off damage over time on a bloon immune to its tower's set deals nothing and is destroyed. cov_boss_dreadbloon_elite_t2 rt 5223.
+- P-PSIDASHTGT (RRBTD6_NO_PSIDASHTGT; DashForwardsAction.PreCollision 58.2 @0x181365a30, PT lines): Psi's DestructiveResonance has the bloon destroyed as its
+  Target, so it expires on a dashing Phayze. cov_boss_phayze_elite_t2 rt 2889, its only difference.
+- P-REDIRECTCACHE (RRBTD6_NO_REDIRECTCACHE; Simulation.GetBehaviors 58.2 @0x180bf1d10, cache filled at the start of Simulate @0x180bf99d0): Phayze's new
+  spawn origin always counts from the next frame, the old one serving the skull's own. cov_boss_phayze_t4 rt 664.
+- P-LANDPOPSPOT (RRBTD6_NO_LANDPOPSPOT; MoveWithAnimator.Process 58.2 @0x181359cc0): a bloon popped on the frame its flight from Bloonarius lands stays at
+  the flight's last point, a last bit off the track's. cov_boss_bloonarius_t2 rt 661, bloonarius_elite_t1 rt 2043.
+- P-HEATGONE (RRBTD6_NO_HEATGONE; Projectile.CollideBloon 58.2 @0x180fb0f30, Entity.OnDestroy @0x181273c50): a shot the boss's immunity destroys gives
+  no AddHeatToBloon heat. cov_boss_blastapopoulos_elite_t2: the Mermonkey's 20 whirlpools (-100 each, rt 1034-1149) kept our heat at 2% at the skull of
+  1326, so no fireball; the Ace's one-frame catch-up step at 1443 was the first difference.
+- P-BIRDSHUTLAST (RRBTD6_NO_BIRDSHUTLAST; DelayedShutoff.Process 58.2 @0x181047900, as P-SHUTOFFLAST): a Beast Handler's bird still moves in the frame
+  Biohack's shut-off begins. cov_boss_bloonarius_t3 rt 1135.
+
+- P-TICKNOEMIT (RRBTD6_NO_TICKNOEMIT; SpawnChildren.CreatedChildren @0x181008930, as P-DESTROYNOEMIT): a bloon that its own damage-over-time tick takes whole,
+  layers inside too, doesn't emit the sticky bomb splash due in the same frame either (the tick's behaviour is the older one). Only damage that goes on through
+  every layer. cov_boss_lych_t5 rt 332 (next difference 607).
+- P-DOTROUND (RRBTD6_NO_DOTROUND; DamageOverTime.DealDamage @0x181323f90): a damage-over-time tick with damage modifiers is rounded, a half to the even number.
+  cov_boss_lych_t5 rt 607: Ninja Paragon degree 100, 337522.5 takes 337522.
+- P-EXHAUSTMAP (RRBTD6_NO_EXHAUSTMAP; Projectile.Exhausted @0x180c8c570, as P-EXHAUSTFIRST): what a spent shot leaves is made before the explosion of a later shot of
+  the same pass that meets a map blocker. The projectile list's order, so who hits first later on. cov_boss_bloonarius_t4 rt 296 (first seen at 362).
+- P-CRITDAMAGE (RRBTD6_NO_CRITDAMAGE; Projectile.RollForCrits @0x180fb34b0 is called by Damage.Collide @0x180fdca20 alone): The Blazing Sun's area shot
+  (Desperado 5-2-0), no DamageModel, rolls no crit. cov_boss_blastapopoulos_t5 rt 342; probably blastapopoulos_elite_t4 366 too (the crit a shot early, 60 health).
+- P-EXPIRYEMITPOS (RRBTD6_NO_EXPIRYEMITPOS; ProjectileOverTime.OnDestroy @0x18135e540, Process @0x18135e720): a sticky bomb's last splash, as its mutator
+  runs out, is where the bloon stands before that frame's move; a timed one after it. cov_boss_blastapopoulos_elite_t5 rt 599.
+- P-SPECTRECLOSE (now part of P-AIRCLOSETIE, `RRBTD6_NO_AIRCLOSETIE`; TargetCloseAirUnit.GetTarget @0x181110ad0): P-AIRCLOSETIE for the Spectre's middle attack, which it was written for
+  but never reached (the export's `air_target` leaves Close out). cov_boss_dreadbloon_t2 rt 986, bloonarius_elite_t5 rt 440.
+- P-RAMPNOW (RRBTD6_NO_RAMPNOW; Bloon.UpdatedModel @0x1812f6220): P-RAMPMODEL's change comes in the frame the bloon's mutators change, not at the next one's start.
+  cov_boss_bloonarius_elite_t4 rt 362, bloonarius_elite_t3 rt 1900.
+- P-PRIMORDIALTAGS (RRBTD6_NO_PRIMORDIALTAGS; DamageModifierForTagModel.DoesApplyBonus @0x18152eb80, as P-LEADPROP): the Druid Paragon's bonus against "Grow",
+  after Primordial Wrath in its model, counts on a Lych that regrows. cov_boss_lych_t4 rt 341.
+- P-PHAYZERATENOW (RRBTD6_NO_PHAYZERATENOW; LeakDangerAttackSpeed.GetRate @0x180c7bd00, as P-LEAKRATENOW): as a Phayze's skull slows the towers, a Sniper's leak
+  danger is read at the boss's turn, not at the tower's next one. (Corrected 2026-12-25: the leader counts though destroyed since; no effect before.) cov_boss_phayze_elite_t4 rt 354 (next difference 392; the same at 734, 1093, 1425, 1783).
+- P-INTVLATEKILL (RRBTD6_NO_INTVLATEKILL; CreateProjectileOnInterval.Process 58.2 @0x180fcb550, as P-LATEKILLSEEK): a Ball Lightning still finds the bloon that
+  something younger than it destroys that frame (a burn), sends its bolt and takes two draws. cov_boss_bloonarius_t5 rt 663.
+- P-BOUNCEROUTESEG (RRBTD6_NO_BOUNCEROUTESEG; Path.Process 58.2 @0x1812af4b0, as P-SEEKROUTESEG): a bounce doesn't find a bloon on the path it was routed to in
+  that same frame. cov_boss_dreadbloon_t4 rt 681 (Boomerang 5-1-0).
+- P-BOUNCEDMG (RRBTD6_NO_BOUNCEDMG; DamageModifierOnRetarget.GetDamageAdditive 58.2 @0x180fda910, RetargetOnContact.HasBounced @0x180ffde90): the Sniper Paragon's
+  bullet does another 500, and 24,000 to MOABs, once it has bounced (times its degree). The export left the model out: game_data step 161, `tag_mods` with
+  `bounced`; `retarget` clears the mark. cov_boss_vortex_elite_t5 rt 758 and lych_elite_t5 rt 650 (335,300 against 225,050).
+- P-ROCKRAN (RRBTD6_NO_ROCKRAN; SpawnBloonsUntilArmourBreaksAction.Process 58.2 @0x181377760): a skull broken in the turn of a tower newer than the Dreadbloon
+  starts its rocks' count at 0, the boss having had its turn (P-ROCKLATE counted that frame twice once P-BOSSINTURN ran it early).
+  cov_boss_dreadbloon_elite_t5 rt 937.
+- P-INSTANTINVULN (RRBTD6_NO_INSTANTINVULN; Target.get_IsValid 58.2 @0x180d06b60, Instant.Process @0x180fe79d0): an instant shot stays where it is while its
+  Target is invulnerable (a boss after a skull). cov_boss_lych_elite_t5 rt 825 (Sniper Paragon).
+- P-SKULLINSTPREV (RRBTD6_NO_SKULLINSTPREV; InstantDamageEmission.Emit 58.2 @0x180f33870, process-list order): when an instant shot breaks the Vortex's skull, its blast
+  takes the shots newer than that tower's attack where they began the frame. cov_boss_vortex_elite_t5 rt 720 (Sniper Paragon).
+- P-REFLECTTHENBLOCK (RRBTD6_NO_REFLECTTHENBLOCK; ProjectileBlockerCollisionRebound.Process 58.2 @0x180ff6fd0, process-list order): a shot the Vortex reflects
+  bounces off a blocker its new move crosses in that same frame. cov_boss_vortex_t3 rt 404 (a Juggernaut).
+- P-TIMERORDER (RRBTD6_NO_TIMERORDER; TimeTrigger.Process 58.2 @0x1813783a0, the boss's behaviour order): a boss's TimeTriggers and WaitForSecondsActions run
+  in list order, not all triggers first: Blastapopoulos's RemoveAllDot, held back while a skull makes it invulnerable, fires in the frame it is let go, and every
+  2 s from there. cov_boss_blastapopoulos_elite_t5 rt 1385.
+- P-SUNREFRESH (RRBTD6_NO_SUNREFRESH; TheBlazingSun.ProjectilesCreated 58.2 @0x180fbb670, Mutable.AddMutator @0x181275420): the Blazing Sun's burn on the
+  bloon shot at refreshes the first mutator of its id, it isn't added again; its area's burns do stack. cov_boss_blastapopoulos_elite_t4 rt 349 on (BM lines).
+- P-DASHPASSTGT (RRBTD6_NO_DASHPASSTGT; DashForwardsAction.PreCollision 58.2 @0x181365a30, XS stack of the recording): what a shot leaves that the dashing
+  Phayze made expire has its Target, and expires on it too. cov_boss_phayze_t4 rt 793 (a MOAB press's Explosion).
+- Merge of pubsync ab39cc87f (2026-12-25): P-SHAREDAIRHOME gave way to P-SHAREDTOWERPOS (the same rule, sim-modes); P-DESTROYNOEMIT's walk goes through every
+  layer (P-TICKNOEMIT); P-ARROWDAMAGE has wip/heroes-next's text and place, so their merge won't add it twice (a test build with both gave 5 for 4).
+- P-BOUNCEDEGREE (RRBTD6_NO_BOUNCEDEGREE; PowerDegreeMutator.MutateTower 58.2 @0x18157f700): a Paragon's degree doesn't raise its
+  DamageModifierOnRetargetModel. cov_boss_lych_elite_t5 rt 650, vortex_elite_t5 758, dreadbloon_elite_t5 206.
+- P-RAMPNOW also after the zones' turbo is worked out (`zones_turbo`). cov_boss_bloonarius_elite_t3 rt 1900.
+- P-ARMOURINSIGHT (RRBTD6_NO_ARMOURINSIGHT; IncreaseDamageFromAllTypes.GetModifiedDamage 58.2 @0x181353950, GetModifiedBloonDamage
+  @0x1812f1a10): the damage a bloon takes from all types counts on Dreadbloon's armour too. cov_boss_dreadbloon_elite_t5 rt 712.
+- P-REFLECTOWNDIR (RRBTD6_NO_REFLECTOWNDIR; TrackTargetAfterDelay.UpdateVelocity 58.2 @0x1810168b0, UpdateRotation @0x1810164c0): the Vortex's
+  reflect turns a delayed tracker, not the direction it moves by. cov_boss_vortex_elite_t5 rt 751. Only those shots: on all shots it broke
+  gaps_boss/vortex_ace_005.
+- P-DOTTURN (RRBTD6_NO_DOTTURN; Simulation.Simulate 58.2 @0x180bf99d0): burns put on before an attack was made tick before that attack looks.
+  cov_boss_bloonarius_elite_t5 rt 777. Not on a bloon with an emission due that frame (P-DOTKILLEMIT reads its ticks): that broke cov_boss_lych_elite_t2 rt 4907.
+- P-NOTARGETLIFT (RRBTD6_NO_NOTARGETLIFT; Weapon.Process 58.2 @0x180f52080, BaseEmit @0x180f2dd80): FindTarget is called only while
+  fireWithoutTarget is false, so the Tack Paragon's shots aren't raised by a just popped Moab. cov_boss_blastapopoulos_elite_t4 rt 475.
+- P-CARRYDUP (RRBTD6_NO_CARRYDUP; AddBehaviorToBloon.Collide 58.2 @0x180fa6400, cascadeMutators false): a second Icicles is a second mutator without
+  an icicle of its own, which moves later slots in the list. cov_boss_bloonarius_elite_t4 rt 189 / 418.
+- P-TRANCEDOTSKIP (RRBTD6_NO_TRANCEDOTSKIP; TranceBloon.DetonateDamageOverTime 58.2 @0x18101ab70 removes from the list it walks): the mutator right
+  after a dealt burn is passed over (that the walk is by index is read from the recording). cov_boss_bloonarius_elite_t4 rt 543, 561.
+- P-CAMOZONEREMADE (RRBTD6_NO_CAMOZONEREMADE; PhayzeBehavior.Process 58.2 @0x1813622e0, CamoBlockZone.UpdatedModel @0x181030b30): at the end of the
+  immunity or at a new skull the zone is made again, and a boss inside loses his camo. cov_boss_phayze_t4 rt 903.
+- P-WINDTWINZONE (RRBTD6_NO_WINDTWINZONE; SortedListLite.Add 58.2 @0x1825c0700, as P-WINDTWIN): a zone's second burn on a blown bloon counts the Wind for
+  its place. cov_boss_dreadbloon_t5 rt 1097.
+- P-KCHEALTHTURN (RRBTD6_NO_KCHEALTHTURN; KineticChargeProjectile.AttachToBloon 58.2 @0x180fe9df0): the health a Kinetic Charge counts its loss from is read in its
+  own turn of the collision pass, after the shots before it. cov_boss_bloonarius_t5 rt 1274.
+- P-MROTFLIGHT (RRBTD6_NO_MROTFLIGHT; MoveWithAnimator.Process 58.2 @0x181359cc0, as P-MROTLANDED): a MOAB a boss threw doesn't turn the family's shared
+  circles in the frame it lands. cov_boss_bloonarius_elite_t4 rt 439.
+- P-INSIGHTINVULN (RRBTD6_NO_INSIGHTINVULN; Bloon.WillDamageBloon 58.2 @0x1812f66c0, as P-SINGLEINVULN): a Sniper Paragon shot that takes a boss to a skull
+  neither gives nor takes the Insights speed there, the next bloon is its first. cov_boss_lych_elite_t5 rt 869.
+- P-BLITZTOWN (RRBTD6_NO_BLITZTOWN; CashIncrease.OnBloonDamaged 58.2 @0x181030eb0, no filter on the damage's source): the Village's share of the pop
+  cash is paid for Bomb Blitz's damage and the Great White's grab too. cov_boss_lych_t2 rt 1188 (19 layers x 0.1).
+- P-MULTISPAWNED (RRBTD6_NO_MULTISPAWNED; BloonManager.GetTargets 58.2 @0x180fcacc0 walks the path segments' lists only): Vine Crush doesn't take a bloon
+  the Spawner made in the same frame; a single target does see it (149 weapon targets in their first frame in 8 cov_bosses recordings). cov_boss_lych_t2 rt 599.
+- P-HEATPARAGON (RRBTD6_NO_HEATPARAGON; Tower.AddMutator 58.2 @0x180d084c0): a paragon and its sub-towers don't take Gwendolin's Heat It Up / Fire Storm
+  (pierce, damage, Lead). cov_boss_phayze_t5 rt 1192.
+- P-MTBMOABPOP (OFF since 2026-12-25, `RRBTD6_MTBMOABPOP=1`: recordings only, the decompile says otherwise so far, see unproven-rules.md): a Phayze's throw (MoveToBoss) stays on through a MOAB-class pop (368 of 368 such pops,
+  BM lines), so the MOAB's Ceramics fly on to the boss. cov_boss_phayze_elite_t3 rt 4374.
+- P-WORTHLOWEST (RRBTD6_NO_WORTHLOWEST; DistributeCash.PostDegrade 58.2 @0x18132eca0): a bloon whose lowestLayerNumber is 0 (a boss's own) pays nothing,
+  Bloon Trojan's 2 per layer (P-TROJANWORTH) neither. cov_boss_bloonarius_t3 rt 1173.
+- P-BOSSDEADFLUSH (RRBTD6_NO_BOSSDEADFLUSH; SpawnDeathAnim.Process 58.2 @0x181369160): a boss whose death animation ends in a flush frame (every 60) goes
+  after the flush, so it holds its place in the path's and the factory's lists until the next one. cov_boss_lych_elite_t1 rt 3839 (its only difference).
+- P-RAWGOLDSEQ (RRBTD6_NO_RAWGOLDSEQ; P-RAWGOLD's cut, RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0): only the GiveCashOnPop put on before the strip is
+  lost, not all before the bloon's last slow (Sabotage renews its own at every hit). cov_boss_lych_t5 rt 1034.
+- P-REFLECTSTILLROT (RRBTD6_NO_REFLECTSTILLROT; Emission.GetDirection @0x180f2e790: (0, 1) turned by the owner's rotation): a Sniper's bullet that outlives
+  its hit has the tower's direction for the Vortex's Reflect, not (0, 1). cov_boss_vortex_elite_t4 rt 1749 (15 draws too many; seen first at 1926).
+- P-PHXSTUNMODEL (RRBTD6_NO_PHXSTUNMODEL; Tower.UpdateTargetType 58.2 @0x180d17460, as P-PHXBOSSMODEL): the Vortex's stun at a skull is a Phoenix's first
+  model change too: it takes the closest circle point again. cov_boss_vortex_t3 rt 391 (seen first at 2763; all random draws the same).
+  Tool: `~/bosses_rngc.py <rec without CR> <output with RRBTD6_RNG_LOG=1>` (Mac) gives the first random draw that differs.
+- P-PARAGONSUBZONE (RRBTD6_NO_PARAGONSUBZONE; RangeReductionZone.AddDebuff 58.2 @0x18135fce0, Tower.AddMutator @0x180d084c0): a Paragon's sub-towers refuse the
+  Blastapopoulos's range cut: the Engineer Paragon's sentries keep range 70. cov_boss_blastapopoulos_t3 rt 3342. Phayze's rate debuff too (AddSlowDebuff @0x18135b990, the same calls; read only).
+- P-HEATCOOLDOWNFULL (RRBTD6_NO_HEATCOOLDOWNFULL; OverheatTrigger.PerformHeatActions 58.2 @0x181373550, Ability.set_CooldownRemaining @0x181128800): an
+  overheating Blastapopoulos sets each ability's cooldown to 60 x what is left + the addition, at most one full cooldown: in practice a new
+  one. Ours added 15 s, up to two cooldowns. cov_boss_blastapopoulos_elite_t3 (uses at 2758, 3116, 3261, 3477 all fit).
+- P-ACIDROCKS (2026-12-25, `RRBTD6_NO_ACIDROCKS`, VERIFIED-DECOMP ThrowCacheUpdated 58.2 @0x181134800 as P-ACIDTHROWCACHE): the Blastapopoulos's rocks
+  coming and going change the areas, so an Alchemist x-x-4+ shuffles its acid points again the frame after (P-STUNTRACK did it for the
+  Spike Factory only). cov_boss_blastapopoulos_elite_t4 rt 702, 7 of 7 circles there.
+- P-MTBSETPATHROT (2026-12-25, `RRBTD6_NO_MTBSETPATHROT`, VERIFIED-DECOMP MoveToBoss.Attatched @0x1813589e0 -> Bloon.SetPath 58.2 @0x1812f4c10):
+  a MOAB a Phayze pulls over from another path is turned to the boss's path at its new distance at once (SetPath writes prevRot and
+  SetRotation; on the same path Bloon.Move turns nothing). cov_boss_phayze_t5 rt 1441: 12 of 12 darts then hit at the new heading.
+- P-MAGMAPOOLNEXT (2026-12-25, `RRBTD6_NO_MAGMAPOOLNEXT`, VERIFIED-DECOMP MagmaPool.Initialise 58.2 @0x1810641a0, a Zoned<Tower> with its own Process):
+  the towers beside the one a fireball hit get the magma's rate and range cut a frame after it (it replaces P-BOSSPMBUFF, which did nothing).
+  cov_boss_blastapopoulos_elite_t2 rt 1441, ATR and W lines.
+- P-STORMTURN (2026-12-25, `RRBTD6_NO_STORMTURN`, VERIFIED-DECOMP Simulate 58.2 @0x180c0c130 + CreateProjectileOnInterval.Process @0x180fcb550):
+  a Superstorm whose ball is due draws and throws it before the turn of a tower made after it (as P-TRAPTURN). cov_boss_bloonarius_t5
+  rt 1475. Open: a Ball Lightning's bolt (it picks a target) has the same place in the list, but ours still comes after the towers.
+- P-CARRYDUPSPOT (2026-12-25, `RRBTD6_NO_CARRYDUPSPOT`, follows from P-CARRYDUP): a second Icicles put on a bloon this frame no longer holds the
+  one icicle in place for that frame. cov_boss_vortex_elite_t4 rt 1461, and 1287 (the new one listed first): it stays only while every one is new.
+- P-CAMOZONENEXT (2026-12-25, `RRBTD6_NO_CAMOZONENEXT`, refines P-CAMOZONEREMADE by Simulate's creation order): the CamoBlockZone made again when the
+  Phayze changes the towers' models comes with the tower's own next turn, a frame later for one older than him. cov_boss_phayze_t4 rt 903.
+- P-GOLDBEFORETICKS (2026-12-25, `RRBTD6_NO_GOLDBEFORETICKS`, VERIFIED-DECOMP Bloon.Degrade: PreDegrade before the children): a marked MOAB whose burn
+  ticks as it pops still pays the Desperado's DesperadoCashGain; ours had paid the hit out before the tick and found 0. cov_boss_lych_t5 rt 1034.
+- P-RICOCHETBOTH (2026-12-25, `RRBTD6_NO_RICOCHETBOTH`, VERIFIED-DECOMP RicochetMutator.Mutate 58.2 @0x181153be0): Thunder Charge's bounce comes
+  beside a shot's own RetargetOnContact, not instead of nothing only: 3 frames after the hit and 100 away, twice, besides 6 and 67.
+  cov_boss_blastapopoulos_elite_t4 rt 818 (Super Monkey 0-1-5).
+- P-MTBKEEPZ (2026-12-25, `RRBTD6_NO_MTBKEEPZ`, VERIFIED-DECOMP MoveToBoss.Process 58.2 @0x181358dc0): what a bloon the Phayze pulls pops into
+  starts at its height too: a MOAB's Ceramics come down from 120 on the way. cov_boss_phayze_t5 rt 1505, BZ lines.
+- P-CLEANSEEMIT (2026-12-25, `RRBTD6_NO_CLEANSEEMIT`, VERIFIED-DECOMP ProjectileOverTime.OnDestroy 58.2 @0x18135e540): a Sticky Bomb the Lych's skull
+  cleanses off it (RemoveAllMutatorsAction) goes off there and then. cov_boss_lych_t5 rt 1599.
+  Exception (39b98f9c5): when the hit that takes the skull is itself a DamageOverTime tick, a newer bomb whose own turn is still to come that
+  frame makes one blast, not two. Same recording, rt 888.
+- P-STRIPNOEMIT (2026-12-25, `RRBTD6_NO_STRIPNOEMIT`, VERIFIED-DECOMP SpawnChildren.CreatedChildren @0x181008930): a bloon with StripChildren (Bloon
+  Trojan) makes no emitOnDestroy explosion either, as P-DESTROYNOEMIT. cov_boss_blastapopoulos_elite_t5 rt 3376.
+- P-SEEKPASSTGT (2026-12-25, `RRBTD6_NO_SEEKPASSTGT`, VERIFIED-DECOMP CreateProjectileOnExhaustFraction.CheckFraction 58.2 @0x180fc9470): what a homing
+  shot leaves as it is spent takes the bloon it steered for as its Target, so the dashing Phayze expires it (P-DASHEXPIRE).
+  cov_boss_phayze_elite_t4 rt 474.
+- P-BOSSGONERATE (2026-12-25, `RRBTD6_NO_BOSSGONERATE`, VERIFIED-DECOMP SpawnDeathAnim.Process 58.2 @0x181363040): a dying Phayze's rate
+  debuff goes in the boss's own turn, so towers older than it fire at the full rate from the next frame. cov_boss_phayze_t4 rt 1331.
+- P-DOTTURNLATE (2026-12-25, `RRBTD6_NO_DOTTURNLATE`, part of P-DOTTURN): a bloon a burn destroys ahead of a tower's turn is noted at the
+  burn's place in the process list, not at that turn, so a shot made in between no longer takes it. cov_boss_bloonarius_elite_t3 rt 1220.
+- P-ORPHANROT (2026-12-25, `RRBTD6_NO_ORPHANROT`, VERIFIED-DECOMP EmitOnDamage.Collide 58.2 @0x180fe17a0, Emission.GetDirection @0x180f2e790): a shot
+  made by EmitOnDamage has no emitter (Projectile +0x1e0), nor has what it makes; a standing one then faces away from the map's centre (0, 0),
+  not as the tower does. Only the Vortex's Reflect reads it (a draw each). cov_boss_vortex_elite_t5 rt 752: 40 blasts from 187 to 428 fit. So do the
+  undead (Necromancer's, Phoenix Rebirth's and on a kill), which keep the direction they were made with (219 of 219): cov_boss_vortex_elite_t3 rt 1530, one draw too many in ours.
+  Not for one that flies (TravelCurvy, a slowdown, TrackTarget, TrackTargetAfterDelay): the Sniper Paragon's Shrapnel, cov_boss_vortex_elite_t5 rt 725.
+- P-CAMOBONUSKEPT (2026-12-25, `RRBTD6_NO_CAMOBONUSKEPT`, VERIFIED-DECOMP PhayzeBehavior.RemoveCamo 58.2 @0x18135c930, CamoBlockZone.BloonEnterZone
+  @0x181030500, Bloon.get_ReceivesCamoBonusDamage @0x1812f72c0): a Phayze whose camo is taken off keeps taking +Camo damage: receivesCamoBonusDamage
+  is set on the model it has then, so while its mutators still start with that list. cov_boss_phayze_t4 rt 909.
+- P-EFFECTPROJBUFF (2026-12-25, `RRBTD6_NO_EFFECTPROJBUFF`, VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130, RicochetMutator.Mutate
+  @0x181153be0: GetDescendants): Thunder Charge's speed and bounce (and a speed zone's share) reach what an effect leaves a bloon to make, the
+  Ice Monkey's Shards. cov_boss_blastapopoulos_t2 rt 702.
+- P-SUBSTUNNED (2026-12-25, `RRBTD6_NO_SUBSTUNNED`, VERIFIED-DECOMP TowerManager.CreateTower 58.2 @0x180e3b390, as P-SUBTIMEDMUT): a sub-tower made
+  while a boss stuns its parent is stunned to the same end. cov_boss_vortex_elite_t4 rt 3810 (the Sentry of 3611 never throws).
+- P-COSTLIVESLOST (2026-12-25, `RRBTD6_NO_COSTLIVESLOST`, VERIFIED-DECOMP Ability.Activate 58.2 @0x1811248c0): an ability paid in lives (Ezili's
+  Sacrificial Totem) tells every tower lives were lost, so a Desperado's Vigilante starts. cov_boss_bloonarius_elite_t1 rt 2117.
+- P-MAGMAPOOLEND (2026-12-25, `RRBTD6_NO_MAGMAPOOLEND`, VERIFIED-DECOMP MagmaPool.Initialise 58.2 @0x1810641a0, TowerExit @0x181064440): the towers beside the
+  one a fireball hit keep the pool's slow-down through their turns of its last frame. cov_boss_blastapopoulos_elite_t3 rt 3838 (Super Maelstrom).
+- P-LISTBEFOREATTACK (2026-12-25, `RRBTD6_NO_LISTBEFOREATTACK`; process list in creation order, Simulation.Simulate @0x180bf99d0): P-LATELISTTURN's
+  order in every later frame: a levelled hero's ability list that stands before one of the hero's new Attacks in the model is remade before that Attack's.
+  rt_0279 rt 1192: Obyn's Brambles' points, then his Totem's.
+- P-HOOKPRECOLL (2026-12-25, VERIFIED-DECOMP MoabTakedown.Process 58.2 @0x180ff6bf0, Projectile.CollideBloon @0x180fb0f30; `RRBTD6_NO_HOOKPRECOLL`):
+  a Buccaneer's hook meets its bloon in the ordinary collision pass, so it rolls for Silas's / Jones's map-wide IgnoreDmgImmunity first. rt_0473 rt 1643.
+- Heroes batch 5 (2026-12-25):
+  - P-PIERCESLOT (now P-JONESSLOT, the types session's same rule; VERIFIED-DECOMP PierceSupport's Mutate 58.2 @0x1810a2fc0, RateSupportBombExpert's @0x1810a2850): added pierce and Striker
+    Jones's x 1.25 go on in the tower's mutator list order; the temple's rate supports have priority 0. rt_0454 rt 307. x_hero_strikerjones rt 302 still
+    has the other order.
+  - P-WARCRYBUFF (now P-WARCRYPIERCE; PierceSupport.MutatorTower.Mutate @0x1810a2fc0): supports go on DanDMonke's Warcry as on any ability's. x_hero_dandmonke rt 894.
+  - P-TAKEDOWNTURN (`RRBTD6_NO_TAKEDOWNTURN`; TargetGrapplable.GetTarget @0x1811165c0): the Buccaneer turns once, to the most dangerous target, and every hook
+    leaves from there. bucc_250_t60 rt 594.
+  - P-INSTANTBLOCKER (now P-TARGETBLOCKER; the collision loop at @0x181271f5b): an instant shot with pierce left goes with the map check; only
+    ignoreBlockers keeps it (not one on its way to a point). x_hero_captainchurchill rt 312.
+  - P-ACTIVATEOWN (`RRBTD6_NO_ACTIVATEOWN`; ActivateAttack.Activate @0x1811293d0): an ability's use runs its own attacks at once, not another running
+    ability's. x_hero_ezili rt 1783.
+  - P-REMOVEBYNAME (`RRBTD6_NO_REMOVEBYNAME`; Mutable.RemoveMutatorsByKeys @0x181277730): by the id's text alone, so "Ice" leaves Silas's freezes. x_hero_silas rt 304. (Dropped 2026-12-26 for P-REMOVEBYID, pubsync's version of it.)
+  - P-RINGDOTSAMESTEP and P-LTDOTKILL (`RRBTD6_NO_...`; process list order, Lightning.Process @0x180fe9e50): a bolt older than the burn that takes its bloon
+    this frame hits it first, and its explosion is there. spike_paragon_totem0/1/2_r40 rt 123.
+  - P-STOREDCIRCLE (`RRBTD6_NO_STOREDCIRCLE`; Weapon.Emit @0x180f50450): the Skywarden's throw keeps the MOAB circle it aimed at. rt_0302 rt 353, cov_pair_047 rt 3482.
+  - P-FORGETLAYER (`RRBTD6_NO_FORGETLAYER`; ClearHitBloonsWhenNoLongerColliding.Process @0x180fc1d90, Collide @0x180fc1ba0): only layers of its own list come (Dropped 2026-12-26 for P-FORGETLIST, pubsync's version of it.)
+    off the shot's hit list, so one it popped stays on. sauda_l20_t93 rt 982.
+  - P-MORPHPAUSELIST (`RRBTD6_NO_MORPHPAUSELIST`; MorphTower.PauseTower @0x180e40ff0): an attack a level brings during Transform's delay acts. cov_pair_114 rt 2896.
+  - P-ARRIVEPSI (`RRBTD6_NO_ARRIVEPSI`; as P-EXPIRYTICK): a shot on its way to a bloon that Psi's hold destroys that frame lands. rt_0598 rt 1244.
+  - P-DOTTYPEBONUS (`RRBTD6_NO_DOTTYPEBONUS`; Bloon.GetModifiedBloonDamage @0x1812f1a10, Haunt @0x180ff63b0): a burn's tick takes Haunt's and Rime's bonus by its
+    own damage types. cov_late_r188 rt 268.
+  - P-DESCEVERY (`RRBTD6_NO_DESCEVERY`; the damage itself is P-DESCHACK's now, this adds the brew's tag bonuses; DamageMutator.Mutate @0x1815a0130, BeserkerBrewMutator.Mutate @0x1811bf5d0): Biohack's and a brew's damage reach what an
+    ability's behaviour holds. rt_0579 rt 624 (Sauda's landing).
+  - P-HEXOWNSHOT (`RRBTD6_NO_HEXOWNSHOT`; HexManager.Process @0x18105b880): Ezili's own kill of this turn passes the Hex on at once. ezili_l20_t93 rt 754.
+  - P-SHOVEFROZEN (`RRBTD6_NO_SHOVEFROZEN`; FreezeModel.Mutator.Mutate): a shove that goes in ahead of a MOAB's freeze does nothing. rt_0171 rt 639, cmb3714 rt 2454.
+  - P-GALVBESIDE (`RRBTD6_NO_GALVBESIDE`; SortedListLite.Add @0x1825c0700): beside Galvanized a zone's slow and a Wind both count for a new mutator's place. (Dropped 2026-12-26 for P-GALVZONE, pubsync's version of it.)
+    cov_map_coveredgarden_r40 rt 103.
+  - P-DRONERESYNC (`RRBTD6_NO_DRONERESYNC`; DroneSupport.UpdatedModel @0x18104c640, SyncMutators @0x18104bbf0): any change of Etienne's own model takes his range
+    buff off his drones (P-UAVRESYNC is one case). cmb1122 rt 2092 (ATR 66 to 60 as Homeland Defense ends).
+  - P-SWARMLEVEL (`RRBTD6_NO_SWARMLEVEL`; DroneSwarm.UpdatedModel @0x180e2d670): a level-up reaches the swarm that is out. cmb3653 rt 1616 (33 frames, not 42).
+  - P-DRONEOFFFAR (`RRBTD6_NO_DRONEOFFFAR`; as P-DRONEAIMOFF, range 99999): a drone goes for a blown bloon beyond its own range too. cmb0977 rt 375.
+  - P-SPAREPIERCESTAYS (`RRBTD6_NO_SPAREPIERCESTAYS`; Projectile.Exhausted @0x180fb1b00, Age.Process @0x180fac0c0): an InstantDamage shot without AgeModel stays while
+    it has pierce. rt_0450 rt 563 (Ezili).
+  - P-RECNOTREFUSED (harness, `RRBTD6_NO_RECNOTREFUSED`): an `# upgrade_refused` whose cost left the recording's cash is done. cmb0959 rt 1847, cmb0927 rt 1291.
+- 2026-12-25, second round of unproven rules (claude/proof-hunt-9a9b28, 58.2 decompile; verdict table in `research/sim/unproven-rules.md`). Replaces what
+  the entries above say about these names. Off/on: see the entry below.
+  - Now on: P-RODLASTFRAME, P-ZONELATEMOAB, P-SHAREDTHROWCACHE, P-INTVNEWCOPY (corrected: only copies made since the collision pass's grid fill are
+    left out), P-OVERTIMETURN's second meaning (`RRBTD6_NO_OVERTIMETURN2`); each has `RRBTD6_NO_<NAME>`. P-MTBMOABPOP and P-COMMANDERDESC stay on, proven.
+  - P-MOABPLAINPAY (`RRBTD6_NO_MOABPLAINPAY`) replaces P-SYPHONMOAB and P-SYPHONTROJAN: a MOAB that leaves children pays plain.
+  - P-SYPHONCASH takes its multiplier from the model (`syphon_model`, game_data step 166), not a fixed 3; P-SYPHONDDT (`RRBTD6_NO_SYPHONDDT`) its ignored tags.
+- 2026-12-25 (claude/proof-hunt-9a9b28, from the reading of the ten biggest causes):
+  - P-GRIDRADIUS (VERIFIED-DISASM, 58.2 @0x182ac0640, width @0x1801e8f00; `RRBTD6_NO_GRIDRADIUS`): a grid query's radius is held to the grid's
+    width, 404, so an unlimited homing search ends there (x_stack_supermonkey rt 2249).
+  - P-SQUEEZEYOUNGSEEK (`RRBTD6_NO_SQUEEZEYOUNGSEEK`): P-SQUEEZEYOUNG for a homing shot's look and turn (rt_0250 rt 2158, now exact).
+  - P-BARRIERCAP (VERIFIED-DISASM @0x1812d7130; `RRBTD6_NO_BARRIERCAP`): Corvus' Soul Barrier takes no more mana than its maximum still leaves room for.
+  - Off/on of this and the second round together (01c70ba98, 11 switches, data 166): 9,514 recordings, none newly differ; newly match lg_87, rt_0039, rt_0079,
+    rt_0123, rt_0145, rt_0170, rt_0189, cov_pair_125, cov_pair_203, cov_boss_blastapopoulos_elite_t1, x_stack_supermonkey; rt_0250 with 2dcb5baed.
+- P-DOTTURNSPLIT (`RRBTD6_NO_DOTTURNSPLIT`, part of P-DOTTURN; Simulation.Simulate 58.2 @0x180bf99d0, the process list in creation order):
+  of a bloon with burns both older and newer than the Attack only the older tick ahead of it, each in its own place; the newer wait. Before,
+  all of them waited, and paid after younger bloons' burns. _toplevel/rt_0657 rt 2437 (the last bits of the cash sum).
+- The x_buff_* set (Village 3-2-0 + Alchemist 4-2-0 beside a 5-0-0; 2026-12-25), 4 of 9 match now:
+  - (P-GROWBLOCKCASCADE: the same rule as P-GROWCASCADE, which stays; x_buff_snipermonkey rt 1481, skywarden 1898, dartlinggunner 890.)
+  - P-BREWWEAPON (`RRBTD6_NO_BREWWEAPON`; AcidicMixtureCheck.UseAcidicMixture 58.2 @0x1810072e0 takes the mutator off and calls ApplyMutation as its count reaches 0): once a weapon has spent a brew, the same attack's later
+  - P-BREWWEAPON (`RRBTD6_NO_BREWWEAPON`; ApplyMutation in UseAcidicMixture 58.2 @0x1810072e0): once a weapon has spent a brew, the same attack's later
+    weapons shoot without it. x_buff_supermonkey rt 1091, druid 525.
+  - P-BREWSPENTRATE (`RRBTD6_NO_BREWSPENTRATE`; the same): the shot that spends a brew works its rate out again, unbrewed, after a burst has set the
+    clock back; not again the frame after. x_buff_desperado rt 422 (Q lines).
+  - P-RAYBREW (`RRBTD6_NO_RAYBREW`; BeserkerBrewMutator.Mutate 58.2 @0x1811bf5d0): the brew's damage is on projectileInitialHitModel too. x_buff_dartlinggunner rt 401.
+- Engineer trap, late rounds, Rosalia (2026-12-25, sim-types):
+  - P-EFFECTDAMAGE (`RRBTD6_NO_EFFECTDAMAGE`): an all-projectile damage buff reaches what an effect on the bloon makes (Glue Gunner 5-0-0's Linger).
+    P-EFFECTONCE (`RRBTD6_NO_EFFECTONCE`): but not twice where P-SHARDDAMAGE, P-LINGERBREW or P-ROARZERO already gave it (rt_0217, rt_0265).
+    x_buff_gluegunner rt 1412. P-RAYBREW also covers the acid dip's tag damage (AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640):
+    x_buff_dartlinggunner rt 1631, 142 off a Moab.
+  - P-EATCLEANSED (`RRBTD6_NO_EATCLEANSED`; RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0, collisionPass -1): the Engineer x-2-4 / x-2-5 trap strips
+    Fortified before it eats, so it counts the plain kind. cmb0956 (483 -> 506 of 500); cov_late_r128 now goes from rt 701 to 2343.
+  - P-WINDPOPSEG (`RRBTD6_NO_WINDPOPSEG`; Path.Process 58.2 @0x1812af4b0): a bloon blown and popped in one collision pass stays on its old segment for
+    the shots after it. fp_r151 rt 401, fp_r250 rt 1504 (True Sun God).
+  - P-FIRSTCHILDHEALTH (`RRBTD6_NO_FIRSTCHILDHEALTH`; GetTotalHealthForBloonModel 58.2 @0x1813081a0): GetTotalBloonHealth counts one line down, each
+    layer's first child only. Kinetic Charge (rt_0540 rt 1697), the Great White's pull, the stepper's "children differ".
+  - P-FREEPLAYSTART (harness, `RRBTD6_NO_FREEPLAYSTART`): the victory screen's button starts the round between two frames, so ability_auto's abilities
+    go off after the round's first frame. cov_late_r128 step 2380.
+- Heroes batch 5, second part (2026-12-25):
+  - P-FORGETMROT (`RRBTD6_NO_FORGETMROT`; CollisionState.MoveNext @0x182ac0880, ClearHitBloonsWhenNoLongerColliding.Process @0x180fc1d90): what a sword still (Dropped 2026-12-26 for P-FORGETLIST, pubsync's version of it.)
+    touches is asked in its own turn, with the MOAB family's circles as the last of them listed before it left them. sauda_l10_t62 rt 1021.
+  - P-WLZONETURN (`RRBTD6_NO_WLZONETURN`; Mutable.AddMutator @0x181275420 from SlowBloonsZone.BloonEnter): a slow zone taking a bloon in, or letting it go, sets
+    off a waiting Windlash Wind (P-WLNESTED). rt_0299 rt 1145, cov_pair_104 rt 1106.
+  - P-WLIGNDOT (`RRBTD6_NO_WLIGNDOT`; AddBehaviorToBloonInZone.TestBehavior @0x180ce36d0): copies a burn's pop makes are pushed a frame later. rt_0588 rt 2405.
+  - P-WLWAITSCREAM (now P-SCREAMWAITWIND; P-WLNESTED, AddMutator): Psi's scream sets the waiting Wind off first. rt_0671 rt 1189.
+  - P-WINDGROWEARLY (`RRBTD6_NO_WINDGROWEARLY`; ProcessRootObject @0x181280dc0, as P-WINDGROW): a blown regrow bloon moved ahead of a younger attack grows (Now pubsync's P-EARLYWINDGROW, the same rule.)
+    first. rt_0448 rt 3055.
+  - P-FIGHTERSEGOK (`RRBTD6_NO_FIGHTERSEGOK`; BloonManager.GetTargets @0x18130b070): planes take no bloon on a segment without canTargetSegment. rt_0423 rt 241.
+  - P-SHIFTZ (`RRBTD6_NO_SHIFTZ`; Tower.PositionTower from EndDarkshift @0x1811594f0): a shifted tower stands at the height it lands on. rt_0564 rt 1598.
+  - P-REMAKETAG (`RRBTD6_NO_REMAKETAG`): Striker Jones's fifth level changes no projectile without the tag filter. rt_0245 rt 1807. (Dropped 2026-12-26 for P-UNFILTERSHRED, pubsync's version of it.)
+  - P-ZONEGONEKEEP (`RRBTD6_NO_ZONEGONEKEEP`; SlowBloonsZone.DestroyZone @0x1810c1090): a copy made as the zone's tower goes keeps no slow. rt_0532 rt 2740. (Dropped 2026-12-26 for P-ZONEGONEMADE, pubsync's version of it.)
+  - P-PINDAMAGE (`RRBTD6_NO_PINDAMAGE`; Mutable.RemoveMutator @0x181277250, with P-PINLAYERS): a nail of another damage pins anew. rt_0647 rt 2410. (Dropped 2026-12-26 for P-PINMUTR, pubsync's version of it.)
+  - P-CDREFRACMORPH (`RRBTD6_NO_CDREFRACMORPH`; Support.OnDestroy @0x1810cffd0): a Total Transformation takes a younger neighbour's zone in that one's turn. (Dropped 2026-12-26 for P-CDREFRACTURN, pubsync's version of it.)
+  - P-CDREFRACHACK (`RRBTD6_NO_CDREFRACHACK`; DelayedShutoff.Process @0x181047900): with Biohack's shutoff the cooldowns are rounded after that frame's count. OFF by default since 2026-12-26 (`RRBTD6_CDREFRACHACK=1`): recording-only, breaks rt_0581 (Desperado 1-4-0 rounds before the count, Boomerang 0-4-1 after; both older than Benjamin). OPEN, with rt_0617.
+    That the boost's own end doesn't round them before it is from the recording. rt_0617 rt 1306.
+  - P-RECASTLAST (comparison only, `RRBTD6_NO_RECASTLAST`): a throw of the frame before a recast isn't in the W lines. alch_050_t60, alch_052_t22.
+  - P-CDREFRACSPENT, OFF by default (`RRBTD6_CDREFRACSPENT=1`): fits cov_pair_155 only, the code (UseAcidicMixture @0x1810072e0) doesn't say so.
+  - P-BASEUNPAUSE (`RRBTD6_NO_BASEUNPAUSE`; ChurchillBaseRotation.Process @0x181032f00): the look for a bloon that ends the base's pause comes after that
+    frame's collisions. x_hero_captainchurchill rt 1027 (seen at 4018, half a degree off).
+  - P-CDREFRACSELF (`RRBTD6_NO_CDREFRACSELF`; ActivateTowerSupportZone.Process @0x181145d80, as P-CDREFRACZONE): the end of a hero's own timed zone rounds his
+    own cooldowns too, after their count. pat_l20_t62 rt 1607. (pat_l10_t93 rt 1597, the same frame late, isn't explained by it: open.)
+  - P-PAUSEALLONE (`RRBTD6_NO_PAUSEALLONE`; PauseAllOtherAttacks.Activate @0x18117f720, Process @0x18117fe60): Big Squeeze stops Pat's punch for one frame only,
+    the 5.05 s are never counted (the game's own slip). pat_l20_t62 rt 408.
+  - P-DRONEPLACELATE (`RRBTD6_NO_DRONEPLACELATE`; DroneSupport.Process @0x180d1f650): Etienne's start drones are placed in his first turn, after Geared's gear
+    has turned him. cmb0290 rt 1.
+  - P-SLAPUNSTUN (`RRBTD6_NO_SLAPUNSTUN`; BloonSlap.Collide @0x180fae230): Pat's slap takes "Stun:Normal" off the bloon before it knocks it back.
+    x_int_h_pat14 rt 2817.
+  - P-SECONDARYFREEZE (`RRBTD6_NO_SECONDARYFREEZE`; FreezeDurationSupport.MutatorTower.Mutate @0x181067640): Silas's longer freeze counts for a second projectile too
+    (Ice Monkey 0-5-0's pulse 54 frames, not 36). silasfreeze_l5_icemonkey050_r40 rt 3174.
+  - P-FREEZENAME (`RRBTD6_NO_FREEZENAME`; FreezeDurationSupport.MutatorTower.Mutate @0x181067640): Silas's longer freeze adds ":silasFreezeDuration" to its name, so
+    a Skywarden's nameless freeze counts as "Freeze" (Frozen Remains). silasfreeze_l5_skywarden004_r40 rt 2170.
+  - P-FRAGIMMUNE (`RRBTD6_NO_FRAGIMMUNE`; ChangeDamageTypeMutator.Mutate @0x181156030, as P-DESCIMMUNE): the ice fragments made during Silas's Frostbite pop Whites
+    and Zebras. cov_map_highfinance_r78 rt 844.
+  - P-DRONEFIRSTSTAMP (`RRBTD6_NO_DRONEFIRSTSTAMP`; DroneSupport.Process @0x180d1f650): Etienne's drones standing before the start are newer than the first
+    frame's bloon. cov_mk_30 rt 20.
+  - P-PSIDEGRADECAP (`RRBTD6_NO_PSIDEGRADECAP`; PsiBloonBehavior.OnBloonDegrade 58.2 @0x18135eac0): the last free bloon popped by anyone, not only Psi's own
+    hit, cuts his holds to 3 more seconds once the round has sent everything. cov_pair_140 rt 2836, rt_0083 rt 3850.
+  - P-CTAMODELEND (`RRBTD6_NO_CTAMODELEND`): Corvus's Spirit keeps its body until Call to Arms' buff is off, not a frame less. rt_0130 rt 2092.
+  - P-LEAVEZONE (`RRBTD6_NO_LEAVEZONE`): Corvus's Spirit leaves each support's zone for itself (one flag for all of them missed a Village's while Silas's
+    freeze support was Corvus's alone). rt_0698 rt 60.
+  - P-SQUEEZELAYER (`RRBTD6_NO_SQUEEZELAYER`; DelayBloonChildrenSpawning.Collide 58.2 @0x180fdd4b0): Pat's Big Squeeze wind is for 1 layer on the bloon hit and
+    without layers on those popped out of it, so these and their children stay at his hand through later pops. pat_l20_t62 rt 3039.
+  - P-FORGETKIND (`RRBTD6_NO_FORGETKIND`; the grid's Process 58.2 @0x181b48e30): Sword Charge looks for what it still touches among the bloons as they are after the (Dropped 2026-12-26 for P-FORGETLIST, pubsync's version of it.)
+    frame's hits. sauda_l20_t93 rt 982, rt_0556 rt 3719.
+  - P-FIGHTERUNFILED, P-DRONEUNFILED (`RRBTD6_NO_...`; Path.Process 58.2 @0x1812af4b0 alone files bloons on segments): carrier planes and Etienne's drones don't
+    see what an instant shot made this frame. rt_0119 rt 146, rt_0423 rt 241.
+- P-FREEZENAMEALL: beside Silas an Ice Monkey's freeze is named "Ice:Regular:Freeze:silasFreezeDuration" (Mutate 58.2 @0x181067640) and stands beside Silas's own, each with its own layers (cov_map_highfinance_r78 rt 313, 4709).
+- P-RIMEKIDRESET: Silas freezing a frozen bloon again gives the copies of that hit their layer count back, not their time (Bloon.AddMutator 58.2 @0x1812eec30; cov_mk_19 rt 680). (Dropped 2026-12-26 for P-RIMEKIDCHARGE, pubsync's version of it.)
+- P-HACKFREEZE: Biohack also adds its damage to the layers of every freeze of the tower (BiohackDamageMutator.Mutate 58.2 @0x1815d37c0; rt_0265 rt 618).
+- P-HACKNOW: an ability used in the same press after Biohack already has its damage (rt_0082 rt 593: Obyn's Brambles hit for 3).
+- P-PROPFIRST: of two "RemoveBloonProperty" mutators (Silas's zone, Ezili's Heartstopper) only the first in the list counts (Mutable.ApplyMutation 58.2 @0x1812758b0; rt_0659 rt 959). (Now pubsync's P-RBPFIRST, the same rule.)
+- P-TAKEDOWNCAMO: a CamoBlock put on in the frame just run does not open a DDT to the Takedown yet (rt_0688 rt 908). (Dropped 2026-12-26 for P-TAKEDOWNONLYCAMO, pubsync's version of it.)
+- P-SEEKSQDIST: a seeking shot compares squared distances to the path segments (GetClosestTarget 58.2 @0x181309fb0), not the roots (rt_0572 rt 146).
+- P-CDREFRACHEAT (2026-12-25, `RRBTD6_NO_CDREFRACHEAT`, PierceUpTowers / HeatItUpDamageBuff.Expired 58.2 @0x180cd0960 / @0x180cc07e0,
+  Ability.UpdatedModel @0x181127ef0): Gwendolin's Fire Storm / Heat It Up buffs coming on or running out renew a tower's model, so its
+  abilities' cooldowns are rounded as in P-CDREFRAC; the same buff put on again changes nothing (Mutable.ApplyMutation @0x1812758b0 only
+  updates a model that differs). Recording cov_boss_vortex_elite_t5: Snowstorm at 496, 1997, 3497, 4997.
+- Quick Thinking and a blown-out bloon's icicle (2026-12-25, sim-types):
+  - P-WINDMORE (`RRBTD6_NO_WINDMORE`, data step 169; Wind.Collide 58.2 @0x18101ddd0): each WindModel of a projectile is a Wind of its own; the export
+    kept the first only. DanDMonke's Quick Thinking has five and also blows MOABs back. cov_late_r150 rt 1189.
+  - P-EJECTCARRY (`RRBTD6_NO_EJECTCARRY`; SpawnChildren.CreatedChildren 58.2 @0x181362320 before the Bloonscrapper's PostDegrade @0x181300260): a copy
+    blown out of the chipper as it is made has its icicle ahead of that wind, so the icicle is a frame behind. update58/lg_39 rt 2151.
+- What Biohack and brews reach, a shove behind a freeze, a zone and a lash's Wind (2026-12-25, sim-types):
+  - The `GetDescendants<DamageModel>` of BiohackDamageMutator (58.2 @0x1815d37c0), DamageSupport (@0x18104d790) and the brew (@0x1811bf5d0) also reach:
+    P-GALVDAMAGE (`RRBTD6_NO_GALVDAMAGE`), a Galvanized bloon's chain lightning (rt_0433 rt 853); P-DESCHACK (`RRBTD6_NO_DESCHACK`), every ability projectile (`desc_pierce`):
+    Leaping Sword and Sword Charge (rt_0579 rt 625, 939); P-BIRDDAMAGE (`RRBTD6_NO_BIRDDAMAGE`), the Gyrfalcon's grab under its handler's hack
+    (rt_0488 rt 770).
+  - P-HACKFREEZE: the same as P-FREEZEDAMAGE (which has brews and Pat's Roar too), dropped on 2026-12-25: both together gave cov_pair_000 rt 1793 the layers twice.
+    Was (`RRBTD6_NO_HACKFREEZE`; same Mutate, second loop): Biohack also adds its damage to every FreezeModel's layers (+0x44). rt_0265 rt 622
+    ("M add Ice:Regular:Freeze layers 4", 3 before).
+  - P-SHOVEFROZEN (`RRBTD6_NO_SHOVEFROZEN`): MoabShoveMutator (.ctor 58.2 @0x1815776a0) and the freeze both have priority 5, the later goes in first; a
+    freeze behind the shove sets the MOAB's speed anew, so the shove does nothing. rt_0171 rt 639.
+  - P-WLZONE (`RRBTD6_NO_WLZONE`; SlowBloonsZone.BloonEnter 58.2 @0x1810c0f80 through Mutable.ApplyMutation @0x1812758b0): a zone's slow that comes or
+    goes applies a lash's waiting Wind, as any other change of the list. rt_0603 rt 240.
+  - P-GRAVEBEFOREPUSH only steps aside for a Prince of Darkness now, not for any tower's bottom tier 5. rt_0568 rt 732 (a Spike Factory 0-0-5).
+  - P-POINTMOVED (`RRBTD6_NO_POINTMOVED`; TargetSelectedPoint.ThrowCacheUpdated 58.2 @0x18111d570): a tower its platform has carried away from its
+    set point (Cleansing Foam) takes the nearest track segment again. rt_0587 rt 3118 (Geared).
+  - P-TARGETBLOCKER (`RRBTD6_NO_TARGETBLOCKER`; CollisionChecker.Process 58.2 @0x181271b20): a shot that still has a target meets a map blocker
+    as any other does. x_hero_captainchurchill rt 311. Not replayed yet.
+  - P-UPFLAGSHIP (`RRBTD6_NO_UPFLAGSHIP`; FlagshipAttackSpeedIncrease.Attatched 58.2 @0x180f9cfa0): the Flagship buff of a tier just bought
+    reaches the towers after that frame's shots. x_chain_monkeybuccaneer rt 301. Not replayed yet.
+- 2026-12-26 (sim-types), fourth batch; not replayed yet (with P-LASHDOTZONE and the longer P-ZONETWINBOTH below):
+  - P-SWARMSYNC (`RRBTD6_NO_SWARMSYNC`; DroneSupport.UpdatedModel 58.2 @0x18104c640): a level-up also re-syncs a Drone Swarm that is out: Etienne's own range support goes off its drones (rt_0530 rt 1524, ATR 66 -> 60; seen at 1855).
+  - P-CDREFRACHACK (`RRBTD6_NO_CDREFRACHACK`; Ability.UpdatedModel 58.2 @0x181127ef0, as P-CDREFRAC): Biohack's mutator going on rounds the cooldowns of the towers it takes: 495 of 3300 becomes 495.00003 (rt_0226 rt 1208, the open case under P-SWARMNEXT). Not as its shut-off ends.
+  - P-SCREAMWINDSPEND (`RRBTD6_NO_SCREAMWINDSPEND`; as P-WINDENDSPEND): a lash's Wind still waiting is spent with Psi's scream's (rt_0671 rt 1201).
+  - P-KINDROTBORN (`RRBTD6_NO_KINDROTBORN`; the process order, as P-MROTSPAWN): the family's shared circle rotation goes by (born, cseq) in the moves too: the Spawner's MOAB before copies made that step (rt_0637 rt 4424).
+  - P-STRIPZEROHP (`RRBTD6_NO_STRIPZEROHP`; Bloon.UpdatedModel 58.2 @0x1812f6220, as P-MORPHZEROHP): a shot without a DamageModel leaves a bloon it strips to 0 health alive (rt_0566 rt 619).
+  - P-PINTWIN (`RRBTD6_NO_PINTWIN`; Mutable.AddMutator 58.2 @0x181275420, Bloon.DepleteMutatorsForNumLayers @0x1812f0aa0): each Engineer pin is a mutator with layers of its own; replaces the one pin at a time of P-PINMODEL / P-PINOTHER / P-SLOWONPOPUNIQUE (rt_0246 rt 3382, seen at 3441).
+  - P-CHILLTWIN, P-LASHTWIN (`RRBTD6_NO_CHILLTWIN`, `RRBTD6_NO_LASHTWIN`; SortedListLite.Add 58.2 @0x1825c0700, as P-WINDTWIN): a second DamageOverTime of an id counts a Skywarden's Chilled and Windlash for its place (rt_0035 rt 553, seen at 606; P-LASHTWIN without a recording yet).
+  - P-EATSTRIP (`RRBTD6_NO_EATSTRIP`; Bloon.GetModifiedTotalLayers 58.2 @0x1812f1d30, BloonDegradeStepper.GetNonRegrowLayers @0x181307f60): a trap that eats a bloon with a Trojan's StripChildren is paid one layer (rt_0618 rt 841).
+  - P-RBPFIRST (`RRBTD6_NO_RBPFIRST`; BehaviorMutator..ctor 58.2 @0x181271650, Mutable.ApplyMutation @0x1812758b0): of a bloon's RemoveBloonProperty mutators only the first in its list works: Silas's White one ahead of Ezili's Purple one keeps a Purple immune (rt_0659 rt 958; 100 such refusals there).
+  - P-SHAREDNOMOAB (`RRBTD6_NO_SHAREDNOMOAB`; RECORDING + the towers' own target search): the segments an attack without MOAB targets gives the shared range lie within its range, not range + 2 (rt_0171 rt 1066: Silas through an Ice Monkey 2-4-0, 12 first shots of 12 at segment 18).
+  - Open: rt_0217 rt 1946: a Bloon Trojan (9528) thrown as Pat's Big Squeeze lets Ceramic 8840 go flies straight for five frames, then turns to a MOAB; ours follows 8840 at once. Which target the game drew is not known.
+  - P-ZEROSTATEPIERCE (`RRBTD6_NO_ZEROSTATEPIERCE`; StatePoppedBasedPierce.OnBloonDamaged 58.2 @0x1810cad80, IsCheckPassed @0x180d98ea0): a hit of damage 0 on a frozen bloon starts the Skywarden's pierce buff too (rt_0415 rt 388, seen at 452).
+  - Open: rt_0539 rt 3207: a Skywarden 0-1-2's bolt (pierce 5) under the frozen-bloon buff has 7.5 (rt 733, 4112, 4614, 4985), 8.5 (3582, 3953, 4430, 4879) or 9.5 (3206); ours 9 where a +1 is on (5 + 1, x 1.5). At 3953, 4430 and 4879 the bolts just before and after have a plain 5, so an extra 1 comes with the buff at times. Not a hit before the first P line.
+  - P-SEEKSCRAPTIE (`RRBTD6_NO_SEEKSCRAPTIE`; ScrapperBloonBehavior.Process 58.2 @0x1812f9690, as P-SCRAPSEEK): a homing shot aims at the spot a frame ago of a bloon a Bloonscrapper took later in the shot's own first frame (rt_0367 rt 2493).
+  - P-NECROSLOTS (`RRBTD6_NO_NECROSLOTS`; NecromancerEmission.Initialise 58.2 @0x180f39610, AssignRbeToTower @0x18107b8f0, OnRoundComplete @0x18107c670): the graveyard has roundsBeforeDecay + 1 stores, so a round's health lasts one round longer than ours kept it (lg_23 rt 5744, seen at 5772).
+  - P-NECROSHIFTCHECK (`RRBTD6_NO_NECROSHIFTCHECK`; the same OnRoundComplete): losing a store at round end doesn't recompute the damage and rate stacks.
+    Not done: an upgrade from 0-0-4 to 0-0-5 resizes the array and keeps the old places, so old stores go one round earlier.
+  - Open: lg_67 rt 2513 (seen at 2569): a Desperado 1-1-0's distance bonus after its shot gives 56 frames, ours 57. 56 is what MOAB 57173 gives (28.7 away, segment 33), 57 what 56575 gives (26.5 away, segment 36), the one it has just shot (139 to 138, not popped). Ruled out: segment 36 out of sight or out of reach (both are plain and clear in ours), the order of the segments (Attack.GetPathSegmentsInRangeFast 58.2 @0x1810d6270 sorts by the point's distance, as ours). The 17 of the shots before it that change the rate agree.
+  - P-LTHELDCELL (`RRBTD6_NO_LTHELDCELL`, VERIFIED-DECOMP CollisionGrid.Fill 58.2 @0x182abf670, as P-INTVHELDCELL): a lightning bolt's next targets and
+    splits take a bloon in a bird's claws by the cell it had before the bird's move of the frame (lg_51 rt 4775).
+  - Open: cov_late_r107 rt 411: a Skywarden 0-1-5's pellets beside a Village 5-2-0 expire past 78.75 (7 frames x 11.25, TravelStraitSlowdown maxDistance copied after the range mutator) at 101 and 170, past the loaded 67.5 at 404 and in all 27 later ones; ours always 78.75. Between: the damage-based attack speed ran out once (rt 293; UpdateRate 58.2 @0x181045880 then puts a 0-stack mutator on), Snowstorm at 371. Likely the order of the tower's mutators.
+  - Open (bird drops): cov_late_r141 rt 1173: a bird sets eight MOABs down on the track in step 1173; from then on the family's shared circle angle lets the Wall of Fire 14351 reach the stopped Moab 11892 and pop it before an Engineer's nail gets to it. In ours the wall doesn't reach it, so the nail hits the Moab and loses 1 pierce (seen at 1174). Next: which angle the drop (Bloon.SetPath 58.2 @0x1812f4c10) leaves in the family, against ours.
+  - P-HAUNTDOT (`RRBTD6_NO_HAUNTDOT`, VERIFIED-DECOMP DamageOverTime.DealDamage 58.2 @0x181323f90, Haunt.GetModifiedDamage @0x180ff63b0): Corvus' Haunt adds its energy bonus to damage over time of an energy type too (cov_late_r188 rt 268).
+  - P-FRESHTHISPASS (`RRBTD6_NO_FRESHTHISPASS`, narrows P-INSTANTFRESH; grid filed once a frame @0x182abf670): an area shot misses only the copies made in the same step, not a tranced MOAB's of the step before (cov_late_r121 rt 522).
+  - Open (birds): cov_late_r150 rt 1240 still differs with P-SEEKHELDUNMOVED in. The D lines show shot 39131, thrown in the snatch's own step after it, turning at 1239 for the spot of 1239 and at 1240 for that of 1240, the bird's move of each step included; ours turns one spot behind. That is the withdrawn P-SEEKHELDSEQ; what sets cov_pair_110 and 026 apart is not known.
+  - P-MORPHENDLIST (off by default, `RRBTD6_MORPHENDLIST=1`, from the recording): an Alchemist's pool points are shuffled once as a Total Transformation on it ends, not again the step after when the form's camo sight goes (lg_81 rt 1993).
+  - P-GROWBLOCKEACH (off by default, `RRBTD6_GROWBLOCKEACH=1`, BM lines): each Grow Blocker Village puts its own GrowBlock on a bloon, which moves where the next mutator goes in the list (lg_06 rt 4454, 4463; a burn's interval at 4517).
+  - P-STRIPDOTPOP (`RRBTD6_NO_STRIPDOTPOP`, VERIFIED-DECOMP Bloon.UpdatedModel 58.2 @0x1812f6220 as P-STRIPDOT, BD lines): a bloon the Bloonscrapper strips and pops in one hit has its own burn started anew too, not only its copies (P-STRIPDOTCOPY had no effect in a hit of several layers: the older clock came back through the first child). lg_26 rt 4601.
+  - P-GROWBLOCKSTRIP (off by default, `RRBTD6_GROWBLOCKSTRIP=1`, BM lines): a bloon stripped of its Regrow loses the GrowBlock of the zone it stands in; copied ones stay (lg_26 rt 4601).
+  - Open: lg_46 rt 8976 (birds): the Gyrfalcon's 6 damage on Whites 102519 and 102529 comes in the solver ticks' turn there and leaves no copies; ours lets the tick pop them first, two Pinks too many.
+  - P-BREWAFTER (dropped in the merge of 2026-12-26: P-CDREFRACLANDALL says the same from the decompile): a potion landing rounds a tower's ability cooldowns after that frame's count, as P-CDREFRACBREWLAND has it for heroes. For: lg_97 rt 1459, cov_late_r135 rt 36. Against: cmb0702 rt 35 (Wizard 0-5-0). rt_0665 rt 37 fits both.
+  - P-LOSTROUNDON (`RRBTD6_NO_LOSTROUNDON`, Spawner.CheckForRoundEnd 58.2 @0x1812b1a70): a lost game never ends its round, so shots go on making theirs (cov_late_r175 rt 3293).
+  - P-ZONECHARGE (off by default, `RRBTD6_ZONECHARGE=1`, recordings): a Thunder Charge coming on or ending makes a Druid's forest zones again; same damage, new clock (cov_late_r101 rt 596 to 4736, 6 of 6).
+  - P-HEATTAGDESC (`RRBTD6_NO_HEATTAGDESC`, DamageUpTagMutator.Mutate 58.2 @0x181530440): Heat It Up's bonus against Lead and DDT reaches every projectile under the tower, a secondary's too (cov_late_r200 rt 4625: 18 off a DDT).
+  - P-ZONERINGFIRST (off by default, `RRBTD6_ZONERINGFIRST=1`, creation order): zones a Thunder Charge made again look after the Druid's ring has grown that frame (cov_late_r101 rt 1860).
+  - P-PHXCHARGETYPE (rewritten and on since, see below): a Thunder Charge cast in the frame that summons a Phoenix gives it its target type, so it flies on to the last one's point (lg_81 rt 3593).
+  - Open: cov_late_r121 rt 673 (birds): a Ceramic the bird takes out of a Windlash goes (-1.24, 0.40) a frame from its second held frame on, ours a frame later and (-1.26, 0.45).
+  - P-WINDTIEPLACE (`RRBTD6_NO_WINDTIEPLACE`, VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0, creation order): a blown bloon's tick put on in the wind's own frame has its place among the held bloons' chips (lg_06 rt 6464).
+  - P-SUBHACKTURN (`RRBTD6_NO_SUBHACKTURN`, VERIFIED-DECOMP TowerManager.CreateTower 58.2 @0x180e3b390: the parent's TimedMutators with their removeAt): a UAV made in Etienne's own turn loses Biohack in the frame Etienne does, not one later (rt_0226 rt 2874).
+  - P-DIPZERO (`RRBTD6_NO_DIPZERO`, AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640): an acid dip's +1 also goes on a projectile of damage 0 (cov_late_r135 rt 1543, a Druid 5-2-0's ball carrier).
+  - P-SCRAPFLUSHGONE (off by default, `RRBTD6_SCRAPFLUSHGONE=1`; on, it breaks cov_pair_014, rt_0615, cmb3485, cmb0289, x_buff / x_stack_bloonscrapper; VERIFIED-DECOMP ScrapperBloonBehavior.OnDestroy 58.2 @0x181300210, PostDegrade @0x181300260): a held bloon
+    destroyed outright gives its behaviour object back at the next Flush, so a copy that takes it while the list still has it is passed over
+    without a count (P-SCRAPKIDLISTED): lg_06 rt 6654.
+  - P-WHOLEDEADBASE (`RRBTD6_NO_WHOLEDEADBASE`; P-WHOLEPOPLIFT's Bloon.Degrade 58.2 @0x1812f0160 for P-DEADBASE): a bloon killed whole keeps its own
+    model's height for a throw already under way, not what an earlier bloon in the same factory object left: cov_late_r101 rt 2086 / 2133.
+  - P-DOTUNRAW (`RRBTD6_NO_DOTUNRAW`; VERIFIED-DECOMP Mutable.ApplyMutation 58.2 @0x1812758b0): a new DamageOverTime ends P-STRIPRAW's plain model, so
+    the slows count again: cov_late_r200 rt 4627.
+  - P-WINDDOTFREE (off by default: still breaks rt_0650 rt 1815, a cause is missing; `RRBTD6_WINDDOTFREE` turns it on; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0, creation order; P-WINDDOTPLACE with nothing held): a blown
+    bloon's older tick waits for free bloons' older ones: update58/rt_0012 rt 252 (only when a blown one's due tick comes first in the bloons' order; for every such frame it broke rt_0108, rt_0650, rt_0601, cmb0967, cmb3383).
+  - P-CARRYSPENT (`RRBTD6_NO_CARRYSPENT`, VERIFIED-DECOMP Projectile.Exhausted @0x180c8c570, CarryProjectile.Emit @0x1813204a0): a spent shot's exhaust projectiles come before the Icicle a later hit puts on a bloon (cov_late_r163 rt 2325). Replay pending.
+  - P-AIRLOSTROT (now part of P-PLANELOSTROT, `RRBTD6_NO_PLANELOSTROT`, VERIFIED-DECOMP FireFromAirUnit.EmitRotation 58.2 @0x180f9caf0): an Ace's or Heli's shot without a valid target still leaves along the AirUnit, not the tower's rotation (rt_0044 rt 2, on a turned gear). Replay pending.
+  - Open: rt_0022 rt 3128 (update58): Ceramic 54705, lashed by the Skywarden 3-0-1 and blown at 3088, on its track again since 3112 and not hit by a lash since, is popped by a LightningProj at 3127; both Rainbows are blown back again (one draw, 0.332; WI for the copy 57499 with applyWind on). Ours leaves both on the track (DBGWL: wind None, pend false).
+  - P-HELISLOTORDER (`RRBTD6_NO_HELISLOTORDER`, VERIFIED-DECOMP HeliGroupOffset.Update 58.2 @0x18136c380, HeliMovement.Initialise @0x1810577b0, TowerDestroyed @0x18136c2f0): helis get their group offsets in the towers' factory list's order, anew only when one joins or leaves (cmb3714 rt 2811). Replay pending.
+  - P-SPINBETWEEN (`RRBTD6_NO_SPINBETWEEN`; order as P-SPINORDER, from the recording): Geared's gear turns the older helis before a heli made since its first turn moves, so that one's push is off their turned place (cmb2368 rt 2422, plane list). Replay pending.
+  - P-YOUNGOFFTRACK (`RRBTD6_NO_YOUNGOFFTRACK`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, its grid pass): a heli's younger dart pair fires at a bloon the Downdraft has just blown off too (cmb0865 rt 3391). Replay pending.
+  - P-INSTANTDOTAFTER (`RRBTD6_NO_INSTANTDOTAFTER`, VERIFIED-DECOMP, process list order; narrows P-INSTANTDOTGONE): an instant shot whose bloon is killed by the tick of a DamageOverTime younger than the shot has had its turn, stays on the bloon's new place that frame and goes the next (cmb3583 rt 2815). Replay pending.
+  - P-ADORALEAKHIT (`RRBTD6_NO_ADORALEAKHIT`, VERIFIED-DECOMP AdoraTrackTarget.IsBloonValid 58.2 @0x180fa4270): P-SEEKLEAKHIT for AdoraTrackTarget shots (a Mermonkey 0-0-3's tridents): one just hit and leaking is let go (cmb1303 rt 1661). Replay pending.
+  - P-SUBBASETURN (`RRBTD6_NO_SUBBASETURN`; RotateToTarget.ApplyRotation 58.2 @0x18110ce60, Tower.RotateTower @0x180d13750): a sentry on a turning platform
+    aims relative to its rotation as it is now, not as it landed: one last digit. more_combo5/cmb2994 rt 2766.
+  - P-EMPTYRAISEZ (`RRBTD6_NO_EMPTYRAISEZ`; BurstWeaponBehavior.Process @0x180c6c250): the point an emptying clip shoots at is built with the tower's height, as its
+    aim is: one last digit on raised ground. _toplevel/rt_0275 rt 1035, rt_0420 rt 374.
+  - P-HOVERAIMZ (`RRBTD6_NO_HOVERAIMZ`; DoorGunner.Process 58.2 @0x181160220): a tower a Hovercraft carries aims from height 250 (P-HOVERZ had only its shots
+    start there): one last digit. _toplevel/power_lakepro_hoversell_tw rt 689, power_lakepro_hover_tw rt 533.
+  - P-COMANCHESPIN (`RRBTD6_NO_COMANCHESPIN`; order as P-SPINORDER, from the recording): the Comanches of a Heli older than Geared's first turn turn with the gear
+    in the frame they are made. retake/cmb2368 rt 1291.
+  - P-CANCELRETREAT (`RRBTD6_NO_CANCELRETREAT`; ComancheDefence.GetMeDaChoppas 58.2 @0x181038660, CancelRetreat @0x181037620): a bloon passing 25 / 50 / 75% while
+    the Comanches fly off calls them back. more_combo0/cmb0247 rt 3304.
+  - P-LTZONEMADE (`RRBTD6_NO_LTZONEMADE`; process order, from the recording): a child made by a lightning bolt's pop gets no zone slow in that frame
+    (329 of 329 of a collision's do, 0 of the bolts'). retake/cmb2188 rt 1555.
+  - P-ZONEFROZENTRANCE (`RRBTD6_NO_ZONEFROZENTRANCE`; P-ZONEFROZEN for one frozen on a Mermonkey's orbit, BM lines): it loses the zone's slow as the orbit takes it out.
+    more_combo7/cmb3916 rt 1816 (it matches with ZONEKEEP off).
+  - Not done, more_combo1/cmb0758 rt 3194: Total Transformation (MorphTower.FinishActivation) takes the Super Monkey 0-2-3's Darkshift off; Darkshift.OnDestroy
+    (58.2 @0x18115a500) destroys `appearEffect`, long gone and back in the pool, where the object is now Monkey Sub shot 12143. Needs the game's object pool.
+  - P-ACEGEARROT (`RRBTD6_NO_ACEGEARROT`; FireFromAirUnit.EmitRotation 58.2 @0x180f9caf0): an Ace on a turned gear shoots its missiles along the plane, not along the
+    Heli rotation (`hm_rot`) the gear had turned from 0. update58/rt_0044 rt 3.
+  - P-STATEZERO (`RRBTD6_NO_STATEZERO`; AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640): the dip's (and Biohack's) bonus also reaches a damage-0
+    projectile that a hit in a state emits, or a Chilled shard. cov_late_r163 rt 2326 (FrozenRemains' second blast, 0 + 1 on a Ceramic).
+  - P-DOTUNRAW now goes by the ids of the burns the bloon had when it was stripped: a further one of the same id changes nothing. cov_late_r200 rt 4630.
+  - P-LASHAGAIN (`RRBTD6_NO_LASHAGAIN`, VERIFIED-DECOMP Windlash.Collide 58.2 @0x18101e160): a new lash takes the old one off and goes in at a place of its own, so what is
+    put on after it goes to the right side of it (cov_late_r121 rt 3164: the Trance detonated the wrong burn, 300 health).
+  - P-CAMOZONEAFTER (`RRBTD6_NO_CAMOZONEAFTER`, recording + the order in the 5-0-0's TowerModel): a Skywarden's CamoBlockZone runs after its own attacks (cmb2219 rt 2192: the shot's
+    three draws, then the push of the bloon that lost its CamoBlock).
+  - P-LASHSPENT (`RRBTD6_NO_LASHSPENT`, as P-EXHAUSTFIRST): what a pass's spent shots leave is made before a later hit's WindlashArrows (cov_late_r135 rt 2282).
+  - P-BREWFULLTRAP (`RRBTD6_NO_BREWFULLTRAP`, as P-CTAFULLTRAP): a brew's pierce goes on a Bloon Trap's Full one too (cov_late_r163 rt 3610: 10003).
+  - P-BITEREUSED (`RRBTD6_NO_BITEREUSED`; FilterAllExceptTarget.FilterBloon 58.2 @0x180e156e0, Target.get_IsValid @0x180d06b60): a Microraptor's bite at a new bloon in its dead target's
+    object hits nothing and stays (cov_pair_048 rt 1498).
+  - P-SPINNEWSHOT (`RRBTD6_NO_SPINNEWSHOT`, as P-SUBSPINORDER; recording): a mini Comanche newer than Geared's first turn is turned before it shoots (retake/cmb2368 rt 1292).
+  - P-THRASHORPHAN (`RRBTD6_NO_THRASHORPHAN`; GreatWhiteEffect.UpdateThrashingProjectile 58.2 @0x18102d5f0): a Great White's thrash explosion has no emitter: it faces away from (0, 0), and Laser Beam Sharks' spread is laid round that. retake/cmb0933 rt 869.
+  - P-ACIDFORMLATE (`RRBTD6_NO_ACIDFORMLATE`; process list order): an Alchemist's pool points after a Total Transformation are shuffled in its new Attack's turn, behind later towers' older Attacks. update58/lg_81 rt 6796.
+  - P-GONENODAMAGE (`RRBTD6_NO_GONENODAMAGE`; Bloon.WillDamageBloon 58.2 @0x1812f66c0): a hit that destroys a blimp gives its children none of its applyOnlyIfDamaged behaviours (Ezili's burn; rt_0246 rt 3963, seen at 4024).
+  - P-WLTICKCOPY (`RRBTD6_NO_WLTICKCOPY`; as P-WLDOTCOPY): copies made by a zone's exit tick or a removed burn's last tick start their lash as they are copied (rt_0431 rt 3790, a second push at 3822).
+  - P-GALVBOUNCE (`RRBTD6_NO_GALVBOUNCE`; process order @0x181281750, RetargetOnContact.Process 58.2 @0x180ffdf80): a shot older than a Galvanized magnet bounces first and is then turned, toward the new Target plus the old one's circle offset (Retarget only calls Target.set_bloon). rt_0495 rt 913.
+  - P-GALVLOSTTHROW (`RRBTD6_NO_GALVLOSTTHROW`; Target.GetPosition 58.2 @0x180d063e0): a shot thrown at a bloon that died in the windup is turned by a Galvanized one toward where that was as the throw started. rt_0143 rt 606.
+  - P-LTTRANCEPREV (`RRBTD6_NO_LTTRANCEPREV`; as P-LTSCRAPPREV): a lightning shot hits a bloon tranced by something made after it where that was a frame ago. rt_0260 rt 3456.
+  - P-LASHARROWDIR (`RRBTD6_NO_LASHARROWDIR`; EmissionRotationOffProjectileDirection): Windlash arrows leave off the shot's Direction, which a magnet has turned, not its Rotation. rt_0143 rt 607.
+  - P-WINDSETFLAG (`RRBTD6_NO_WINDSETFLAG`; MoveWithWind.Process 58.2 @0x1813535c0 leaves nonTargetable alone): a burn due in the frame a Wind sets its bloon down on a covered stretch still lands. rt_0431 rt 4110.
+  - P-CDREFRACTURBO (`RRBTD6_NO_CDREFRACTURBO`; as P-CDREFRACSAME, Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0): Turbo Charge and abilities of support zones only hold no projectile, so Biohack's end leaves their cooldown as it is. rt_0104 rt 3829, rt_0581 rt 2754.
+  - P-CDREFRACZONESAME (`RRBTD6_NO_CDREFRACZONESAME`; as P-CDREFRACSUMMON): nor does a rate / range zone (a Totem) that goes. rt_0659 rt 1788.
+  - P-WINDPOPFIRST (`RRBTD6_NO_WINDPOPFIRST`; from recordings, WindMutator.Mutate 58.2 @0x180fedcc0): a popped bloon with two Winds goes on at the speed of its list's first. more_combo5/cmb2507 rt 788.
+  - Open: rt_0618 rt 1578: a shot by the Ninja 2-5-0 starts at -115.915 degrees, ours -115.884; cause not looked for.
+  - Open: rt_0148 rt 2105: a Gyrfalcon sets a Black down at 332.5; its first step is 0.9375, not 1.6875, cause unknown. rt_0527 rt 4439: a Druid 5-0-2's Ball Lightning far off its storm's bloons gets a bolt that ours does not; not P-INTVMROT.
+- 2026-12-26 (sim-types), third batch:
+  - P-ZONELASTRUN (`RRBTD6_NO_ZONELASTRUN`; SlowBloonsZone.DestroyZone 58.2 @0x1810c1090): when Obyn's Totem ends in the step of a pop, the pop's copies lose its slow too (rt_0532 rt 2741, rt_0261 rt 905).
+  - P-INSTANTCELLS (`RRBTD6_NO_INSTANTCELLS`; CollisionGrid.GetInRange 58.2 @0x182abfc50): an instant shot without a Target only meets bloons in the cells about it, not all that the shifted box test lets through (rt_0065 rt 1789, Dark Ritual 231 away).
+  - P-TOTEMSKYTWICE (`RRBTD6_NO_TOTEMSKYTWICE`; RangeSupport.AddMutator 58.2 @0x1810b09d0, TranceTotemSpawner.SyncMutators @0x1810e7fa0): a Trance Totem has a Skywarden's + 3 range twice, copied and its own, when the Skywarden stands before the Mermonkey in the process order (rt_0260 rt 2621: 56.05; one + 3 in cov_pair_006, cov_late_r121, where it comes after her).
+  - Replayed over 7,889 (2026-12-26, build cd20 against cd18; the rules P-SHOVEOFFTRACK to P-TOTEMSKYTWICE below): newly match rt_0059 (P-SHOVEOFFTRACK), rt_0065 (P-INSTANTCELLS), rt_0082 (P-HACKNOW), rt_0261 and rt_0532 (P-ZONELASTRUN), rt_0448 (P-EARLYWINDGROW), rt_0559 (P-SHOVEKNOCK); newly differ none. Later first difference: rt_0033 (P-LASTRODZAP), rt_0064, rt_0217, rt_0260 (P-TOTEMSKYTWICE), rt_0430 (P-KCDISPLAY).
+  - P-SCRAPBIRDKILL (`RRBTD6_NO_SCRAPBIRDKILL`; the process order, as P-SCRAPAFTERLAND): held bloons chip after an older bird whose own damage pops the last bloon it carries, which draws its idle timer then (rt_0518 rt 430). Not replayed yet.
+  - P-CHILLFIRST (`RRBTD6_NO_CHILLFIRST`; Chilled.Collide 58.2 @0x180fbfa00): a Skywarden's chill slow also stays through the pops of the hit that puts it on (rt_0471 rt 233; the old note from sky_004 was from an older version). Not replayed yet.
+  - P-LASHDOTZONE (`RRBTD6_NO_LASHDOTZONE`; SortedListLite.Add 58.2 @0x1825c0700, as P-WINDTWINZONE): the Spirit of the Forest's mutators count a Skywarden's lash in the bloon's list (rt_0431 rt 873, seen at 982). Not replayed yet.
+  - P-OFFTRACKCELLS (`RRBTD6_NO_OFFTRACKCELLS`; CollisionGrid.GetInRange 58.2 @0x182abfc50, as P-INSTANTCELLS): a tower's search among bloons off the track goes through the cells about it alone (rt_0527 rt 457, a shove 229 away). Not replayed yet.
+  - P-ZONETWINBOTH (`RRBTD6_NO_ZONETWINBOTH`; Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, as P-ZONENAMETWIN): a Middle zone's mutator that comes to lie ahead of the other name's takes the older behaviour also when the bloon had that id already (rt_0621 rt 684). Not replayed yet.
+  - P-EXITKIDGRID (`RRBTD6_NO_EXITKIDGRID`; the grid's filing, as P-SHREDCOPY and P-BIRDKIDGRID): the next collision pass doesn't meet the copies that a tick on entering or leaving a zone popped out (rt_0431 rt 525, Spirit of the Forest). Not replayed yet.
+  - Replayed over 7,889 (build cd21 against cd20; P-SCRAPBIRDKILL to P-EXITKIDGRID and P-CARRYSNATCHSEQ corrected): newly match rt_0471 (P-CHILLFIRST), rt_0518 (P-SCRAPBIRDKILL); newly differ none. Later first difference: rt_0431 526 -> 987 (P-EXITKIDGRID), rt_0527 458 -> 4439 (P-OFFTRACKCELLS), lg_30 3008 -> 5878 and cmb3067 2842 -> 3237 (P-CARRYSNATCHSEQ).
+  - P-SCRAPBIRDKILL (`RRBTD6_NO_SCRAPBIRDKILL`; the process order, as P-SCRAPAFTERLAND): held bloons chip after an older bird whose own damage pops the last bloon it carries, which draws its idle timer then (rt_0518 rt 430).
+  - P-CHILLFIRST (`RRBTD6_NO_CHILLFIRST`; Chilled.Collide 58.2 @0x180fbfa00): a Skywarden's chill slow also stays through the pops of the hit that puts it on (rt_0471 rt 233; the old note from sky_004 was from an older version).
+  - P-OFFTRACKCELLS (`RRBTD6_NO_OFFTRACKCELLS`; CollisionGrid.GetInRange 58.2 @0x182abfc50, as P-INSTANTCELLS): a tower's search among bloons off the track goes through the cells about it alone (rt_0527 rt 457, a shove 229 away).
+  - P-ZONETWINBOTH (`RRBTD6_NO_ZONETWINBOTH`; Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, as P-ZONENAMETWIN): a Middle zone's mutator that comes to lie ahead of the other name's takes the older behaviour also when the bloon had that id already (rt_0621 rt 684). No effect in the replay in its first form.
+  - P-EXITKIDGRID (`RRBTD6_NO_EXITKIDGRID`; the grid's filing, as P-SHREDCOPY and P-BIRDKIDGRID): the next collision pass doesn't meet the copies that a tick on entering or leaving a zone popped out (rt_0431 rt 525, Spirit of the Forest).
+- 2026-12-26 (sim-types), second batch; not replayed yet:
+  - P-SHOVEOFFTRACK (`RRBTD6_NO_SHOVEOFFTRACK`; Targetting.GetTargets 58.2 @0x18131ac50): a Comanche's shove also takes a MOAB a Wind blows back when none on the track is in reach (rt_0059 rt 2650).
+  - P-HACKNOW (`RRBTD6_NO_HACKNOW`; Biohack.Activate): an ability used after Biohack between the same two frames has its damage (rt_0082 rt 599, Obyn's Brambles 3, not 1).
+  - P-KCDISPLAY (`RRBTD6_NO_KCDISPLAY`; KineticChargeProjectile.AttachToBloon 58.2 @0x180fe9df0): the charge's display mutator counts in the bloon's mutator list and stays with the object, not its copies (rt_0430 rt 2135).
+  - P-SHOVEKNOCK (`RRBTD6_NO_SHOVEKNOCK`; KnockbackMutator.Mutate): a MOAB pushed back with a Knockback on it goes back faster, the shove being first in the list (rt_0559 rt 4133).
+  - P-EARLYWINDGROW (`RRBTD6_NO_EARLYWINDGROW`): P-WINDGROW also where the bloon moves ahead of a newer Attack (rt_0448 rt 3055).
+  - P-LASTRODZAP (`RRBTD6_NO_LASTRODZAP`): the last tower's lightning rod zap comes before the Attacks that waited (rt_0033 rt 2920).
+  - Open: rt_0524 rt 563, a Moab with the sticky bombs of a Ninja 2-0-4 (100) and a 0-2-5 (600), both `StickyBombSplash`, pops: one explosion, the 0-2-5's; ours makes the first mutator's. rt_0269 rt 451: a Condor's or Gyrfalcon's drop kills two Greens, ours a Red too.
+  - Open (birds' drops, for sim-modes): rt_0070 rt 538 (two Reds go, ours a Blue's layer too), rt_0653 rt 1574 (three set down, ours a fourth Ceramic).
+  - Open: rt_0632 rt 199, a Gyrfalcon's Ceramic also in a Trance goes 3 a frame on from the bird's spot. rt_0604 rt 1022, Sauda's Sword Charge hits the Ceramic of the MOAB it popped again, the game not. Its hit list loses the MOAB's layer in ours at 1021: sword (-85.52, 7.88) radius 22.5, Ceramic at 38.70, 31.2 off with a reach of 30.5; ClearHitBloonsWhenNoLongerColliding.Process (58.2 @0x180fc1d90) has the same query, no interval that counts, and the cells do not explain it. rt_0659 rt 959: P-RBPFIRST.
+- 2026-12-25 (sim-types), decomp-backed or as the rule named; not replayed yet:
+  - P-SWARMNEXT: wrong, removed: rt_0226's Drone Swarm is used at 1208, ours a frame earlier. Open. Not the f32 rounding of the cooldown (P-CDREFRAC) as Biohack's shut-off ends: 14 of 3300 would round up, but so would 113 of 3600 in cov_late_r107 and cov_boss_vortex_elite_t3 (Grand Sabotage at 1306), which are right without it.
+  - P-CARRYSNATCHSEQ (`RRBTD6_NO_CARRYSNATCHSEQ`; as P-CARRYSCRAPSEQ): icicles put on just before a bird snatched the bloon in the same step stay a frame behind (lg_30 rt 3008). No effect at first: the held bloons' own pass after the birds' move put them right again; corrected 2026-12-26 (cd21).
+  - P-WINDZONESLOT (`RRBTD6_NO_WINDZONESLOT`; SortedListLite.Add 58.2 @0x1825c0700): a Wind takes its list place with the slow of the bloon's zone counted (lg_39 rt 4358, seen at 4392). Off/on: rt_0299 matches, lg_39 state 4465 gone.
+  - P-EMITCARRYLAG (`RRBTD6_NO_EMITCARRYLAG`; as P-CARRYLAG, ProjectileOverTime.Process 58.2 @0x18135e720): a Sticky Bomb older than the Wind or hold goes off before that moves the bloon (rt_0530 rt 1209). Off/on: rt_0530 1209 -> 1855.
+  - P-ZONESTUN (`RRBTD6_NO_ZONESTUN`; as P-ZONESTANDS): a stunned heli or drone still updates which others push it (cov_boss_blastapopoulos_t2 rt 2358). No effect in the replay (cov_boss_blastapopoulos_t2 still 2358). There the drones' targets and neighbours are right; 744 and 772 set off towards another destination than ours (their lastGroupOffset went to 0 in the middle of the stun, HM lines 2327, 2351, 716's at 2238, and is back at 2358). Cause unknown.
+  - P-DRONECLOSETAKEN (`RRBTD6_DRONECLOSETAKEN`; as P-DRONETAKENNOW): Etienne's Close drone still sees a bloon snatched in that frame (cov_late_r113 rt 3164). OFF by default (`RRBTD6_DRONECLOSETAKEN` turns it on): rt 3164 is right with it, but rt 1034 of the same recording, right before, is not (the drone goes for the just snatched 8546). Known difference between the two: 60579 stood frozen when it was snatched, 8546 was moving and had just come onto segment 31.
+  - Open: cov_boss_blastapopoulos_elite_t2 rt 1904 and 1906: the Ace's path is picked again twice, cause unknown (its buffs or the boss's heat). lg_39 rt 3846: a blown Pink's y is one last digit off.
+  - P-POPSLOWGONE (`RRBTD6_NO_POPSLOWGONE`; as P-ZONEPOPKEEP): a bloon popped before its turn walks that frame without a slow whose last layer the pop took.
+    lg_30 rt 2722 (a Condor's hit through a two-layer Permafrost). Off/on: lg_30 2722 -> 3008.
+  - P-ICEZONEFILTER (`RRBTD6_NO_ICEZONEFILTER`; FilterMutatedTarget.FilterBloon @0x180c20240): Icicles (filter "Ice") pass over bloons in an Arctic Wind, whose
+    mutator is "Ice:Regular:ArcticWind". lg_39 rt 3604: 0 of 287 first touches there hurt, 851 outside did. Off/on: lg_39 3604 -> 3846.
+  - P-HELISHUTLAST (`RRBTD6_NO_HELISHUTLAST`; as P-SHUTOFFLAST): helis, drones and the Bloonscrapper's hover still move in the frame Biohack's shut-off comes on.
+    _toplevel/rt_0226 rt 1074. Off/on: rt_0497 matches, rt_0226 1074 -> 1209.
+  - P-CTASHUTHELD (`RRBTD6_NO_CTASHUTHELD`; P-CTASHUT with P-CTAMUTHELD): a Call to Arms used as Homeland Defense ends goes on no tower only when a round ended
+    meanwhile. lg_41 rt 7492. Off/on: lg_41 matches.
+  - P-LEVELDRONETURN (`RRBTD6_NO_LEVELDRONETURN`; DroneSupport.UpdatedModel @0x18104c640, Process @0x18104b1f0): the drone a round-end level brings is made in
+    Etienne's next turn, a frame later. rt_0058 rt 4098, rt_0530 rt 1524. Off/on: rt_0058 matches.
+- P-WATERSLOT (2026-12-25, `RRBTD6_NO_WATERSLOT`; VERIFIED-DECOMP Mutable.AddMutator as P-RANGEORDER): a Mermonkey's water bonus takes a place in the list her range
+  buffs go into at count / 2, which turns the order of her own x 1.075 and a Skywarden's + 3. cov_late_r121 rt 1 (57.005, her totem 57.2975). Not replayed yet.
+- P-STRIPDOTCOPY (2026-12-25, `RRBTD6_NO_STRIPDOTCOPY`; VERIFIED-DECOMP DamageOverTime.PostDegrade 58.2 @0x1813242c0, P-STRIPDOT): the copies of a bloon the
+  Bloonscrapper strips of Regrow or Camo and pops in one hit start their burns' clocks at the pop, not at the parent's. update58/lg_26 rt 4614 (37 of 37
+  such copies). Not replayed yet.
+- P-DROPCARRY (2026-12-25, `RRBTD6_NO_DROPCARRY`; VERIFIED-DECOMP CarryProjectile.Process, as P-CARRYLAG): what a bloon younger than the bird carries is at
+  its spot on the track in the frame the bird lets it go (its Process comes after the bird's). update58/lg_30 rt 2386. Not replayed yet.
+  - P-TRANCEWINDZ (`RRBTD6_NO_TRANCEWINDZ`; VERIFIED-RECORDING BZ lines, as P-TRANCEHOLDZ): a bloon blown as its Trance ends is still at the Trance's
+    height and comes down in 3D. cov_pair_119 rt 3531. Not replayed yet.
+  - P-PLACEDESC (`RRBTD6_NO_PLACEDESC`, as P-CTADESC): the Mega Mine is set with its tower's buffs of then. rt_0414 rt 1666: 150 pierce, Call to
+    Arms having ended at 1612. Not replayed yet.
+  - P-SCREAMWAITWIND (`RRBTD6_NO_SCREAMWAITWIND`, P-WLWAITWIND for Psionic Scream, PsiPsionicScream.Collide 58.2 @0x180ff9a00): a Skywarden lash's
+    waiting Wind pushes with the scream's draw. rt_0671 rt 1189 (11.1 back, not 116.5). Not replayed yet.
+  - P-SEEKHELDUNMOVED (`RRBTD6_NO_SEEKHELDUNMOVED`, P-RETARGETHELD for the steering): a homing shot looking before the bird's move of the frame turns
+    for where the held bloon is, one frame behind, not two. cov_late_r150 rt 1240. (Replaces P-SEEKHELDSEQ, which broke cov_pair_110 and 026.)
+  - P-VAGRANTEMPTY (`RRBTD6_NO_VAGRANTEMPTY`; VagrantWeaponBehavior.GetRateTowers 58.2 @0x180cb6930 reads its zone's list, empty until the first
+    Process): a new Desperado x-x-2+'s first rate counts no towers or bloons near it. rt_0695 rt 1189 (21 frames, not 22). Not replayed yet.
+  - P-BIRDTURNSTUN (`RRBTD6_NO_BIRDTURNSTUN`, as P-PETSHUTOFFEND): a bird flying in its own turn (P-BIRDTURN) is free of its handler's shut-off in
+    the frame the handler is. cov_pair_085 rt 1074. Not replayed yet. Open: cov_pair_196 rt 1193, a bird a frame before its handler (cast at 594, 600 frames).
+  - P-NECROFRAC (`RRBTD6_NO_NECROFRAC`; Weapon.Emit's fractionalPierce, as P-FRACSPENT 58.2 @0x180f40350): the undead count too. rt_0223 rt 925,
+    rt_0367 rt 893: under Call to Arms every second one has one more pierce. Not replayed yet.
+  - P-RIMETHROWNMODEL (`RRBTD6_NO_RIMETHROWNMODEL`): Silas's explosion on a rimed, frozen bloon is a model inside his shot, so with the buffs of when
+    that was fired. rt_0079 rt 2434 (newly differed under P-DESCHACK).
+  - Fixes after the wide pass of f46742bf4 (7,889 recordings; 4 newly differed): P-DESCHACK with P-ACTIVATEBREW counted a brew's damage twice (cov_pair_164
+    rt 3126); P-SHOVEFROZEN: a shove put on again while it lasts keeps its place in the list (cov_pair_139 rt 622); P-TARGETBLOCKER: not a lightning
+    rod's bolt (sky_rod_super rt 81).
+  - P-ARRIVEPSI (`RRBTD6_NO_ARRIVEPSI`; PsiBloonBehavior.OnDestroy @0x181005390, ArriveAtTarget's OnBloonDestroyEvent 58.2 @0x180facb50): a
+    shot retimed as Psi's hold destroys its bloon arrives that frame if it is due. rt_0598 rt 1245. Not replayed yet.
+  - P-SHARKPIERCE (`RRBTD6_NO_SHARKPIERCE`; the pierce buffs' GetDescendants 58.2 @0x1810a2850, @0x1810a2fc0): pierce buffs reach a Great
+    White's thrash. rt_0417 rt 639. Not replayed yet.
+  - P-KCTHROWNMODEL (`RRBTD6_NO_KCTHROWNMODEL`; KineticChargeProjectile.Explode @0x180cc42c0): Rosalia's Kinetic Charge explodes with the buffs
+    of when it was thrown. rt_0425 rt 1299, rt_0298 rt 1755.
+  - P-WARCRYPIERCE (`RRBTD6_NO_WARCRYPIERCE`; PierceSupport's Mutate 58.2 @0x1810a2fc0): added pierce reaches DanD's Warcry where he stands.
+    x_hero_dandmonke rt 894. Neither replayed yet.
+  - P-JONESSLOT (`RRBTD6_NO_JONESSLOT`; RateSupportBombExpert's Mutate 58.2 @0x1810a2850, PierceSupport's @0x1810a2fc0, Mutable.AddMutator
+    @0x181275420): added pierce goes before or after Striker Jones's x 1.25 as the mutator list has them, a sub-tower's list from its
+    parent's. Replaces P-PLANEPIERCE. x_hero_strikerjones rt 302, rt_0454 rt 307. Not replayed yet.
+  - P-PLANEREPUT (`RRBTD6_NO_PLANEREPUT`; Mutable.AddMutator 58.2 @0x181275420): a plane takes its catch-up step also when Heat It Up is
+    put on it again while it still has it. cov_pair_119 rt 2783. Not replayed yet.
+  - P-SHOVENOTARGET (`RRBTD6_NO_SHOVENOTARGET`; MoabShoveZone.Process 58.2 @0x18106bc00, BloonManager.GetTarget @0x18130ada0): the
+    Comanche's shove passes over a MOAB that can't be targeted (Psi's hold, a covered stretch). rt_0414 rt 695. Not replayed yet.
+  - P-KIDSPEEDSLOT (`RRBTD6_NO_KIDSPEEDSLOT`; RangeSupport.MutatorTower.Mutate 58.2 @0x1810a3210): P-SPEEDSLOT's order for a child shot's
+    life too. cov_late_r101 rt 700 (Shrapnel, Thunder Charge and one + 3 range). Not replayed yet.
+  - P-BREWLOOK (`RRBTD6_NO_BREWLOOK`; Weapon.Process 58.2 @0x180f41f80, Attack.UpdatedModel @0x1810da040): after the shot that spends a brew the
+    attack's later weapons look again, within the plain range. x_buff_helipilot rt 2175. Not replayed yet.
+  - Open, x_buff_monkeyace rt 259: with an Alchemist 4-2-0 the Ace's catch-up step comes 240 frames after the brew lands (19 -> 259, again at 975,
+    1677, 2407, 3137), ours 300 (P-BREWBLOCKER's 5 s; right for the 4-0-1 of rt_0308). Read rebuffBlockTime of the 4-2-0 model next.
+- P-STRIPDOTFIRST (2026-12-26, `RRBTD6_NO_STRIPDOTFIRST`; VERIFIED-DECOMP Bloon.UpdatedModel 58.2 @0x1812f6220, P-STRIPDOT / P-STRIPDOTCOPY): a bloon popped by the hit
+  that strips it of Regrow or Camo has its DamageOverTimes made anew itself too, not only its copies. more_combo cmb0961 rt 849 (14 of 14 such pops). Not replayed yet.
+- P-BIRDTHAWMOVE, narrowed (2026-12-26): a thawed bloon popped in the bird's own turn (P-BIRDTURN) still has its step to come, so it isn't given one there. cmb1332 rt 2643. Not replayed yet.
+- Written twice, by sim-types and sim-modes, one each since the merge of 2026-12-26: P-HACKNOW, P-KCDISPLAY, P-SHOVEKNOCK, P-WINDGROWEARLY (was also P-EARLYWINDGROW), P-RODZAPLAST (was also P-LASTRODZAP).
+- P-GALVREPLACE (2026-12-26, `RRBTD6_NO_GALVREPLACE`; VERIFIED-DECOMP Galvanized.Collide 58.2 @0x180cbf710): each later bolt takes Galvanized off a bloon and puts it on
+  anew, so it gets a new place among the mutators (what is put on after it goes by that). cmb1715 rt 1910. Not replayed yet.
+- P-BIRDGROUNDED (2026-12-26, `RRBTD6_NO_BIRDGROUNDED`; VERIFIED-DECOMP AirUnit.LateSetSaveMetaData 58.2 @0x18100d200, Map.MoveArea @0x18129c780, as P-HELIGROUNDED): a Beast
+  Handler's bird of a loaded save rides a moving area with its handler while it rests, its resting place too. cmb3953 rt 2. Not replayed yet.
+- P-TRANCESCRAPCOPY (2026-12-26, `RRBTD6_NO_TRANCESCRAPCOPY`; VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0): a copy that is both in a Mermonkey's trance and held by a Bloonscrapper
+  has the two behaviours in its mutator list's order; with the Trance first the suction moves it last. cmb0809 rt 3402, rt_0272 rt 910.
+- P-ZOMBIEHEAT (2026-12-26, `RRBTD6_NO_ZOMBIEHEAT`; as P-ZOMBIETAIL, PierceUpTowersModel.priority 0): Gwendolin's pierce wave ends the undead's longer life. rt_0524 rt 1700.
+- Merge of 2026-12-26 (sim-modes with b3848900f): written twice, one each kept: P-GRAVESHELF = P-NECROSLOTS, P-ZONETWINVALUES = P-ZONEOWNMODEL, P-ZONETWINMOVED =
+  the longer P-ZONETWINBOTH, P-CHILLUNFILED / P-CHILLNEWCOPY = P-CHILLSHARDNEW / P-CHILLSHARDSPAWN, P-SHAREDCANTMOAB = P-SHAREDNOMOAB, P-RODZAPLAST = P-LASTRODZAP,
+  P-WINDGROWEARLY = P-EARLYWINDGROW, P-HACKFREEZE = P-FREEZEDAMAGE, P-SCRAPTRANCEORDER = P-TRANCESCRAPCOPY, P-BIRDTURNSTUN = P-BIRDSTUNLAST, P-WLWINDPLACE = P-WLEFFECTLIST,
+  P-GROWCASCADE = P-GROWBLOCKCASCADE, P-SNATCHBACKFLAG = P-SNATCHFLAGPATH, P-EFFECTDAMAGE / P-EFFECTONCE = P-EFFECTPROJDMG.
+- P-INTERVALROT (2026-12-25, `RRBTD6_NO_INTERVALROT`, VERIFIED-DECOMP Emission.GetDirection 58.2 @0x180f2e790, SingleEmission.Emit
+  @0x180f3e700): a standing blast a shot drops on an interval (Bomb Paragon's ExplosionPeriodic, Beast Handler's thrashing) faces as its
+  tower, not as the shot. Matters for the Vortex's Reflect draw: cov_boss_vortex_elite_t5 rt 2214.
+
+- P-FREEPLAYSAVE (2026-12-26, `RRBTD6_NO_FREEPLAYSAVE`, VERIFIED-DECOMP: InGame.StartFreePlay 58.2 @0x180de0df0 gathers the same map save as
+  InGame.Continue, MapSaveLoader.CreateMapSaveData into mapSaveFile): pressing Freeplay makes every live Spike pile's points again, as a round's end
+  does (P-BOSSROUNDPILES). cov_par_spikefactory_mid: 50 draws at rt 752 and 50 more eleven frames later, ours only the first; _low 3 x 12, _high
+  14, 17, 13. Not replayed yet.
+- (Now P-HARPOONSTILL, the same rule from another session; this switch is gone.) P-HARPOONNOTURN (2026-12-26, `RRBTD6_NO_HARPOONNOTURN`, from the 58.2 model: RotateToTargetModel.rotateTower false): the Buccaneer Paragon's
+  Large BAD Harpoon doesn't turn the ship. cov_par_monkeybuccaneer_low: turned to 64.8 at rt 1814, the grapples at 1924 in the wrong place.
+- P-BEASTSYNCALL (2026-12-26, `RRBTD6_NO_BEASTSYNCALL`, VERIFIED-DECOMP: BeastHandlerLeash.SyncMutators 58.2 @0x181027b40): a beast loses every
+  buff its handler lacks, not only ranges (all but ContributionMutator, ShallowWater, FreezeWater). cov_boss_phayze_elite_t1 rt 933: pierce 50,
+  ours 62.5 with Striker Jones's x 1.25. Not replayed yet.
+- P-MTPMISSED (2026-12-26, `RRBTD6_NO_MTPMISSED`, VERIFIED-DECOMP: Weapon.missedRate is cleared by RoundStart alone; W lines of
+  cov_boss_vortex_elite_t5): Marked to Pop's marking and execution weapons keep their missed-frame fraction from one use to the next (0.88 from
+  rt 675, a double first shot at 2755). Not replayed yet.
+  (The end of the execution is proof-hunt's P-MTPMISSEDKEPT; this one is left where the ability is used again before that.)
+- P-FREEPLAYSAVE: freeplay is chosen once; the replay's past-the-end victory (P-PASTENDWIN) doesn't come again after it (_bosses_spike
+  cov_par_spikefactory_mid rt 2613, _low 2707: the lists were shuffled twice).
+- P-AMMOTIMED (2026-12-26, `RRBTD6_NO_AMMOTIMED`, game_data 172, VERIFIED-DECOMP: SniperAmmoSwapBehavior.Process / DoAbility 58.2 @0x18118cf90,
+  @0x18118c460): the Sniper Paragon's Ammo Swap has no shot count and lasts 12 s; ours was gone with the first shot. It comes on 125 frames after
+  the use, behind that frame's attacks, and Leak Danger's rate is worked out again as it comes and goes (cov_boss_vortex_elite_t5 rt 3305, 4025).
+- P-AMMOSHRAPNEL (2026-12-26, `RRBTD6_NO_AMMOSHRAPNEL`, VERIFIED-DECOMP: SniperAmmoSwapMutator.Mutate 58.2 @0x1815ff460): the swap changes the
+  Shrapnel alone (+3 pierce up to maxPierce, damage x 2; the lifespan only of an AgeModel, which it hasn't; the Paragon's also stuns a BAD 1 s, MaimBad
+  in the recording from 3376), and clears the immunities of every DamageModel. Ours changed the bullet. Not replayed yet.
+- P-UNDEADRAMP (2026-12-26, `RRBTD6_NO_UNDEADRAMP`, VERIFIED-DECOMP: SpawnTombstoneBloonsAction.SpawnBloon 58.2 @0x181331f90 clones its
+  childModel): the Lych's undead have a model of their own, so a new round's ramp never changes their health or speed (cov_boss_lych_t5 rt 4657).
+- P-PHXBACKTURN (2026-12-26, `RRBTD6_NO_PHXBACKTURN`, VERIFIED-DECOMP: the Wizard Paragon's model has the graveyard's manager before its
+  abilities; UpdatePhoenixAttackState 58.2 @0x181066b60, ArcaneMetamorphosis.Unmorph @0x181147fe0): the Dark Phoenix that comes back as Arcane
+  Metamorphosis or Phoenix Rebirth ends acts in that very frame, before the graveyard pauses it: eight Dark Flaming Balls (cov_boss_vortex_elite_t3
+  rt 3607, _elite_t5 rt 3705).
+- P-CRITATCHANGE: a crit counter an upgrade adds to a kept weapon draws its first number at the upgrade (CritMultiplier.Initialise 58.2 @0x180c71590; rosalia_l20_tier_price2 rt 601).
+- Rosalia level 20 prices (rosalia_l20_tier_price / _price2): right with data 166 (DiscountZone filters: Dartling from tier 4, Super Monkey from 0-4-0, others always; worth stacks at tier 5). Data 148 has no filters and gives 10 % everywhere.
+- P-UCAVREFRAC / P-UCAVENDREFRAC: the UAV going for the UCAV (and back) takes its camo mutator off every tower, whose ability cooldowns are rounded anew (UCAV.Activate 58.2 @0x1811a1af0, Support.OnDestroy @0x1810cffd0; rt_0564 rt 2797). OFF by default since 2026-12-26 (`RRBTD6_UCAVREFRAC=1`): breaks cmb1625, cmb2951. (Dropped 2026-12-26 for nothing (it broke cmb1625 and cmb2951).)
+- P-TARGETKIDCELL: a copy made in this frame's collision pass is under its parent's cell for a shot with a Target too (rt_0126 rt 2274, Psi). (Dropped 2026-12-26 for P-TARGETGAMEGRID, pubsync's version of it.)
+- P-LINEKIDCELL: a line shot meets a copy made in this frame's pass only where it stands, not by its parent's cell (completes P-LINEPASSKIDS; rt_0103 rt 1081).
+- P-BOUNCECIRCLE / P-SEEKOFFCIRCLE: a bouncing or homing shot finds an off-track MOAB only if one of its circles is within reach (CollisionState.MoveNext 58.2 @0x182ac0880; rt_0061 rt 1284). As P-OFFTRACKCIRCLE for towers. (Dropped 2026-12-26 for P-CLOSECIRCLE, pubsync's version of it.)
+- P-SHAREDCANTMOAB: an attack that can't target MOABs puts only the segments under its own range into the SharedTowerGrid (Attack.GetPathSegmentsInRange 58.2 @0x1810d6ab0; rt_0171 rt 1066, Silas through an Ice Monkey). (Now pubsync's P-SHAREDNOMOAB, the same rule.)
+- P-RECPRESSAFTER (harness): a UI press (`# tabilityat_ui`) comes after the frame is written: a plane whose tower it destroys still counts there (adora_sac_l07_super500_placed rt 659).
+- P-EXPIRECARRY: what a shot leaves on its Target as it expires is where the bloon stood before a carry made after the shot (CreateProjectileOnExpire.Expired 58.2 @0x180fca970; cov_pair_180 rt 2650, a Ballistic Missile on a tranced Red). (Dropped 2026-12-26 for P-EXPIRECARRYLAG, pubsync's version of it.)
+- P-SHOVEPLACE (2026-12-25): a MoabShoveZone's mutator (priority 5, .ctor 58.2 @0x1815776a0) counts in the sorted mutator list, so a priority 1 mutator goes in one place further (cov_pair_106 rt 529). RRBTD6_NO_SHOVEPLACE. (Dropped 2026-12-26 for P-SHOVESLOT, pubsync's version of it.)
+- P-ADORASQUEEZEOUT (2026-12-25): on the last frame of Pat's squeeze a Neva-Miss dart made after the bloon already turns for it (cov_pair_051 rt 625). RRBTD6_NO_ADORASQUEEZEOUT.
+- P-REBODYTURN: the Spirit's body is checked against its weapon's model in its own turn, after the towers' (DestroyProjectileIfModelChanged.Process 58.2 @0x180fdde40): out of a zone in his own turn, it goes that frame (rt_0232 rt 4963). OFF by default since 2026-12-26 (`RRBTD6_REBODYTURN=1`): it breaks rt_0150 (3400, body 20025 goes a frame later), rt_0276, rt_0424.
+- P-CTAMODELEND also holds Homeland Defense in the last frame of its buff, when its time is already 0 (rt_0130 rt 2091: the Spirit's body goes at 2092).
+- P-SNATCHSIBLATE (2026-12-26, RRBTD6_NO_SNATCHSIBLATE; P-SNATCHSIB with the process list 58.2 @0x181280dc0): a Gyrfalcon's snatch reaches the siblings of the bloon's last pop before this frame's burns (glue, acid), which tick after the bird's turn. retake/cmb0714 rt 1048, more_combo3/cmb1638 rt 663. Not replayed yet.
+- P-SNATCHHEIGHT (2026-12-26, RRBTD6_NO_SNATCHHEIGHT; Bloon.SetPath 58.2 @0x1812f4c10): a snatched bloon has the height of the track where it will be set down. more_combo0/cmb0055 rt 769 (Mesa). Not replayed yet.
+- P-LINEDROPPED (2026-12-26, RRBTD6_NO_LINEDROPPED; CollisionGrid.Fill 58.2 @0x182abf670): a tower's line shot finds a bloon a bird let go last frame at its spot on the track, not where the bird had it. retake/cmb3024 rt 1754. (2026-12-26: it did nothing there, `visits` still asked for the cell the pass had it in; now the new one. Off / on: differs from rt 1754 / matches.)
+- Laser Beam Sharks (P-LASERSHARKS) never worked with the exported data: its emission is a RandomEmissionModel, which didn't parse into ours, without an error; the unit test had our own form. Now it converts, and the test has the exported form. retake/cmb0933 rt 869 (Beast Handler 5-0-0, Knowledge on). Not replayed yet.
+- P-UPGRADEPLANES (2026-12-26, RRBTD6_NO_UPGRADEPLANES; TowerExpireOnParentUpgraded.TowerUpgraded 58.2 @0x1810e3360): any upgrade of a Carrier takes its planes away, a crosspath one too (was a stand-in by the plane's display). _toplevel/x_chain_monkeybuccaneer rt 421. Not replayed yet.
+- P-HARPOONSTILL (2026-12-26, RRBTD6_NO_HARPOONSTILL; 58.2 model, rotateTower false): the Buccaneer Paragon's Large BAD Harpoon doesn't turn the ship. cov_paragons/cov_par_monkeybuccaneer_low rt 1924. Not replayed yet.
+- P-EMITFROZEN: under the Skywarden's Thunder ability (a DamageImmunityBypass) a Sniper's bullet that pops a frozen bloon makes no Shrapnel: Bloon.WillDamageBloon (58.2 @0x1812f66c0) tests the DamageModel's own immunities (as P-LASHFROZEN, P-CHILLFROZEN; rt_0258 rt 938, 946, 954: 24 of 24 frozen pops without).
+- P-FIGHTERSQUEEZEYOUNG (2026-12-26, `RRBTD6_NO_FIGHTERSQUEEZEYOUNG`; P-SQUEEZEYOUNG for carrier planes, BloonManager.GetTarget 58.2 @0x18130ada0): planes newer than a bloon Pat squeezes fire at it in the hold's last frame (cov_pair_172 rt 760). Not replayed yet. (Dropped 2026-12-26 for P-FIGHTERSQUEEZEEND, pubsync's version of it.)
+- P-PSIENDAGED (2026-12-26, `RRBTD6_NO_PSIENDAGED`; process list 58.2 @0x181280dc0, as P-EXPIREORDER): a projectile older than a bloon whose Psi hold ends expires before that hold makes its DestructiveResonance (rt_0416 rt 3295). Not replayed yet.
+- P-LTNOAGE (2026-12-25, `RRBTD6_NO_LTNOAGE`; from the extractor and the game data): lightning bolts have no AgeModel; `build_game_data.py` gives them a guessed lifespan
+  (delay x (pierce + 1) + 0.1, 24 frames for Ball Lightning), which ended a bolt whose pierce a chilled bloon had given back. _toplevel/rt_0656 rt 2750 (replay pending).
+- P-ADORAHEAT (2026-12-25, `RRBTD6_NO_ADORAHEAT`; VERIFIED-DECOMP priorities, as P-HEATLAST): with Gwendolin's Heat It Up or Fire Storm on her, Adora's Long Arm bolts slow to
+  4.6667 a frame, not 2.3333: the pierce mutator stands after Long Arm's and makes the model anew. _toplevel/rt_0636 rt 1307 (replayed 2026-12-26, fits; rt_0636 now differs first at rt 3362).
+- Merge of 2026-12-25 evening: twins git took both of, one dropped each time (the damage or pierce went on twice): P-LEAPDAMAGE and P-CHARGEDAMAGE for P-DESCHACK, P-HACKFREEZE for
+  P-FREEZEDAMAGE, and the second copies of P-PLACEDESC, P-GALVDAMAGE and P-TRANCEWINDZ. P-RIMEDAMAGE keeps the tag bonuses only.
+- P-FREEZEDEEP (2026-12-25, `RRBTD6_NO_FREEZEDEEP`, as P-FREEZEDAMAGE): the layers a brew or Biohack adds reach the freeze of a Skywarden's Frozen Remains and of an interval's
+  projectile too. _toplevel/rt_0656 rt 3315: layers 7, 6 in ours (replayed 2026-12-26, fits; rt_0656 now differs first at rt 3545).
+- P-TAKEDOWNOFFTRACK (2026-12-25, `RRBTD6_NO_TAKEDOWNOFFTRACK`, VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, second pass): MOAB Takedown hooks a bloon a wind
+  carries too. _toplevel/rt_0254 rt 4667 (replayed 2026-12-26 (full lists), matches).
+- P-ZONEOWNMODEL (2026-12-25, `RRBTD6_NO_ZONEOWNMODEL`, DamageOverTime.UpdatedModel 58.2 @0x181324460): a second Druid's Spirit of the Forest zone puts on its own damage and
+  immunities (a 1-5-0's burns Leads), not the first one's. _toplevel/rt_0621 rt 2045 (replayed 2026-12-26 (full lists), matches).
+- P-OFFTRACKNOFLAG (2026-12-25, `RRBTD6_NO_OFFTRACKNOFLAG`, Targetting.GetTargets 58.2 @0x18131ac50, the grid pass): a bloon off the track is a target whatever its path's
+  nonTargetable flag says; only its invulnerability counts. update58/rt_0045 rt 1777 (replayed 2026-12-26, matches).
+- P-RIMEKIDCHARGE (2026-12-25, `RRBTD6_NO_RIMEKIDCHARGE`, Bloon.AddMutator 58.2 @0x1812eec30): Silas's freeze put again on a rimed bloon starts the layer count of the freeze
+  its fresh copies took over again; their timers stay. _toplevel/rt_0539 rt 3642 (replayed 2026-12-26 (full lists), matches).
+- P-LTNOAGE narrowed (2026-12-25, found by the heroes session): the Skywarden x-5-x rod's Lightning has an AgeModel (lifespan 0.05), as Galvanized's (1.0); all other LightningModel
+  projectiles in the raw models have none. more_combo0/cmb0327 rt 399. The extractor's `max(lifespan, delay x (pierce + 1) + 0.1)` hides that 0.05 as 6.1.
+- P-INTVSPAWNROT (2026-12-26, `RRBTD6_NO_INTVSPAWNROT`): a projectile's interval look sees a MOAB's circles as turned by a MOAB the Spawner sent that frame. update58/rt_0045
+  rt 1868 (replayed 2026-12-26, matches).
+- 2026-12-26, full lists on f9e87cc61 (data 166): mix 613/618, wide 754/776, _toplevel 1538/1666, cov_pairs 192/216, cov_maps 19/24. P-LTNOAGE's first form broke cov_pair_130,
+  rt_0094, rt_0222, rt_0508, sky_rod_super and cmb0327 (each matches with it off): all the Skywarden rod's bolt, narrowed since. x_buff_monkeyace waits for P-BREWBLOCKTIME (modes).
+- P-SQUEEZELATE (2026-12-26, `RRBTD6_NO_SQUEEZELATE`; as P-SCRAPLATE, P-WINDLATE): a bloon Pat's Big Squeeze carries back moves in its carrier's turn, not before a tower or
+  plane older than the squeeze. cov_pairs/cov_pair_172 rt 769 (replay pending).
+- P-FIGHTERCARRY (2026-12-26, `RRBTD6_NO_FIGHTERCARRY`; as P-CARRYLAG): the same for a plane's flight, whose step comes later in ours. cov_pair_172 rt 766.
+- P-CHILLUNFILED and P-CHILLNEWCOPY are gone (2026-12-26): pubsync has the same as P-CHILLSHARDSPAWN and P-CHILLSHARDNEW (check: rt_0386).
+- sim-combo2's P-WINDGROWEARLY, P-SHOVEKNOCK, P-KCDISPLAY and P-HACKNOW (2026-12-26) gave way to sim-types' P-EARLYWINDGROW and the same three names (check: rt_0235, rt_0448, rt_0217, rt_0430, rt_0082).
+- P-WLLISTADD (2026-12-26, `RRBTD6_NO_WLLISTADD`; SortedListLite.Add 58.2 @0x1825c0700): a new mutator on a lashed bloon goes into its known list (P-WLLISTORDER) at len / 2
+  too; before, the list was lost. cov_pairs/cov_pair_104 rt 1512, 1523. Replay pending.
+- P-SWARMSYNC (2026-12-26, `RRBTD6_NO_SWARMSYNC`; P-SYNCFROM for the swarm): Etienne's level-up takes his own range bonus (and its lifespan) off the drones of a swarm
+  that is out, too. _toplevel/rt_0530 rt 1524 (ATR), 1855. Replay pending.
+- P-HEATTAIL (2026-12-26, `RRBTD6_NO_HEATTAIL`; PierceUpTowersModel.get_Mutator 58.2 @0x181542d50, priority 0 in the raw model; as P-ZOMBIETAIL): Gwendolin's Heat It Up /
+  Fire Storm pierce buff ends the longer life a Prince of Darkness gives the undead. _toplevel/rt_0524 rt 1700. replayed 2026-12-26: rt_0524 matches.
+- P-SHREDSPIN (2026-12-26, `RRBTD6_NO_SHREDSPIN`; VERIFIED-DECOMP RootObject.add_process 58.2 @0x181281750, TransformBehavior.SetParent @0x18137ef90): on Geared a Bloonscrapper's
+  shred projectile made since the gear's first turn follows without the frame's lag of P-SHREDFOLLOW. _toplevel/rt_0450 rt 2174. replayed 2026-12-26: rt_0450 matches.
+- P-WLZONETURN (2026-12-26, `RRBTD6_NO_WLZONETURN`; VERIFIED-DECOMP AddBehaviorToBloonInZone.TestBehavior 58.2 @0x180ce36d0, Mutable.AddMutator @0x181275420): the push of a lashed copy
+  under Silas's / Jones's map-wide zone is drawn in the zone's turn, after all of the frame's hits, not at the pop. _toplevel/rt_0588 rt 2434. replayed 2026-12-26: rt_0588 now differs first at rt 2448.
+- P-NECRODECAY (2026-12-26, `RRBTD6_NO_NECRODECAY`; VERIFIED-DECOMP NecromancerEmission.Initialise 58.2 @0x180f39610, NecromancerZone.AssignRbeToTower @0x18107b8f0, OnRoundComplete
+  @0x18107c670): a Necromancer's graveyard keeps a round's RBE through two more round ends, not one (an array of roundsBeforeDecay + 1). _toplevel/rt_0272 rt 2502. Replay pending.
+- P-PHXCTATYPE (2026-12-26, `RRBTD6_NO_PHXCTATYPE`; VERIFIED-DECOMP TowerManager.CreateTower 58.2 @0x180e3b390, CallToArms.Activate @0x18114cca0; extends P-PHXHACKTYPE): Call to Arms on a
+  summoned Phoenix gives it its target type before its first turn, so it flies on from the last one's point. _toplevel/rt_0367 rt 3593. Replay pending.
+- P-LTSCRAPLATE (2026-12-26, `RRBTD6_NO_LTSCRAPLATE`; process-list order as P-SCRAPSEEKLATE, Lightning.Process 58.2 @0x180ff06d0): a bolt made after a Bloonscrapper's hold hits the bloon
+  where that frame's pull puts it, also when ours holds the pull back for an older shot's interval draws (P-SCRAPAFTERINTERVAL). _toplevel/rt_0636 rt 3362. Replay pending.
+- P-WLIGNFIRST (2026-12-26, `RRBTD6_NO_WLIGNFIRST`; VERIFIED-DECOMP IgnoreDmgImmunity.PreCollision 58.2 @0x181353600, Mutable.AddMutator @0x181275420): a lashed copy marked by Heartstopper gets its waiting push at its
+  first contact with any projectile, since its own new behaviour adds RemoveBloonProperty again and so applies the list. cov_pairs/cov_pair_104 rt 2163. Replay pending.
+- P-FIGHTERSNATCHED (2026-12-26, `RRBTD6_NO_FIGHTERSNATCHED`; VERIFIED-DECOMP Targetting.GetTargets 58.2 @0x18131ac50, as P-AIMSNATCHED / P-AIMWINDSEG): a carrier plane's search still finds a
+  bloon a bird or a wind took in this frame's turns. cov_pairs/cov_pair_085 rt 2446 (seen as a plane's path from 2460, its shots from 2471). Replay pending.
+- 2026-12-26 (sim-combo2), merge of sim-types' fourth batch: one rule found twice stands once. P-SWARMSYNC: sim-types' code. P-SHAREDNOMOAB stands for P-SHAREDCANTMOAB, P-KINDROTBORN for P-MROTSPAWNSET,
+  P-ZONETWINBOTH for P-ZONETWINMOVED, sim-types' P-EATSTRIP for ours; P-IGNONE (`removed_props`, `contact_mutator`) stands for P-RBPFIRST (rt_0659 rt 958); P-VINESLOT covers P-LASHDOTZONE's place.
+- 2026-12-26, d27d24de4 replayed (full lists, data 172_test): P-HEATTAIL (rt_0524), P-SHREDSPIN (rt_0450), our P-SWARMSYNC code (rt_0530; sim-types' stands since the merge) match. P-WLLISTADD: cov_pair_104 goes on
+  from there to rt 2163 (P-WLIGNFIRST). P-SQUEEZELATE / P-FIGHTERCARRY: cov_pair_172 differs in one position frame only, rt 1742.
+- P-FIGHTERLEAKER's evidence was read wrongly: Ceramic 10493 of cov_pair_085 doesn't leak at 2460, a Gyrfalcon carries it since 2446 (P-FIGHTERSNATCHED). To test with RRBTD6_NO_FIGHTERLEAKER=1 and drop if nothing needs it.
+- P-PLANESUPGRADE (2026-12-26; now pubsync's twin P-UPGRADEPLANES, `RRBTD6_NO_UPGRADEPLANES`; VERIFIED-DECOMP TowerExpireOnParentUpgraded.TowerUpgraded 58.2 @0x1810e3360): any upgrade of a carrier Buccaneer destroys its planes; replaces the stand-in
+  that went by their display (4-x-x to 5-x-x only). _toplevel/x_chain_monkeybuccaneer rt 421. Replay pending.
+- P-MARKETADDS (2026-12-26, `RRBTD6_NO_MARKETADDS`; VERIFIED-DECOMP CentralMarketMutator.Mutate 58.2 @0x181032760): each Central Market adds 10% of a merchant's own round cash, ours multiplied 1.1 for each.
+  _toplevel/x_int_s_market rt 3253 (three markets: 260, not 266.2). Replay pending.
+- P-MTPZEROROT (2026-12-26, `RRBTD6_NO_MTPZEROROT`; VERIFIED-DECOMP ZeroRotationOnAbility.Activate 58.2 @0x181258bb0): Marked To Pop turns the Desperado to rotation 0. _complex/ability_desperado_040 rt 300
+  (that recording has no seed, so it differs from its first crit roll at rt 73 on; not a bug). Replay pending.
+- Checked and nothing to do (2026-12-26): IgnoreInsufficientPierce.FilterCollision (58.2 @0x180fe7000, Druid 5-x-x) refuses what CollideExtraPierceReduction's own filter already does (`pierce_tags_need`).
+  Found with a list of every behaviour class in the tower dumps that neither the code nor the extractor names: 24 of 387, the rest targeting modes and visuals by their names.
+- Replayed on 3cee775e9 (data 172_test, singles): rt_0367 (PHXCTATYPE), rt_0636 (LTSCRAPLATE) and x_int_s_market (MARKETADDS) match; x_chain_monkeybuccaneer (PLANESUPGRADE) goes from rt 421 to 615,
+  cov_pair_104 (WLIGNFIRST) from 2163 to 2182, cov_pair_085 (FIGHTERSNATCHED) from 2446 to 2638. rt_0272 (NECRODECAY) still differs, rt 4779. Not replayed: MTPZEROROT.
+  under Silas's / Jones's map-wide zone is drawn in the zone's turn, after all of the frame's hits, not at the pop. _toplevel/rt_0588 rt 2434. Replay pending.
+- 2026-12-26 (sim-combo2), merge of sim-types' fourth batch: one rule found twice stands once. P-SWARMSYNC: sim-types' code. P-SHAREDNOMOAB stands for P-SHAREDCANTMOAB, P-KINDROTBORN for P-MROTSPAWNSET,
+  P-ZONETWINBOTH for P-ZONETWINMOVED, sim-types' P-EATSTRIP for ours; P-IGNONE (`removed_props`, `contact_mutator`) stands for P-RBPFIRST (rt_0659 rt 958); P-VINESLOT covers P-LASHDOTZONE's place.
+- 2026-12-26: off by default, because only recordings show them (switch `RRBTD6_<NAME>=1`): P-NOAGESTAYS, P-SPENTLOOK, P-YOUNGLOOKALL, P-ADORASQUEEZEEND, P-SCRAPTRANCEORDER, P-FIGHTERCLEARED, P-WLZONENEXT. Each needs its place in the game's code before it goes on.
+- 2026-12-26: off by default, because only recordings show them (switch `RRBTD6_<NAME>=1`): P-NOAGESTAYS, P-BREWWEAPON, P-SPENTLOOK, P-YOUNGLOOKALL, P-ADORASQUEEZEEND, P-SCRAPTRANCEORDER, P-FIGHTERCLEARED, P-WLZONENEXT. Each needs its place in the game's code before it goes on.
+- P-PINTWIN and P-EATSTRIP put right (2026-12-26): sim-types' versions had replaced mine in 9f08ce22f and lost cov_pair_057 and rt_0618. A pin's signature (`pin_mutr`) now holds its Sentry's model and buffs
+  (P-PINSUBMODEL), and a stripped bloon eaten by a trap pays its layer without the Trojan's worth (rt_0618 rt 2783, rt_0647 rt 3867). Replay pending.
+  - Its replay still paid 8.6 too much at rt_0618 rt 2783: a trap now leaves out a marked Super Ceramic's additionalCash as well (P-TROJANNOEXTRA, BloonWorthMutator.Mutate @0x18153cd90). Replay pending.
+- 2026-12-26, later: of the eight, P-NOAGESTAYS (it takes in P-SPAREPIERCESTAYS' case and P-CHILLSHOTSTAYS, which is taken out; cov_pair_194 needs it), P-BREWWEAPON and P-SPENTLOOK are on (`RRBTD6_NO_<NAME>`), read in their functions; P-SCRAPTRANCEORDER is
+  P-TRANCESCRAPCOPY now; P-YOUNGLOOKALL, P-ADORASQUEEZEEND, P-FIGHTERCLEARED and P-WLZONENEXT stay off (`RRBTD6_<NAME>=1`), derived by process order or data. Their places in the 58.2 code:
+  - P-NOAGESTAYS: InstantDamageEmission.Process (58.2 @0x180f33bc0) collides once and clears its flag, Projectile.CollideBloon (@0x180fb0f30) ends only a shot left with less than 1 pierce, else RoundEnd (@0x180fb3870) does.
+  - P-BREWWEAPON: ProjectilesCreated (58.2 @0x180f8df30, @0x180f90080), inside the shot, calls UseBerserkerBrew / UseAcidicMixture (one function, @0x1810072e0), which at 0 runs Mutable.ApplyMutation at once.
+  - P-SPENTLOOK: UseBerserkerBrew (58.2 @0x1810072e0) at 0 runs Mutable.ApplyMutation inside the shot, and Weapon.UpdatedModel (@0x180f43470) calls CalcRateFrames.
+  - P-YOUNGLOOKALL: Simulation.Simulate 58.2 @0x180c0c130 runs the roots, ProcessRootObject @0x181279e00 a root's processes, in the order they were made, so each such weapon looks after the bloons' moves.
+    On by default again (2026-12-26, `RRBTD6_NO_YOUNGLOOKALL`): RootObject.Create @0x181280bb0 files an object with a process in the Sim's list once, as it is made (add_process @0x181281750
+    one that gets its first later), so every weapon newer than the bloon comes after its move, not the first alone. _toplevel/x_chain_druid rt 946.
+  - P-ADORASQUEEZEEND: Simulation.Simulate 58.2 @0x180c0c130 runs the roots, ProcessRootObject @0x181279e00 a root's processes, in the order they were made: the hold's mutator goes in the older bloon's turn, before the dart's AdoraTrackTarget.Process @0x180fa4420.
+    On by default again (2026-12-26, `RRBTD6_NO_ADORASQUEEZEEND`): RootObject.add_process @0x181281750 files a root once, at its first process, Mutable.ProcessMute @0x181276ef0 takes the
+    hold off there, and Target.get_IsValid @0x180d1aac0 finds the bloon free. cov_pair_051 matches with it, and cov_late_r135 goes from rt 653 to rt 2282.
+  - P-SCRAPTRANCEORDER: Simulation.Simulate 58.2 @0x180c0c130 runs the roots, ProcessRootObject @0x181279e00 a root's processes, in the order they were made; ScrapperBloonBehavior.Process @0x181300660, MermonkeyTrance.Process @0x1813036e0, on a copy as CopyMutatorsFrom @0x181275fb0 lists them.
+  - P-FIGHTERCLEARED: the planes' missile AttackModel has no RotateToTargetModel, so nothing turns it (58.2 data).
+  - P-WLZONENEXT: Simulation.Simulate 58.2 @0x180c0c130 runs the roots, ProcessRootObject @0x181279e00 a root's processes, in the order they were made, and AddBehaviorToBloonInZone enters new bloons in its own Process only (TestBehavior @0x180ce36d0).
+- P-AMMOSHARE (2026-12-26, `RRBTD6_NO_AMMOSHARE`; VERIFIED-DECOMP SniperAmmoSwapBehavior.DoAbility 58.2 @0x18118c460, ApplyToNearbyTowers @0x18118bb60): a Sniper x-5-x's Ammo Swap boosts the two closest other
+  Snipers of 0-2-0 or more too, 24 shots each. No recording has it in use (the ability starts toggled off); one is worth making: 0-5-0 with a 0-2-0 and a 0-4-0, Ammo Swap toggled on.
+- P-FMPOOLTRIM (2026-12-26, `RRBTD6_NO_FMPOOLTRIM`; VERIFIED-DECOMP Factory.Flush 58.2 @0x1829c94d0): the pool of carrier planes' FighterMovements is trimmed at a flush like every other pool, takes in planes
+  gone by a sale too, and is flushed (forced) at a round's end. x_chain_monkeybuccaneer rt 604: the plane made at 603 is a new object, its timer 15.
+- P-CAMOBLOCKBONUS (2026-12-26, `RRBTD6_NO_CAMOBLOCKBONUS`; VERIFIED-DECOMP Bloon.get_ReceivesCamoBonusDamage 58.2 @0x1812f72c0, RemoveCamoMutator.Mutate @0x18156bb20): a camo-stripping shot keeps its
+  +Camo damage on a bloon a Skywarden 4-x-x's CamoBlock covers. cov_pair_104 rt 2182 (five such hits in it do 3, four without CamoBlock 1).
+- P-SHARKDAMAGE (2026-12-26, `RRBTD6_NO_SHARKDAMAGE`; VERIFIED-DECOMP DamageMutator.Mutate 58.2 @0x1815a0130, every DamageModel under the tower): added damage (Biohack, a brew) reaches a Great White's thrash
+  too. cov_pair_085 rt 2637: 31, data 30. (A recording's `H <shot> <bloon> <health after> <pierce>` line gives each hit's damage.)
+- P-KIDSDAMAGED (2026-12-26, `RRBTD6_NO_KIDSDAMAGED`; VERIFIED-DECOMP AddBehaviorToBloon.Collide 58.2 @0x180fa6400, Bloon.WillDamageBloon @0x1812f66c0): an onlyIfDamaged effect (Ezili's burn) reaches no copy
+  of a bloon its hit destroyed. _toplevel/rt_0246 rt 3964 (shown at 4024).
+- P-LASHNOWDIST (2026-12-26, `RRBTD6_NO_LASHNOWDIST`, VERIFIED-DECOMP WindlashBehavior.AddWindMutator 58.2 @0x181379cd0 -> Bloon.IsBloonValidForPushback
+  @0x1812f28a0): a lash put on by a hit asks at the bloon's distance of now; only a copy's asks before its own Wind's push. _toplevel/rt_0022 rt 3088: a
+  Ceramic blown from 165.27 to 126.31 at 3082 is lashed within the entry's 10, so no second Wind, and is pushed at 3127, once past them.
+- 2026-12-26, single first differences (each `RRBTD6_NO_<NAME>`):
+  - P-LTLASHPUSH (VERIFIED-DECOMP WindlashBehavior.Process 58.2 @0x181379f40): a lightning bolt newer than a lash finds the bloon where the
+    lash's push left it, not where the frame began. rt_0022 rt 3127.
+  - P-BIRDEMPTYCLOSE (VERIFIED-DECOMP GyrfalconPattern.UpdateMovement 58.2 @0x1810f92b0): a Gyrfalcon that arrives at a bloon already gone
+    goes to its handler at once, without an idle draw. cmb1712 rt 305.
+  - (The bouncing bullet's height, cmb0410 rt 2571: the same as proof-hunt's P-INSTANTBOUNCEZ, which stays.)
+  - P-ARRIVEBLASTKILL (VERIFIED-DECOMP OnBloonDestroyEvent 58.2 @0x180facb50): a shot that arrives in the frame an older shot's explosion
+    destroys its Target goes off where the bloon died. cmb1227 rt 2802.
+  - P-SNATCHZ (VERIFIED-DECOMP Bloon.SetPath 58.2 @0x1812f4c10): a snatched bloon is carried at the height of the track point it will be
+    let go at. cmb0055 rt 769.
+  - P-CTSLAST (VERIFIED-DECOMP CrossTheStreamsSimBehavior.Process 57 @0x180e6f150): Cross the Streams goes by the time of its last explosion,
+    not by multiples of 30. dartling_400_400_mk rt 60.
+  - P-PHXARMSTYPE (as P-PHXHACKTYPE): a Phoenix gets its target type before its first turn from a Call to Arms cast after the summon in its frame (rt_0367 rt 3592), not from one on already (rt_0019 rt 3598).
+  - P-GRABKNOWN (P-BLOCKEDBONUS): a carried bloon's Camo bonus under a Skywarden's CamoBlock is known, the hold has its place in the
+    list. lg_59 rt 8334.
+  - P-GROWBLOCKEACH (VERIFIED-DECOMP AddBehaviorToBloonInZone.TestBehavior @0x180ce36d0): each Grow Blocker Village in range puts its own
+    GrowBlock on, which moves where later effects go in the list. lg_06 rt 4463, 4518 (the newer acid's interval counts).
+  - P-LTTHAWWIND (process list order): a bolt that pops the frozen layer of a bloon under a newer Wind: the Wind blows the rest in that
+    frame. druid_402 rt 2866.
+  - P-SIBBLOCKKIDS (VERIFIED-DECOMP MoveWithAirUnit.Attatched 58.2 @0x1813591d0): siblings a snatch's mutator reached make no copies
+    either while it is on. lg_46 rt 8976.
+  - P-THUNDERADDOLD (Mutable.AddMutator 58.2 @0x181275420; HYPOTHESIS: same priority): P-THUNDERSLOWADD only for a tower that had such a mutator
+    before the cast, a Skywarden 4-x-x's DamageBasedAttackSpeed (rt_0122 rt 1017). cmb1266 rt 667: a Dartling 1-0-3's first 40 pellets with over
+    8 frames of flight under Thunder Charge all end within 182. Windlash's arrows (cmb0018) go by their own rule.
+- P-BIRDBEFORELEAK narrowed (2026-12-26): only when the bird comes to its target this frame with the leaking bloon in its claws' reach (`bird_arrives`,
+  UpdateMovement 58.2 @0x1810f92b0). Without that it moved older bloons too early: more_combo7/cmb3629 rt 2845, more_combo1/cmb0877 rt 2290,
+  more_combo2/cmb1284 rt 1595, more_combo5/cmb2655 rt 1152.
+- P-BOOSTFIRST (2026-12-26, data only, game_data 173, from the 58.2 model): Glue Strike's DamageBoost is listed before its Embrittlement (both pass 0), the
+  extractor had them the other way round. Each new mutator goes to the middle of the list (SortedListLite.Add @0x1825c0700), so the order of all four differed:
+  cov_bosses/dreadbloon_elite_t5 rt 1260, [Stun, Glue, Corrosive, Embrittlement, CarpetSpikes, DamageBoost]. Ten projectiles change, all Glue Strike / Storm.
+- 2026-12-25: six rules from the recordings nobody owned (proof-hunt batch 6). Each is VERIFIED-DECOMP (58.2) and on by default; switch `RRBTD6_NO_<NAME>`:
+  - P-INSTANTBOUNCEZ (Instant.SetTarget @0x180fe8060, Process @0x180fe79d0): a bouncing hitscan shot whose next bloon goes in that frame ends at
+    the bloon's height too. sniper_250_t62 rt 744.
+  - P-SEEKERLIFT (Emission.BaseEmit @0x180f2dd80): a seeker made by a hit has the hit bloon as Target, so its last explosion is raised as in
+    P-DEADLIFT. brickell_l20_t60 rt 1766.
+  - P-BORNBLOCKER (CollisionChecker.Process @0x181271b20): a steered shot's first pass still meets the map's obstacles.
+    sniper_paragon_auto_hi_r40 rt 2401.
+  - P-STRONGDEADLEAD (BloonManager.GetGlobalBest @0x18130aac0): the frame's Strong leader destroyed since is no leader; the segments' lists
+    decide. ch_paragon_sniper rt 2319.
+  - P-MTPMISSEDKEPT (MarkedToPop.Activate @0x181170a10, Process @0x1811713e0): Marked to Pop's weapons keep their missed-frame fraction for the
+    next use. desperado_250_t62 rt 1014, desperado_052_t62.
+  - P-SPEEDTRACK (ProjectileSpeedSupportMutator.Mutate @0x1810ad450): a projectile speed buff (Ezili's Totem, Primary Training) scales the
+    AdoraTrackTargetModel's speeds and acceleration too. rt_0026 rt 1789: a 0-0-5 Ace's homing darts go 11.042 a frame, not 9.583.
+- P-RATEZONENOW (2026-12-26, `RRBTD6_NO_RATEZONENOW`; VERIFIED-DECOMP ActivateTowerSupportZone.Activate 58.2 @0x181145400, Process @0x181145d80): an ability zone's
+  mutator (Rallying Roar, Thunder Charge) makes a Desperado's rate new in the zone's own Process, after that frame's towers and shots, not at the tower's next turn.
+  cov_map_cornfield_r78 rt 6293 (22 frames, not 20). Replay pending.
+- P-LTKIDORDER (2026-12-26, `RRBTD6_NO_LTKIDORDER`; VERIFIED-DECOMP Lightning.Process 58.2 @0x180ff06d0, one process list): the children a lightning bolt's hit makes
+  are listed before those of damage-over-time ticks newer than the bolt. _toplevel/rt_0431 rt 3481. Replay pending.
+- P-CDREFRACTURBO (2026-12-26, `RRBTD6_NO_CDREFRACTURBO`; VERIFIED-DECOMP Entity.AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, as P-CDREFRACSAME): a projectile boost ending
+  (Biohack) leaves Turbo Charge's cooldown as it is, its model has no projectile. _toplevel/rt_0104 rt 3829. Replay pending.
+- P-LTTRANCEPREV (2026-12-26, `RRBTD6_NO_LTTRANCEPREV`; VERIFIED-DECOMP MermonkeyTrance.Process 58.2 @0x180fbf560, a root of its own): a bolt that is older than its
+  target's Trance hits it where the last frame left it. _toplevel/rt_0260 rt 3456. Replay pending.
+- P-LTSCRAPBOLT (`RRBTD6_NO_LTSCRAPBOLT`): P-LTSCRAPLATE's order also when the hold's step waited for an older bolt (P-SCRAPAFTERBOLT). cov_map_coveredgarden_r40 rt 5656. Replay pending.
+- P-ICEFRAGIMMUNE (`RRBTD6_NO_ICEFRAGIMMUNE`; VERIFIED-DECOMP ChangeDamageTypeMutator.Mutate 58.2 @0x181156030): an ice fragment made during Silas's Frostbite has no immunities to meet. cov_map_highfinance_r78 rt 844, cov_map_floodedvalley_r78 rt 4222. Replay pending.
+- P-SUBKEEPZ (`RRBTD6_NO_SUBKEEPZ`; P-CREATEKEEPZ's Map.CreateArea, which moves no towers): a Sentry under a window made again keeps its height. cov_map_coveredgarden_r78 rt 6278. Replay pending.
+- P-GALVBOUNCE (`RRBTD6_NO_GALVBOUNCE`; VERIFIED-DECOMP process order): a galvanized bloon turns a shot after the shot's own delayed bounce of that frame. _toplevel/rt_0495 rt 913. Replay pending.
+- P-DESTROYDOTTWIN (`RRBTD6_NO_DESTROYDOTTWIN`; VERIFIED-DECOMP DamageOverTime.UpdatedModel 58.2 @0x181324460 and Bloon.RemoveAllMutators): a MOAB popped in two Druids' vine zones ticks once more on its first child. _toplevel/rt_0383 rt 1785, 2078. Replay pending.
+- P-BIRDTURNSHUT (`RRBTD6_NO_BIRDTURNSHUT`; P-BIRDSHUTLAST, DelayedShutoff.Process 58.2 @0x181047900): a bird flying in its own turn still moves in the frame its handler's shut-off begins. cov_pair_085 rt 2754. Replay pending.
+- P-RATEZONENOW put right (2026-12-26): the zone made at the cast has its turn after the bloons older than it have moved, so the rate goes by their new spots (cov_map_cornfield_r78 rt 893, which the first version broke). Replay pending.
+- P-CAMOBLOCKSLOT (`RRBTD6_NO_CAMOBLOCKSLOT`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, BehaviorMutator.MutateFromCache @0x1812703c0, BloonModel.Clone @0x1814b6bf0, which leaves out isCamoBlocked,
+  +0x93): CamoBlock goes on at its place in the mutator list, and the +Camo damage only counts on such a bloon while no other mutator is behind it. cov_pair_104 rt 2219. Takes the place of the switched-off UNCAMOTAG. Replay pending.
+- P-NECRONEXTCUR (`RRBTD6_NO_NECRONEXTCUR`; VERIFIED-DECOMP NecromancerTargetTrackWithinRange.GetTargets 58.2 @0x1810fd170): with bloons about but none short of the path's end, the undead's next path is
+  the one after the current, not the one looked at. Replaces P-NECRONEXTPATH. _toplevel/rt_0272 rt 4779 -> matches.
+- P-BIRDEMPTYCLOSE (`RRBTD6_NO_BIRDEMPTYCLOSE`; VERIFIED-DECOMP GyrfalconPattern.UpdateMovement 58.2 @0x1810f92b0): a Gyrfalcon whose last carried bloon others popped, within snapDistance of its next target, takes
+  its handler as target for the cooldown, so no idle time is drawn. more_combo3/cmb1712 rt 305.
+- P-SNATCHSIBPOP (`RRBTD6_NO_SNATCHSIBPOP`; as P-SNATCHSIB, P-HELDPOP): a bloon a sibling's Gyrfalcon snatch holds for a frame keeps that hold through its own pop in place. more_combo1/cmb0714 rt 1049.
+- P-BIRDIDLESEG (`RRBTD6_NO_BIRDIDLESEG`; VERIFIED-DECOMP GyrfalconPattern.GetDestinationPathSegment 58.2 @0x1810f51c0, UpdateMovement @0x1810f92b0): a Gyrfalcon's destination segment can be on an inactive
+  path (AncientPortal's PathBoss), and a bloon short of that segment's end is hit, not carried. more_combo2/cmb1395 rt 559.
+- P-STRIPDOTPOP (sim-types' version kept) should give more_combo1/cmb0961 rt 849 too: YellowRegrow 6065, acid of 759, stripped and popped by one suction at 795. Replay pending.
+- P-BIRDINSTANTFIRST (`RRBTD6_NO_BIRDINSTANTFIRST`; VERIFIED-DECOMP InstantDamageEmission.Emit @0x180c61020, as P-SPIRITINSTANT): an older tower's instant hits land before the Gyrfalcon's
+  turn, so a Splash they leave is where the bloon was before the snatch. more_combo7/cmb3629 rt 2844.
+- P-BIRDTURNLEAKER (`RRBTD6_NO_BIRDTURNLEAKER`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180c0c130, narrows P-BIRDTAKESLEAKER): a Gyrfalcon that has had its turn this frame doesn't stop
+  its target leaking. more_combo2/cmb1443 rt 2344.
+- P-HELDLAYERS (`RRBTD6_NO_HELDLAYERS`; VERIFIED-DECOMP BloonDegradeStepper.UpdateDamageResult 58.2 @0x181308e40, as P-BIRDLAYERS): any tower's hit on a bloon a Gyrfalcon holds takes the
+  never made siblings' layers off its mutators too, so a stun or slow of few layers goes. more_combo5/cmb2632 rt 1619.
+- P-CDREFRACSUMMON (2026-12-26, `RRBTD6_NO_CDREFRACSUMMON`; VERIFIED-DECOMP AbilityCreateTowerModel.IsEqualAfterReferenceCheck 58.2 @0x1815b95d0,
+  AddAcidicMixtureToProjectileMutator.Mutate @0x181504640, Entity.AddBehaviorsOrUpdateModels @0x1812735f0; GetDescendants stops at nested TowerModels): a brew
+  on or off doesn't round the cooldown of an ability that only makes a tower (Lord Phoenix, more_combo1/cmb0702 rt 892). Replay pending.
+- P-CDREFRACBREWSAME (2026-12-26, `RRBTD6_NO_CDREFRACBREWSAME`; same places): nor that of P-CDREFRACSAME's abilities without a projectile. Not Dan D'Monke's Transform (turbo with a morph): _toplevel/rt_0526 rt 2797 lost its match on f22d3518f by it. Replay pending.
+- P-BIRDKIDCARRY (2026-12-26, `RRBTD6_NO_BIRDKIDCARRY`; VERIFIED-DECOMP CarryProjectile.OnDestroy 58.2 @0x181320a10): Icicles of children a Gyrfalcon's hit
+  made and destroyed go in the same frame. more_combo2/cmb1332 rt 2800. Replay pending.
+- P-RATENOWVAGRANT (2026-12-26, `RRBTD6_NO_RATENOWVAGRANT`; VERIFIED-DECOMP VagrantWeaponBehavior.GetRate @0xcb69e0, as P-RATEZONENOW): the rate worked out as an
+  ability's zone comes or goes counts Vagrant's towers and bloons afresh. cov_pair_036 rt 595 (83 frames, not 85), which P-RATEZONENOW had broken; replay pending.
+- P-ZONEFROZENTRANCE (2026-12-26, `RRBTD6_NO_ZONEFROZENTRANCE`; BM lines, SlowBloonsZone.BloonExit 58.2 @0x1810c1050): a bloon frozen while a trance pulls it out of the
+  zone it was made in loses the zone's slow. more_combo7/cmb3916 rt 1652 / 1816; replay pending.
+- P-WLEXITCOPY (2026-12-26, `RRBTD6_NO_WLEXITCOPY`; VERIFIED-DECOMP Mutable.CopyMutatorsFrom 58.2 @0x181275fb0, WindlashBehavior.Attatched @0x181372df0): the copies a zone's exit tick
+  makes of a lashed bloon in the wind start with windActive on, as a burn's do (P-WLDOTCOPY). _toplevel/rt_0431 rt 3790 / 3822; replay pending.
+- P-ZONESPAWNTWIN (2026-12-26, `RRBTD6_NO_ZONESPAWNTWIN`; VERIFIED-DECOMP DamageOverTime.UpdatedModel 58.2 @0x181324460, as P-ZONETWIN): a bloon sent into two Druids' vine zones at once burns in the
+  order the first Druid's zones took it in; P-ZONESPAWNORDER's numbers had undone that. _toplevel/rt_0383 rt 3877; replay pending.
+- P-INSTANTLATEKILL (2026-12-26, `RRBTD6_NO_INSTANTLATEKILL`; VERIFIED-DECOMP Instant.Process 58.2 @0x180fe79d0, as P-DOTKILLLATE): a shot that sits on its Target (InstantModel with destroyIfInvalid)
+  lasts one frame more when a behaviour newer than the shot destroys that bloon. more_combo7/cmb3583 rt 2815; replay pending.
+- P-SCRAPBEFOREEJECT (2026-12-26, `RRBTD6_NO_SCRAPBEFOREEJECT`; VERIFIED-DECOMP Bloon.Degrade 58.2 @0x1812f0160, its last loop is PostDegrade; Bloonscrapper.HasRoom @0x18102bfd0 reads the scrap): the scrap
+  of a pop is added, with its three draws, before the pop's copies are ejected. _toplevel/rt_0321 rt 2794 (the draw streams agree; 17.855 between the two landing places is the first against the fourth draw); replay pending.
+- P-KNOCKWAITWIND (2026-12-26, `RRBTD6_NO_KNOCKWAITWIND`; VERIFIED-DECOMP Wind.Collide 58.2 @0x18101ddd0, RemoveMutatorsById @0x181277360 ends in ApplyMutation): a wind that hits a knocked back bloon with a lash's
+  Wind waiting takes the knockback off first, so the lash's Wind draws the distance and the new one only sets the speed. _toplevel/rt_0147 rt 3425; replay pending.
+- P-DRONECOPYUNFILED: dropped 2026-12-26, its replay changed nothing at more_combo4/cmb2211 rt 2308 (see open-issues.md).
+- P-CHARGEPATHOFF (2026-12-26, `RRBTD6_NO_CHARGEPATHOFF`; VERIFIED-DECOMP GetValidExitPaths' MoveNext 58.2 @0x1812b7fa0): Sauda's Sword Charge makes no blade on an inactive path that is
+  among the tracks only for a boss or a Gyrfalcon. _toplevel/rt_0665 rt 922; replay pending.
+- P-MAGNETPOINT: dropped 2026-12-26, its replay changed nothing at more_combo7/cmb3712 rt 1806 (see open-issues.md).
+- P-LANDEDDOT (2026-12-26, `RRBTD6_NO_LANDEDDOT`; VERIFIED-DECOMP MoveWithWind.Process 58.2 @0x18135a620, OnDestroy @0x18135a5f0, Bloon.Process @0x1812f42b0): a tick behind the wind
+  still counts on the frame the wind sets the bloon down in a covered stretch. _toplevel/rt_0431 rt 4110; replay pending.
+- P-COMANCHESPIN (first build turned the mini twice at retake/cmb2368 rt 1291; put right the same day, replay pending) (2026-12-26, `RRBTD6_NO_COMANCHESPIN`; VERIFIED-DECOMP RootObject.add_process 58.2 @0x181281750, ComancheDefence.Process @0x181039080): a mini-helicopter
+  called in on a frame Geared's gear turns is turned with it at once when its Heli is older than the gear's first turn. retake/cmb2368 rt 1291; replay pending.
+- P-TRANCEWINDSPOT (2026-12-26, `RRBTD6_NO_TRANCEWINDSPOT`; VERIFIED-DECOMP MermonkeyTrance.Process 58.2 @0x180fbf560, MoveWithWind.Process @0x18135a620, as P-BIRDTRANCESPOT): what is newer than a
+  bloon's Trance and older than its Wind finds it where the Trance has just put it. _toplevel/rt_0147 rt 2195 (the shot's lerp solved for its target); replay pending.
+- P-ARROWEXHAUST (2026-12-26, `RRBTD6_NO_ARROWEXHAUST`; VERIFIED-DECOMP Projectile.Exhausted 58.2 @0x180fb1b00, Windlash.Collide @0x18101e160; as P-EXHAUSTFIRST): what the pass's spent shots
+  leave is made before a later shot's Windlash arrows. cov_late/cov_late_r135 rt 2282; replay pending.
+- P-LEAKVALID (2026-12-26, `RRBTD6_NO_LEAKVALID`; VERIFIED-DECOMP TrackTarget.IsBloonValid 58.2 @0x18101a2d0, as P-LATEKILLVALID): an AdoraTrackTarget shot doesn't keep a Target that leaks in the frame the shot
+  hit it, and looks for another. more_combo2/cmb1303 rt 1661; replay pending.
+- P-WLCOPYFIRSTWAIT (2026-12-26, `RRBTD6_NO_WLCOPYFIRSTWAIT`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, as P-WLFIRSTWAIT): a blown copy with a lash in front of its Wind goes on at the lash's speed once its
+  mutators are applied again (a pop). more_combo/cmb2507 rt 788; replay pending.
+- P-UCAVRESYNC (2026-12-26, `RRBTD6_NO_UCAVRESYNC`; VERIFIED-DECOMP UCAV.Activate 58.2 @0x1811a1af0, as P-UAVRESYNC): the UCAV takes Etienne's UAV away as it is used, so his drones lose his range buff a frame earlier than by a
+  new UAV. more_combo6/cmb3322 rt 1486. The UCAV's own support is a second change a frame later, and both count: as it first was (the first alone) nine Etienne recordings with the swarm
+  made in the UCAV's frame newly differed (etienne/etienne_l10_r40 rt 557). Replay of the corrected rule pending.
+  - P-WINDPLACENOW (VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700): a Wind takes its place in the mutator list as it is put on, not at the
+    list's next change. lg_39 rt 4480 (shown at 4486: the first difference before is a rounding).
+  - P-GRABSEQ (our bookkeeping, no rule of the game's): the hold's entry has its own number, so a lash's place between it and a CamoBlock is
+    kept. lg_59 rt 8334.
+  - P-WLADDPUSH (VERIFIED-DECOMP Bloon.AddMutator 58.2 @0x1812eec30, as P-WLDYING): a shot's mutator applies the lash's waiting Wind before its
+    damage, so the children start from the pushed spot. rt_0022 rt 3226.
+  - P-WINDDOTTIEPLACE (VERIFIED-RECORDING, the process list's order as P-WINDDOTPLACE): a tick put on in the wind's own frame, but before it, has its
+    place among the scrapper's chips too. lg_06 rt 6464.
+  - P-SEEKLASHED (VERIFIED-DECOMP Path.Process 58.2 @0x1812af4b0, as P-SEEKSNATCHED; off / on: rt_0022 differs from rt 3263 / matches): a bloon its own lash pushes this frame is
+    still on its segment for a homing shot's new search. rt_0022 rt 3262.
+  - P-ZONEFROZENHELD (VERIFIED-DECOMP Zoned.Process / IsInZone 58.1 @0x1829b7710 / @0x1829b72e0, SlowBloonsZone.FilterBloon @0x180d91ad0: a tracked bloon is tested for destroyed, distance, cone and filter only, stopped or held or not; P-ZONEFROZEN's evidence too; off / on: lg_39 differs from rt 4486 / 4570): a copy frozen in the Bloonscrapper lets go of the zones it was
+    made in once they have met it. lg_39 rt 4370.
+  - P-GRABFIRST (VERIFIED-RECORDING, BM lines, the list's order as SortedListLite.Add 58.2 @0x1825c0700; off / on: lg_59 differs from rt 8338 / matches): the stand-in of a bird's hold
+    doesn't run out the frame after the snatch, so it keeps its place in the list. lg_59 rt 8323.
+  - Merge of 2cf0d1e33: P-GROWBLOCKEACH was written twice; the one from the decompile stays, on by default (`RRBTD6_NO_GROWBLOCKEACH`; `RRBTD6_GROWBLOCKEACH=1`
+    is gone). P-WINDDOTTIEPLACE is now pubsync's P-WINDTIEPLACE (`RRBTD6_NO_WINDTIEPLACE`), the same rule. P-GROWBLOCKSTRIP and P-PHXCHARGETYPE stay off by default.
+- P-PHXCHARGETYPE, rewritten and on (2026-12-26, VERIFIED-DECOMP ActivateTowerSupportZone.Activate 58.2 @0x181145400, AddMutator @0x181145920, Zoned.Process
+  58.1 @0x1829b7710; `RRBTD6_NO_PHXCHARGETYPE`; off / on: lg_81 differs from rt 3593 / 6797): an ability's zone cast before the summon in its frame meets the new Phoenix ahead of its
+  first turn, which gives it its target type (P-PHXFIRSTMODEL, P-NEWZONEFIRST). lg_81 rt 3593. The old one looked for the buff, which isn't on it by then.
+- P-CRATEPLACE (2026-12-26, `RRBTD6_NO_CRATEPLACE`, process list order, Simulation.Simulate 58.2 @0x180c0c130, recording-backed as P-OVERTIMEPLACE): a volley a
+  projectile's exhaust began (the Supply Drop crate's Collectables) goes on in that projectile's place, before a tower made after it. PO lines:
+  dreadbloon_elite_t5 rt 1874, dreadbloon_t4 rt 795. After it every pooled object was another one, so the Sniper Paragon's shrapnel drew other targets
+  (its random seed is the object's old emmisionIndex): dreadbloon_elite_t5 2917, dreadbloon_t4 1310. Not replayed yet.
+  How to find such: RRBTD6_POLOG against the PO lines, objects told apart by replaying the pool (an address comes back for new objects too).
+- P-OVERTIMECHAIN (2026-12-26, `RRBTD6_NO_OVERTIMECHAIN`, process list order as P-DEFERCHAIN): an EmissionOverTime with a place of its own also waits
+  behind an older Attack of another tower that waits. vortex_elite_t5 rt 3988: three Paragons bought in one frame (stamp 44), the Wizard's Attacks
+  waited for a tower of 131 and the Sniper's crate didn't, so it took the Wizard's three draws. Not replayed yet.
+- P-BIRDBEFORELEAK, second step (2026-12-26): a bird without a target may pick a bloon and come to it in one turn (cov_powers_3 rt 2540, its cooldown just
+  up), so then the leaking bloon must be within one step + the claws of the bird itself. Build e4e79b52d without this: cmb3629, cmb0877, cmb1284 and
+  cmb2655 match, cov_powers_3 not. Those four have a target too far off (3629) or carry bloons back (the others).
+- 2026-12-26: P-STRIPTWINDUE (`RRBTD6_NO_STRIPTWINDUE`; VERIFIED-DECOMP Bloon.RemoveAllMutators 58.2 @0x1812f46c0, DamageOverTime.UpdatedModel @0x181324460, OnDestroy @0x181324270): a MOAB-class pop takes the mutators off one by one, so the
+  burn of two Druids' Middle zones goes over to the second's model (triggerImmediate: lastTick far back) and is due as it is destroyed. rt_0383 rt 1786 and six more pops there: first Ceramic 5 of 10. Replayed (cd36), nothing newly differs: rt_0383 1786 -> 3878.
+- 2026-12-26: P-ZONEOLDPLACE (`RRBTD6_NO_ZONEOLDPLACE`; VERIFIED-DECOMP RootObject.add_process 58.2 @0x181281750, remove_process @0x181281a70): an object enters the process list once (processAdded; only Destroy clears it), so an ability
+  zone used again ends at its first use's place, before every tower made since, which loses the buff a frame before older towers. cov_late_r135 rt 4211 (Pat's second Roar, a Lord Phoenix's shot). The same holds for any
+  behaviour that adds its process as it is used and is not destroyed after it: not looked at for others. Replayed (cd36), nothing newly differs: cov_late_r135 4211 -> 5631.
+- 2026-12-26: P-EATNOEXTRA (`RRBTD6_NO_EATNOEXTRA`; as P-TROJANNOEXTRA, BloonWorthMutator.Mutate 58.2 @0x18153cd90): a trap that eats a Super Ceramic marked by a Trojan isn't paid its 86 extra either. rt_0618 rt 2783. Replayed over 7,889 (cd36 against cd35), nothing newly differs: Had no effect in cd36 (it asked for worth > 0); condition corrected after it.
+- 2026-12-26: P-MINIHELITURN (VERIFIED-RECORDING, HM lines): a mini Comanche made on a turning area has its facing turned in that frame too, not only its place. retake/cmb2368 rt 1291 / 1293. Replayed over 7,889 (cd36 against cd35), nothing newly differs: retake/cmb2368 1293 -> 3509. Off by default (recordings only): `RRBTD6_MINIHELITURN=1`.
+- 2026-12-26: P-WLPOPOLDBOLT (VERIFIED-RECORDING, process order): P-WLPOPSTEP doesn't hold for a galvanized bolt older than the bloon: its own Process comes after the hit in that frame. rt_0143 rt 1719. Replayed over 7,889 (cd36 against cd35), nothing newly differs: rt_0143 1719 -> 1751. Off by default (recordings only): `RRBTD6_WLPOPOLDBOLT=1`.
+- 2026-12-26: P-ACIDDEEP (`RRBTD6_NO_ACIDDEEP`; VERIFIED-DECOMP AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640): the dip's Lead popping also reaches what a shot's effects, state emits and Chilled shards make (an Icicle on a DDT). cov_late_r163 rt 3697. Replayed over 7,889 (cd36 against cd35), nothing newly differs: cov_late_r163 matches.
+- 2026-12-26: P-BOUNCEPSI (`RRBTD6_NO_BOUNCEPSI`; as P-INSTANTPSI, Target.get_IsValid 58.2 @0x180d06b60): a Sniper's bullet whose bloon Psi holds bounces from its own place, not the bloon's. cov_pair_048 rt 3396. Replayed over 7,889 (cd37 against cd36), nothing newly differs: cov_pair_048 matches.
+- 2026-12-26: P-SPEEDTRACKCOPY (`RRBTD6_NO_SPEEDTRACKCOPY`; ProjectileSpeedSupportMutator.Mutate @0x1810ad450 scales accelerationFrames +0x50 only, AdoraTrackTargetModel.Clone @0x1815091e0 remakes it from +0x4c): under Ezili's Totem (a rate mutator after the speed one) homing shots keep the model's acceleration. update58/rt_0026 rt 2109, 2138. Replayed over 7,889 (cd37 against cd36), nothing newly differs: update58/rt_0026 2138 -> only rounding left (rt 25).
+- 2026-12-26: P-WINDDOTGROWCOPY (`RRBTD6_NO_WINDDOTGROWCOPY`; as P-WINDDOTGROW and P-WINDGROWCOPY): a blown copy's Grow also runs before the burns copied with it, which keep the parent's older number. update58/lg_39 rt 4570. Replayed over 7,889 (cd37 against cd36), nothing newly differs: no recording changes, lg_39 still differs at 4570.
+- 2026-12-26: P-WLCHILL (`RRBTD6_NO_WLCHILL`; Chilled.Collide 58.2 @0x180fb9180 adds its stage with Mutable.AddMutator): a Windlash Wind waiting for the bloon's list to change (P-WLNESTED) also goes as a Chilled stage comes or ends. rt_0671 rt 2088. Replayed over 7,889 (cd37 against cd36), nothing newly differs: rt_0671 matches.
+- P-HELISLOTORDER (2026-12-26, `RRBTD6_NO_HELISLOTORDER`; VERIFIED-DECOMP HeliGroupOffset.Update 58.2 @0x18136c380, TowerDestroyed @0x18136c2f0, over P-TOWERSLOTS): helicopters
+  and Etienne's drones take their places round the target in the tower factory's order (a flush puts the last tower into a gone one's place), worked out
+  only when one of the group comes or goes. more_combo7/cmb3714 rt 2811; replay pending.
+- P-ACIDLATE (2026-12-26, RRBTD6_NO_ACIDLATE; P-TRACKLATE for an acid attack's points; RootObject.add_process 58.2 @0x181281750, TargetTrackOrDefaultAcidPool.Initialise
+  @0x181131e70): an Alchemist's pool points are shuffled in their Attack's own turn, behind later towers whose Attacks are older. lg_81 rt 6795. In 0309b93c8 (full comparison 2026-12-26: nothing newly differs).
+- P-SLOWREACHSLOT (2026-12-26, RRBTD6_NO_SLOWREACHSLOT; P-SPEEDSLOT's list, BehaviorMutator.MutateFromCache 58.2 @0x1812703c0, TravelStraitSlowdownModel.Clone @0x181550320):
+  under Thunder Charge a Dartling x-x-3+'s pellets reach frames x the new speed when any older mutator stands behind the speed one, with the life of the
+  ranges before the last one only. cov_par_icemonkey_high rt 909 (180, all pellets of 895 to 1490). Later first difference only. In 0309b93c8 (full comparison 2026-12-26: nothing newly differs).
+- P-INSTANTDOTLATER (2026-12-26, RRBTD6_NO_INSTANTDOTLATER; Instant.Process 58.2 @0x180fe79d0, creation order): an instant shot whose target a newer
+  DamageOverTime takes in the same frame still goes to it and expires a frame later. cov_par_druid_low rt 521. Not replayed yet.
+- P-YOUNGLOOKALL is on now (RRBTD6_NO_YOUNGLOOKALL): Weapon.Process (58.2 @0x180f41f80) has Attack.ClearTarget and FindTarget run for each ready weapon.
+  _toplevel/x_chain_druid matches with it.
+- cmb0758 rt 3193 again: not a rule (Darkshift.OnDestroy @0x18115a500 destroys its appearEffect, whose pooled object is a shot by then).
+- P-CHILLSHOTSTAYS is on now (RRBTD6_NO_CHILLSHOTSTAYS): InstantDamageEmission.Process (58.2 @0x180f33bc0) has its shot collide once and never touches it again, so
+  without an AgeModel only its pierce ends it. _toplevel/rt_0450 matches with it.
+- P-SHAREDCD (2026-12-26, `RRBTD6_NO_SHAREDCD`; VERIFIED-DECOMP Ability.Activate 58.2 @0x1811248c0, Initialise @0x181126160, OnDestroy @0x181126a60,
+  Simulation.GetSharedAbilityCooldown @0x180bf3270): AbilityModel.sharedCooldown (true in the 58.2 data for ComortaratedStrike, Emergency Unlock and Legend
+  of the Night): using one gives every other tower's ability of the same displayName its cooldown, whoever owns the tower; a new one starts on the longest
+  running, or without another on what the last one had left as it was sold. AbilityModel.dontShowStacked (ComortaratedStrike, Emergency Unlock, the two Zone
+  abilities, Tsar Bomba): no number on the button (StackedAbilityButton.UpdateButton @0x180ed6680). The names stand in the code; no data step.
+  ComortaratedStrikeSimBehavior.activatedAtForPlayer is written only, by all its decompiled methods.
+- P-STACKKEPT (2026-12-26, `RRBTD6_NO_STACKKEPT`; VERIFIED-DECOMP IncreaseAttackSpeedWhileAttacking.Process 58.2 @0x18105e8a0, AddBehaviorsOrUpdateModels
+  @0x1812735f0): the Druid Paragon's main Attack is the one its Druid had, older than the stack's behaviour, so the stack goes 30 frames after its throws and 31
+  after the new Spawner's. _zz_ph2/cov_par_druid_high rt 1555 (ten resets agree): MATCH, DIFF with it off.
+- P-EMPTYRAISEROUND (2026-12-26, `RRBTD6_NO_EMPTYRAISEROUND`; VERIFIED-DECOMP BurstWeapon(IncreasingArc)Behavior.Process @0x180c6cb20): the point a burst weapon empties its
+  clip at is worked out from the tower raised in display space and back, with those roundings. _toplevel/rt_0420 matches with it.
+- P-BIRDINSTANT (2026-12-26, `RRBTD6_NO_BIRDINSTANT`; as P-SPIRITINSTANT, creation order): the older towers' instant shots of a frame hit before a Gyrfalcon's
+  turn in it. _toplevel/rt_0074 rt 3673: matches with it.
+- P-CHARGEOFFPATH (2026-12-26, `RRBTD6_NO_CHARGEOFFPATH`; VERIFIED-DECOMP PathManager.GetValidExitPaths, SwordCharge.CreateBaseProjectiles 58.2 @0x181190490):
+  Sauda's Sword Charge starts no projectile on a path that is off but in our track list. _toplevel/rt_0665 rt 922 (Ancient Portal; first difference now 1117).
+- P-CURVYSPEED (2026-12-26, `RRBTD6_NO_CURVYSPEED`; VERIFIED-DECOMP ProjectileSpeedMutator.Mutate 58.2 @0x181152130): Thunder Charge's + 200 speed is on
+  a TravelCurvyModel's shots too (Rocket Storm). cov_paragons/cov_par_druid_high rt 897 (first difference now 1570, bloons 3479).
+- P-INSTANTHELDSTART (2026-12-26, `RRBTD6_NO_INSTANTHELDSTART`; VERIFIED-DECOMP Instant.SetTarget 58.2 @0x180fe8060, Process @0x180fe79d0): an Instant shot
+  made on a Target that isn't valid (held by Psi, an invulnerable boss) goes back to its eject point in its first Process. _toplevel/rt_0416 matches (a build of 2026-12-26 11:35).
+- P-STACKPUTOFF (2026-12-26, `RRBTD6_NO_STACKPUTOFF`; VERIFIED-DECOMP IncreaseAttackSpeedWhileAttacking.UpdateRate 58.2 @0x18105ea50): an attack that waits for a
+  later tower's older ones also has the rate its tower's stack got in that frame. cov_paragons/cov_par_druid_mid rt 394 (first difference now 516).
+- P-AGAINSHARED (2026-12-26, `RRBTD6_NO_AGAINSHARED`; VERIFIED-DECOMP BloonExit 58.2 @0x181046290, as P-VINESHARED): a Druid's zones made again
+  (P-ZONESTAMP) take every mutator of their ids off, another Druid's too. cov_paragons/cov_par_druid_high rt 90 (first difference 91, now 1055).
+- P-INSTANTDOTLATER also in the pass that drops such a shot before its move, and in the one of the frame after. cov_par_druid_low rt 521 still differs.
+- Harness: P-DEFEATCHOICE (`RRBTD6_NO_DEFEATCHOICE`): the defeat screen's Continue and Restart are pressed in ours too, and nothing starts until the
+  round's time moves again. _toplevel/defeat_continue rt 1754, defeat_restart: both match.
+- Harness: P-NOTREACHED (towers whose turn never came: play_mkCheaperSolution_on), P-SELLLIST (tower numbers after a sale go by the game's list: test_multi_sell).
+  _toplevel/test_round_actions: its Village was refused, which that old recorder didn't write; with a `# refused 2` line it matches in full.
+- P-SHUTOFFBEFORE (2026-12-26, `RRBTD6_NO_SHUTOFFBEFORE`; VERIFIED-DECOMP AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, DelayedShutoff.Process @0x181047900): an attack
+  made after Biohack was cast (a form of Total Transformation) runs behind its DelayedShutoff and misses the shut-off's first frame too. _toplevel/rt_0365 rt 1074. In 0309b93c8 (full comparison 2026-12-26: nothing newly differs).
+- P-CDREFRACTURBO (2026-12-26, `RRBTD6_NO_CDREFRACTURBO`; VERIFIED-DECOMP AddBehaviorsOrUpdateModels 58.2 @0x1812735f0, as P-CDREFRACSAME): Turbo Charge has no projectile,
+  so a damage boost ending doesn't round its cooldown. _toplevel/rt_0104 rt 3829; rt_0581's is right with it as well (the open "after the count" case). In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- P-LTTRANCEPREV (2026-12-26, `RRBTD6_NO_LTTRANCEPREV`; as P-SEEKTRANCEPREV, Lightning.Process 58.2 @0x180ff06d0 before TranceBloon.Process @0x18101e8c0): a chain bolt hits a
+  bloon whose trance is newer than the bolt where it stood before that frame's step. _toplevel/rt_0260 rt 3456. In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- P-BREWWEAPON is on now (RRBTD6_NO_BREWWEAPON): AcidicMixtureCheck.UseAcidicMixture (58.2 @0x1810072e0) calls Mutable.ApplyMutation (@0x1812758b0) within the shot, which
+  replaces the weaponModel (Weapon.UpdatedModel @0x180f43470) the attack's later weapons fire from. _toplevel/x_buff_druid and x_buff_helipilot match with it.
+- P-RINGDOTBORN (2026-12-26, `RRBTD6_NO_RINGDOTBORN`; VERIFIED-DECOMP DamageOverTimeZone.InitialiseZone 58.2 @0x1810463c0): the burn of a ring made at a Paragon's purchase comes
+  after the shots of every tower whose Attacks are older than the ring, not only of those built before the Druid. P-INSTANTDOTLATER needs it in
+  cov_paragons/cov_par_druid_low rt 520 (with P-INSTANTDOTLATER alone it still differed there). In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- P-CAMOZONEAFTER (2026-12-26, `RRBTD6_NO_CAMOZONEAFTER`; VERIFIED-DECOMP CamoBlockZone.InitZone 58.2 @0x1810307c0, AddBehaviorsOrUpdateModels @0x1812735f0): a Skywarden's
+  CamoBlock zone takes its turn after the tower's own attacks (P-CAMOZONEPLACE had it before them). retake/cmb2219 rt 2192. In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- Replayed 2026-12-26 on f03787efe: rt_0104 (P-CDREFRACTURBO), rt_0260 (P-LTTRANCEPREV), x_buff_druid and x_buff_helipilot (P-BREWWEAPON) match.
+- P-ADORASQUEEZEEND is on now (RRBTD6_NO_ADORASQUEEZEEND): the hold is a timed mutator that runs out in the bloon's own turn (Mutable.ProcessMute 58.2 @0x181276ef0), before a
+  newer shot's. cov_pairs/cov_pair_051 matches with it.
+- P-STARTPLANEFLIES (harness, 2026-12-26, `RRBTD6_NO_STARTPLANEFLIES`; narrows P-STARTPLANEROT): the turn a gear gave an Ace before the first frame stayed as its heading for the whole
+  game (`hm_rot`, which `air_rot` takes before `pm_rot`), so its shots left along it. update58/rt_0044 rt 3. In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- P-PARABASELEAD (2026-12-26, `RRBTD6_NO_PARABASELEAD`; VERIFIED-DECOMP, P-CHURCHLEAD for a Paragon): a Dart Paragon's base takes no further turn once an older tower's instant shot
+  destroyed the frame's First. _modes91/long_imp_r81 rt 268-272 (0.5 degrees on its ball's pieces). In 179141427 (full comparison 2026-12-26: 8 more match, nothing newly differs).
+- Replayed 2026-12-26 on 162bdc35c: retake/cmb2219 (P-CAMOZONEAFTER) and cov_pairs/cov_pair_051 (P-ADORASQUEEZEEND) match.

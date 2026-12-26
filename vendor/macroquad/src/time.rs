@@ -1,5 +1,37 @@
 //! Cross platform system time access and FPS counters.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// (rrbtd6) The fixed clock: frames since it was switched on, u64::MAX = off (the real clock).
+static FIXED: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Its time at frame 0 (f64 bits): 1000 s, later than any time read while loading.
+static BASE: AtomicU64 = AtomicU64::new(0x408f_4000_0000_0000);
+
+/// (rrbtd6) From here on every frame lasts exactly 1/60 s, for `get_frame_time`, `get_time` and the
+/// shaders' time, so two runs draw the same pictures (test pictures only).
+pub fn use_fixed_clock() {
+    FIXED.store(0, Ordering::Relaxed);
+}
+
+/// (rrbtd6) The fixed clock reads `t` seconds in this frame (pictures of an exact moment).
+pub fn set_fixed_clock(t: f64) {
+    FIXED.store(0, Ordering::Relaxed);
+    BASE.store(t.to_bits(), Ordering::Relaxed);
+}
+
+pub(crate) fn fixed_clock_tick() {
+    let n = FIXED.load(Ordering::Relaxed);
+    if n != u64::MAX {
+        FIXED.store(n + 1, Ordering::Relaxed);
+    }
+}
+
+/// The fixed clock's time, if it is on.
+pub(crate) fn fixed_time() -> Option<f64> {
+    let n = FIXED.load(Ordering::Relaxed);
+    (n != u64::MAX).then(|| f64::from_bits(BASE.load(Ordering::Relaxed)) + n as f64 / 60.0)
+}
+
 use crate::{get_context, text::draw_text};
 
 /// Draws the current FPS on the screen. For extra customization, please use `draw_text` instead.
@@ -20,6 +52,8 @@ pub fn get_frame_time() -> f32 {
 
     if crate::experimental::scene::in_fixed_update() {
         crate::experimental::scene::fixed_frame_time()
+    } else if fixed_time().is_some() {
+        1.0 / 60.0
     } else {
         context.frame_time as f32
     }
@@ -33,6 +67,9 @@ pub fn get_frame_time() -> f32 {
 /// for all game objects, you should call this function once
 /// save the value and reuse it throughout your code.
 pub fn get_time() -> f64 {
+    if let Some(t) = fixed_time() {
+        return t;
+    }
     let context = get_context();
 
     miniquad::date::now() - context.start_time

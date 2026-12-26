@@ -189,8 +189,11 @@ pub fn setup(game: &mut crate::game::Game, spec: &Spec) {
         }
         placed += 1;
         let idx = game.towers.iter().rposition(|w| w.sub.is_none()).unwrap_or(0);
+        // (By id: an upgrade that sacrifices others, the Sun Temple, moves it up the list.)
+        let id = game.towers[idx].id;
         for path in 0..3 {
             for _ in 0..tiers[path] {
+                let Some(idx) = game.towers.iter().position(|w| w.id == id) else { break };
                 if !game.upgrade(idx, path) {
                     eprintln!("bench: {} path {path} stops at {:?}", t.id, game.towers[idx].tiers);
                     break;
@@ -199,7 +202,7 @@ pub fn setup(game: &mut crate::game::Game, spec: &Spec) {
         }
         // The recorder's path 3 is the Paragon (bought below, once its sacrifices are placed).
         if t.upgrades.iter().any(|u| u.path == 3) {
-            paragons.push((t.id.clone(), game.towers[idx].id));
+            paragons.push((t.id.clone(), id));
         }
     }
     for (name, id) in paragons {
@@ -371,6 +374,17 @@ impl Run {
         true
     }
 
+    /// A screen nobody is there to close: the match stands still behind it, so the run ends here and says
+    /// why. (2026-12-23: a round 300 BAD leaked, 150 lives gone between two frames' top-ups; the run
+    /// waited behind Defeat until it was killed, and looked like a hang.)
+    pub fn stopped(&mut self, why: &str) {
+        if self.file.is_none() {
+            // (Before the measuring began.)
+            self.file = std::fs::File::create(&self.out).ok().map(std::io::BufWriter::new);
+        }
+        self.close(&format!("stopped: {why}"));
+    }
+
     fn close(&mut self, why: &str) {
         let Some(mut f) = self.file.take() else { return };
         let n = self.ms.len();
@@ -401,6 +415,17 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lost match ends the run, measured or not, with the reason in its file.
+    #[test]
+    fn a_screen_that_opens_ends_the_run() {
+        let out = std::env::temp_dir().join(format!("rrbtd6-bench-{}.perf", std::process::id()));
+        let a = Args { spec: parse(r#"{"name":"x","towers":[]}"#).unwrap(), out: out.clone() };
+        Run::new(&a).stopped("the Defeat screen opened");
+        let text = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert_eq!(text, "# end stopped: the Defeat screen opened\n");
+    }
 
     #[test]
     fn scenario_parses_and_ids_split() {

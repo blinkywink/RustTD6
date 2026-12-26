@@ -1,0 +1,67 @@
+{
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Standard",
+ "quit": true,
+ "cash": 10000000,
+ "seed": 699336078,
+ "name": "pro_tbp_path2",
+ "round": 30,
+ "frames": 4200,
+ "towers": [
+  {
+   "id": "TechBotPrime",
+   "x": -80,
+   "y": -75,
+   "upgrades": [
+    {
+     "frame": 30,
+     "path": 2
+    },
+    {
+     "frame": 1400,
+     "path": 2
+    },
+    {
+     "frame": 2800,
+     "path": 2
+    }
+   ],
+   "abilities": [
+    {
+     "frame": 60,
+     "name": "Link",
+     "target": 1
+    },
+    {
+     "frame": 2400,
+     "name": "Ambush",
+     "point": [
+      -60,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "id": "SniperMonkey-030",
+   "x": -100,
+   "y": -90
+  },
+  {
+   "id": "DartMonkey-200",
+   "x": -112.815414,
+   "y": -30.9
+  }
+ ],
+ "shots": [
+  25,
+  60,
+  1380,
+  1420,
+  2780,
+  2820,
+  3600,
+  4150
+ ]
+}

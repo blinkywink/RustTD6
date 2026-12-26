@@ -1,0 +1,12 @@
+[package]
+name = "rrbtd6-snap"
+description = "The whole state of a running match as bytes and back (docs/dev/COOP.md, saved state)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rrbtd6-snap-derive = { path = "derive" }
+serde_json = "1"
+blake3 = "1"

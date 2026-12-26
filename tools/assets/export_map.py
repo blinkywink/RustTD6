@@ -134,7 +134,8 @@ def spline_fit_eval(x, y, times):
     return out
 
 
-DEFAULT_SETTINGS = (1.0, 1.0, False, False, 1.0, False)
+# (The last one: PointInfo.id set, the point has a PointSource; P-PTINFOID.)
+DEFAULT_SETTINGS = (1.0, 1.0, False, False, 1.0, False, False)
 
 
 def lerp_f(a, b, t, b_first=False):
@@ -195,7 +196,9 @@ def curved_world(pts, samples):
         a, b = sets[ia], sets[ib]
         # (Floats lerped as (1 - t) a + b t; a flag only when both ends have it.)
         st = (float(lerp_f(a[0], b[0], t, True)), float(lerp_f(a[1], b[1], t, True)), bool(a[2] and b[2]),
-              bool(a[3] and b[3]), float(lerp_f(a[4], b[4], t, True)), bool(a[5] and b[5]))
+              bool(a[3] and b[3]), float(lerp_f(a[4], b[4], t, True)), bool(a[5] and b[5]),
+              # (The id: the first end's, else the second's.)
+              bool(a[6] or b[6]))
         out.append((np.array([xs[i], yv, zs[i]], dtype=f), st))
     return out
 
@@ -259,6 +262,15 @@ def main():
             if o is not None and o.type.name == typename:
                 return c["component"]["m_PathID"]
         return None
+
+    def active_in_scene(tr_id):
+        """GameObject.activeInHierarchy of transform tr_id, as the scene is saved."""
+        while tr_id:
+            tr = tt(tr_id)
+            if not tt(tr["m_GameObject"]["m_PathID"]).get("m_IsActive", True):
+                return False
+            tr_id = tr["m_Father"]["m_PathID"]
+        return True
 
     def world(tr_id, local=(0.0, 0.0, 0.0)):
         """World position of `local` expressed in transform tr_id's space."""
@@ -338,7 +350,7 @@ def main():
                 if mt["m_Script"]["m_PathID"] == POINT_SOURCE:
                     return (float(mt.get("bloonScale", 1.0)), float(mt.get("moabScale", 1.0)), bool(mt.get("bloonsInvulnerable", 0)),
                             bool(mt.get("moabsInvulnerable", 0)), float(mt.get("bloonSpeedMultiplier", 1.0)),
-                            bool(mt.get("disablePathTargeting", 0)))
+                            bool(mt.get("disablePathTargeting", 0)), True)
         return DEFAULT_SETTINGS
 
     def sim_point(tr_id):
@@ -383,11 +395,11 @@ def main():
                     fr = f(f(i) / f(n - 1))
                     fl = (float(lerp_f(s0[0], s1[0], fr)), float(lerp_f(s0[1], s1[1], fr)), float(lerp_f(s0[4], s1[4], fr)))
                     if i == 0:
-                        st = (fl[0], fl[1], s0[2], s0[3], fl[2], s0[5])
+                        st = (fl[0], fl[1], s0[2], s0[3], fl[2], s0[5], s0[6])
                     elif i == n - 1:
-                        st = (fl[0], fl[1], s1[2], s1[3], fl[2], s1[5])
+                        st = (fl[0], fl[1], s1[2], s1[3], fl[2], s1[5], s1[6])
                     else:
-                        st = (fl[0], fl[1], bool(s0[2] and s1[2]), bool(s0[3] and s1[3]), fl[2], bool(s0[5] and s1[5]))
+                        st = (fl[0], fl[1], bool(s0[2] and s1[2]), bool(s0[3] and s1[3]), fl[2], bool(s0[5] and s1[5]), bool(s0[6] and s1[6]))
                     res.append((q, st))
             return res
         if kind == CURVED:
@@ -512,10 +524,21 @@ def main():
                           # only when some point differs from the defaults.
                           **({"speeds": [q[4] for q in psets], "invuln": [q[2] for q in psets], "moab_invuln": [q[3] for q in psets],
                               "no_target": [q[5] for q in psets]}
-                             if any(q != DEFAULT_SETTINGS for q in psets) else {}), "id": o.path_id,
+                             if any(q[:6] != DEFAULT_SETTINGS[:6] for q in psets) else {}),
+                          # P-PTINFOID: PointInfo.id not null per point (a PointSource's; its serialized
+                          # string, even empty). Path.CalcPointInfo gives a cache cell its point index only when
+                          # the segment's first point has an id or either end has settings; elsewhere
+                          # Bloon.Process leaves trackSpeedMultiplier as it was.
+                          **({"has_id": [q[6] for q in psets]} if psets else {}), "id": o.path_id,
                           "entry_splitter": t["entrySplitter"]["m_PathID"], "exit_splitter": t["exitSplitter"]["m_PathID"]})
         elif "polygons" in t:
             go_tr = comp(tt(t["m_GameObject"]["m_PathID"]), "Transform")
+            # P-AREAACTIVE: MapLoader.GatherMapAreasAndBlockers (58.2 @0x18180e920) takes the map's
+            # GetComponentsInChildren<Area>(), which leaves out inactive GameObjects: Enchanted Glade's
+            # "TreeRightNonplace (2)" (inactive in the scene) stops no shot in 121 recordings
+            # (more_combo7/cmb3502 rt 678, a Wizard's bolt flies on through it).
+            if not os.environ.get("RRBTD6_NO_AREAACTIVE") and not active_in_scene(go_tr):
+                continue
             # One area per Area component: AreaModel.IsPointInside is "inside polygons[0] and in
             # none of the others" (holes; Area.ToModel copies polygons[1..] into the holes array).
             rings = []
@@ -689,8 +712,11 @@ def main():
             if mt["m_Script"]["m_PathID"] == BASE_AREA:
                 base_type = int(mt["type"])
                 break
+    # (Whole or not at all: a map with a map.json is skipped by the next run.)
+    pending = os.path.join(d, "map.json.pending")
     json.dump({"key": key, "raw_path": raw_path, "path": path_pts, "paths": paths, "path_length": length, "areas": areas, "terrain": terrain,
-               "terrain_size": [tex.m_Width, tex.m_Height] if tex else [0, 0], "base_type": base_type}, open(os.path.join(d, "map.json"), "w"), indent=0)
+               "terrain_size": [tex.m_Width, tex.m_Height] if tex else [0, 0], "base_type": base_type}, open(pending, "w"), indent=0)
+    os.replace(pending, os.path.join(d, "map.json"))
     print(f"{key}: {len(paths)} paths ({sum(q['active'] for q in paths)} active), first {len(path_pts)} pts, length {length:.1f}; {len(areas)} areas; terrain {terrain}")
 
     return env

@@ -233,6 +233,9 @@ def projectiles(proj, depth=0):
             sub = deref(b["f"].get("projectile"))
             if sub:
                 out += projectiles(sub, depth + 1)
+        # (The Sentry Expert's box, by the sentry inside it: CreateTypedTower.DetermineTowerTypeAndUpdateDisplay.)
+        if b["type"] == "CreateTypedTowerModel":
+            out += [b["f"][k + "Display"] for k in ("crushing", "boom", "cold", "energy") if b["f"].get(k + "Display")]
         # Sub-towers it places (Engineer sentries): their own shots.
         if depth < 3 and b["type"] in ("CreateTowerModel", "CreateTypedTowerModel"):
             for k in ("tower", "crushingTower", "boomTower", "coldTower", "energyTower"):
@@ -269,7 +272,22 @@ for tower in TOWERS:
         cand = sorted(by_base.get(guids.get(d) or (catalog_prefabs.get(d) if d not in guids else None), []),
                       key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
         if paragon:
-            pass
+            # What its attacks add on it (the Navarch's six deck guns), unless the degrees change the attack display:
+            # that one is the body itself (export_tower_assets.py "paragon_top").
+            tops = any(b and b["type"] == "ParagonTowerModel" and b["f"].get("changeAttackDisplay") for b in items(r["f"]["behaviors"]))
+            attack = []
+            for ai, b in enumerate(b for b in items(r["f"]["behaviors"]) if b and b["type"] in ("AttackModel", "AttackAirUnitModel")):
+                for x in items(b["f"].get("behaviors")):
+                    if tops or not x or x["type"] != "DisplayModel":
+                        continue
+                    g = x["f"].get("display")
+                    nm = guids.get(g) or catalog_prefabs.get(g)
+                    c2 = sorted(by_base.get(nm, []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
+                    if nm and nm != "EmptyPrefab.prefab" and c2:
+                        attack.append({"prefab": c2[0][0], "bundle": c2[0][1], "attack": ai, "offset": [0.0, 0.0, 0.0],
+                                       "scale": x["f"].get("scale", 1.0)})
+            if attack:
+                plan["paragon_attack_displays"] = attack
         elif cand:
             plan["towers"][key] = {"prefab": cand[0][0], "bundle": cand[0][1]}
             # Attack displays: models an AttackModel adds on the tower (a Dartling's gun and its
@@ -353,7 +371,9 @@ for tower in TOWERS:
                         if g not in PROJECTILE_BY_GUID and g not in guids and g in catalog_prefabs:
                             # The catalog's own GUID -> prefab name (catalog_audio.py ... prefab).
                             cand = sorted(by_base.get(catalog_prefabs[g], []),
-                                          key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Generated/" in c[0], c[0]))
+                                          key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Generated/" in c[0], "/projectiles/" not in c[0].lower(), c[0]))
+                            # (Of two with one name, the one in Projectiles: Laser Cannon, Hot Shot and Flash Bomb are towers too,
+                            # and those towers' shots were drawn as the whole tower; picture vis_look_t3_13_150.)
                             if cand:
                                 PROJECTILE_BY_GUID[g] = cand[0][0]
                         if g not in PROJECTILE_BY_GUID:
@@ -400,7 +420,7 @@ for tower in TOWERS:
         def walk_disp(o):
             if isinstance(o, dict):
                 for k, v in o.items():
-                    if k in ("display", "beam") and isinstance(v, str) and len(v) == 32 and all(ch in "0123456789abcdef" for ch in v):
+                    if k in ("display", "beam", "proj_display") and isinstance(v, str) and len(v) == 32 and all(ch in "0123456789abcdef" for ch in v):
                         found.add(v)
                     walk_disp(v)
             elif isinstance(o, list):

@@ -347,7 +347,8 @@ Owner request: arbitrary mouse and keyboard events for mods. Code: `renderer/src
   hook can't stop the game's handling; a mod instead claims keys or buttons, and the game ignores
   them during a match (`Binds::pressed`; mouse only over the map). A claimed key's or button's
   events go only to the claiming mod. Reserved, never claimable: Escape, Enter, Num Enter,
-  F1-F6, F11 (the game's direct checks in `main.rs`), the modifier keys, left mouse (placing and
+  F1-F6 (developer keys, only with RRBTD6_DEV_KEYS since 2026-12-23, still reserved), F11 (the
+  game's direct checks in `main.rs`), the modifier keys, left mouse (placing and
   selecting). The local `pause` binding is never suppressed. Two mods claiming one key: the
   first in load order has it, the other's claim is ignored, with a warning on its Mods card.
 - Privacy: only while the window is focused, in a match, with no menu, popup or text field

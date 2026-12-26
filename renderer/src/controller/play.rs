@@ -389,6 +389,10 @@ impl Core {
                 self.match_play.visit = Some(Visit { id: a.id, on, used: false, back: was.map(|v| v.back).or(from).unwrap_or(self.here) });
                 self.match_play.pick = None;
                 self.go(a.at, out);
+            } else if self.match_play.pick.is_some() {
+                // (None ready with the hand on an upgrade: the A that follows was for an ability, not to buy.)
+                self.leave(out);
+                self.match_play.quiet = Some(now.time + GONE);
             }
         }
         for (i, button, back) in [(1, Button::Right, false), (3, Button::Left, true)] {

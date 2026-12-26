@@ -113,7 +113,7 @@ impl LevelUp {
     /// spectating etc. (the caller decides). True when it opened.
     pub fn check(&mut self, force: bool) -> bool {
         // (A request waits while a screen is open.)
-        if self.is_open() || !crate::frontend::account_preview::is_local() || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+        if self.is_open() || !crate::frontend::account_preview::is_local() || (std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_LEVELUP").is_none()) {
             return false;
         }
         let requested = CHECK.swap(false, Ordering::Relaxed);

@@ -190,6 +190,8 @@ impl Game{
     /// P-SALVAGE: an uncollected pickup's share as it goes (f32: salvage x the cash), no lives draw.
     pub(super) fn collect_salvage(&mut self,pr:&Projectile,salvage:f32){
         let v=(pr.value as f32*salvage) as f64;
+        // (Cash.Exhausted, VERIFIED-DECOMP 58.2 @0x180fbec90, shows its text too.)
+        self.pickup_text(pr,format!("+${}",crate::tower_xp::format_n0(v.floor())));
         if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=v;}
         self.stats.eco+=v;
         if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=v;}
@@ -200,8 +202,11 @@ impl Game{
         // minimum) + minimum, a synced draw every time, AddHealth((int)amount) (recording
         // helipilot_040_ab_mk rt 428: the Support Chinook's lives crate).
         if let Some((lo,hi))=pr.spec.cash.as_ref().filter(|c|c.lives>0.0||c.lives_max>0.0).map(|c|(c.lives,c.lives_max)){
+            let before=self.lives;
             let d=self.synced_double();let a=(d*(hi-lo) as f64+lo as f64) as f32;self.add_lives(a as i32 as f64);
-        }
+            // (Its text: "+" and the lives it added.)
+            self.pickup_text(pr,format!("+{}",crate::tower_xp::format_n0((self.lives-before).floor())));
+        }else{self.pickup_text(pr,format!("+${}",crate::tower_xp::format_n0(pr.value.floor())));}
         if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=pr.value;}
         // The end screens' Cash Generated (ecoEarned): a 0-0-3 Farm's 1,260 over rounds 39-41.
         self.stats.eco+=pr.value;

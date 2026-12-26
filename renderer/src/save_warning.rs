@@ -22,10 +22,10 @@ impl Warning {
         let Some(node)=self.node.as_mut()else{return false;};
         node.hide_named(&["Jewel","UserId","GameVersion","Cross","Tick","Spinner","CashInfo"]);
         node.set_active(&format!("{BASE}/Buttons/CancelButton"),true);
-        node.set_text(&format!("{BASE}/Banner/Title"),"Saved Game");
-        node.set_text(&format!("{BASE}/Body"),&format!("This map has an imported {} {} save at round {}.\n\nResuming official saves is not supported yet. Start a new local game? Your imported save will be kept.",
-            saved["mapDifficulty"].as_str().unwrap_or(""),saved["modeName"].as_str().unwrap_or(""),saved["round"].as_u64().unwrap_or(0)));
-        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),"Start New");
+        node.set_text(&format!("{BASE}/Banner/Title"),&crate::lang::ours("Saved Game"));
+        node.set_text(&format!("{BASE}/Body"),&crate::lang::ours_fmt("This map has an imported {0} {1} save at round {2}.\n\nResuming official saves is not supported yet. Start a new local game? Your imported save will be kept.",
+            &[&saved["mapDifficulty"].as_str().unwrap_or(""),&saved["modeName"].as_str().unwrap_or(""),&saved["round"].as_u64().unwrap_or(0)]));
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),&crate::lang::ours("Start New"));
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"Cancel");
         self.pending=Some((map,mode));self.mods_choice=None;self.fresh=false;self.began=get_time();self.backdrop=None;true
     }
@@ -49,9 +49,9 @@ impl Warning {
         let Some(node)=self.node.as_mut()else{return;};
         node.hide_named(&["Jewel","UserId","GameVersion","Cross","Tick","Spinner","CashInfo"]);
         node.set_active(&format!("{BASE}/Buttons/CancelButton"),true);
-        node.set_text(&format!("{BASE}/Banner/Title"),"Saved Game");
+        node.set_text(&format!("{BASE}/Banner/Title"),&crate::lang::ours("Saved Game"));
         node.set_text(&format!("{BASE}/Body"),body);
-        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),"Start Fresh");
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),&crate::lang::ours("Start Fresh"));
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"Cancel");
         self.pending=Some((key,String::new()));self.mods_choice=None;self.fresh=true;self.began=get_time();self.backdrop=None;
     }
@@ -72,9 +72,9 @@ impl Warning {
         let Some(node)=self.node.as_mut()else{return;};
         node.hide_named(&["Jewel","UserId","GameVersion","Tick","Spinner","CashInfo"]);
         node.set_active(&format!("{BASE}/Buttons/CancelButton"),true);node.set_active(&format!("{BASE}/Cross"),true);
-        node.set_text(&format!("{BASE}/Banner/Title"),"Saved Game");
+        node.set_text(&format!("{BASE}/Banner/Title"),&crate::lang::ours("Saved Game"));
         node.set_text(&format!("{BASE}/Body"),body);
-        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),&if saved_available{crate::lang::ours("Save's Mods")}else{"Unavailable".to_owned()});
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),&if saved_available{crate::lang::ours("Save's Mods")}else{crate::lang::ours("Unavailable")});
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),&crate::lang::ours("My Mods"));
         if let Some(b)=node.find_mut(&format!("{BASE}/Buttons/ConfirmButton")){b.alpha=if saved_available{1.0}else{0.45};}
         self.pending=Some((map,String::new()));self.mods_choice=Some(saved_available);self.fresh=false;self.began=get_time();self.backdrop=None;

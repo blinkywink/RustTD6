@@ -163,6 +163,12 @@ fn a_meant_for_a_panel_that_is_gone_does_nothing() {
     (d.board.view.selected, d.board.no_aim) = (Some(2), true);
     d.tap(Button::Up);
     assert_eq!((d.tap(Button::Left), d.pointer, d.tap(Button::South), d.board.view.selected), (vec![], at, vec![], Some(2)));
+    // RT with no ability ready: the A after it was for an ability, not for the upgrade the hand was on.
+    let mut d = row();
+    let at = d.pointer;
+    d.board.view.selected = Some(2);
+    d.tap(Button::Up);
+    assert_eq!((rt(&mut d), d.pointer, d.tap(Button::South), d.board.tiers, d.board.view.selected), (vec![], at, vec![], [0; 3], Some(2)));
     // An upgrade that asks first (the temple, a Paragon): the second A doesn't answer.
     for place in [Place::Match, Place::Menu { pause: false }] {
         let mut d = row();

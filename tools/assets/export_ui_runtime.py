@@ -169,6 +169,25 @@ for scene in SCENES:
         root=root.deref() if hasattr(root,"deref") else root
         roots=[root]
         scene=alias or Path(source).stem
+    elif scene.startswith("root:"):
+        # A root GameObject by name, in any loaded file: a prefab with no container path
+        # (CorvusSpellbook, inside a large asset file). "root:<name>=<out>".
+        name,_,alias=scene[5:].partition("=")
+        roots=[]
+        for sf in files.values():
+            for o in sf.objects.values():
+                if o.type.name in ("Transform", "RectTransform"):
+                    t = o.read_typetree()
+                    if not t["m_Father"]["m_PathID"]:
+                        go = resolve(o, t["m_GameObject"])
+                        if go is not None and go.read_typetree()["m_Name"] == name:
+                            roots.append(go)
+                            break
+            if roots:
+                break
+        if not roots:
+            raise ValueError(f"root {name}: not found")
+        scene=alias or name
     else:
         roots=None
     scene_path = "Assets/UI - New/Scenes/" + scene + ".unity"

@@ -60,7 +60,8 @@ uniform vec3 Forward;
 void main() {
     vec3 n = normalize(turn(normal.xyz));
     vec3 side = n - dot(n, Forward) * Forward;
-    gl_Position = Projection * Model * vec4(place(position) + side * normal.w, 1);
+    // Pushed back 40 along the camera's view direction (pitch 60): behind its own body, in front of the next blimp's (3DMoabOutline ZWrite On).
+    gl_Position = Projection * Model * vec4(place(position) + side * normal.w + vec3(0.0, -0.866025, -0.5) * 40.0, 1);
     color = color0 / 255.0;
 }"#;
 
@@ -94,7 +95,7 @@ impl Program {
             .map_err(|e| eprintln!("instanced bloon shader: {e:?}"))
             .ok()?;
         // As anim::Shaders: the body writes depth, the outline doesn't (the body covers it after).
-        let params = mq::PipelineParams { depth_test: mq::Comparison::LessOrEqual, depth_write: !outline, cull_face: cull, ..Default::default() };
+        let params = mq::PipelineParams { depth_test: mq::Comparison::LessOrEqual, depth_write: true, cull_face: cull, ..Default::default() };
         let pipeline = ctx.new_pipeline(
             &[mq::BufferLayout::default(), mq::BufferLayout { step_func: mq::VertexStep::PerInstance, ..Default::default() }],
             &[

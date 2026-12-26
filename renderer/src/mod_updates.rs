@@ -287,7 +287,7 @@ pub fn mark_seen(root: &Path) {
     }
 }
 
-// ---- Auto-update mods (RustTD6's setting, on by default; DEVIATIONS.md 7) ----
+// ---- Auto-update mods (RustTD6's setting, on by default; DEVIATIONS.md "Mods") ----
 //
 // A few seconds after the game opens, and when the Mod Manager opens (at most once a minute), in
 // the background: catalogue mods to the index's version, then each imported NK download: its

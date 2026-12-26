@@ -24,13 +24,23 @@ def f32(x):
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
+def open_text(path):
+    """A decoded file to read, also when pack_storage.py left it as <path>.zst."""
+    if os.path.exists(path) or not os.path.exists(path + ".zst"):
+        return open(path, encoding="utf-8")
+    import zstandard
+    return zstandard.open(path + ".zst", "rt", encoding="utf-8")
+
+
 class Model:
     def __init__(self, root):
         self.objs = {}
-        for line in open(os.path.join(root, "named", "objects.jsonl"), encoding="utf-8"):
-            r = json.loads(line)
-            self.objs[r["i"]] = r
-        self.values = {int(k): v for k, v in json.load(open(os.path.join(root, "values.json"))).items()}
+        with open_text(os.path.join(root, "named", "objects.jsonl")) as f:
+            for line in f:
+                r = json.loads(line)
+                self.objs[r["i"]] = r
+        with open_text(os.path.join(root, "values.json")) as f:
+            self.values = {int(k): v for k, v in json.load(f).items()}
         self.next_id = max(max(self.objs), max(self.values)) + 1
 
     def new_id(self):
@@ -1050,6 +1060,9 @@ MUTATORS = {
     "AcidPoolModModel": m_acid_pool,
     "EatBloonModModel": add_field("EatBloonModel", "rbeCapacity", "additionalTrapAmount"),
     "DamageModifierForBloonTypeModModel": m_dmg_bloon_type,
+    # PlacementAreaTypeRangeBuffModModel.Mutate (VERIFIED-DECOMP 58.2 @0x1815f9ab0): The Oceans
+    # Chosen's water range, 1.3 + 0.1.
+    "PlacementAreaTypeRangeBuffModModel": add_field("PlacementAreaTypeRangeBuffModel", "rangeMultiplier", "rangeBuff"),
     "BankModModel": add_field("BankModel", "capacity", "additionalCapacity"),
     "LivesModModel": m_lives,
     "ImfLoanModModel": m_imf,
@@ -1103,13 +1116,20 @@ LINK_TYPES = set(os.environ.get("MK_LINK_TYPES", "MorphTowerModel").split(","))
 # follow the tower's mods list order).
 DEFERRED = {"GrantCamoDetectForAbilityModModel"}
 # Mutators on the GameModel / simulation (exported as mk_sim, run by the sim).
+POWER_LEVEL = {"CamoTrapModModel", "RoadSpikesPierceModModel", "GlueTrapModModel", "MoabMineModModel", "MonkeyBoostModModel",
+               "ThriveModModel", "DartTimeModModel", "SuperMonkeyStormModModel"}
 GAME_LEVEL = {"SimTowerDiscountModModel", "ComeOnEverybodyModModel", "FreeTowerModModel", "StartingCashModModel",
               "CrossTheStreamsModModel", "MonkeyMoneyModModel", "StartingShieldModModel", "ParagonOfPowerModModel",
               "HeroXPBonusModModel", "PreGamePrepModModel", "HeroXpInjectionModModel",
               # Master Double Cross: TierFiveCountModModel.Mutate (VERIFIED-DECOMP @0x1812b1eb0) adds
               # maxCountAdditive to GameModel.towerTierRestrictions' (towerBaseId, path, tier) entry
               # (a new one if none): one more of that tier 5 per player.
-              "TierFiveCountModModel"}
+              "TierFiveCountModModel",
+              # A simulation behaviour, whichever model lists the mod (The Oceans Chosen is in the
+              # Mermonkey's mods).
+              "AddSimBehaviorToSimModModel",
+              # The Powers' own (PowerModel.mods): game/powers.rs mk_powers (P-MKPOWERS).
+              *POWER_LEVEL}
 
 
 def main():

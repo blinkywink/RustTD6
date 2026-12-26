@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dxbc_glsl import build
+from dxbc_glsl import build, stream_variant
 
 count = 0
 for path in (Path(sys.argv[1])/'shaders').glob('*.json'):
@@ -12,6 +12,9 @@ for path in (Path(sys.argv[1])/'shaders').glob('*.json'):
     if not data.get('asm'):
         continue
     vs, fs, _, _, _, attrs = build(data['asm']['vs'], data['asm']['fs'])
+    # (The variant for particles with custom vertex streams stays one.)
+    if path.stem.endswith('_uvzw'):
+        vs = stream_variant(vs)
     data.update(vs=vs, fs=fs, attributes=attrs)
     path.write_text(json.dumps(data,indent=1),encoding='utf8')
     count += 1

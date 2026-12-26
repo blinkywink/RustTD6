@@ -6,6 +6,7 @@ use super::settings::Settings;
 use super::shape::Repeat;
 use super::targets::{self, Target};
 use macroquad::math::{Rect, Vec2};
+use macroquad::prelude::KeyCode;
 
 /// How quick the glide is (a spring without a bounce): most of the way in a tenth of a second.
 const GLIDE: f32 = 30.0;
@@ -159,7 +160,7 @@ impl Core {
     }
 
     fn arrive(&mut self, target: Target, now: Now, out: &mut impl Out) {
-        let at = targets::rest(&self.targets, &target, now.size);
+        let at = targets::rest_clear(&self.targets, &self.parts, &target, now.size);
         if at != self.here { self.go(at, out); }
         self.menu.speed = Vec2::ZERO;
         self.menu.goal = Some(Goal { target, moving: false });
@@ -170,6 +171,12 @@ impl Core {
         let Some(goal) = self.menu.goal else { return };
         let old = goal.target;
         let scrolling = self.menu.scroll.is_some();
+        if old.card.is_some() {
+            let part = self.parts.iter().filter(|t| t.rect.center().distance(old.rect.center()) < 0.1 * now.size.y);
+            let part = part.min_by(|a, b| { let off = |t: &Target| (t.id != old.id) as u32 as f32 * 1e4 + t.rect.center().distance(old.rect.center()); off(a).total_cmp(&off(b)) }).copied();
+            match part.or_else(|| self.card_of(&old)) { Some(target) => self.menu.goal = Some(Goal { target, ..goal }), None => self.forget() }
+            return;
+        }
         let known = self.targets.iter().chain(self.away.iter().filter(|_| scrolling)).find(|t| old.id != 0 && t.id == old.id)
             .filter(|t| scrolling || t.rect.center().distance(old.rect.center()) < 0.1 * now.size.y);
         // (A button with no number, or a new one in its place.)
@@ -218,6 +225,16 @@ impl Core {
             if let Some(t) = self.nearest() { self.set_out(t, None, now); }
             return;
         };
+        // (From a card's small button it goes on from the card.)
+        let from = self.card_of(&from).unwrap_or(from);
+        if let Some(way) = ways[0].filter(|w| w.x != 0.0) && self.turns(&from, way, now) {
+            self.tap(if way.x > 0.0 { KeyCode::Right } else { KeyCode::Left }, out);
+            // (Onto the new page's first card of this row, or its last.)
+            let row = self.targets.iter().filter(|t| t.page == 0 && t.rect.y < from.rect.bottom() && t.rect.bottom() > from.rect.y && (t.rect.h - from.rect.h).abs() < 0.2 * from.rect.h);
+            if let Some(to) = row.min_by(|a, b| (a.rect.x * way.x).total_cmp(&(b.rect.x * way.x))).copied() { self.set_out(to, None, now); }
+            self.menu.steps.clear();
+            return;
+        }
         // (Back the way it came: of a row, or a column, the button it came from, though another may be nearer.)
         let same = |a: &Target, b: &Target| if a.id != 0 { a.id == b.id } else { a.rect.center().distance(b.rect.center()) < 4.0 };
         if self.menu.steps.last().is_some_and(|s| !same(&s.to, &from)) { self.menu.steps.clear(); }
@@ -240,6 +257,47 @@ impl Core {
         }
         // The end of the page: maybe there's more to scroll to.
         if let Some(way) = ways[0].filter(|w| w.y != 0.0) { out.wheel(-way.y * super::core::SCROLL_STEP); }
+    }
+
+    /// The card this small button lies on.
+    fn card_of(&self, part: &Target) -> Option<Target> {
+        let card = part.card?;
+        self.targets.iter().find(|t| targets::same_place(t.whole, card)).copied()
+    }
+
+    /// Whether this way leads off the page: from a card, with nothing more in its row, and there's an arrow that turns it.
+    fn turns(&self, from: &Target, way: Vec2, now: Now) -> bool {
+        if from.page != 0 || from.rect.h < 0.12 * now.size.y { return false; }
+        let row = |t: &Target| t.page == 0 && t.rect.y < from.rect.bottom() && t.rect.bottom() > from.rect.y && (t.rect.center().x - from.rect.center().x) * way.x > 8.0;
+        if self.targets.iter().any(row) { return false; }
+        let wide = from.rect.w * 0.5;
+        self.targets.iter().any(|t| t.page as f32 == way.x && {
+            // (Beside the cards, or under a page of them.)
+            let c = t.rect.center();
+            let beside = (c.x - from.rect.center().x) * way.x > wide && (c.y - from.rect.center().y).abs() < 0.25 * now.size.y;
+            beside || c.y > from.rect.bottom() && from.rect.h > 0.2 * now.size.y
+        })
+    }
+
+    /// X: on to the first small button of the card the hand is on, the one after it, and after the last the card.
+    pub(super) fn next_part(&mut self, now: Now) {
+        let on = targets::on(&self.targets, self.here);
+        let Some(at) = self.menu.goal.map(|g| g.target).or_else(|| self.targets.iter().find(|t| Some(t.rect) == on).copied()) else { return };
+        let Some(card) = (if at.card.is_some() { self.card_of(&at) } else { Some(at) }) else { return };
+        let mut parts = self.parts.iter().filter(|p| p.card.is_some_and(|c| targets::same_place(c, card.whole)));
+        let to = if at.card.is_some() { parts.by_ref().find(|p| p.rect == at.rect); parts.next() } else { parts.next() };
+        if to.is_none() && at.card.is_none() { return; }
+        let to = to.copied().unwrap_or(card);
+        self.forget();
+        self.menu.free = false;
+        self.set_out(to, None, now);
+    }
+
+    /// The first small button of the card the hand rests on, for the hint that X goes there.
+    pub fn hint(&self) -> Option<Rect> {
+        if self.mouse_last || self.screen.is_none_or(|(p, _)| matches!(p, Place::Match | Place::Popup)) { return None; }
+        let goal = self.menu.goal.filter(|g| !g.moving && g.target.card.is_none())?;
+        self.parts.iter().find(|p| p.card.is_some_and(|c| targets::same_place(c, goal.target.whole))).map(|p| p.rect)
     }
 
     fn nearest(&self) -> Option<Target> {
@@ -319,7 +377,7 @@ impl Core {
             self.menu.back = None;
             if let Some(to) = self.targets.iter().chain(&self.away).find(|o| o.id == t.id).copied() { let from = self.nearest(); self.set_out(to, from, now); }
         } else if let Some(goal) = self.menu.goal {
-            self.menu.page.on = Some(goal.target);
+            self.menu.page.on = Some(self.card_of(&goal.target).unwrap_or(goal.target));
         }
     }
 
@@ -374,7 +432,7 @@ impl Core {
     fn glide(&mut self, now: Now, out: &mut impl Out) {
         let Some(goal) = self.menu.goal else { return };
         if self.match_play.busy() { return; }
-        let mut at = targets::rest(&self.targets, &goal.target, now.size);
+        let mut at = targets::rest_clear(&self.targets, &self.parts, &goal.target, now.size);
         // (Still out of sight: to the list's edge, where it will come up.)
         if let Some(l) = goal.target.list.filter(|_| self.menu.scroll.is_some()) { at.y = at.y.clamp(l.y + 4.0, (l.bottom() - 4.0).max(l.y + 4.0)); }
         let at = at.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));

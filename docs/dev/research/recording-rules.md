@@ -315,3 +315,23 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
   (its RetrieveTopScoreAndPostAnalytics reads the missing boss event record). None of it reaches the
   sim. A throw from the batch's QuitToMainMenu is logged as "batch: QuitToMainMenu threw ...", never
   as a second scenario result.
+- `Scenario.pointer` (2026-12-23): a scripted cursor, `"pointer": [[frame, x, y, active], ...]`: frame = the
+  recorded frame (F's second field), x, y in map coordinates, active 1 or 0, frames ascending. Each entry holds
+  from its frame until the next; before the first there is no cursor (0 0 0). SimRecorder puts it on the player's
+  simulation InputManager (SetCursor) before each frame and in place of every SetCursor call, so the IN lines
+  show exactly it. Heli Pilot (default "follow"), Dartling (aims at it), Ace/Chinook modes that follow the
+  pointer read it through FollowTouchSetting. Tested (`_rec_test3/pointer_test.json`): IN changes at frames
+  100, 300 and 500; the Heli flies to each point; the Dartling turns to it.
+- `Scenario.real_cursor` (2026-12-23): default false: the real mouse never reaches the simulation while a
+  scenario runs (SimCursorBlock; before, 179 differing recordings had cursor frames from a mouse over the
+  window). true lets it through as before (pointer is then ignored). A frame whose cursor isn't the scripted
+  one writes `# cursor_leak`; the log counts calls kept out. `cursor_test_frame` (tests only) has the game call
+  SetCursor(20, 20, active) each frame from then on.
+- `# upgrade_refused mi path frame model` (2026-12-23, spec_index): the upgrade was asked for but the tower's
+  model didn't change (no cash, path closed, max tier); only an upgrade that took effect writes `# upgrade`,
+  which the replay forces.
+- `Scenario.select` / `pause_frame` (2026-12-23, UI captures): `"select": [{"tower": k, "frame": F, "close": C,
+  "shot_after": N}]` opens spec tower k's menu (InputManager.SetSelected; a tower merged away: the one nearest
+  its place), closes it at C (default F + 120), picture `<name>_select_<k>_<F>.png` N recorded frames later
+  (default 30). `pause_frame` opens the pause menu, picture `<name>_pause_<F>.png` after `pause_shot_delay` s
+  (default 1), closed after `pause_seconds` (default 2.5). UI only. `_rec_test3/ui_select_test.json`.

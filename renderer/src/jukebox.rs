@@ -30,7 +30,7 @@ fn queue_from_saved(tracks:&[Value],saved:&Value,owned:&HashSet<String>)->Vec<us
 /// settings.json, for the saved playlist. Only an object: the Browser sets `saved["jukebox"]`
 /// when the playlist changes, which panics on any other JSON (`[]`, a number, text).
 fn read_saved(root:&Path)->Value{
-    std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(||Value::Object(Default::default()))
+    std::fs::read(crate::settings_path(&root)).ok().and_then(|b|serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(||Value::Object(Default::default()))
 }
 /// ui/runtime/music.json (export_jukebox.py): the title theme and each boss's music.
 fn music_data(root:&Path)->Value{std::fs::read(root.join("ui/runtime/music.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
@@ -85,12 +85,16 @@ fn all_tracks(root:&Path)->Option<Vec<Value>>{
 static USE_JUKEBOX:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
 pub(crate) fn use_jukebox(root:&Path)->bool{
     match USE_JUKEBOX.load(std::sync::atomic::Ordering::Relaxed){
-        0=>{let on=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+        0=>{let on=std::fs::read(crate::settings_path(&root)).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
                 .is_some_and(|v|v["use_jukebox"]==true);
             USE_JUKEBOX.store(if on{2}else{1},std::sync::atomic::Ordering::Relaxed);on}
         v=>v==2,
     }
 }
+/// The pause screen's loop and shuffle toggles as they were left (the game keeps them in
+/// AudioPrefs: LoopTrack, ShufflePlaylist), from settings.json.
+pub(crate) fn play_flags(root:&Path)->(bool,bool){flags_of(&read_saved(root))}
+fn flags_of(settings:&Value)->(bool,bool){(settings["jukebox_loop"]==true,settings["jukebox_shuffle"]==true)}
 /// JukeBoxCheckClicked: flips useJukeBox and saves it.
 pub(crate) fn toggle_use_jukebox(root:&Path){
     let on=!use_jukebox(root);
@@ -170,7 +174,7 @@ impl Browser {
         let add=btn.rt;
         btn.rt.scale=Vec2::splat(k);
         btn.rt.pos.x=add.pos.x-add.size.x*0.5-30.0-add.size.x*k*0.5;
-        btn.set_text("AddAllBtn/Text","My Music");
+        btn.set_text("AddAllBtn/Text",&crate::lang::ours("My Music"));
         if let Some(side)=node.find_mut(&format!("{BASE}/AvailableTracks")){side.children.retain(|c|c.name!="OpenFolderBtn");side.children.push(btn);}
     }
     pub fn refresh(&mut self,node:&mut Node){
@@ -308,6 +312,12 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loop_and_shuffle_are_read_back_from_the_settings(){
+        assert_eq!(super::flags_of(&serde_json::json!({})),(false,false));
+        assert_eq!(super::flags_of(&serde_json::json!({"jukebox_loop":true})),(true,false));
+        assert_eq!(super::flags_of(&serde_json::json!({"jukebox_loop":false,"jukebox_shuffle":true})),(false,true));
+    }
     use super::*;
     use serde_json::json;
     fn tracks()->Vec<Value>{vec![

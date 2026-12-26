@@ -60,7 +60,7 @@ def put(cat, s):
     s.setdefault("seed", SEED)
     s.setdefault("quit", True)
     s.setdefault("difficulty", "Hard")
-    s.setdefault("mode", "Clicks")
+    s.setdefault("mode", "Standard")  # not Clicks: CHIMPS plays without knowledge
     s.setdefault("cash", 10000000)
     s.setdefault("spec_index", True)
     d = os.path.join(OUT, cat)

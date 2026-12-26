@@ -73,6 +73,11 @@ pub enum Action{
     /// HasUpgradeableProjectiles.OnTsmThemeAction: the Dark Dungeons statue light's upgrade;
     /// queued, done as the next step starts).
     ThemeUpgrade{tower:u64},
+    /// Casts spell `spell` (CorvusSpellType) of the player's own Corvus, or ends it when it is an
+    /// active continuous one (CorvusManager.CastSpell).
+    Spell{tower:u64,spell:u8},
+    /// The Ace Paragon's Carpet Bomb: the player's own tower's ability `index` along a line.
+    AbilityLine{tower:u64,index:u16,from:[f32;2],to:[f32;2]},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -90,6 +95,8 @@ pub enum TowerChange{
     RegrowLink{farm:u64},
     /// Tech Bot Prime: TechBotTriggerToggle's ManualFire (true) / AutoFire.
     TechManual(bool),
+    /// Rosalia's weapon switch (SwapProjectile.OnTsmThemeAction): grenades (true) or the laser.
+    SwapWeapon(bool),
 }
 /// A mod script's ID as the runtime names it (`<mod id>:<script name>`).
 fn script_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))}
@@ -105,6 +112,7 @@ impl Action{
             Self::Tower{change:TowerChange::MovePet{slot,at},..}=>*slot<2&&point(at),
             Self::Tower{change:TowerChange::Merge{slot,..},..}=>*slot<8,
             Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
+            Self::AbilityLine{index,from,to,..}=>*index<256&&point(from)&&point(to),
             Self::Paragon{extra,..}=>extra.is_finite()&&*extra>=0.0&&*extra<1e9,
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
@@ -116,7 +124,7 @@ impl Action{
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
                 &&ModMessage::batch_valid(messages),
-            Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
+            Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
@@ -189,6 +197,20 @@ impl InputEvent{
 pub struct Input{pub slot:u8,pub sequence:u64,pub action:Action}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct Frame{pub number:u64,pub actions:Vec<Input>}
+/// `action` with an amount that JSON reads back the same: serde_json's quick number parser is one bit
+/// off for about a tenth of those with a fraction, so the host and its guests would play different
+/// amounts. The host does this to every input before it goes in a frame (soak 2026-12-22).
+fn wire_exact(mut action:Action)->Action{
+    let (Action::Donate{amount:v,..}|Action::Paragon{extra:v,..})=&mut action else{return action};
+    for _ in 0..8{
+        let Some(back)=serde_json::to_string(v).ok().and_then(|t|serde_json::from_str::<f64>(&t).ok()) else{break};
+        if back.to_bits()==v.to_bits(){return action;}
+        *v=back;
+    }
+    // (A whole number always does.)
+    *v=v.floor();
+    action
+}
 impl Frame{
     pub(crate) fn valid(&self,room:&Room)->bool{
         self.actions.len()<=MAX_PLAYERS*INPUTS_PER_PLAYER&&self.actions.iter().all(|i|i.action.valid()&&room.players.iter().any(|p|p.slot==i.slot))
@@ -231,10 +253,52 @@ pub(crate) struct Flow{
     /// are ignored until the rebuild's replay (which starts from the match's first frame) acknowledges
     /// one at or before it.
     rebuilding:[Option<u64>;MAX_PLAYERS],
+    /// A player about to load the host's state: away until it acknowledges this frame or a later one
+    /// (it won't acknowledge the ones it skips).
+    loading:[Option<u64>;MAX_PLAYERS],
+    /// The state each player was given: its frame and the host's digest of it. Acknowledging it brings
+    /// the player back however many frames went by on the way (up to STATE_LAG).
+    given:[Option<(u64,[u8;32])>;MAX_PLAYERS],
+    /// A player back in the match with frames still to play: the others wait until it has acknowledged
+    /// this one. The transport ends a wait that takes too long (`set_away`).
+    behind:[Option<u64>;MAX_PLAYERS],
+    /// No new frames while this player's state is on its way: it couldn't play the frames that came during
+    /// the last one's within the wait, so this time there are none.
+    holding:[bool;MAX_PLAYERS],
+    /// The waits for each player that ended without it catching up. After STATE_WAITS the match only
+    /// waits for one that is nearly there already (NEARLY).
+    gave_up:[u8;MAX_PLAYERS],
+    /// The frame of the last state each player was to load.
+    state_at:[u64;MAX_PLAYERS],
     /// Each player's inputs that came ahead of their next sequence, or past the frame's per-player
     /// cap (by sequence): they go into frames in order as the gap fills or room frees up.
     held:[std::collections::BTreeMap<u64,Action>;MAX_PLAYERS],
+    /// The host's own digests of the latest frames (RECENT_DIGESTS): a player catching up (back
+    /// from a drop, a resync or a takeover) acknowledges frames the rest have long acknowledged;
+    /// those are checked here, and the first one in this window brings them back.
+    recent:VecDeque<(u64,[u8;32])>,
+    /// Frames up to this one don't wait for the player: they passed them while away.
+    passed:[u64;MAX_PLAYERS],
+    /// Each player's last acknowledged frame (they come in order: one again is a duplicate).
+    last_ack:[u64;MAX_PLAYERS],
 }
+/// Frames whose host digest is kept for players catching up: with latency the host has always
+/// ordered more frames by the time a catching-up player's acknowledgement arrives (at 30 frames a
+/// second, 256 is eight seconds behind).
+pub(crate) const RECENT_DIGESTS:usize=256;
+/// The most frames behind at which a player who loaded the host's state is waited for. Without the wait
+/// a late game at fast forward stayed ahead of a slower computer for good: each state was more than
+/// RECENT_DIGESTS old by the time it was loaded (soak 2026-12-23, heavy2: 100 KB/s, 9 frames a second).
+pub(crate) const STATE_LAG:u64=900;
+/// Waits for a returning player before the match goes on without one that doesn't catch up: with the
+/// limit on each (transport.rs CATCH_UP_WAIT), a player too slow to ever get there can't stop the others.
+pub(crate) const STATE_WAITS:u8=2;
+/// This many frames behind isn't a wait anyone notices.
+const NEARLY:u64=2*IN_FLIGHT as u64;
+/// After a wait that ended without it, a player has to play this many frames with the others within the next
+/// one to be back for good (2 to 3 a second; a match runs at 10). A state alone brings anyone to the match's
+/// frame, however slow, and all would play at its speed from there (soak `slow`: 1.2 frames a second).
+const PACE:u64=40;
 /// The most inputs a player can have waiting beyond the next frame (held).
 pub(crate) const HELD_INPUTS:usize=4*INPUTS_PER_PLAYER;
 impl Flow{
@@ -248,6 +312,11 @@ impl Flow{
     }
     fn slots(&self)->Result<Vec<usize>,String>{
         Ok(self.start.as_ref().ok_or("Match has not started")?.room.players.iter().map(|p|p.slot as usize).filter(|&s|!self.left[s]).collect())
+    }
+    /// The players (not this host) whose acknowledgement the oldest unfinished frame lacks.
+    pub fn unanswered(&self)->Vec<u8>{
+        let (true,Some((_,acks)))=(self.running,self.receipts.front()) else{return Vec::new()};
+        self.awaited().unwrap_or_default().into_iter().filter(|&s|s!=self.host as usize&&acks[s].is_none()).map(|s|s as u8).collect()
     }
     pub fn waiting(&self)->bool{self.start.is_some()&&(!self.running||!self.receipts.is_empty())}
     pub fn loaded(&mut self,slot:u8,digest:[u8;32])->Result<bool,String>{
@@ -267,8 +336,9 @@ impl Flow{
         if !self.running||!slots.contains(&(slot as usize))||!action.valid()||action==Action::Leave{return Err("Invalid match input".into());}
         let s=slot as usize;
         if sequence<=self.sequences[s]||self.held[s].contains_key(&sequence){return Ok(());}
-        if sequence-self.sequences[s]>HELD_INPUTS as u64||self.held[s].len()>=HELD_INPUTS{return Err("Input sequence is out of order".into());}
-        self.held[s].insert(sequence,action);
+        // (The host's own wait here however many: a guest's wait on its side, GuestState::next_inputs.)
+        if slot!=self.host&&(sequence-self.sequences[s]>HELD_INPUTS as u64||self.held[s].len()>=HELD_INPUTS){return Err("Input sequence is out of order".into());}
+        self.held[s].insert(sequence,wire_exact(action));
         self.release(slot)
     }
     /// Moves player `slot`'s held inputs that are next in sequence into the coming frame (up to
@@ -289,7 +359,7 @@ impl Flow{
     }
     pub fn advance(&mut self)->Result<Option<Frame>,String>{
         if !self.running{return Err("Players are still loading".into());}
-        if self.receipts.len()>=IN_FLIGHT{return Ok(None);}
+        if self.receipts.len()>=IN_FLIGHT||self.holding.contains(&true){return Ok(None);}
         let frame=Frame{number:self.next,actions:std::mem::take(&mut self.pending)};
         for i in &frame.actions{self.framed[i.slot as usize]=i.sequence;}
         self.next+=1;self.receipts.push_back((frame.number,[None;MAX_PLAYERS]));
@@ -310,7 +380,7 @@ impl Flow{
         // just dropped): every peer checks that a player's sequences have no gap.
         let i=slot as usize;self.held[i].clear();self.sequences[i]=self.framed[i]+1;
         self.pending.push(Input{slot,sequence:self.sequences[i],action:Action::Leave});
-        self.left[i]=true;self.progress+=1;
+        self.left[i]=true;self.holding[i]=false;self.behind[i]=None;self.progress+=1;
         let slots=self.slots()?;
         while self.receipts.front().is_some_and(|(_,a)|slots.iter().all(|&s|a[s].is_some())){self.receipts.pop_front();}
         Ok(())
@@ -321,14 +391,24 @@ impl Flow{
     fn awaited(&self)->Result<Vec<usize>,String>{Ok(self.slots()?.into_iter().filter(|&s|!self.away[s]).collect())}
     fn pop_acknowledged(&mut self)->Result<(),String>{
         let slots=self.awaited()?;
-        while self.receipts.front().is_some_and(|(_,a)|slots.iter().all(|&s|a[s].is_some())){self.receipts.pop_front();}
+        while self.receipts.front().is_some_and(|(n,a)|slots.iter().all(|&s|a[s].is_some()||*n<=self.passed[s])){self.receipts.pop_front();}
         Ok(())
+    }
+    /// The host's digest of `frame`, while it is kept.
+    fn host_digest(&self,frame:u64)->Option<[u8;32]>{
+        let h=self.host as usize;
+        self.receipts.iter().find(|(n,_)|*n==frame).and_then(|(_,a)|a[h]).or_else(||self.recent.iter().find(|(n,_)|*n==frame).map(|(_,d)|*d))
+    }
+    /// Player `slot`'s digest of `frame` against the host's, when the host's is known.
+    fn check_one(&mut self,slot:u8,frame:u64,digest:[u8;32]){
+        if self.host_digest(frame).is_some_and(|h|h!=digest)&&!self.diverged.iter().any(|x|x.slot==slot){self.diverged.push(Desync{slot,frame});}
     }
     /// Player `slot`'s connection dropped (NetworkedUnityToSimulation.OnOtherPlayerLeft: an AWOL
     /// peer, not removed): the match goes on without waiting for them.
     pub fn set_away(&mut self,slot:u8)->Result<(),String>{
         let slots=self.slots()?;
         if !self.running||slot==self.host||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
+        if self.behind[slot as usize].take().is_some()|std::mem::take(&mut self.holding[slot as usize]){let n=&mut self.gave_up[slot as usize];*n=n.saturating_add(1);}
         self.away[slot as usize]=true;self.progress+=1;self.pop_acknowledged()
     }
     /// Hosting a running match from its frames so far (host takeover: the host left or crashed):
@@ -386,26 +466,64 @@ impl Flow{
         let i=slot as usize;
         // A rejoining player replays the frames it missed: those no longer awaited are skipped,
         // and its first one still awaited means it has caught up (FinishRejoining).
+        if frame>=self.next{return Err("Unknown simulation frame".into());}
+        if slot==self.host{
+            self.recent.push_back((frame,digest));
+            while self.recent.len()>RECENT_DIGESTS{self.recent.pop_front();}
+        }
         if self.away[i]{
             // (Resynced: the old game's acknowledgements still on the way don't count.)
             if let Some(from)=self.rebuilding[i]{
                 if frame>from{return Ok(());}
                 self.rebuilding[i]=None;
             }
+            if let Some(from)=self.loading[i]{
+                if frame<from{return Ok(());}
+                self.loading[i]=None;
+            }
+            self.last_ack[i]=frame;
+            // Waited for in vain: only its own pace brings it back, not one more state.
+            if self.gave_up[i]>=STATE_WAITS&&frame<self.state_at[i].saturating_add(PACE){return Ok(());}
+            // The state it was given, loaded: from here on frames wait for it.
+            if let Some((at,host))=self.given[i]&&frame>=at{
+                self.given[i]=None;
+                if frame==at&&self.next-frame<=if self.gave_up[i]<STATE_WAITS{STATE_LAG}else{NEARLY}{
+                    self.back(i,frame);
+                    if digest!=host&&!self.diverged.iter().any(|x|x.slot==slot){self.diverged.push(Desync{slot,frame});}
+                    return self.pop_acknowledged();
+                }
+            }
+            let known=self.host_digest(frame).is_some();
             match self.receipts.iter_mut().find(|(n,_)|*n==frame){
                 Some((_,acks)) if acks[i].is_none()=>{
-                    acks[i]=Some(digest);self.away[i]=false;self.progress+=1;
-                    let acks=*acks;self.check_digests(frame,&acks);
+                    acks[i]=Some(digest);
+                    let acks=*acks;self.back(i,frame);self.check_digests(frame,&acks);
                 },
-                // The latest frame issued, every one before it acknowledged by the rest: caught up too.
-                None if frame.saturating_add(1)>=self.next=>{self.away[i]=false;self.progress+=1;},
-                _=>{},
+                Some(_)=>{},
+                // A frame the rest have acknowledged, among the latest (its host digest kept), or
+                // the latest issued: caught up. Its digest is checked; the frames before it it
+                // played while away.
+                None if (known&&(self.gave_up[i]==0||self.next-frame<=NEARLY))||frame.saturating_add(1)>=self.next=>{
+                    self.back(i,frame);self.check_one(slot,frame,digest);
+                },
+                None=>{},
             }
+            if !self.away[i]{self.passed[i]=frame;}
             return self.pop_acknowledged();
         }
         // (Frames before a takeover were acknowledged to the last host.)
-        if frame<self.base{return Ok(());}
-        let (_,acks)=self.receipts.iter_mut().find(|(n,_)|*n==frame).ok_or("Unknown simulation frame")?;
+        // (They still count as progress: a player who took over while its game was catching up on a
+        // long backlog is playing, not stopped. Soak 2026-12-22, run pl11: 30 s later the match ended.)
+        if frame<self.base{self.progress+=1;return Ok(());}
+        if frame<=self.last_ack[i]{return Err("Duplicate frame acknowledgement".into());}
+        self.last_ack[i]=frame;
+        if self.behind[i].is_some_and(|to|frame>=to){self.behind[i]=None;self.gave_up[i]=0;}
+        let Some((_,acks))=self.receipts.iter_mut().find(|(n,_)|*n==frame) else{
+            // One the player passed while away, or the rest acknowledged without waiting for it.
+            // (Progress too: it may have many to play before the first one still awaited.)
+            if frame<=self.passed[i]||self.receipts.front().is_none_or(|(n,_)|frame<*n){self.progress+=1;self.check_one(slot,frame,digest);return Ok(());}
+            return Err("Unknown simulation frame".into());
+        };
         if acks[i].is_some(){return Err("Duplicate frame acknowledgement".into());}
         acks[i]=Some(digest);
         let acks=*acks;
@@ -413,6 +531,25 @@ impl Flow{
         self.check_digests(frame,&acks);
         self.pop_acknowledged()
     }
+    /// Player `i` is back with `frame`, and waited for from the next one on.
+    fn back(&mut self,i:usize,frame:u64){
+        self.away[i]=false;self.holding[i]=false;self.passed[i]=frame;self.progress+=1;
+        let last=self.next-1+if self.gave_up[i]>0{PACE}else{0};
+        self.behind[i]=(frame<last).then_some(last);
+    }
+    /// The others are waiting for player `slot` to play the frames it missed.
+    pub fn catching_up(&self,slot:u8)->bool{
+        let i=slot as usize;
+        i<MAX_PLAYERS&&(self.holding[i]||(self.behind[i].is_some()&&!self.away[i]))
+    }
+    /// Player `slot` keeps losing its connection: the others don't wait for it, it is back once it has kept up
+    /// with the match by itself (as after STATE_WAITS).
+    pub fn no_more_waits(&mut self,slot:u8){
+        let i=slot as usize;
+        if i<MAX_PLAYERS&&self.away[i]{self.gave_up[i]=self.gave_up[i].max(STATE_WAITS);self.holding[i]=false;self.state_at[i]=self.last_ack[i];}
+    }
+    /// The first wait for player `slot` ended without it.
+    pub fn second_wait(&self,slot:u8)->bool{self.gave_up.get(slot as usize).is_some_and(|n|*n>0)}
     /// Once the host's own digest for frame `frame` is in, every other player's that differs marks
     /// them as diverged at that frame (in the order found, once each until taken).
     fn check_digests(&mut self,frame:u64,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
@@ -434,16 +571,35 @@ impl Flow{
         let i=slot as usize;
         if !self.running||slot==self.host||!slots.contains(&i){return Err("Invalid resync".into());}
         if self.resyncs[i]>=MAX_RESYNCS{return Ok(false);}
-        self.resyncs[i]+=1;self.rebuilding[i]=Some(frame);
+        self.resyncs[i]+=1;self.rebuilding[i]=Some(frame);self.loading[i]=None;self.given[i]=None;self.behind[i]=None;self.holding[i]=false;
         for (_,acks) in self.receipts.iter_mut(){acks[i]=None;}
         self.diverged.retain(|d|d.slot!=slot);
-        self.away[i]=true;self.progress+=1;self.pop_acknowledged()?;
+        self.away[i]=true;self.last_ack[i]=0;self.progress+=1;self.pop_acknowledged()?;
         Ok(true)
     }
     /// Player `slot` is rejoining with the acknowledgements it kept. One that was resynced may have
     /// dropped before the Resync reached it, so the rebuild may never have started: its acknowledgements
     /// count again (a stale digest is then found and resynced as before).
-    pub fn rejoining(&mut self,slot:u8){if let Some(r)=self.rebuilding.get_mut(slot as usize){*r=None;}}
+    /// What it acknowledged before is forgotten, for frames kept for a slower player: a crashed
+    /// game's new one plays them again, and its own digests are the ones to check. (A player whose
+    /// game went on brings its last 4*IN_FLIGHT along, more than are ever kept.)
+    pub fn rejoining(&mut self,slot:u8){
+        let i=slot as usize;
+        if i>=MAX_PLAYERS{return;}
+        self.rebuilding[i]=None;self.loading[i]=None;self.given[i]=None;self.holding[i]=false;self.last_ack[i]=0;
+        for (_,acks) in self.receipts.iter_mut(){acks[i]=None;}
+    }
+    /// Player `slot` is to load the host's state: nobody waits for it until it acknowledges `frame`
+    /// (None: the next one, the state isn't made yet; without one it gets there by replaying).
+    pub fn load(&mut self,slot:u8,frame:Option<u64>)->Result<(),String>{
+        self.set_away(slot)?;let i=slot as usize;
+        self.rebuilding[i]=None;self.loading[i]=Some(frame.unwrap_or(self.next).min(self.next));
+        self.given[i]=frame.and_then(|f|self.host_digest(f).map(|d|(f,d)));
+        self.state_at[i]=frame.unwrap_or(self.next);
+        self.holding[i]=self.given[i].is_some()&&(1..STATE_WAITS).contains(&self.gave_up[i]);
+        for (_,acks) in self.receipts.iter_mut(){acks[i]=None;}
+        Ok(())
+    }
     /// Resyncs player `slot` has had this match.
     #[cfg(test)]
     pub fn resyncs(&self,slot:u8)->u8{self.resyncs.get(slot as usize).copied().unwrap_or(0)}
@@ -451,6 +607,61 @@ impl Flow{
 
 #[cfg(test)]mod tests{
     use super::*;
+    /// A player whose game was still catching up when it took the match over is playing on: each old
+    /// frame it gets through counts, so the host's wait for a stopped player doesn't run out.
+    #[test]fn a_new_host_catching_up_on_old_frames_is_making_progress(){
+        let mut f=running();let mut history=Vec::new();
+        for _ in 0..10{let fr=f.advance().unwrap().unwrap();for s in [0,1]{f.ack(s,fr.number,[1;32]).unwrap();}history.push(fr);}
+        let mut f=Flow::resume(f.start.clone().unwrap(),&history,1).unwrap();
+        f.advance().unwrap().unwrap();assert!(f.waiting());
+        for n in 5..=10{let at=f.progress;f.ack(1,n,[1;32]).unwrap();assert_ne!(f.progress,at,"frame {n}");}
+    }
+    /// Found by coop-flow's three-machine runs (2026-12-22): a guest whose game crashed had already
+    /// acknowledged frames the host still kept, waiting for a slower player. Its new game plays them
+    /// again and acknowledges each, which was refused as a duplicate and ended it.
+    #[test]fn a_crashed_guest_acknowledges_again_what_its_old_game_did_while_another_is_behind(){
+        for players in [3u8,4]{for crashed in 1..players{for wrong in [false,true]{
+            let mut s=State::new(Settings::default(),"Host").unwrap();
+            for i in 1..players{s.join(&format!("Guest {i}")).unwrap();}
+            for i in 0..players{s.ready(i,true).unwrap();}
+            let mut f=Flow::default();f.begin(&s.room).unwrap();for i in 0..players{f.loaded(i,[7;32]).unwrap();}
+            // Everyone has frames 1 to 10 but one other guest, who is at 5.
+            let behind=(1..players).rev().find(|&p|p!=crashed).unwrap();
+            for n in 1..=10{f.advance().unwrap().unwrap();for p in 0..players{if p!=behind||n<=5{f.ack(p,n,[n as u8;32]).unwrap();}}}
+            f.set_away(crashed).unwrap();f.rejoining(crashed);
+            for n in 1..=10u64{
+                let d=if wrong&&n>=8{[99;32]}else{[n as u8;32]};
+                f.ack(crashed,n,d).unwrap_or_else(|e|panic!("{players} players, guest {crashed}, frame {n}: {e}"));
+            }
+            assert!(!f.is_away(crashed));
+            // The new game's digests are the ones checked, not the old one's.
+            assert_eq!(f.take_diverged(),if wrong{vec![Desync{slot:crashed,frame:8}]}else{vec![]});
+            // Twice from the same game is still refused.
+            assert!(f.ack(crashed,10,[10;32]).is_err());
+            for n in 6..=10{f.ack(behind,n,[n as u8;32]).unwrap();}
+            assert!(!f.waiting(),"every frame is acknowledged");
+        }}}
+    }
+    /// Amounts go between players as JSON; every one must read the same bits back, or their cash
+    /// differs from then on.
+    #[test]fn amounts_read_back_the_same_from_the_wire(){
+        let mut x=0x9E3779B97F4A7C15u64;let (mut bad,mut first)=(0,None);
+        for _ in 0..200_000{
+            x^=x<<13;x^=x>>7;x^=x<<17;
+            // Cash as games have it: up to millions, with any fraction.
+            let cash=(x>>11) as f64/(1u64<<53) as f64*5e6;
+            for action in [Action::Donate{to:1,amount:crate::economy::donation_amount(cash)},Action::Donate{to:1,amount:cash},Action::Paragon{tower:1,extra:cash}]{
+                let sent=match action{Action::Donate{amount,..}=>amount,Action::Paragon{extra,..}=>extra,_=>unreachable!()};
+                let action=wire_exact(action);
+                let plays=match action{Action::Donate{amount,..}=>amount,Action::Paragon{extra,..}=>extra,_=>unreachable!()};
+                assert!((plays-sent).abs()<1e-6,"{sent} became {plays}");
+                let frame=Frame{number:1,actions:vec![Input{slot:0,sequence:1,action}]};
+                let back:Frame=serde_json::from_slice(&serde_json::to_vec(&frame).unwrap()).unwrap();
+                if back!=frame{bad+=1;first.get_or_insert((frame,back));}
+            }
+        }
+        assert_eq!(bad,0,"of 600000, the first {first:?}");
+    }
     #[test]fn an_away_player_holds_nothing_up_and_counts_again_once_caught_up(){
         let mut f=running();
         for _ in 0..IN_FLIGHT{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();}
@@ -458,10 +669,12 @@ impl Flow{
         f.set_away(1).unwrap();
         // Player 1 away: frames go on with the host's acknowledgements alone.
         for _ in 0..3*IN_FLIGHT{let fr=f.advance().unwrap().expect("not held up");f.ack(0,fr.number,[1;32]).unwrap();}
-        // Rejoining, it replays: old frames are skipped, the first awaited one brings it back.
-        f.ack(1,1,[1;32]).unwrap();assert!(f.is_away(1));
+        // Rejoining, it replays: a frame among the latest (their host digests kept, RECENT_DIGESTS)
+        // brings it back, checked; the frames it passed don't wait for it, the next ones do.
+        f.ack(1,1,[1;32]).unwrap();assert!(!f.is_away(1));
         let fr=f.advance().unwrap().unwrap();
-        f.ack(1,fr.number,[1;32]).unwrap();assert!(!f.is_away(1));
+        for n in 2..fr.number{f.ack(1,n,[1;32]).unwrap();}
+        f.ack(1,fr.number,[1;32]).unwrap();assert!(f.take_diverged().is_empty());
         assert!(f.ack(1,fr.number,[1;32]).is_err(),"back to strict acknowledgements");
         assert!(f.set_away(0).is_err(),"the host's leaving ends the room instead");
     }
@@ -569,6 +782,47 @@ name"));
         f.ack(1,1,[1;32]).unwrap();f.ack(0,1,[1;32]).unwrap();assert!(f.take_diverged().is_empty());
         assert!(f.ack(1,99,[1;32]).is_err());
     }
+    /// Soak (tools/coop_soak, 2026-12-21, PC with Linux at 150 ms): a player catching up with
+    /// latency never acknowledges the latest frame before the host has ordered more, so it stayed
+    /// away the whole match (its inputs dropped, its digests never checked). An acknowledgement of
+    /// any of the latest frames brings it back, checked against the host's digest; the frames it
+    /// passed don't wait for it; frames after it do.
+    #[test]fn a_player_catching_up_behind_the_host_comes_back_and_is_checked(){
+        let mut f=running();
+        f.set_away(1).unwrap();
+        // The host goes on alone: 40 frames.
+        for _ in 0..40{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[fr.number as u8;32]).unwrap();}
+        // The player replays them, always some frames behind the host, which keeps ordering more.
+        for n in 1..=30u64{f.ack(1,n,[n as u8;32]).unwrap();}
+        assert!(!f.is_away(1),"back while behind");assert!(f.take_diverged().is_empty());
+        for n in 31..=40u64{f.ack(1,n,[n as u8;32]).unwrap();}
+        // From here frames wait for it again.
+        let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();
+        for _ in 1..IN_FLIGHT{f.advance().unwrap().unwrap();}
+        assert!(f.advance().unwrap().is_none(),"held for the player that is back");
+        // A different digest after coming back is found.
+        f.ack(1,fr.number,[2;32]).unwrap();assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:fr.number}]);
+        // Behind by more than the kept digests: still away (it plays on), back once within them.
+        let mut f=running();f.set_away(1).unwrap();
+        let total=RECENT_DIGESTS as u64+50;
+        for _ in 0..total{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[7;32]).unwrap();}
+        f.ack(1,10,[9;32]).unwrap();assert!(f.is_away(1));assert!(f.take_diverged().is_empty(),"too old to check");
+        f.ack(1,total-5,[7;32]).unwrap();assert!(!f.is_away(1));
+    }
+    /// After a resync, acknowledgements the player sent before hearing of it (its old game's, still
+    /// in flight) don't bring it back as diverged again: only its replay's, from frame 1.
+    #[test]fn acknowledgements_in_flight_at_a_resync_are_ignored(){
+        let mut f=running();
+        for _ in 0..6{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();}
+        f.ack(1,1,[1;32]).unwrap();f.ack(1,2,[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:2}]);
+        assert!(f.resync(1,2).unwrap());
+        // Its old game's acknowledgements of frames 3..6 arrive after the resync.
+        for n in 3..=6{f.ack(1,n,[2;32]).unwrap();}
+        assert!(f.is_away(1)&&f.take_diverged().is_empty(),"ignored");
+        for n in 1..=6{f.ack(1,n,[1;32]).unwrap();}
+        assert!(!f.is_away(1)&&f.take_diverged().is_empty());
+    }
     /// A desync names the first frame that differed; the player resyncs (away while it rebuilds,
     /// its old acknowledgements forgotten) and is back once it acknowledges a frame still awaited
     /// with the host's digest. One that differs again is found again; after MAX_RESYNCS, no more.
@@ -593,6 +847,105 @@ name"));
         assert!(!f.resync(1,fr.number).unwrap(),"after MAX_RESYNCS the player is taken out instead");
         assert!(f.resync(0,1).is_err(),"the host's game is the match's");
         assert!(f.resync(5,1).is_err());
+    }
+    /// A player given the host's state is away until it acknowledges the state's frame, whatever its
+    /// replay acknowledges meanwhile; then nobody waits for the frames it skipped.
+    #[test]fn a_player_loading_the_state_skips_the_frames_before_it(){
+        let mut f=running();
+        let ack=|f:&mut Flow,s:u8,n:u64|f.ack(s,n,[n as u8;32]).unwrap();
+        for n in 1..=3{assert_eq!(f.advance().unwrap().unwrap().number,n);ack(&mut f,0,n);}
+        ack(&mut f,1,1);
+        f.load(1,None).unwrap();assert!(f.is_away(1));
+        ack(&mut f,1,2);assert!(f.is_away(1),"its replay doesn't bring it back");
+        for n in 4..=9{f.advance().unwrap().unwrap();ack(&mut f,0,n);}
+        f.load(1,Some(8)).unwrap();
+        ack(&mut f,1,3);assert!(f.is_away(1));
+        ack(&mut f,1,8);assert!(!f.is_away(1));assert!(f.take_diverged().is_empty());
+        ack(&mut f,1,9);assert!(!f.waiting(),"nothing is awaited: {:?}",f.receipts);
+        // A state that came out different is found at once.
+        f.load(1,Some(9)).unwrap();f.ack(1,9,[0;32]).unwrap();
+        assert_eq!(f.take_diverged(),[Desync{slot:1,frame:9}]);
+        assert!(f.load(0,None).is_err(),"the host's game is the match's");
+    }
+    /// The match went far past the state while it was on its way (more frames than the host keeps
+    /// digests of): the player who loaded it is back all the same, and the match waits for it.
+    #[test]fn the_match_waits_for_a_player_who_loaded_an_old_state(){
+        let mut f=running();
+        let play=|f:&mut Flow|{let n=f.advance().unwrap().unwrap().number;f.ack(0,n,[n as u8;32]).unwrap();n};
+        for _ in 0..3{play(&mut f);}
+        f.load(1,Some(3)).unwrap();
+        let mut last=3;while last<3+2*RECENT_DIGESTS as u64{last=play(&mut f);}
+        f.ack(1,3,[3;32]).unwrap();
+        assert!(!f.is_away(1)&&f.take_diverged().is_empty());
+        for _ in 0..IN_FLIGHT{play(&mut f);}
+        assert!(f.advance().unwrap().is_none(),"the match went on without it");
+        let before=f.progress;
+        for n in 4..=last{f.ack(1,n,[n as u8;32]).unwrap();}
+        assert!(f.progress>=before+last-3,"a player catching up isn't one who stopped");
+        f.ack(1,last+1,[(last+1) as u8;32]).unwrap();
+        assert!(f.advance().unwrap().is_some()&&f.take_diverged().is_empty());
+        // One that came out different is found at once; one too old doesn't stop the others' match.
+        let mut f=running();for _ in 0..3{play(&mut f);}
+        f.load(1,Some(3)).unwrap();for _ in 0..2*RECENT_DIGESTS{play(&mut f);}
+        f.ack(1,3,[0;32]).unwrap();assert_eq!(f.take_diverged(),[Desync{slot:1,frame:3}]);
+        let mut f=running();for _ in 0..3{play(&mut f);}
+        f.load(1,Some(3)).unwrap();for _ in 0..=STATE_LAG{play(&mut f);}
+        f.ack(1,3,[3;32]).unwrap();assert!(f.is_away(1));
+    }
+    /// The others wait for a player who came back at most STATE_WAITS times without it catching up (its
+    /// computer too slow, or its connection gone again); then only once it is nearly there by itself.
+    #[test]fn the_match_stops_waiting_for_a_player_who_never_catches_up(){
+        let mut f=running();
+        let play=|f:&mut Flow|{let n=f.advance().unwrap().unwrap().number;f.ack(0,n,[n as u8;32]).unwrap();n};
+        let mut last=0;
+        for wait in 0..=STATE_WAITS{
+            let at=play(&mut f);f.load(1,Some(at)).unwrap();
+            // (The second time the match holds still while the state is on its way.)
+            assert_eq!(f.advance().unwrap().is_none(),wait==1,"wait {wait}");
+            if wait==1{
+                assert!(f.catching_up(1)&&f.is_away(1));f.ack(1,at,[at as u8;32]).unwrap();
+                assert!(f.catching_up(1)&&!f.is_away(1),"on trial: it has to keep up now");
+                last=play(&mut f);f.ack(1,last,[last as u8;32]).unwrap();assert!(f.catching_up(1));
+                f.set_away(1).unwrap();assert_eq!(f.gave_up[1],STATE_WAITS);
+                last=play(&mut f);
+                continue;
+            }
+            // (The frame just asked for.)
+            last=f.next_frame()-1;f.ack(0,last,[last as u8;32]).unwrap();
+            for _ in 0..400{last=play(&mut f);}
+            f.ack(1,at,[at as u8;32]).unwrap();
+            assert_eq!(f.catching_up(1),wait<STATE_WAITS,"wait {wait}");assert_eq!(f.is_away(1),wait==STATE_WAITS);
+            if wait<STATE_WAITS{for _ in 0..IN_FLIGHT{last=play(&mut f);}assert!(f.advance().unwrap().is_none());f.set_away(1).unwrap();}
+            // A state for the match's own frame doesn't bring it back either.
+            else{f.load(1,Some(last)).unwrap();f.ack(1,last,[last as u8;32]).unwrap();assert!(f.is_away(1));for _ in 0..400{last=play(&mut f);}}
+        }
+        assert!(!f.catching_up(1));
+        // Its replay among the latest frames doesn't stop the match either, until it is nearly there.
+        let ack=|f:&mut Flow,n:u64|f.ack(1,n,[n as u8;32]).unwrap();
+        ack(&mut f,last-200);assert!(f.is_away(1));
+        ack(&mut f,last-NEARLY+1);assert!(!f.is_away(1)&&f.catching_up(1));
+        for n in last-NEARLY+2..=last{ack(&mut f,n);}
+        for _ in 0..PACE{assert!(f.catching_up(1));last=play(&mut f);f.ack(1,last,[last as u8;32]).unwrap();}
+        assert!(!f.catching_up(1)&&f.take_diverged().is_empty());assert_eq!(f.gave_up[1],0,"caught up: a later drop starts afresh");
+    }
+    /// A player who keeps losing its connection comes back without the others waiting: not when it has loaded a
+    /// state, not from far behind, but once it plays along; the match has gone on all the time.
+    #[test]fn the_match_doesnt_wait_for_a_player_who_keeps_dropping(){
+        let mut f=running();
+        let play=|f:&mut Flow|{let n=f.advance().unwrap().unwrap().number;f.ack(0,n,[n as u8;32]).unwrap();n};
+        let ack=|f:&mut Flow,n:u64|f.ack(1,n,[n as u8;32]).unwrap();
+        for state in [false,true]{
+            let from=play(&mut f);ack(&mut f,from);
+            f.set_away(1).unwrap();f.no_more_waits(1);
+            let mut last=0;for _ in 0..200{last=play(&mut f);}
+            let first=if state{f.load(1,Some(last)).unwrap();last}else{from+1};
+            for _ in 0..100{last=play(&mut f);}
+            for n in first..=last-NEARLY{ack(&mut f,n);assert!(f.is_away(1),"frame {n} of {last}");}
+            for n in last-NEARLY+1..=last{ack(&mut f,n);}
+            assert!(!f.is_away(1));
+            for _ in 0..PACE{let n=play(&mut f);ack(&mut f,n);}
+            assert!(!f.catching_up(1)&&f.gave_up[1]==0&&f.take_diverged().is_empty());
+        }
     }
     /// Old bad acknowledgements don't count against a resynced player: acknowledgements still in
     /// flight when it resynced are forgotten, so the host's own late one marks no one.

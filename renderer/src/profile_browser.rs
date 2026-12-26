@@ -57,7 +57,7 @@ impl Browser {
         if self.dropdown{self.position_categories(node);}
         if self.overall.is_none()&&node.find(&format!("{BASE}/Stats/OverallStats/ConfigureStats/PlayerStats/Stats"))
             .is_some_and(|n|n.children.iter().any(|r|r.name.starts_with("AccountStat_")))
-            && let Some(category)=std::env::var("RRBTD6_PROFILE_CATEGORY").ok().and_then(|v|v.parse::<usize>().ok()).filter(|&i|i<4){
+            && let Some(category)=std::env::var("RRBTD6_PROFILE_CATEGORY").ok().and_then(|v|v.parse::<usize>().ok()).filter(|&i|i<CATEGORIES.len()){
                 self.select_category(node,category);
                 if std::env::var_os("RRBTD6_PROFILE_DROPDOWN").is_some(){self.open_categories(node);}
             }
@@ -79,10 +79,10 @@ impl Browser {
         node.set_active(&format!("{MODAL}/Panel/Confirm"),local && changed);
         // The Custom slot: a note while one is chosen or failed.
         let on_custom=self.selected.is_some_and(|j|j==self.catalog_len()&&!self.custom.digests[self.banners as usize].is_empty());
-        let note=self.custom.note.clone().or_else(||self.custom.job.is_some().then(||"Choosing a picture...".to_owned()))
-            .or_else(||on_custom.then(||"Click the Custom slot again to replace the picture.".to_owned()));
+        let note=self.custom.note.clone().or_else(||self.custom.job.is_some().then(||crate::lang::ours("Choosing a picture...")))
+            .or_else(||on_custom.then(||crate::lang::ours("Click the Custom slot again to replace the picture.")));
         node.set_active(&format!("{MODAL}/Panel/InfoMessage"),(!local && changed)||(local&&note.is_some()));
-        node.set_text(&format!("{MODAL}/Panel/InfoMessage/Text"),note.as_deref().unwrap_or("Choose artwork for your local profile."));
+        node.set_text(&format!("{MODAL}/Panel/InfoMessage/Text"),note.as_deref().unwrap_or(&crate::lang::ours("Choose artwork for your local profile.")));
     }
     pub fn presented(&mut self){if self.open && self.began.is_none(){self.began=Some(get_time());}}
     /// How many catalogue cosmetics the open tab has: the Custom slot is the card after them.
@@ -333,10 +333,10 @@ impl Browser {
                     if self.banners==banners{self.selected=Some(self.catalog_len());}
                     self.refresh_cards(node);
                 },
-                Err(e)=>self.custom.note=Some(e),
+                Err(e)=>self.custom.note=Some(crate::lang::ours(&e)),
             },
             Ok(None)=>{},
-            Err(e)=>self.custom.note=Some(e),
+            Err(e)=>self.custom.note=Some(crate::lang::ours(&e)),
         }
     }
 }

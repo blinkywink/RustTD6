@@ -14,6 +14,8 @@ const TARGETS:[TargetMode;18]=[
 pub fn target_code(mode:TargetMode)->u8{TARGETS.iter().position(|&m|m==mode).unwrap_or(0) as u8}
 pub fn target_from_code(code:u8)->Option<TargetMode>{TARGETS.get(code as usize).copied()}
 
+#[derive(rrbtd6_snap::Snap)]
+#[snap(marks)]
 pub struct Replica{
     slots:Vec<u8>,pub owners:BTreeMap<u64,u8>,pointers:[Option<[f32;2]>;MAX_PLAYERS],
     sequences:[u64;MAX_PLAYERS],pub frame:u64,
@@ -28,6 +30,7 @@ pub struct Replica{
     /// their own inventory holds only their hero, one of it; two players may pick the same one).
     pub heroes:[Option<String>;MAX_PLAYERS],
     /// The Powers' behaviours (game/powers.json), by id, for Action::Power.
+    #[snap(local = "from the game's data")]
     pub powers:BTreeMap<String,serde_json::Value>,
     /// Continues applied (player, Monkey Money price), for the presser's own profile to pay
     /// (UnityToSimulation.ContinueAction_Impl: the local player's SpendMonkeyMoney).
@@ -47,16 +50,20 @@ pub struct Replica{
     /// Emotes sent (player, emote id), for the HUD to show.
     pub emotes:Vec<(u8,String)>,
     /// Named Monkey names sent (player, key, name), for the tower panel.
+    #[snap(skip = "drained by each player's screen; `names` keeps them")]
     pub monkey_names:Vec<(u8,String,String)>,
+    /// Every Named Monkey name so far, for a player who loads this state (keep_names).
+    names:BTreeMap<(u8,String),String>,
     /// The game as the match began (before any frame), for Action::Restart; and whether a
     /// restart happened (for the main loop to drop what it holds of the old game).
+    #[snap(local = "each player's own, with their hero in the shop")]
     pub start:Option<Box<Game>>,pub restarted:bool,
 }
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:true,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],donations:Vec::new(),cash_requests:Vec::new(),
-            heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
+            heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),names:BTreeMap::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     /// RestartAction: the game as the match began, for the players still in it (their wallets
@@ -81,6 +88,13 @@ impl Replica{
         fresh.restarted=true;
         *self=fresh;
         self.prepare(g)
+    }
+    /// Loaded from the host's state: what this player's screen takes from it. Names again, and nothing
+    /// that others were told while this player was away.
+    fn loaded(&mut self){
+        self.monkey_names=self.names.iter().map(|((slot,key),name)|(*slot,key.clone(),name.clone())).collect();
+        self.placed.clear();self.donations.clear();self.cash_requests.clear();self.continues.clear();self.powers_used.clear();self.emotes.clear();
+        self.restarted=true;
     }
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
         if g.coop_wallets.is_none(){g.coop_init_cash(self.slots.clone())?;}
@@ -214,7 +228,7 @@ impl Replica{
             for k in 0..5{st.sets[k]+=after.sets[k].saturating_sub(before.sets[k]);}
             st.cash_spent+=(after.cash_spent-before.cash_spent).max(0.0);
             match action{
-                Action::Ability{..}=>st.abilities+=1,
+                Action::Ability{..}|Action::AbilityLine{..}=>st.abilities+=1,
                 Action::Donate{to,amount}=>{self.gifted[slot as usize]+=amount;if let Some(r)=self.received.get_mut(*to as usize){*r+=amount;}},
                 _=>{},
             }
@@ -254,7 +268,9 @@ impl Replica{
             // @0x180c26fb0: the tower's owner only, Simulation.GetCash(inputId)).
             Action::Upgrade{tower,path}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
-                g.upgrade(t,*path as usize)
+                // A Paragon is bought only through its confirmation popup (Action::Paragon): a
+                // tier-5 press sent before the third tier 5 landed buys nothing when it arrives.
+                !g.next_is_paragon(t,*path as usize)&&g.upgrade(t,*path as usize)
             },
             Action::Paragon{tower,extra}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
@@ -280,7 +296,7 @@ impl Replica{
                 true
             },
             Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
-            Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
+            Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));self.names.insert((slot,key.clone()),name.clone());true},
             // (Its Leave follows in the frame.)
             Action::Remove{..}=>true,
             Action::Continue=>{
@@ -340,6 +356,10 @@ impl Replica{
                 if g.projectile_upgrades(t).is_none(){return false;}
                 g.queued_themes.push((*tower,Some(slot)));true
             },
+            Action::Spell{tower,spell}=>{
+                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                g.corvus_cast(t,*spell)
+            },
             Action::Target{tower,mode}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 let Some(&mode)=TARGETS.get(*mode as usize)else{return false;};
@@ -384,6 +404,7 @@ impl Replica{
                     TowerChange::LeftTarget(code)=>{let Some(&mode)=TARGETS.get(*code as usize)else{return false;};g.towers[t].left_target=mode;true},
                     TowerChange::DefaultPoint=>{g.default_point(t);true},
                     TowerChange::Stance=>g.toggle_stance(t),
+                    TowerChange::SwapWeapon(b)=>g.swap_weapon(t,*b),
                     TowerChange::CollectBank=>{g.collect_bank(t);true},
                     // (BankDeposits.OnTsmThemeAction: from the tower owner's cash, the actor's here.)
                     TowerChange::RegrowLink{farm}=>{let Some(f)=g.towers.iter().position(|x|x.id==*farm)else{return false;};g.regrow_link(t,f)},
@@ -411,6 +432,12 @@ impl Replica{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 let other=if let Some(id)=target{let Some(index)=g.towers.iter().position(|t|t.id==*id)else{return false;};Some(index)}else{None};
                 g.coop_ability(t,*index as usize,*at,other)
+            },
+            Action::AbilityLine{tower,index,from,to}=>{
+                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                let Some(name)=g.tier(t).and_then(|tier|tier.abilities.get(*index as usize)).map(|a|a.name.clone())else{return false;};
+                if g.mod_before_ability(Some(t),&name,Some(*to),None){return false;}
+                g.ability_line_tower(t,&name,*from,*to)
             },
         }
     }
@@ -465,7 +492,86 @@ impl Replica{
 #[derive(Clone,Debug)]
 pub struct PendingPlace{pub seq:u64,pub def:usize,pub kind:String,pub at:[f32;2],pub cost:f64,pub is_hero:bool,pub free_used:bool}
 
-pub struct Runtime{pub replica:Replica,acc:f32,host_acc:f32,
+/// The match's state on its way between two games (saved_state.rs): a player with many frames to catch up
+/// on asks for the host's, and replays until it comes; whatever goes wrong, the replay gets there.
+#[derive(Default)]
+pub struct States{
+    /// What the game has since the match began: the hash goes with the request.
+    known:Option<rrbtd6_snap::Known>,
+    asked:Option<std::time::Instant>,failed:u8,
+    /// Players who asked, with what their game has.
+    wanted:Vec<(u8,[u8;32])>,
+    packing:Vec<(u8,u64,std::sync::mpsc::Receiver<Vec<u8>>)>}
+/// Ask for the state with more frames than this to catch up on (replaying makes 25 to 60 a second).
+const STATE_WORTH:usize=150;
+/// Ask again after this long without one, and give up after so many that didn't load.
+const STATE_ASK_AGAIN:std::time::Duration=std::time::Duration::from_secs(15);
+const STATE_FAILS:u8=2;
+impl States{
+    fn known(&mut self,r:&Replica)->Result<&rrbtd6_snap::Known,String>{
+        if self.known.is_none(){self.known=Some(crate::saved_state::known(r)?);}
+        self.known.as_ref().ok_or_else(||"no match start".into())
+    }
+    /// Numbers what the game has at the match's start, while it loads (tens of milliseconds).
+    pub fn ready(&mut self,r:&Replica){
+        if let Ok(known)=self.known(r)&&std::env::var_os("RRBTD6_COOP_DEBUG").is_some(){eprint!("{}",crate::saved_state::describe(r,known));}
+    }
+    /// The request to send now, with `backlog` frames to catch up on.
+    pub fn ask(&mut self,r:&Replica,backlog:usize)->Option<rrbtd6_coop::Command>{
+        if backlog<=STATE_WORTH||self.failed>=STATE_FAILS||self.asked.is_some_and(|t|t.elapsed()<STATE_ASK_AGAIN){return None;}
+        self.asked=Some(std::time::Instant::now());
+        Some(rrbtd6_coop::Command::WantState{known:self.known(r).ok()?.hash})
+    }
+    /// The game starts again from the match's beginning (a resync): it may ask at once.
+    pub fn rebuilt(&mut self){self.asked=None;}
+    /// Player `slot` asks for this game's state (Event::WantState).
+    pub fn want(&mut self,slot:u8,known:[u8;32]){self.wanted.retain(|w|w.0!=slot);self.wanted.push((slot,known));}
+    /// Between two frames: the states asked for are written (compressed on another thread); the ones
+    /// ready to send come back.
+    pub fn serve(&mut self,g:&Game,r:&Replica)->Vec<rrbtd6_coop::Command>{
+        if !self.wanted.is_empty()&&!r.active(){
+            for (slot,theirs) in std::mem::take(&mut self.wanted){
+                let made=self.known(r).and_then(|k|if k.hash==theirs{crate::saved_state::bytes(g,r,k)}else{Err("their game's data differs".into())});
+                match made{
+                    Ok(plain)=>{
+                        let (tx,rx)=std::sync::mpsc::channel();
+                        std::thread::spawn(move||{if let Ok(packed)=crate::saved_state::pack(&plain,&theirs){let _=tx.send(packed);}});
+                        self.packing.push((slot,r.frame,rx));
+                    },
+                    Err(e)=>eprintln!("co-op: no state for player {}: {e}",slot+1),
+                }
+            }
+        }
+        let mut out=Vec::new();
+        self.packing.retain(|(slot,frame,rx)|match rx.try_recv(){
+            Ok(bytes)=>{eprintln!("co-op: state of frame {frame} for player {} ({} KB)",*slot+1,bytes.len()>>10);out.push(rrbtd6_coop::Command::State{slot:*slot,frame:*frame,bytes});false},
+            Err(e)=>e==std::sync::mpsc::TryRecvError::Empty,
+        });
+        out
+    }
+    /// The host's state after `frame` over this game: true when it is loaded (the frames up to it
+    /// aren't to be played any more, and it is to be acknowledged).
+    pub fn load(&mut self,g:&mut Game,r:&mut Replica,frame:u64,bytes:&[u8])->bool{
+        self.asked=None;
+        if frame<=r.frame{return false;}
+        let (mut game,mut replica)=(None,None);
+        let loaded=self.known(r).and_then(|k|crate::saved_state::open(bytes,k)).and_then(|(ng,nr)|{
+            if nr.frame!=frame||!nr.slots.iter().all(|s|(*s as usize)<MAX_PLAYERS){return Err("saved state: another frame's".into());}
+            game=Some(ng);replica=Some(nr);Ok(())
+        });
+        match (loaded,game,replica){
+            (Ok(()),Some(mut ng),Some(mut nr))=>{nr.keep_local(r);ng.keep_local(g);*r=nr;*g= *ng;r.loaded();
+                // (The host waits ten seconds for this player now, transport.rs CATCH_UP_WAIT: another state
+                // only if the frames since this one take longer than that.)
+                self.asked=std::time::Instant::now().checked_sub(STATE_ASK_AGAIN-std::time::Duration::from_secs(10));
+                eprintln!("co-op: loaded the host's state of frame {frame} ({} KB)",bytes.len()>>10);true},
+            (Err(e),..)=>{self.failed+=1;eprintln!("co-op: the host's state wasn't loaded, replaying: {e}");false},
+            _=>false,
+        }
+    }
+}
+
+pub struct Runtime{pub replica:Replica,pub states:States,acc:f32,host_acc:f32,
     /// Replaying a backlog of frames (a rejoin's catch-up: the game's CoopSyncingPopup).
     pub catching_up:bool,
     /// Optimistic local placements awaiting their host frame (never enters simulation state).
@@ -479,7 +585,7 @@ const CATCH_UP_BACKLOG:usize=2*rrbtd6_coop::IN_FLIGHT;
 /// A render frame's time for replaying (the rest draws the frame).
 const CATCH_UP_BUDGET:std::time::Duration=std::time::Duration::from_millis(40);
 impl Runtime{
-    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,acc:0.0,host_acc:0.0,catching_up:false,pending_places:Vec::new(),rejected_places:Vec::new(),resynced:false})}
+    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,states:States::default(),acc:0.0,host_acc:0.0,catching_up:false,pending_places:Vec::new(),rejected_places:Vec::new(),resynced:false})}
     /// Queues a local `Action::Place` ghost and cash/hero reservation until its frame arrives.
     pub fn queue_place(&mut self,g:&Game,seq:u64,def:usize,at:[f32;2]){
         let Some((kind,_))=g.tower_defs.get(def) else{return};
@@ -526,8 +632,15 @@ impl Runtime{
         if !front.coop_running(){self.acc=0.0;self.host_acc=0.0;g.coop_project_cash(me);return Ok(());}
         // Out of sync with the host: rebuilt as the match began; the queued frames (every one so
         // far) replay below as a backlog, acknowledged again.
-        if front.coop_take_resync().is_some(){self.replica.resync(g)?;self.acc=0.0;self.pending_places.clear();self.rejected_places.clear();self.resynced=true;}
+        if front.coop_take_resync().is_some(){self.replica.resync(g)?;self.states.rebuilt();self.acc=0.0;self.pending_places.clear();self.rejected_places.clear();self.resynced=true;}
         g.coop_restore_cash();
+        for (slot,known) in front.coop_states_wanted(){self.states.want(slot,known);}
+        for state in self.states.serve(g,&self.replica){front.coop_send(state);}
+        if let Some((frame,bytes))=front.coop_take_state()&&self.states.load(g,&mut self.replica,frame,&bytes){
+            front.coop_drop_frames(frame);
+            front.coop_send(rrbtd6_coop::Command::Ack{frame,digest:self.replica.digest(g)});
+            self.acc=0.0;self.pending_places.clear();self.rejected_places.clear();self.resynced=true;
+        }
         if front.coop_host(){
             self.host_acc+=dt.min(0.25)*self.replica.speed as f32;
             while self.host_acc>=STEPS_PER_FRAME as f32/crate::game::FPS{
@@ -548,11 +661,13 @@ impl Runtime{
                     self.begin_frame(g,&frame,me)?;
                 }
                 if self.replica.step(g){
-                    let digest=self.replica.digest(g);
+                    let digest=self.replica.digest(g);crate::coop_play::log_digest(&self.replica,g,&digest);
                     front.coop_send(rrbtd6_coop::Command::Ack{frame:self.replica.frame,digest});
                     acks+=1;
+                    for state in self.states.serve(g,&self.replica){front.coop_send(state);}
                 }
             }
+            if !front.coop_host()&&let Some(ask)=self.states.ask(&self.replica,front.coop_backlog()){front.coop_send(ask);}
             self.acc=0.0;g.coop_project_cash(me);return Ok(());
         }
         // Drain mild jitter backlogs smoothly so input delay doesn't accumulate across spikes.
@@ -565,8 +680,15 @@ impl Runtime{
                 self.begin_frame(g,&frame,me)?;
             }
             if self.replica.step(g){
-                let digest=self.replica.digest(g);
+                let digest=self.replica.digest(g);crate::coop_play::log_digest(&self.replica,g,&digest);
                 front.coop_send(rrbtd6_coop::Command::Ack{frame:self.replica.frame,digest});
+                for state in self.states.serve(g,&self.replica){front.coop_send(state);}
+                // (Playtests, three_round.py: every player's state as the match ended.)
+                static ENDED:std::sync::Once=std::sync::Once::new();
+                if (g.won||g.game_over)&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){ENDED.call_once(||{
+                    let hash:String=digest.iter().take(8).map(|b|format!("{b:02x}")).collect();
+                    eprintln!("co-op: match {} in frame {}, round {}, state {hash}",if g.won{"won"}else{"lost"},self.replica.frame,g.round+1);
+                });}
                 if self.replica.frame==180&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()
                     && let Some(path)=std::env::var_os("RRBTD6_COOP_RESULT_OUT"){
                         let result=serde_json::json!({"contentTowers":g.tower_defs.iter().filter(|(_,d)|d.model.is_some()).map(|(id,_)|id).collect::<Vec<_>>(),"frame":self.replica.frame,"digest":digest,"owners":self.replica.owners,"cash":g.cash,"wallets":g.coop_wallets.as_ref().map(|w|w.balances),"debts":g.coop_wallets.as_ref().map(|w|w.debts),"popped":g.popped,"round":g.round,"towers":g.towers.iter().map(|t|(&g.tower_defs[t.def].0,t.id,t.tiers)).collect::<Vec<_>>()});
@@ -584,7 +706,54 @@ impl Runtime{
     use crate::game::tests_support;
     use rrbtd6_coop::Input;
     fn input(slot:u8,sequence:u64,action:Action)->Input{Input{slot,sequence,action}}
+    #[test]
+    fn a_tier_five_upgrade_press_never_buys_the_paragon(){
+        let mut g=tests_support::game();
+        let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        let dart=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();
+        // (Placed by the player, so the towers are theirs.)
+        if let Some(w)=g.coop_wallets.as_mut(){w.balances=[1e7;4];}
+        let mut frame=0;
+        let mut act=|g:&mut Game,r:&mut Replica,a:Action|{frame+=1;r.apply(g,&Frame{number:frame,actions:vec![input(0,frame,a)]}).unwrap()[0]};
+        for (i,tiers) in [[5,0,0],[0,5,0],[0,0,5]].into_iter().enumerate(){
+            let c=g.track.pos(180.0+120.0*i as f32);
+            let at=(24..80).flat_map(|k|(0..24).map(move|a|{let a=a as f32/24.0*std::f32::consts::TAU;[c[0]+k as f32*a.cos(),c[1]+k as f32*a.sin()]})).find(|&p|g.can_place(dart,p)).unwrap();
+            assert!(act(&mut g,&mut r,Action::Place{kind:"DartMonkey".into(),at}));
+            g.towers[i].tiers=tiers;
+        }
+        if let Some(w)=g.coop_wallets.as_mut(){w.balances=[1e7;4];}
+        assert!(g.next_is_paragon(0,0));
+        let id=g.towers[0].id;
+        assert!(!act(&mut g,&mut r,Action::Upgrade{tower:id,path:0}));
+        assert!(g.towers.len()==3&&g.towers.iter().all(|t|t.paragon.is_none()));
+        assert!(act(&mut g,&mut r,Action::Paragon{tower:id,extra:0.0}),"the popup's Confirm still buys it");
+    }
     fn spots()->[[f32;2];2]{let mut g=tests_support::game();let dart=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();let a=tests_support::place_near(&mut g,dart,180.0);let p=g.towers[a].pos;let b=tests_support::place_near(&mut g,dart,240.0);[p,g.towers[b].pos]}
+    /// Co-op soak (tools/coop_soak, 2026-12-21): each player's game was built with their own hero in
+    /// the shop's hero slot, and Game::new orders tower definitions by shop position, so a hero's
+    /// definition index differed between two players with different heroes: the first hero placed
+    /// put the match out of sync (resyncs, then the guest out). The data is now built without
+    /// the player's hero (main.rs, coop_soak::build_game) and the hero put in the shop after.
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn players_with_different_heroes_have_the_same_tower_definitions(){
+        let root=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted"));
+        let json=std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let built=|hero:Option<&str>,local:Option<&str>|{let mut g=Game::new(crate::game_data_with(root,&json,hero,"MonkeyMeadow",false,false));if let Some(h)=local{g.coop_local_hero(h);}g};
+        let names=|g:&Game|g.tower_defs.iter().map(|(n,_)|n.clone()).collect::<Vec<_>>();
+        let hero_slot=|g:&Game|g.shop.iter().find(|s|s.hero).map(|s|s.id.clone());
+        // (What it was: the definitions in another order for each hero.)
+        assert_ne!(names(&built(Some("StrikerJones"),None)),names(&built(Some("Adora"),None)));
+        let (a,b)=(built(None,Some("StrikerJones")),built(None,Some("Adora")));
+        assert_eq!(names(&a),names(&b),"the same definitions in the same order");
+        assert_eq!((hero_slot(&a).as_deref(),hero_slot(&b).as_deref()),(Some("StrikerJones"),Some("Adora")),"each player's own hero in their shop");
+        // Placing either hero: the same definition on both machines.
+        let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("StrikerJones".into());r.heroes[1]=Some("Adora".into());
+        let (mut a,mut b)=(a,b);a.cash=1e6;b.cash=1e6;a.freeplay_seed=7;b.freeplay_seed=7;
+        let mut rb=Replica::new(vec![0,1]).unwrap();rb.heroes=r.heroes.clone();r.prepare(&mut a).unwrap();rb.prepare(&mut b).unwrap();
+        let at=free_spot(&mut a,"StrikerJones",150.0);
+        let frame=Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"StrikerJones".into(),at})]};
+        assert_eq!(r.apply(&mut a,&frame).unwrap(),vec![true]);assert_eq!(rb.apply(&mut b,&frame).unwrap(),vec![true]);
+        assert_eq!(r.digest(&a),rb.digest(&b));
+    }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn freeplay_starts_once_every_player_has_pressed_it(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Freeplay)]}).unwrap(),vec![false],"only after a win");
@@ -742,6 +911,20 @@ impl Runtime{
         assert!(g.towers.is_empty());
         assert!(place(&mut g,&mut r,2,1,"Adora",300.0),"the hero the rules list can");
     }
+    /// Every player's end screen (its callouts) has the same numbers for everyone: the placements per
+    /// set counted a hero only in the game of the player whose shop holds it (soak 2026-12-23).
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn everyone_counts_every_players_hero(){
+        let games=["Quincy","Adora"].map(|own|{
+            let mut g=tests_support::game();g.freeplay_seed=1234567;g.coop_local_hero(own);
+            let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("Quincy".into());r.heroes[1]=Some("Adora".into());r.prepare(&mut g).unwrap();
+            for (slot,kind,d) in [(0u8,"Quincy",150.0),(1,"Adora",300.0)]{
+                let at=free_spot(&g,kind,d);
+                assert!(r.apply(&mut g,&Frame{number:slot as u64+1,actions:vec![input(slot,1,Action::Place{kind:kind.into(),at})]}).unwrap()[0]);
+            }
+            g.coop_stats.map(|s|s.sets)
+        });
+        assert_eq!(games[0],games[1]);assert_eq!((games[0][0][4],games[0][1][4]),(1,1));
+    }
     /// DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): each Hero gets the round's XP divided
     /// by the number of Heroes in the game, every player's counted. Two players' Quincys each get
     /// half of what one Quincy (the other player heroless) does for the same round.
@@ -768,7 +951,7 @@ impl Runtime{
         assert!(solo[0]>0.0,"the round gave XP");
         for x in pair{assert_eq!(x.to_bits(),(solo[0]/2.0).to_bits(),"each of two heroes gets half: {x} vs {}",solo[0]);}
     }
-    /// TowerManager.GetZoneDiscount (VERIFIED-DECOMP @0x180c2bd90): a DiscountZone with
+    /// TowerManager.GetZoneDiscount (VERIFIED-DECOMP 58.2 @0x180e23e90): a DiscountZone with
     /// dontAffectOthersInCoop counts only for its tower's owner. Rosalia at level 20: her aircraft
     /// discount (not own-only) takes 10% off both players' Heli Pilots alike; her Anti-Bloon
     /// discount (own-only) takes 30% off The Anti-Bloon for her owner's Super Monkey only.

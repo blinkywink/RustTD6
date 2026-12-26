@@ -57,12 +57,13 @@ A short map of `coop/src` for whoever changes co-op next. Code is the source of 
 - **Join**: `Hello` → `Welcome` + `Room`. Refused when the version, invite token or game-data identity differs, the room
   is full, or the match is running (`IN_PROGRESS`; a running match takes only rejoins).
 - **Leave in lobby**: `Bye` or a silent connection (`LOBBY_SILENT`, 15 s, both sides ping every second) frees the seat.
-- **Host closes the lobby**: `Bye` to everyone; guests see "The host closed the room."
+- **Host leaves the lobby**: `Bye` to everyone (or silence); the lowest guest hosts the room as slot 0, the rest `Rejoin` it (`take_over_room`).
 - **Drop in a match**: the player is marked away (seat and rejoin key kept). They come back with `Rejoin`; the host
   answers `Welcome`, `Resume` (last input it has from them) and the missed frames in `Frames` batches of `REJOIN_BATCH`.
   The host can `Remove` an away player; the seat is then closed for that key.
 - **Host leaves or crashes mid-match**: guests notice after `HOST_SILENT` (5 s) or a `Bye`. After `TAKEOVER_AFTER`
-  (3 s) the lowest remaining slot hosts from the frames it has; others rejoin it with their keys. A host that lost every
+  (3 s), and once a new connection reaches a relay but not the host (`host_check`; not after a `Bye`, nor without a relay),
+  the lowest remaining slot hosts from the frames it has; others rejoin it with their keys. A host that lost every
   player probes the others' addresses to rejoin whoever took over.
 - **Fatal host errors** (initial states differ, 30 s load/ack timeout) send `Reject(reason)` to every guest before closing.
 
@@ -99,6 +100,7 @@ A short map of `coop/src` for whoever changes co-op next. Code is the source of 
 | `LOBBY_SILENT` | 15 s | Silent peer before the match |
 | `HOST_SILENT` | 5 s | Silent host in a match |
 | `TAKEOVER_AFTER` | 3 s | Before the next player hosts |
+| `CHECK_RELAY`, `CHECK_HOST` | 5 s, 4 s | Whose network is out, before a takeover (`host_check`) |
 | load / ack | 30 s | Match start, ack lag |
 | `ASSET_STALL` × 3 | 10 s | Mod file chunks |
 | `pictures::STALE` | 10 s | Picture chunks |

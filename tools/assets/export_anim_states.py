@@ -104,6 +104,45 @@ def states_of(root):
     return None
 
 
+def animator_states(root):
+    """A Beast Handler's beast: a plain Animator whose AnyState transitions jump on the int "State" (Weapon.SetAnimation through
+    CycleAnimation: 2 to 4 are its three bites). State 0 the entry's clip, state n the clip value n jumps to."""
+    af = root.assets_file
+    for go in all_gos(root):
+        for c in go["m_Component"]:
+            o = af.objects.get(c["component"]["m_PathID"])
+            if o is None or o.type.name != "Animator":
+                continue
+            ctrl = resolve(af, o.read_typetree().get("m_Controller"))
+            if ctrl is None:
+                continue
+            t, over = ctrl.read_typetree(), {}
+            if "m_Clips" in t:
+                for pair in t["m_Clips"]:
+                    orig, to = resolve(ctrl.assets_file, pair["m_OriginalClip"]), resolve(ctrl.assets_file, pair["m_OverrideClip"])
+                    if orig is not None and to is not None:
+                        over[orig.path_id] = to
+                ctrl = resolve(ctrl.assets_file, t["m_Controller"])
+                t = ctrl.read_typetree()
+            sm = t["m_Controller"]["m_StateMachineArray"][0]["data"]
+            clips = [resolve(ctrl.assets_file, x) for x in t["m_AnimationClips"]]
+
+            def name(i):
+                tree = sm["m_StateConstantArray"][i]["data"].get("m_BlendTreeConstantArray") if i < len(sm["m_StateConstantArray"]) else None
+                k = tree[0]["data"]["m_NodeArray"][0]["data"]["m_ClipID"] if tree else None
+                co = clips[k] if k is not None and k < len(clips) else None
+                return over.get(co.path_id, co).read_typetree()["m_Name"] if co is not None else None
+
+            by = {}
+            for tr in sm.get("m_AnyStateTransitionConstantArray", []):
+                cs = tr["data"]["m_ConditionConstantArray"]
+                if len(cs) == 1 and cs[0]["data"]["m_ConditionMode"] == 6:
+                    by[int(cs[0]["data"]["m_EventThreshold"])] = name(tr["data"]["m_DestinationState"])
+            if by:
+                return [name(sm.get("m_DefaultState", 0))] + [by.get(k) for k in range(1, max(by) + 1)]
+    return None
+
+
 def main():
     paths = json.loads((L / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
@@ -137,7 +176,14 @@ def main():
         em._envs[os.path.basename(files[0])] = env
         for folder, cpath in items:
             try:
-                st = states_of(pi.root(env, cpath))
+                root = pi.root(env, cpath)
+                st = states_of(root)
+                if st is None and "Beast" in folder.name and "Projectile" not in folder.name and folder.parent.name in ("subtowers", "extra"):
+                    beast = animator_states(root)
+                    if beast is not None:
+                        (folder / "states.json").write_text(json.dumps(beast), encoding="utf-8")
+                        n += 1
+                    continue
             except Exception as e:  # a prefab that isn't in this bundle's container
                 print("skip", folder, e)
                 continue

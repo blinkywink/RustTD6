@@ -656,6 +656,13 @@ impl Drop for TextureSlotGuarded {
 }
 
 impl Texture2D {
+    /// How many own this texture together (0: not one macroquad frees).
+    pub fn holders(&self) -> usize {
+        match &self.texture {
+            TextureHandle::Managed(t) => Arc::strong_count(t),
+            _ => 0,
+        }
+    }
     pub fn weak_clone(&self) -> Texture2D {
         match &self.texture {
             TextureHandle::Unmanaged(id) => Texture2D::unmanaged(*id),

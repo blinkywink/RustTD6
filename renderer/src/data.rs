@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 /// GameData.bloonMutatorData: BadImmunity.FilterMutation keeps a mutator off a BAD when its id
 /// starts with one of `bad_immunity_ids` or contains one of `bad_immunity_tags`.
-#[derive(Deserialize, Default, Clone)]
+#[derive(Deserialize, Default, Clone, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BloonMutatorData {
     pub bad_immunity_ids: Vec<String>,
@@ -17,7 +17,7 @@ pub struct BloonMutatorData {
 }
 
 /// A BloonOverlayScriptable: its displayLayer and its prefab per BloonOverlayClass name.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct OverlayDef {
     #[serde(default)]
     pub layer: i32,
@@ -75,6 +75,10 @@ pub struct GameData {
     /// Other round sets by name (RoundSetModModel: "AlternateRoundSet").
     #[serde(default)]
     pub round_sets: HashMap<String, Vec<Vec<Group>>>,
+    /// MergeableRoundSets by name (the boss events' "bloonarius"...): rounds RoundSetModModel.Merge
+    /// puts into the round set.
+    #[serde(default)]
+    pub merge_round_sets: HashMap<String, Vec<MergeRound>>,
     /// GameModel's IncomeSetModel (DefaultIncomeSet): (threshold, multiplier) pairs and
     /// finalMultiplier, for Simulation.GetIncomeMultiplierForRound.
     #[serde(default)]
@@ -122,6 +126,10 @@ pub struct GameData {
     /// maps don't (ReadonlyInGameData.CanEarnPlayerAndTowerXp).
     #[serde(default)]
     pub map_difficulty: Option<usize>,
+    /// The map asked for didn't load, so `map` is still game.json's: why. A co-op match stops with
+    /// it (main.rs), instead of playing another map without a word.
+    #[serde(skip)]
+    pub map_error: Option<String>,
     /// ParagonDegreeDataModel.
     #[serde(default)]
     pub paragon_degree: Option<ParagonDegree>,
@@ -134,7 +142,7 @@ pub struct GameData {
     pub heroes: Vec<ShopItem>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct ShopItem {
     pub id: String,
     pub cost: f64,
@@ -215,14 +223,14 @@ fn one_f64() -> f64 {
 }
 
 /// SetHealthForBloonModModel: bloons of this id that round spawns get maxHealth x mult.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HealthMod {
     pub round: usize,
     pub bloon: String,
     pub mult: f32,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct PostMode {
     #[serde(default)]
     pub speed: Option<f32>,
@@ -230,7 +238,7 @@ pub struct PostMode {
     pub max_health: Option<i32>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase")]
 pub struct BloonDef {
     #[serde(default)]
@@ -290,6 +298,12 @@ pub struct BloonDef {
     /// BadImmunityModel (BAD).
     #[serde(default)]
     pub bad_immunity: bool,
+    /// BloonModel.isImmuneToSlow (Tombstones, DiamondBloon, RetributionBloon).
+    #[serde(default)]
+    pub is_immune_to_slow: bool,
+    /// BloonModel.depletionEffects: [prefab, scale, lifespan] (Game.deplete_fx).
+    #[serde(default, rename = "depletion_fx")]
+    pub depletion_fx: Vec<(String, f32, f32)>,
     /// Place in GameModel.bloons (ProgressiveDifficultyManager walks the models in this order).
     #[serde(default)]
     pub index: u32,
@@ -311,9 +325,18 @@ pub struct BloonDef {
     /// DamageStateModels: `model` replaces the display once health is at or below `health`.
     #[serde(default, rename = "damage_models")]
     pub damage_models: Vec<DamageModel>,
+    /// The same of a bloon drawn as a sprite (a Ceramic's cracks).
+    #[serde(default, rename = "damage_displays")]
+    pub damage_displays: Vec<DamageDisplay>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct DamageDisplay {
+    pub health: f32,
+    pub display: DisplayLayer,
+}
+
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DamageModel {
     pub model: String,
     pub health: f32,
@@ -325,11 +348,18 @@ impl BloonDef {
         let state = self.damage_models.iter().filter(|d| frac <= d.health).min_by(|a, b| a.health.total_cmp(&b.health));
         state.map(|d| d.model.as_str()).or(self.model.as_deref())
     }
+
+    /// The sprite of the damage state at `frac` of its health, if it reached one: Bloon.UpdateDisplay
+    /// (58.2 @0x1812f5830) walks damageDisplayStates and the last one with health / maxHealth <=
+    /// healthPercent is shown.
+    pub fn damage_look(&self, frac: f32) -> Option<usize> {
+        self.damage_displays.iter().rposition(|d| frac <= d.health)
+    }
 }
 
 /// PopEffectModel sound fields. `limit`: soundEffectGroupLimit; `frames` / `frames_ff`:
 /// soundEffectTimeDelay at normal / fast-forward speed.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct PopSound {
     pub names: Vec<String>,
     pub group: String,
@@ -339,7 +369,7 @@ pub struct PopSound {
 }
 
 /// CreateSoundOnTowerPlaceModel / CreateSoundOnUpgradeModel / CreateSoundOnSellModel clips.
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct TowerSounds {
     #[serde(default)]
     pub place: Vec<String>,
@@ -367,12 +397,21 @@ pub struct TowerSounds {
     pub leak: Vec<String>,
     #[serde(default)]
     pub moab_pop: Vec<String>,
+    /// AdoraTransformSoundModel: the lines in place of the four above once she is transformed.
+    #[serde(default)]
+    pub god_select: Vec<String>,
+    #[serde(default)]
+    pub god_select_alt: Vec<String>,
+    #[serde(default)]
+    pub god_leak: Vec<String>,
+    #[serde(default)]
+    pub god_moab_pop: Vec<String>,
     #[serde(default)]
     pub enter: HashMap<String, String>,
 }
 
 /// One SpriteRenderer of the bloon's display prefab (size from SpriteRenderer.m_Size).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DisplayLayer {
     pub png: String,
     pub w: f32,
@@ -390,7 +429,7 @@ fn one() -> f32 {
     1.0
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TowerDef {
     /// Shared visual model of a data-authored custom tower.
     #[serde(default)]
@@ -404,6 +443,9 @@ pub struct TowerDef {
     pub cost: f64,
     pub range: f32,
     pub radius: f32,
+    /// TowerModel.icon's sprite name; empty where it has none (null in game.json: SheRa, Skeletor,
+    /// SpookyCreature and DungeonStatue in 58.2, whose model icon is empty).
+    #[serde(default, deserialize_with = "null_string")]
     pub icon: String,
     /// TowerModel.isGlobalRange (Sniper Monkey): no range circle.
     #[serde(default)]
@@ -415,12 +457,39 @@ pub struct TowerDef {
 }
 
 /// `[name, scale]` where the exporter may not have found the name (null): `None` then.
+/// A string that may be null (as empty).
+fn null_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 fn named_fx<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<(String, f32)>, D::Error> {
     let v: Option<(Option<String>, f32)> = Option::deserialize(d)?;
     Ok(v.and_then(|(n, k)| n.map(|n| (n, k))))
 }
 
+/// RoundSetModModel.Merge (@0x1814914b0, VERIFIED-DECOMP): each round into `rounds[round - 1]`,
+/// its groups added after that round's (addToRound) or in their place; rounds outside are skipped.
+pub fn merge_rounds(rounds: &mut [Vec<Group>], merge: Vec<MergeRound>) {
+    for m in merge {
+        let Some(at) = usize::try_from(m.round - 1).ok().filter(|&i| i < rounds.len()) else { continue };
+        if m.add {
+            rounds[at].extend(m.groups);
+        } else {
+            rounds[at] = m.groups;
+        }
+    }
+}
+
+/// A MergeableRoundSet's round (RoundData: roundNumber, addToRound, its groups).
 #[derive(Deserialize, Clone)]
+pub struct MergeRound {
+    pub round: i32,
+    #[serde(default)]
+    pub add: bool,
+    pub groups: Vec<Group>,
+}
+
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Group {
     pub bloon: String,
     pub count: u32,
@@ -434,10 +503,13 @@ pub struct Group {
     pub start_frames: Option<f32>,
     #[serde(default)]
     pub end_frames: Option<f32>,
+    /// A freeplay round's group: its own start, `start` being that behind the groups before it (P-FREEPLAYOFFSET).
+    #[serde(default)]
+    pub own_start: Option<f32>,
 }
 
 /// GrowModel.growToId / rate.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Grow {
     pub to: String,
     pub rate: f32,
@@ -449,7 +521,7 @@ pub struct Grow {
 /// GeraldoItemModel: price, stock rules, the hero level that unlocks it, and what it does
 /// (`kind`: tower / track / pickles / stone / potion / fertilizer / cape / sauce / rabbit / rejuv).
 /// `towers` / `projectiles`: (from Geraldo level, what it places).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct GeraldoItem {
     pub name: String,
     pub loc: String,
@@ -465,6 +537,9 @@ pub struct GeraldoItem {
     pub banned: Vec<String>,
     #[serde(default)]
     pub block_if_placed: String,
+    /// CreateSoundOnGeraldoItemModel: played as the item is used.
+    #[serde(default)]
+    pub sound: Option<String>,
     pub kind: String,
     #[serde(default)]
     pub towers: Vec<(u32, std::sync::Arc<SubTowerSpec>)>,
@@ -483,7 +558,7 @@ pub struct GeraldoItem {
 
 /// FreeplayBloonGroupModel: a bloon group, the rounds it may appear in (inclusive bounds) and
 /// its score (CalculateScore).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct FreeplayGroup {
     pub bloon: String,
     pub count: u32,
@@ -518,6 +593,11 @@ pub struct MapData {
     /// @0x18112d0c0 swaps the spawner's splitters). None in older data and on custom maps.
     #[serde(default)]
     pub reverse_spawner: Option<crate::map_routes::SpawnerDef>,
+    /// Splitter.overrideBossPath of the spawner's forward / reverse splitter: the path a boss comes on (P-BOSSPATHDATA).
+    #[serde(default)]
+    pub boss_path: Option<i64>,
+    #[serde(default)]
+    pub reverse_boss_path: Option<i64>,
     /// Removeables and map events (map_logic.rs).
     #[serde(default)]
     pub logic: Option<crate::game::map_logic::LogicDef>,
@@ -541,7 +621,7 @@ impl MapData {
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ParagonDef {
     /// TowerModel.portrait: the upgrade panel's portrait sprite.
     #[serde(default)]
@@ -572,7 +652,7 @@ pub struct ParagonDef {
 }
 
 /// ParagonDegreeDataModel fields (camelCase as in the game).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase")]
 pub struct ParagonDegree {
     pub attack_cooldown_reduction_x: f32,
@@ -582,6 +662,11 @@ pub struct ParagonDegree {
     pub damage_increase_per_degree: f32,
     pub damage_increase_for_degrees: f32,
     pub degree_count: u32,
+    /// bonusBossDamagePercent for every bonusBossDamagePerDegrees whole degrees (P-PARADEGREE).
+    #[serde(default)]
+    pub bonus_boss_damage_percent: f32,
+    #[serde(default)]
+    pub bonus_boss_damage_per_degrees: u32,
     pub max_power_from_pops: f32,
     pub max_power_from_money_spent: f32,
     pub max_power_from_non_tier5_count: f32,
@@ -598,7 +683,7 @@ pub struct ParagonDegree {
     pub requirements: Vec<f32>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MapPath {
     #[serde(default)]
     pub name: String,
@@ -622,6 +707,10 @@ pub struct MapPath {
     /// PointInfo.disablePathTargeting per point (imported from the game's map dump).
     #[serde(default)]
     pub no_target: Vec<bool>,
+    /// PointInfo.id not null per point (it has a PointSource; empty: not exported): with the
+    /// settings it decides whether a stretch sets a bloon's track speed (`Track::with_ids`).
+    #[serde(default)]
+    pub has_id: Vec<bool>,
     /// PointInfo.bloonsInvulnerable / moabsInvulnerable per point (from the dump; empty: none):
     /// Bloon.Process sets nonTargetable from the point at its distance.
     #[serde(default)]
@@ -670,14 +759,14 @@ pub struct MapPath {
 }
 
 /// ProjectileBlockerCollisionReboundModel.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct BlockerRebound {
     /// clearCollidedWith: it can hit the same bloons again after a bounce.
     #[serde(default)]
     pub clear: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Area {
     /// The Area script's id, what map events name it by (0: not from a scene).
     #[serde(default)]
@@ -710,13 +799,28 @@ pub struct Area {
     /// AreaModel.buffs (the AreaBuff scripts on the Area's object; export_map_mechanics.py).
     #[serde(default)]
     pub buffs: Vec<AreaBuff>,
+    /// Which towers may stand here, when the Area limits them (P-AREATAKES).
+    #[serde(default)]
+    pub takes: Option<AreaTakes>,
+}
+
+/// AreaModel.filterInTowerSizes ("small" / "medium" / "large" / "XL"; empty: any), filterInTowerSets
+/// (flags as `Tier::set`; 0: any) and filterOutSpecificTowers (parts of a TowerModel's name).
+#[derive(Deserialize, Clone, Debug, Default, PartialEq, rrbtd6_snap::Snap)]
+pub struct AreaTakes {
+    #[serde(default)]
+    pub sizes: Vec<String>,
+    #[serde(default)]
+    pub sets: u32,
+    #[serde(default)]
+    pub out: Vec<String>,
 }
 
 /// One AreaBuffModel: `kind` is its class without "AreaBuff" (Damage, Pierce, Range, Rate,
 /// Price, CamoDetect, AbilityCooldown, DamageType, HeroXp); `value` its increase / pierce /
 /// multiplier (DamageType: the immuneBloonProperties mask); `sets` the filterInTowerSets flags
 /// (0: every tower); `id` the mutatorId.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Debug, Default, PartialEq, rrbtd6_snap::Snap)]
 pub struct AreaBuff {
     pub kind: String,
     pub value: f32,
@@ -763,7 +867,7 @@ pub struct PowerTower {
     pub interval_ability: Option<IntervalAbility>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct PowerExpire {
     pub lifespan: f32,
     #[serde(default)]
@@ -774,7 +878,7 @@ pub struct PowerExpire {
     pub fx: Option<(String, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct IntervalAbility {
     /// The ability's displayName.
     pub ability: String,
@@ -782,7 +886,7 @@ pub struct IntervalAbility {
     pub frames: i64,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy, rrbtd6_snap::Snap)]
 pub struct TotemDef {
     pub rounds: i32,
     #[serde(default)]
@@ -791,7 +895,7 @@ pub struct TotemDef {
 }
 
 /// Every Dart Monkey tier combination ("000".."520") from its decoded TowerModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TowerTiers {
     /// Optional author-owned visual overrides, keyed by the native tier state.
     #[serde(default)]
@@ -809,7 +913,8 @@ pub struct TowerTiers {
     pub tiers: HashMap<String, std::sync::Arc<Tier>>,
     /// `tiers` by tier triple (packed a << 16 | b << 8 | c, sorted): `by_tiers`, built on first use.
     #[serde(skip)]
-    pub packed: std::sync::OnceLock<Vec<(u32, std::sync::Arc<Tier>)>>,
+    #[snap(skip = "tiers again, built on first use: a game that has played would count as another one's")]
+    pub packed: std::sync::OnceLock<PackedTiers>,
     pub upgrades: Vec<Upgrade>,
     /// Heroes: XP leveling (tiers are [level, 0, 0]).
     #[serde(default)]
@@ -825,7 +930,7 @@ pub struct TowerTiers {
 
 /// Which tier combinations may be bought: at most `paths` paths used, at most `high` of them above
 /// tier `above` (a state for the combination must exist too).
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Crosspath {
     pub paths: u8,
     pub high: u8,
@@ -837,6 +942,14 @@ impl Crosspath {
     pub fn allows(&self, t: [u8; 3]) -> bool {
         t.iter().filter(|&&x| x > 0).count() <= self.paths as usize && t.iter().filter(|&&x| x > self.above).count() <= self.high as usize
     }
+}
+
+/// `TowerTiers::packed`: the tiers sorted by packed triple, and where each triple below 8 is in them
+/// (u16::MAX: nowhere). Looked up for every tower several times a step.
+#[derive(Clone, Default)]
+pub struct PackedTiers {
+    list: Vec<(u32, std::sync::Arc<Tier>)>,
+    near: Vec<u16>,
 }
 
 impl TowerTiers {
@@ -862,10 +975,21 @@ impl TowerTiers {
                 }
             }
             v.sort_by_key(|e| e.0);
-            v
+            let mut p = PackedTiers { list: v, near: vec![u16::MAX; 512] };
+            for (k, slot) in p.near.iter_mut().enumerate() {
+                let t = [(k >> 6) as u32, (k >> 3 & 7) as u32, (k & 7) as u32];
+                if let Ok(i) = p.list.binary_search_by_key(&(t[0] << 16 | t[1] << 8 | t[2]), |e| e.0) {
+                    *slot = i as u16;
+                }
+            }
+            p
         });
+        if t.iter().all(|&x| x < 8) {
+            let i = v.near[(t[0] as usize) << 6 | (t[1] as usize) << 3 | t[2] as usize];
+            return v.list.get(i as usize).map(|e| &e.1);
+        }
         let key = (t[0] as u32) << 16 | (t[1] as u32) << 8 | t[2] as u32;
-        v.binary_search_by_key(&key, |e| e.0).ok().map(|i| &v[i].1)
+        v.list.binary_search_by_key(&key, |e| e.0).ok().map(|i| &v.list[i].1)
     }
 }
 
@@ -886,7 +1010,7 @@ fn tier_key_splits(k: &str) -> Vec<[u8; 3]> {
 }
 
 /// `HeroModel.xpScale` / `costPerXpToLevel` and each level's `UpgradeModel.xpCost`.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HeroDef {
     pub xp_scale: f32,
     pub cost_per_xp: f32,
@@ -897,7 +1021,7 @@ pub struct HeroDef {
     pub xp_transform: Vec<f32>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HeroLevel {
     /// The level this upgrade reaches (2..=20).
     pub level: u8,
@@ -905,7 +1029,7 @@ pub struct HeroLevel {
     pub xp: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Upgrade {
     pub name: String,
     pub cost: f64,
@@ -920,7 +1044,7 @@ pub struct Upgrade {
     pub mk_cost: Vec<(f32, i32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Tier {
     /// CreateEffectOnAirUnitModel: an effect kept on the tower's air unit (display only).
     #[serde(default)]
@@ -965,6 +1089,9 @@ pub struct Tier {
     /// TapTowerAbilityBehavior.IsBanned's model checks: Overclock / Take Aim can't pick it.
     #[serde(default)]
     pub tap_banned: bool,
+    /// tap_banned without its paragon check (P-OCPARAGON).
+    #[serde(default)]
+    pub tap_banned_model: bool,
     /// RestockGeraldoInventoryOnUpgradeModel (Geraldo level 20): reaching it stocks the owner's
     /// Geraldo shop to the maximum, once.
     #[serde(default)]
@@ -1012,9 +1139,38 @@ pub struct Tier {
     /// DamageBasedAttackSpeedModel (Skywarden).
     #[serde(default)]
     pub damage_speed: Option<DamageSpeed>,
+    /// IncreaseAttackSpeedWhileAttackingModel (Druid Paragon): increasePerAttack, maxStacks,
+    /// maxTimeInFramesWithoutAttacking.
+    #[serde(default)]
+    pub attack_stack: Option<(f32, i32, i32)>,
     /// StatePoppedBasedPierceModel (Skywarden x-x-2+).
     #[serde(default)]
     pub state_pierce: Option<StatePierce>,
+    /// BuffTowerSellValueInRadiusModel (Rosalia level 11+).
+    #[serde(default)]
+    pub worth_buff: Option<WorthBuff>,
+    /// SyphonModel (Benjamin, level 10+): P-SYPHON, P-SYPHONCASH.
+    #[serde(default)]
+    pub syphon_model: Option<SyphonModel>,
+    /// ObynBuffModel (Druid Paragon).
+    #[serde(default)]
+    pub obyn_buff: Option<ObynBuff>,
+    /// TargetSupplierSupportModel (Sniper x-5-x): towers with these base ids may pick Elite while it stands.
+    #[serde(default)]
+    pub elite_for: Vec<String>,
+    /// The AcidPoolEmissionModels of the potion's emission (P-ACIDRESET).
+    #[serde(default)]
+    pub acid_counters: u32,
+    /// TowerRangeDamageBuffModel (Skywarden 5-x-x): baseRange, bonusTierRange, bonusAmount, damageCap.
+    #[serde(default)]
+    pub range_damage: Option<[f32; 4]>,
+    /// WintersMercyTowerBuffModel (Skywarden x-x-5): bloonInRangeDamageBuff, buffPerBloonAmount,
+    /// maxDamageBonus, destroyFrozenBuffDuration.
+    #[serde(default)]
+    pub winter_damage: Option<[f32; 4]>,
+    /// SilasIceFragmentsModel (Silas level 2+; Game::ice_fragments).
+    #[serde(default)]
+    pub ice_fragments: Option<Box<IceFragments>>,
     /// LightningRodManagerModel (Skywarden x-5-x): damageTypesToZap.
     #[serde(default)]
     pub rod_manager: Option<Vec<String>>,
@@ -1032,7 +1188,7 @@ pub struct Tier {
     pub area_cash: Option<f64>,
     /// PreEmptiveStrikeLauncherModel.projectileModel: launched at each MOAB-class bloon.
     #[serde(default)]
-    pub preempt: Option<Proj>,
+    pub preempt: Option<Box<Proj>>,
     /// PreEmptiveStrikeLauncherModel throwOffsetX / Y / Z.
     #[serde(default)]
     pub preempt_offset: [f32; 3],
@@ -1081,6 +1237,9 @@ pub struct Tier {
     /// FlagshipAttackSpeedIncreaseModel.attackSpeedIncrease.
     #[serde(default)]
     pub flagship: Option<f32>,
+    /// The Navarch's onlyAffectParagon, dontAffectSelf one (P-FLAGPARAGON).
+    #[serde(default)]
+    pub flagship_paragon: Option<f32>,
     /// ChurchillBaseRotationModel: the tower's base (Tower.Rotation) turns towards its turret.
     #[serde(default)]
     pub base_rotation: bool,
@@ -1117,6 +1276,12 @@ pub struct Tier {
     /// StartOfRoundRateBuffModel: weapon intervals times `mult` for the first `duration` seconds of a round.
     #[serde(default)]
     pub round_start_rate: Option<RoundStartRate>,
+    /// DruidOfWrathBuffModel.newPopCount (Obyn from level 18): P-DRUIDWRATHSTART.
+    #[serde(default)]
+    pub druid_wrath_start: Option<f32>,
+    /// ColdChainBuffModel.bloonTypes (Obyn from level 18): P-COLDCHAIN.
+    #[serde(default)]
+    pub cold_chain: Vec<String>,
     /// VigilanteTowerBehaviorModel: loseLifeAttackSpeedBuff, loseLifeRangeBuff,
     /// loseLifeBuffDurationFrames, loseLifeBuffCooldownFrames.
     #[serde(default)]
@@ -1140,6 +1305,12 @@ pub struct Tier {
     /// BonusCashZoneModel: (multiplier, stackName) for bloons within the tower's range (a temple group's).
     #[serde(default)]
     pub cash_zones: Vec<(f32, String)>,
+    /// LifeRegenModel (Benjamin): [regenAmount, overRegenAmount], lives back each round end (P-LIFEREGEN).
+    #[serde(default)]
+    pub life_regen: Option<[f64; 2]>,
+    /// HealLeakOverTimeModel (DanD, level 14 on): [healthPerTick, maxHealthRecovered, tickLengthFrames] (P-HEALLEAK).
+    #[serde(default)]
+    pub heal_leak: Option<[f64; 3]>,
     /// Monkey Knowledge Healthy Bananas: lives each round end (BonusLivesPerRound.OnRoundEnd).
     #[serde(default)]
     pub round_lives: f64,
@@ -1152,6 +1323,9 @@ pub struct Tier {
     /// Corvus's AttunementModel ([maxSpeedMultiplier, maxDamageMultiplier]) and SpiritualWillModel.
     #[serde(default)]
     pub corvus: Option<CorvusSpec>,
+    /// Corvus's spells at this level, in the model's order (P-CORVUSSPELLS).
+    #[serde(default)]
+    pub spells: Vec<CorvusSpell>,
     #[serde(default)]
     pub round_cash_shared: f64,
     /// SpiritOfTheForestModel (Druid): thorn damage along the track.
@@ -1165,7 +1339,7 @@ pub struct Tier {
     pub collect_zone_more: Vec<CollectZone>,
     /// BananaFarmerCamoBananasModel: (camoBananaFarmCount, camoBananaWeaponModel).
     #[serde(default)]
-    pub camo_bananas: Option<CamoBananas>,
+    pub camo_bananas: Option<Box<CamoBananas>>,
     /// MonkeyBankerModel (Banana Farmer Pro 0-0-2+).
     #[serde(default)]
     pub banker: Option<Banker>,
@@ -1188,15 +1362,21 @@ pub struct Tier {
     /// HexManagerModel's HexModel [damagePercentOfMax, interval] (Ezili's MOAB Hex).
     #[serde(default)]
     pub hex: Option<[f32; 2]>,
+    /// CamoBlockZoneModel (Skywarden 4-x-x): camo bloons in range lose their camo (P-CAMOBLOCK).
+    #[serde(default)]
+    pub camo_block: bool,
     /// Grow Blocker zone radius (0: the tower's range).
     #[serde(default)]
     pub grow_block: Option<f32>,
-    /// FreezeNearbyWaterModel.radius (0: the tower's range): water there takes land towers.
+    /// FreezeNearbyWaterModel.radius (0: no reach, P-FREEZERADIUS): water there takes land towers.
     #[serde(default)]
     pub freeze_water: Option<f32>,
     /// FreezeNearbyWaterModel.freezeAsset (effect prefab): under the towers in its zone (display only).
     #[serde(default)]
     pub freeze_fx: Option<String>,
+    /// CreateNearbyWaterModel (radius, freezeAsset): the pool under other water towers on land in its zone; land there takes water towers (P-MADEWATER).
+    #[serde(default)]
+    pub pool_fx: Option<(f32, String)>,
     /// BonusLivesPerRoundModel: (livesRestored, maxLivesAboveStartingLives).
     #[serde(default)]
     pub bonus_lives: Option<(f64, f64)>,
@@ -1246,7 +1426,7 @@ pub struct Tier {
 /// A *SupportModel. `kind`: "range" (x(1 + mult) + add), "rate" (interval x mult), "pierce" (+add),
 /// "speed" (projectile speed x(1 + mult)), "camo", "immune" (damage type -> add), "cash" (pop cash
 /// x mult), "discount" (FreeUpgradeSupportModel: free up to `tier_cap`).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Support {
     pub kind: String,
     /// An ability zone's displayModel (prefab): on each tower it buffs while it runs (display only).
@@ -1281,6 +1461,9 @@ pub struct Support {
     /// these and stand on an area of it (water 1 also takes type 7).
     #[serde(default)]
     pub area_types: Vec<i32>,
+    /// The same with `exclusive`: every area type the tower goes on must be one of these (6 counts as water).
+    #[serde(default)]
+    pub area_only: Vec<i32>,
     /// Only heroes (MonkeySubParagonSupport.Filter: TowerModel.IsHero).
     #[serde(default)]
     pub heroes: bool,
@@ -1289,6 +1472,9 @@ pub struct Support {
     /// FilterInTowerTiersModel: the least tier on each path a tower it buffs must have.
     #[serde(default)]
     pub min_tiers: [u8; 3],
+    /// FilterInTowerTiersModel.forTowerIds: the towers `min_tiers` is for (empty: all).
+    #[serde(default)]
+    pub min_tiers_ids: Vec<String>,
     /// FilterHighestTowerTierModel: (minTier, maxTier, applyFilterToHeroLevel, forTowerIds).
     #[serde(default)]
     pub highest_tier: Option<(i32, i32, bool, Vec<String>)>,
@@ -1313,11 +1499,15 @@ pub struct Support {
     /// SupportModel.onlyAffectParagon: put on with AddParagonMutator (Paragons only).
     #[serde(default)]
     pub only_paragon: bool,
+    /// RangeSupportModel.excludeAddToSubtower: child towers don't get it through their parent
+    /// (P-NOSUBRANGE).
+    #[serde(default)]
+    pub not_subs: bool,
 }
 
 /// ParagonTowerModel's purchase effects: [effect, scale] of the investment orb (and its tier-5
 /// version), the Paragon's effect during the sacrifice and at its end, and their timing.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct SacrificeFx {
     pub invest: Option<(String, f32)>,
     pub invest_t5: Option<(String, f32)>,
@@ -1345,13 +1535,13 @@ fn five() -> u32 {
     5
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct RoundStartRate {
     pub mult: f32,
     pub duration: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Orbit {
     pub count: u32,
     pub range: f32,
@@ -1361,7 +1551,7 @@ pub struct Orbit {
     pub spin: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct FreeTower {
     pub tower: String,
     /// AddFreeTowerAfterRoundsModel (Super Monkey Beacon 0-3-0): roundCount less `rounds` after
@@ -1375,7 +1565,7 @@ pub struct FreeTower {
     pub rounds: i32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Comanche {
     /// Frames between call-ins, frames they stay, call-ins a round, how many.
     pub cooldown: f32,
@@ -1387,7 +1577,7 @@ pub struct Comanche {
     pub tower: std::sync::Arc<SubTowerSpec>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MoabShove {
     pub range: f32,
     pub moab: f32,
@@ -1400,7 +1590,7 @@ pub struct MoabShove {
     pub camo: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Necro {
     #[serde(rename = "damageRbePerStack")]
     pub damage_rbe_per_stack: f32,
@@ -1439,11 +1629,22 @@ pub struct Necro {
     pub prince_offset: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Attack {
+    /// P-RANGEBYNAME: the range a range mutator's share is of, when the tower has an earlier attack of this name (0: its own).
+    /// Set as the tiers are loaded (`attack_name_ranges`).
+    #[serde(default)]
+    pub range_ref: f32,
     /// A generated attack with its own display receives its own animation events.
     #[serde(default)]
     pub independent_display: bool,
+    /// Its AttackModel has a DisplayModel: Weapon.SetAnimation (@0x180f42b40) sets the state on that display alone, never on the
+    /// tower's body (real vb_DartlingGunner_500: the gun attacks, the body idles). Display only.
+    #[serde(default)]
+    pub own_display: bool,
+    /// AnimateOnBeastHandlerModel.animationStateMinParent, MaxParent: the states a pet's throws set on its handler in turn.
+    #[serde(default)]
+    pub handler_states: Option<[i32; 2]>,
     /// RotateToTargetModel.useMainAttackRotation: paused with the main attack (P-ROTMAIN).
     #[serde(default)]
     pub rot_main: bool,
@@ -1552,6 +1753,12 @@ pub struct Attack {
     /// TargetSelectedPointModel.lockToInsideTowerRange: a point set for it must be within its range.
     #[serde(default)]
     pub point_lock: bool,
+    /// The marker on its set point: TargetSelectedPointModel display, scale, alwaysShowTarget.
+    #[serde(default)]
+    pub point_marker: Option<(String, f32, bool)>,
+    /// The same model's displayInvalid: shown at the cursor over a spot the attack can't take.
+    #[serde(default)]
+    pub point_invalid: Option<String>,
     #[serde(default)]
     pub glue_filter: u32,
     #[serde(default)]
@@ -1582,6 +1789,9 @@ pub struct Attack {
     pub desperado_camo: bool,
     #[serde(default)]
     pub desperado_marked: bool,
+    /// A FilterMoabModel (not flipped) on the attack: BloonModel.isMoab, not the tag (P-ATTACKISMOAB).
+    #[serde(default)]
+    pub filter_moab: bool,
     /// FilterMutatedTargetModel: skips bloons carrying an effect with one of these ids.
     #[serde(default)]
     pub skip_effects: Vec<String>,
@@ -1609,6 +1819,9 @@ pub struct Attack {
     /// its points are remade at each round end (OnEarlyRoundEnd).
     #[serde(default)]
     pub track_only_bloons: bool,
+    /// AttackModel.framesBeforeRetarget (P-FRAMESBEFORERETARGET); None in older data.
+    #[serde(default)]
+    pub retarget_frames: Option<i32>,
     /// TargetTrackOrDefaultModel without forceTargetTrack: track points only when no bloon.
     #[serde(default)]
     pub track_fallback: bool,
@@ -1643,6 +1856,10 @@ pub struct Attack {
     /// RotateToTargetModel.rotateTower: false keeps the tower's facing while it aims.
     #[serde(default = "yes")]
     pub turn_body: bool,
+    /// Its RotateToTargetModel has rotateTower off and the attack no DisplayModel of its own: its
+    /// shots eject round the tower's rotation (P-EJECTTOWER).
+    #[serde(default)]
+    pub no_display: bool,
     /// RotateToTargetModel.useThrowMarkerHeight: it aims from the tower raised by this (its
     /// weapons' highest ejectZ), not 10.
     #[serde(default)]
@@ -1651,6 +1868,9 @@ pub struct Attack {
     /// target every frame it has one.
     #[serde(default)]
     pub rotate_always: bool,
+    /// RotateToTargetModel.rotateOnlyOnThrow: turns to its target only as a throw starts and as it releases.
+    #[serde(default)]
+    pub rotate_on_throw: bool,
     /// RotateToTargetAirUnitModel: while it has a target the air unit faces it.
     #[serde(default)]
     pub air_rotate: bool,
@@ -1672,6 +1892,10 @@ pub struct Attack {
     /// grid alone (else also the attack's own sight of the segment).
     #[serde(default)]
     pub shared_los: bool,
+    /// Target*SharedRangeModel.specificTowerType (Silas 6+: IceMonkey): only that type's entries and
+    /// the tower's own type's count.
+    #[serde(default)]
+    pub shared_type: Option<String>,
     /// FilterInvisibleSubIntel: can't see camo itself (its grid entries don't), but camo bloons
     /// pass its filter, so it hits them on pressed segments another tower sees camo on.
     #[serde(default)]
@@ -1687,7 +1911,38 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Deserialize, Clone)]
+/// EjectEffectModel's flags and its EffectModel's (visual only), read by EjectEffect.ProjectilesCreated
+/// (VERIFIED-DECOMP 58.2 @0x180f99c50) and Simulation.SpawnEffect (@0x180bfa7e0). See Game::eject_effects.
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
+#[serde(default)]
+pub struct EjectRule {
+    /// rotateToWeapon: the attack's rotation, else 0.
+    pub rotate: bool,
+    /// useEjectPoint: Weapon.GetEjectPosition, else the tower's position.
+    pub eject: bool,
+    /// useEmittedFrom: one per projectile made, where each was emitted (before `eject`).
+    pub emitted: bool,
+    /// useMainAttackRotation: `rotate` reads the tower's first attack.
+    pub main_rot: bool,
+    /// EjectEffectWithOffsets: each projectile's emit point + the tower's position.
+    pub offsets: bool,
+    /// EffectModel.useCenterPosition: Vector3.zero.
+    pub center: bool,
+    /// EffectModel.useTransformPosition / useTransfromRotation: the tower's, followed.
+    pub follow: bool,
+    pub follow_rot: bool,
+    /// EffectModel.destroyOnTransformDestroy: no lifespan.
+    pub keep: bool,
+    pub full: bool,
+    /// EffectModel.scale 0: played, but nothing shows (Sun Temple's TempleStormBlast).
+    pub hidden: bool,
+    /// EffectModel.lifespan, seconds (none when 0 or less).
+    pub life: f32,
+    /// AlternatingEjectEffectModel.secondEffectModel (effect, lifespan): every other shot.
+    pub second_fx: Option<(String, f32)>,
+}
+
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Weapon {
     /// CritRollModel / CritRollWithDistanceModel: [damageAdditive, damageMultiplier, chance, bonusPerDistance].
     #[serde(default)]
@@ -1777,6 +2032,10 @@ pub struct Weapon {
     /// eject point on each throw, visual only.
     #[serde(default)]
     pub eject_fx: Vec<(String, f32)>,
+    /// Where each `eject_fx` entry plays, in the same order. Empty in game.json from before game_data 142:
+    /// all of them at the eject point, turned to the shot.
+    #[serde(default)]
+    pub eject_rules: Vec<EjectRule>,
     /// TheBlazingSun's muzzle effects (prefab, scale): [under stacksToBurn, overheated].
     #[serde(default)]
     pub blazing_fx: Option<[Option<(String, f32)>; 2]>,
@@ -1796,7 +2055,7 @@ pub struct Weapon {
     pub crit: Option<Crit>,
     /// AlternateProjectileModel: every `interval`-th shot fires this instead (Flash Bomb).
     #[serde(default)]
-    pub alternate: Option<Alternate>,
+    pub alternate: Option<Box<Alternate>>,
     /// Every AlternateProjectileModel when the weapon has more than one (DanDMonke's forms), in
     /// behaviour order (`alternate` is the last).
     #[serde(default)]
@@ -1804,7 +2063,7 @@ pub struct Weapon {
     /// BonusProjectileAfterIntervalModel: every `interval`-th emission, `cooldown` frames of round
     /// time after the last, `projectile` too (from the tower's position with `tower_pos`).
     #[serde(default)]
-    pub bonus_after: Option<BonusAfter>,
+    pub bonus_after: Option<Box<BonusAfter>>,
     /// RandomAngleOffsetModel: shots deviate by up to this many degrees either way.
     #[serde(default)]
     pub spread: f32,
@@ -1850,6 +2109,9 @@ pub struct Weapon {
     /// followed by B from its eject (SwapProjectile.ProjectilesCreated, VERIFIED-DECOMP @0x180c94b90).
     #[serde(default)]
     pub swap_b: Option<Box<SwapB>>,
+    /// EmitFromSharedTowersModel.sharedTowerTypes when isUsingSharedRange (Silas 6+: IceMonkey).
+    #[serde(default)]
+    pub shared_emit: Vec<String>,
     /// ChangeProjectilePerEmitModel: every `every`th `orig` projectile asked for is `proj` instead.
     #[serde(default)]
     pub change_emit: Option<Box<ChangeEmit>>,
@@ -1859,6 +2121,12 @@ pub struct Weapon {
     /// BloonsInRangeAttackSpeedModel: [rateIncreasePerStack, bloonsPerStack, maxStacks].
     #[serde(default)]
     pub bir_speed: Option<(f32, i32, i32)>,
+    /// SniperParagonAbilityWeaponBehaviorModel (Single Out, P-SINGLEOUT).
+    #[serde(default)]
+    pub single_out: Option<SingleOut>,
+    /// WeaponModel.useAttackPosition: shots leave from the Attack's own spot (P-EJECTATTACK).
+    #[serde(default)]
+    pub attack_eject: bool,
     /// UseParentEjectModel: shots leave from the tower's first Attack's first Weapon's eject.
     #[serde(default)]
     pub parent_eject: bool,
@@ -1902,6 +2170,9 @@ pub struct Weapon {
     /// plus this, not at the target (Buccaneer broadsides).
     #[serde(default)]
     pub aim_offset: Option<f32>,
+    /// EmissionCamoIfTargetIsCamoModel: a shot at a camo bloon can hit camo (P-CAMOTARGET).
+    #[serde(default)]
+    pub camo_if_target: bool,
     /// EmissionRotationOffDisplayModel: laid out on the tower's rotation, shot at the display's.
     #[serde(default)]
     pub disp_rot: bool,
@@ -1926,6 +2197,9 @@ pub struct Weapon {
     /// LifeBasedAttackSpeedModel: ratePerLife, lifeCap, baseRateIncrease.
     #[serde(default)]
     pub life_speed: Option<[f32; 3]>,
+    /// PierceFromLivesGainedModel (Druid x-2-x+): piercePercentPerLife, lifeCap.
+    #[serde(default)]
+    pub life_pierce: Option<[f32; 2]>,
     /// FilterTargetAngleFilterModel [fieldOfView, baseTowerRotationOffset] (degrees): fires
     /// only with a bloon in range inside that arc around the tower's facing.
     #[serde(default)]
@@ -1933,7 +2207,7 @@ pub struct Weapon {
 }
 
 /// TradeEmpireBuffModel (Buccaneer 0-0-5).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TradeEmpire {
     pub per_ship: f64,
     pub per_favoured: f64,
@@ -1954,8 +2228,8 @@ pub struct TradeEmpire {
 }
 
 /// DiscountZoneModel (Monkey Business / Commerce, Sun Temple, ...): the fields
-/// TowerManager.GetZoneDiscount (@0x180c2bd90) tests.
-#[derive(Deserialize, Clone)]
+/// TowerManager.GetZoneDiscount (58.2 @0x180e23e90) tests.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DiscountZone {
     /// discountMultiplier (+0x40).
     pub mult: f32,
@@ -1977,15 +2251,79 @@ pub struct DiscountZone {
     /// dontAffectOthersInCoop: only the zone tower's owner's purchases (Rosalia's Anti-Bloon discount).
     #[serde(default)]
     pub own_only: bool,
+    /// Its `filters` (DiscountZone.Filter, 58.2 @0x1810482b0), as a support's: FilterInTowerTiersModel's least tiers and
+    /// forTowerIds, FilterHighestTowerTierModel's (minTier, maxTier, applyFilterToHeroLevel, forTowerIds).
+    #[serde(default)]
+    pub min_tiers: [u8; 3],
+    #[serde(default)]
+    pub min_tiers_ids: Vec<String>,
+    #[serde(default)]
+    pub highest_tier: Option<(i32, i32, bool, Vec<String>)>,
     /// Its BuffIndicatorModel (TowerBehaviorBuffModel.GetBuffIndicatorModel).
     pub icon: Option<String>,
     pub buff_name: String,
     pub buff_max: i32,
 }
 
+/// FilterInTowerTiersModel's least tier per path, for `min_tiers_ids` (empty: every tower), and FilterHighestTowerTierModel:
+/// (minTier, maxTier, applyFilterToHeroLevel, forTowerIds).
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
+pub struct TierFilter {
+    #[serde(default)]
+    pub min_tiers: [u8; 3],
+    #[serde(default)]
+    pub min_tiers_ids: Vec<String>,
+    #[serde(default)]
+    pub highest_tier: Option<(i32, i32, bool, Vec<String>)>,
+}
+
+impl TierFilter {
+    /// FilterTowerModel (58.2 @0x180e18310, @0x180e16b40) for a tower that is no hero.
+    pub fn passes(&self, name: &str, tiers: [u8; 3]) -> bool {
+        let named = |ids: &[String]| ids.is_empty() || ids.iter().any(|x| x == name);
+        if named(&self.min_tiers_ids) && (0..3).any(|k| tiers[k] < self.min_tiers[k]) {
+            return false;
+        }
+        let top = tiers.iter().copied().max().unwrap_or(0) as i32;
+        !self.highest_tier.as_ref().is_some_and(|(lo, hi, _, ids)| named(ids) && (top < *lo || top > *hi))
+    }
+}
+
+/// ObynBuffModel (Druid Paragon): P-OBYNBUFF (`obyn_on` in game/paragon_abilities.rs).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct ObynBuff {
+    pub trees_capacity: f32,
+    pub trees_cooldown: f32,
+    pub totem_radius: f32,
+    pub totem_cooldown: f32,
+    pub main: TagMod,
+    pub brambles: TagMod,
+}
+
+/// SyphonModel: what a syphoned bloon's layers pay, and which bloons are left alone.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct SyphonModel {
+    pub multiplier: f32,
+    pub ignore_tags: Vec<String>,
+}
+
+/// BuffTowerSellValueInRadiusModel (Rosalia level 11+): P-WORTHBUFF (Game::worth_buff_process).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct WorthBuff {
+    pub threshold: f32,
+    pub max_stacks: i32,
+    /// attackSpeedBoostMult, moveSpeedBoostMult, t5DiscountPerStack: each per stack.
+    pub attack: f32,
+    pub move_speed: f32,
+    pub discount: f32,
+    pub bases: Vec<String>,
+    #[serde(flatten)]
+    pub filter: TierFilter,
+}
+
 /// BuffIconPerTowerInRangeModel: an icon over its own tower counting the towers its
 /// Zoned<Tower> holds (BuffIconPerTowerInRange.GetBuffs MoveNext @0x180d11ab0).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TowerCountIcon {
     pub icon: String,
     pub buff_name: String,
@@ -1997,7 +2335,7 @@ pub struct TowerCountIcon {
 
 /// MonkeyBankerModel: bankIncomeMultiplierBase, bankIncomeMaxStacks, isBananaFinancier and
 /// bankInstaDepositAmount / StackAmount / MaxStackAmount.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Banker {
     pub mult: f32,
     #[serde(default)]
@@ -2010,7 +2348,7 @@ pub struct Banker {
 }
 /// TechLinkActivateRadiusModel: cooldownReductionTimer (s), cooldownReductionChance (%),
 /// cooldownReductionAmount (s), towersSkipCooldownPercent.
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy, rrbtd6_snap::Snap)]
 pub struct GoGo {
     pub timer: f32,
     pub chance: f32,
@@ -2018,7 +2356,7 @@ pub struct GoGo {
     pub skip: f32,
 }
 /// TechAmbushBotSpawnerModel: towerLimit, the AmbushBot tower, its AmbushTech radius.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AmbushSpawner {
     pub limit: usize,
     pub bot: std::sync::Arc<SubTowerSpec>,
@@ -2026,20 +2364,20 @@ pub struct AmbushSpawner {
 }
 /// BananaFarmerRegrowBananasModel: regrowPerBanana (the weak mutator's; the strong one's is 1),
 /// isBananaIntelligenceBureau and regrowBananaSkinModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Regrow {
     pub per_banana: u32,
     pub bureau: bool,
     pub skin: std::sync::Arc<Proj>,
 }
 /// BananaFarmerCamoBananasModel (Banana Farmer Pro 0-1-0+).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct CamoBananas {
     pub count: u32,
     pub weapon: Weapon,
 }
 /// CashbackZoneModel (Favored Trades): towers in range sell for more.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Cashback {
     pub mult: f32,
     pub max: f32,
@@ -2060,7 +2398,7 @@ pub struct Cashback {
     pub buff_max: i32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Submerge {
     pub attack: Attack,
     /// abilityCooldownSpeedScale: ability cooldowns of towers in range run this much faster.
@@ -2075,12 +2413,20 @@ pub struct Submerge {
     /// submergeDepth: how far the model sinks.
     #[serde(default)]
     pub depth: f32,
+    /// submergeSpeed: units a second it sinks and rises (Submerge.Process, VERIFIED-DECOMP 58.2 @0x1810cc750). 0: at once.
+    #[serde(default)]
+    pub speed: f32,
+    /// submergeEffectModel / unsubmergeEffectModel (the Sub Paragon; display only).
+    #[serde(default)]
+    pub down_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub up_fx: Option<(String, f32)>,
     /// SubmergeModel.attackDisplayPath: the effect on the tower while it is under (display only).
     #[serde(default)]
     pub display_fx: Option<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Deck {
     /// Polygon in the tower's local units: x to its right, y forward.
     pub points: Vec<[f32; 2]>,
@@ -2100,14 +2446,14 @@ pub struct Deck {
 }
 
 /// FilterTowerByPlaceableAreaModel (FilterTower VERIFIED-DECOMP @0x180e19320).
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct AreaFilter {
     pub types: Vec<i32>,
     pub exclusive: bool,
 }
 
 /// A MakeshiftArea*SupportModel (Portable Lake Pro): a mutator on towers placed on the tower's areas.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct AreaSupport {
     /// "range" (rangeMultiplier), "footprint" (sizeMultiplier) or "acid".
     pub kind: String,
@@ -2127,7 +2473,7 @@ pub struct AreaSupport {
 }
 
 /// TechBotLinkModel (Tech Bot).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TechLink {
     /// linkedTowerMax.
     pub max: usize,
@@ -2142,7 +2488,7 @@ pub struct TechLink {
 }
 
 /// ExpireTowerAfterAbilityModel: rounds, timeFrames, useRoundTime, effectModel (prefab, scale).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ExpireAfter {
     pub rounds: i32,
     pub frames: i32,
@@ -2152,7 +2498,7 @@ pub struct ExpireAfter {
     pub fx: Option<(String, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ProjBoost {
     pub frames: f32,
     /// Immune properties the projectiles get instead (ChangeDamageTypeModel).
@@ -2190,13 +2536,13 @@ pub struct ProjBoost {
 /// DetonateEffectModel (DetonateEffect.Collide, VERIFIED-DECOMP @0x180cb8d70): on a bloon with a
 /// timed mutator of one of these keys, Bloon.Damage(damagePerSecondRemaining x its frames left /
 /// 60), then the mutator goes.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Detonate {
     pub tags: Vec<String>,
     pub dps: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TrackTravel {
     pub speed: f32,
     pub lifespan: f32,
@@ -2220,7 +2566,7 @@ impl TrackTravel {
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct PlaceAt {
     pub projectile: Proj,
     pub delay: f32,
@@ -2228,7 +2574,7 @@ pub struct PlaceAt {
 
 /// LeapingSwordModel (Sauda's Leaping Sword): the impact and DoT projectiles made where she lands,
 /// landDelayFrames after the jump, and timeUntilFinishFrames until her attacks resume.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Leap {
     pub projectile: Proj,
     #[serde(default)]
@@ -2240,7 +2586,7 @@ pub struct Leap {
 /// SwordChargeModel (Sauda's Sword Charge; SwordCharge.Process @0x180e5bcc0): `projectile` made
 /// at every valid exit path's leakDist, `iterations` rounds of them (the next once all of the last
 /// are gone), after initialDelayFrames (`initial`); endDelayFrames (`end`) after the last, Finish.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SwordCharge {
     pub projectile: Proj,
     #[serde(default)]
@@ -2255,7 +2601,7 @@ fn one_u32() -> u32 {
     1
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Biohack {
     pub count: u32,
     pub damage: f32,
@@ -2269,7 +2615,7 @@ pub struct Biohack {
     pub shutoff: Option<f32>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Barrage {
     pub targets: u32,
     pub damage: f32,
@@ -2289,7 +2635,7 @@ pub struct Barrage {
     pub duration_frames: u32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TrackExpire {
     pub projectile: Proj,
     pub emission: Emission,
@@ -2299,7 +2645,7 @@ pub struct TrackExpire {
     pub use_rotation: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct FinalStrike {
     /// Seconds before the first missile, and between missiles.
     pub countdown: f32,
@@ -2308,9 +2654,17 @@ pub struct FinalStrike {
     pub offset: [f32; 3],
     pub projectile: Proj,
     pub emission: Emission,
+    /// Display only (VERIFIED-DECOMP 58.2 UpdateMissileLaunching @0x181166060, LaunchMissile @0x181164ed0): the effect on the
+    /// tower until EndCountdown, the one on it at each launch, and the one where the missile starts.
+    #[serde(default)]
+    pub during_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub launch_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub eject_fx: Option<(String, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Takedown {
     /// TargetGrapplableModel.hooks, and hooks a ZOMG / BAD needs (others need one).
     pub hooks: u32,
@@ -2340,15 +2694,21 @@ pub struct Takedown {
     /// The hook projectile's CreateEffectOnContactModel effect (prefab, scale), display only.
     #[serde(default)]
     pub hit_fx: Option<(String, f32)>,
+    /// MoabTakedownModel.displayAtEjectId (HookPortal): where the rope starts, while it lasts (display only).
+    #[serde(default)]
+    pub portal: Option<String>,
+    /// Its CreateEffectOnExpireModel's, where the hook ends (display only).
+    #[serde(default)]
+    pub end_fx: Option<(String, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MaxSubs {
     pub ids: Vec<String>,
     pub max: u32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct BurstFire {
     pub count: u32,
     pub frames: f32,
@@ -2373,7 +2733,7 @@ pub struct BurstFire {
     pub supply: Vec<[f32; 4]>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct BonusAfter {
     pub interval: u32,
     pub cooldown: i64,
@@ -2383,7 +2743,7 @@ pub struct BonusAfter {
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Alternate {
     pub interval: u32,
     pub projectile: Proj,
@@ -2394,13 +2754,13 @@ pub struct Alternate {
 }
 
 /// A map's EmitProjectileAction projectile (game.json "map_projectiles").
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MapProj {
     pub projectile: Proj,
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Emission {
     pub kind: String,
     /// SingleEmissionAtTowerModel: from the tower's own position, z 0, not the eject point.
@@ -2503,6 +2863,9 @@ pub struct Emission {
     /// projectileAtEndModel (emissionAtEndModel a Single): made where the line ends.
     #[serde(default)]
     pub line_end: Option<Box<Proj>>,
+    /// LineProjectileEmissionModel.endProjectileSharesPierce (P-ENDSHARES).
+    #[serde(default)]
+    pub line_end_shares: bool,
     /// useTargetAsEndPoint (the length follows the target); off: 400 (Ray of Doom).
     #[serde(default)]
     pub line_target_end: bool,
@@ -2519,7 +2882,7 @@ fn one_u() -> u32 {
     1
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Crit {
     pub damage: f32,
     pub lower: u32,
@@ -2530,7 +2893,7 @@ pub struct Crit {
     pub display: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct TagMod {
     /// One tag or a comma-separated list ("Lead, Ddt").
     pub tag: String,
@@ -2546,12 +2909,22 @@ pub struct TagMod {
     /// SaudaAfflictionDamageModifierModel's lv7 / lv11 mutator bonuses (P-SAUDALV7).
     #[serde(default)]
     pub sauda: Option<Box<SaudaAffl>>,
+    /// applyOverMaxDamage: added on top of the DamageModel's maxDamage (P-DMGCAP).
+    #[serde(default)]
+    pub over: bool,
+    /// DamageOverTimeCustomModel's own bloonTagsList / multiplier / additive, on the total before it
+    /// cut to a whole number (`dot_damage`).
+    #[serde(default)]
+    pub custom: bool,
+    /// DamageModifierOnRetargetModel: counts only once the shot has bounced (P-BOUNCEDMG). Exported from step 161.
+    #[serde(default)]
+    pub bounced: bool,
 }
 
 /// SaudaAfflictionDamageModifierModel's lv7 and lv11 parts: + lv7 [non-MOAB, MOAB] on a bloon a
 /// SlowMutator whose id holds a `lv7_tags` tag affects (or a SlowMaimMoab on a MOAB), + lv11 on one
 /// with an affliction mutator (slow, freeze, damage over time) whose id holds no `lv11_exclude` tag.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, PartialEq, rrbtd6_snap::Snap)]
 pub struct SaudaAffl {
     #[serde(default)]
     pub lv7_tags: Vec<String>,
@@ -2565,7 +2938,7 @@ pub struct SaudaAffl {
 
 /// A brew thrown at another tower (Alchemist: AddAcidicMixtureToProjectileModel,
 /// AddBerserkerBrewToProjectileModel).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Brew {
     /// Its mutator's BuffIndicatorModel: iconName, buffName (not stackable).
     #[serde(default)]
@@ -2582,6 +2955,9 @@ pub struct Brew {
     /// The Check model's maxCount: shots a new brew gives, and what a re-brew adds (up to `shots`).
     #[serde(default)]
     pub max_count: u32,
+    /// AddBerserkerBrewToProjectileModel.rebuffBlockTime, seconds (P-BREWBLOCKTIME).
+    #[serde(default)]
+    pub block: Option<f32>,
     /// The targeting model's ignore list (TargetFriendlyModel / BrewTargettingModel).
     #[serde(default)]
     pub target_ignore: Vec<String>,
@@ -2596,46 +2972,55 @@ pub struct Brew {
 }
 
 /// AcidPoolModel: a splash that hits nothing stays on the track as a pool.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AcidPool {
     pub lifespan: f32,
     pub radius: f32,
     pub pierce: f32,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct ParentDamage {
     pub damage: f32,
     pub immune: u32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Bolts {
     pub displays: Vec<String>,
     pub life: f32,
 }
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct LineEmitFx {
     pub start: Option<(String, f32)>,
     pub end: Option<(String, f32)>,
     pub hit: Option<(String, f32)>,
     #[serde(default)]
     pub max_hits: i64,
+    /// displayPath (prefab), displayLength, displayLifetime: the beam.
+    #[serde(default)]
+    pub beam_fx: Option<(String, f32, f32)>,
 }
 
 /// LineEffectModel: `beam` (display GUID) tiled every `len` along the shot, out to the map's
 /// edge when `endless`; `start` / `end` effects (prefab names) at its ends.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct LineFx {
     pub beam: Option<String>,
+    /// The beam prefab's name (a mesh effect such as the Sniper Paragon's laser: effects/<name>).
+    #[serde(default)]
+    pub beam_name: Option<String>,
     pub len: f32,
     pub endless: bool,
     pub start: Option<String>,
     pub end: Option<String>,
+    /// effectDuration: how long a shot's line stays (0: while there is a target).
+    #[serde(default)]
+    pub secs: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct OnDestroy {
     pub projectile: Proj,
     pub emission: Emission,
@@ -2644,24 +3029,44 @@ pub struct OnDestroy {
     pub use_rot: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Exhaust {
+    /// FrozenRemainsExplosion's BloonTagDamageOverrideModels: (tag of the bloon that left the remains, damage).
+    #[serde(default)]
+    pub maker_damage: Vec<(String, f32)>,
     /// CreateProjectileOnExhaustFractionModel.collideOnSubProjectile: each new projectile hits the
     /// shot's still-valid Target at once (Projectile.CollideBloon).
     #[serde(default)]
     pub collide_sub: bool,
+    /// (Runtime: random draws taken as it was exhausted, P-EXHAUSTDRAWS.)
+    #[serde(skip)]
+    pub draws: Vec<f64>,
     /// (Runtime: the uid of the projectile it came from, for the process-list order.)
     #[serde(skip)]
     pub src: u64,
     /// (Runtime: that projectile's place in the process list, Projectile.born.)
     #[serde(skip)]
     pub src_born: u64,
+    /// That shot's `cseq` (P-LATCHMROT).
+    #[serde(skip)]
+    pub src_cseq: u64,
+    #[serde(skip)]
+    pub src_camo: Option<bool>,
+    /// (Runtime: that projectile had a Target, a bloon or a point: P-DASHPOINT.)
+    #[serde(skip)]
+    pub has_tgt: bool,
+    /// (Runtime: that projectile has no emitter: P-ORPHANROT.)
+    #[serde(skip)]
+    pub orphan: bool,
     /// (Runtime: that projectile's AcidPoolEmission.currentIndex, for its splash: P-ACIDINDEX.)
     #[serde(skip)]
     pub acid_index: Option<u32>,
     /// (Runtime: the bloon its ArriveAtTarget was flying at, when it went at the Target.)
     #[serde(skip)]
     pub arrive_target: Option<u64>,
+    /// P-ARRIVEDEADLERP: its ArriveAtTarget origPos.
+    #[serde(skip)]
+    pub arrive_from: Option<[f32; 2]>,
     pub projectile: Proj,
     pub emission: Emission,
     /// Fires once the share of its pierce used reaches `fraction`, or (when >= 0) the share
@@ -2677,6 +3082,15 @@ pub struct Exhaust {
     /// radiusPerInterval) by distance flown.
     #[serde(default)]
     pub per_distance: Option<[f32; 3]>,
+    /// CreateProjectilesOnTrackOnExhaustFractionModel: (range, amtOfEmissions).
+    #[serde(default)]
+    pub on_track: Option<(f32, u32)>,
+    /// Its emission is EmissionAtClosestPathSegmentModel: (count, spacing).
+    #[serde(default)]
+    pub at_path: Option<(u32, f32)>,
+    /// (Runtime, on_track: the shot's Target, where the segments are looked for.)
+    #[serde(skip)]
+    pub track_at: Option<[f32; 2]>,
     /// CreateProjectileOnExpireModel: only when its lifespan runs out (Projectile.Expire), not
     /// when its pierce does (Projectile.Exhausted).
     #[serde(default)]
@@ -2693,6 +3107,18 @@ pub struct Exhaust {
     /// when the projectile is made: a child made this frame may have taken it over.
     #[serde(skip)]
     pub stale_target: Option<(u32, [f32; 2])>,
+    /// Runtime: the factory object of the shot's Target, its bloon gone (P-TARGETOBJ).
+    #[serde(skip)]
+    pub target_obj: Option<u32>,
+    /// The Bloon object of the shot's Target as it was thrown (P-REUSEDLIFT).
+    #[serde(skip)]
+    pub thrown_obj: Option<u32>,
+    /// The height that Target was at as the shot was thrown (P-DEADLIFT).
+    #[serde(skip)]
+    pub thrown_z: f32,
+    /// How high its Target raised it as the shot was used up, that bloon there then (P-SPENTLIFT).
+    #[serde(skip)]
+    pub spent_lift: Option<f32>,
     /// Runtime: the expiring projectile had Blast Chain's mutator (its children are made from its
     /// mutated model).
     #[serde(skip)]
@@ -2708,7 +3134,7 @@ pub struct Exhaust {
     pub inherited: Vec<u64>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Contact {
     /// CreateProjectileOnAbilityActivateModel.chance (> 0: one syncedRandom draw, fired when it is
     /// >= 1 - chance) and followTower.
@@ -2716,6 +3142,12 @@ pub struct Contact {
     pub act_chance: f32,
     #[serde(default)]
     pub follow_tower: bool,
+    /// Set in play, not data: the height of the shot this is made from (`contact_dir`).
+    #[serde(skip)]
+    pub from_z: Option<f32>,
+    /// Set in play: the shot this is made from has no emitter (P-ORPHANROT).
+    #[serde(skip)]
+    pub orphan: bool,
     pub projectile: Proj,
     pub emission: Emission,
     /// A map-only one made this far back along the shot's direction (ScaleProjectileOverTime
@@ -2725,6 +3157,9 @@ pub struct Contact {
     /// Runtime: the rotation an emission with useProjectileRotation starts from.
     #[serde(skip)]
     pub rot: Option<f32>,
+    /// Runtime: random draws taken at the contact (`Game::contact_draws`).
+    #[serde(skip)]
+    pub draws: Vec<f64>,
     /// passOnCollidedWith: the sub-projectiles can't hit the bloon that triggered them.
     #[serde(default)]
     pub pass_on_collided: bool,
@@ -2768,7 +3203,7 @@ pub struct Contact {
 }
 
 /// AddTagToBloonModel: `tag` on the bloon's model for `frames`, `layers` layers, mutator id `id`.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AddTag {
     pub tag: String,
     #[serde(default)]
@@ -2780,7 +3215,7 @@ pub struct AddTag {
 
 /// FootprintModel: a rectangle's (xWidth, yWidth) (else a circle of the tower's radius),
 /// doesntBlockTowerPlacement, ignoresTowerOverlap.
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct Footprint {
     #[serde(default)]
     pub rect: Option<[f32; 2]>,
@@ -2792,7 +3227,7 @@ pub struct Footprint {
 
 /// RetargetOnContactModel (Bouncing Bullet): after each hit, jump to the closest bloon within
 /// `distance` after `delay` seconds.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Retarget {
     pub distance: f32,
     /// minDistance: RetargetOnContact.BloonFilter drops bloons within it (squared, strictly).
@@ -2809,7 +3244,7 @@ pub struct Retarget {
     pub target_type: Option<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Proj {
     /// FilterConeAngleModel (58.0's Bloonscrapper): (angle in degrees, inclusive). FilterConeAngle
     /// .FilterBloon (VERIFIED-DECOMP @0x180f3f780): the bloon's bearing from the projectile against
@@ -2824,6 +3259,10 @@ pub struct Proj {
     /// emission (ScrapProjectile.OnEmit @0x180ffac60).
     #[serde(default)]
     pub scrap_proj: Option<ScrapProj>,
+    /// ChipMapBasedObjectModel.chipTag: the map items this projectile counts as a hit on
+    /// (map_logic.rs Trigger::ProjHit).
+    #[serde(default)]
+    pub chip: Option<Box<str>>,
     /// AddBehaviorToBloonModel with a HauntModel (Corvus's Haunt).
     #[serde(default)]
     pub haunt: Option<std::sync::Arc<HauntSpec>>,
@@ -2840,6 +3279,13 @@ pub struct Proj {
     /// ProjectileCreateShieldOnPopModel: (shieldPerPop, maxExtraShield) (DanD).
     #[serde(default)]
     pub shield_on_pop: Option<[f32; 2]>,
+    /// DamageModifierForManaShieldModel.multiplierPerShield (DanD 19-20).
+    #[serde(default)]
+    pub shield_dmg: f32,
+    /// DamageModifierForLifeBelowMaxModel: (lifeThreshold, multiplierPerLifeBelowThreshold) (the
+    /// Masqued Macaque 19-20).
+    #[serde(default)]
+    pub life_dmg: Option<[f32; 2]>,
     /// IgnoreCollisionAfterCollideModel: frames after a collision it hits nothing.
     #[serde(default)]
     pub ignore_after: f32,
@@ -2847,6 +3293,9 @@ pub struct Proj {
     /// the path segments within it of the target are shuffled.
     #[serde(default)]
     pub track_exhaust_range: f32,
+    /// CreateProjectilesAlongPathWhenCloseModel (Spikeageddon's path projectile).
+    #[serde(default)]
+    pub along: Option<std::sync::Arc<AlongPath>>,
     /// DamageModifierUnstableConcoction (set as an Unstable Concoction explosion is made): extra
     /// damage on (non-MOAB, MOAB-class) bloons.
     #[serde(skip)]
@@ -2902,6 +3351,15 @@ pub struct Proj {
     /// DamageInRingRadiusModel.innerRingRadius: no damage nearer than radius x this (0: none).
     #[serde(default)]
     pub ring_inner: f32,
+    /// DamageModel.maxDamage when over 0: no hit does more, but for `over` additives (P-DMGCAP).
+    #[serde(default)]
+    pub max_damage: Option<f32>,
+    /// DamageModel.ignoreDamageMultipliers (P-DMGCAP).
+    #[serde(default)]
+    pub ignore_mults: bool,
+    /// DamageModel.createPopEffect is off: what it pops shows no pop mark.
+    #[serde(default)]
+    pub no_pop_mark: bool,
     /// Its DamageModel's name contains "FirstStrike".
     #[serde(default)]
     pub first_strike_dm: bool,
@@ -2928,6 +3386,10 @@ pub struct Proj {
     /// ChilledModel.chilledDuration (s): its stage mutator's life (see Game::pre_damage_effects).
     #[serde(default)]
     pub chill: Option<f32>,
+    /// The bloon properties of `immune` its DamageImmunityBypassModel lets the damage past; a
+    /// WillDamageBloon check still counts them (P-CHILLFROZEN).
+    #[serde(default)]
+    pub immune_bypass: u32,
     /// FilterWithChanceModel.filterChance.
     #[serde(default)]
     pub filter_chance: Option<f32>,
@@ -3009,6 +3471,9 @@ pub struct Proj {
     /// hit destroys it: Damage.Collide passes !ignoreImmunityDestroy to Bloon.Damage).
     #[serde(default)]
     pub immune_keep: bool,
+    /// AddHeatToBloonModel.heatAmount: heat for a Blastapopoulos it hits, mostly below 0 (P-PROJHEAT). Exported from step 154.
+    #[serde(default)]
+    pub add_heat: f32,
     pub speed: f32,
     pub lifespan: f32,
     #[serde(default)]
@@ -3080,6 +3545,12 @@ pub struct Proj {
     /// DestroyProjectileIfTowerDestroyedModel: gone once its tower is.
     #[serde(default)]
     pub tower_bound: bool,
+    /// ExpireProjectileOnBossSpawnedModel: gone as a boss event's boss spawns (P-BOSSPILES).
+    #[serde(default)]
+    pub boss_expires: bool,
+    /// ExpireProjectileOnParentDestroyedModel (Brickell's mines): it expires once the tower that made it is gone.
+    #[serde(default)]
+    pub parent_expire: bool,
     /// InstantModel: hits its target bloon (FilterAllExceptTargetModel) the frame it is fired.
     #[serde(default)]
     pub instant: bool,
@@ -3097,14 +3568,29 @@ pub struct Proj {
     /// CreateEffectOnExpireModel when it goes.
     #[serde(default)]
     pub contact_fx: Vec<(String, f32)>,
+    /// Which of them stand at the projectile, not at the bloon (EffectModel.useTransformPosition).
+    #[serde(default)]
+    pub contact_own: Vec<bool>,
     #[serde(default)]
     pub exhaust_fx: Vec<(String, f32)>,
     /// CreateEffectOnExhaustFractionModel: (effect, scale, fraction of the lifespan, ends with the
     /// projectile) (display only; main.rs plays them).
     #[serde(default)]
     pub fraction_fx: Vec<(String, f32, f32, bool)>,
+    /// Per `fraction_fx` entry: durationFraction, useTransformPosition (it moves with the projectile), lifespan.
+    /// Empty in game.json from before game_data 148: the fraction then stands for both.
+    #[serde(default)]
+    pub fraction_rule: Vec<(f32, bool, f32)>,
+    /// Per `fraction_fx` entry: its model's randomRotation (left out when none has it).
+    #[serde(default)]
+    pub fraction_turned: Vec<bool>,
     #[serde(default)]
     pub expire_fx: Vec<(String, f32)>,
+    /// Per `exhaust_fx` / `expire_fx` entry: its model's randomRotation (left out when none has it).
+    #[serde(default)]
+    pub exhaust_turned: Vec<bool>,
+    #[serde(default)]
+    pub expire_turned: Vec<bool>,
     /// ProjectileCreateEffectOnEmitModel: effects where it's emitted (display only).
     #[serde(default)]
     pub emit_fx: Vec<(String, f32)>,
@@ -3113,6 +3599,9 @@ pub struct Proj {
     pub bolts: Option<Bolts>,
     #[serde(default)]
     pub retarget: Option<Retarget>,
+    /// P-RICOCHETBOTH: the RetargetOnContactModel Thunder Charge adds to a shot with one of its own.
+    #[serde(skip)]
+    pub retarget_more: Option<Retarget>,
     /// LightningModel: splitRange, splits, targetLast (1), delay (s).
     #[serde(default)]
     pub lightning_split: Option<[f32; 4]>,
@@ -3170,6 +3659,9 @@ pub struct Proj {
     /// RotateModel.angle: display spin in degrees per second.
     #[serde(default)]
     pub spin: f32,
+    /// ZeroRotationModel (its weapon) / ProjectileZeroRotationModel: made with Rotation 0, display only.
+    #[serde(default)]
+    pub zero_rot: bool,
     /// Projectile FilterOutTagModel tags (Ice Monkey: "Moabs").
     #[serde(default)]
     pub exclude_tags: Vec<String>,
@@ -3209,6 +3701,9 @@ pub struct Proj {
     /// WindModel: blows bloons back along the track (Distraction).
     #[serde(default)]
     pub wind: Option<Wind>,
+    /// The projectile's further WindModels, in order (P-WINDMORE: Quick Thinking's for MOAB, DDT, BFB, ZOMG).
+    #[serde(default)]
+    pub winds: Vec<Wind>,
     /// FilterOveridingMutatedTargetModel: (mutationOverideOrder, highestPriorityMutationId,
     /// defaultMutationId).
     #[serde(default)]
@@ -3222,15 +3717,22 @@ pub struct Proj {
     /// RemoveBloonModifiersModel.cleanseCamo: damaged bloons lose camo (Counter-Espionage).
     #[serde(default)]
     pub decamo: bool,
-    /// cleanseOnlyIfDamaged (Shimmer: false).
-    #[serde(default = "yes")]
-    pub decamo_needs_damage: bool,
+    /// cleanseOnlyIfDamaged (Shimmer: false); None: no RemoveBloonModifiersModel.
+    #[serde(default)]
+    pub decamo_needs_damage: Option<bool>,
     /// DamageModifierForBloonStateModel: extra damage to bloons in any of these states.
     #[serde(default)]
     pub state_mods: Vec<StateMod>,
+    /// immuneBloonProperties of the DamageModels nested in this projectile's model, Sharp and Shatter only, its own left
+    /// out (P-GALVNESTED).
+    #[serde(default)]
+    pub nested_immunes: Vec<u32>,
     /// DamageModifierForBloonTypeModel: extra damage to one bloon type (with its variants if `children`).
     #[serde(default)]
     pub type_mods: Vec<TypeMod>,
+    /// DamageModifierPrimordialWrathModel (Druid Paragon).
+    #[serde(default)]
+    pub primordial: Option<Box<PrimordialDamage>>,
     /// DamageModifierWrathModel (Avatar of Wrath).
     #[serde(default)]
     pub wrath: Option<Wrath>,
@@ -3252,6 +3754,9 @@ pub struct Proj {
     /// JungleVineEffectModel's displays (front, back effect prefabs), display only.
     #[serde(default)]
     pub vine_display: Option<(String, String)>,
+    /// JungleVineEffectModel's sound1 to sound4: one of them as the vine has crushed its bloon.
+    #[serde(default)]
+    pub vine_sounds: Vec<String>,
     /// CreateGreatWhiteEffectModel: its hit grabs and pulls the bloon (Beast Handler 3xx+).
     #[serde(default)]
     pub great_white: Option<Box<GreatWhite>>,
@@ -3298,6 +3803,11 @@ pub struct Proj {
     /// CreateSoundOnProjectileCollisionModel / ...ExpireModel / ...ExhaustModel clips.
     #[serde(default)]
     pub hit_sounds: Vec<String>,
+    /// CreateSoundOnDelayedCollisionModel: one of these, `sound_delay` seconds after a hit.
+    #[serde(default)]
+    pub delayed_sounds: Vec<String>,
+    #[serde(default)]
+    pub sound_delay: f32,
     #[serde(default)]
     pub expire_sounds: Vec<String>,
     #[serde(default)]
@@ -3315,6 +3825,9 @@ pub struct Proj {
     /// sentries); typed ones take turns.
     #[serde(default)]
     pub create_tower: Vec<std::sync::Arc<SubTowerSpec>>,
+    /// CreateTypedTowerModel's display per kind of sentry inside (display GUIDs, in `create_tower`'s order; display only).
+    #[serde(default)]
+    pub typed_displays: Vec<String>,
     /// CreateTowerModel.positionAtTarget: the sub-tower goes on the projectile's target point.
     #[serde(default)]
     pub create_at_target: bool,
@@ -3337,6 +3850,18 @@ pub struct Proj {
     /// ScaleDamageWithTimeModel [baseDamage, scalePerSecond, maxDamage].
     #[serde(default)]
     pub scale_damage: Option<[f32; 3]>,
+    /// ScaleProjectileModel.samples: its size on screen along its way (`Projectile::look_scale`).
+    #[serde(default)]
+    pub look_curve: Vec<f32>,
+    /// Its ScaleProjectile works after the behaviour that moves it: the size is this step's share of the way, else the last step's.
+    #[serde(default)]
+    pub look_now: bool,
+    /// What the temple's ProjectileSize sacrifices add to its drawn size (0: nothing).
+    #[serde(default)]
+    pub look_more: f32,
+    /// FadeProjectileModel.startFadingAt (seconds): from that age on it shrinks to nothing at its lifespan (screen only).
+    #[serde(default)]
+    pub fade_at: Option<f32>,
     /// ScaleProjectileOverTimeModel [baseScale, maxScale, scalePerSecond].
     #[serde(default)]
     pub scale_over_time: Option<[f32; 3]>,
@@ -3365,7 +3890,7 @@ pub struct Proj {
 }
 
 /// WallOfTreesModel (Obyn's Wall of Trees): WallOfTrees.EmitCash's cash projectiles.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct WallCash {
     pub mult: f32,
     pub projectile: Proj,
@@ -3373,7 +3898,7 @@ pub struct WallCash {
 }
 
 /// EatBloonModel (Bloon Trap): bloons it touches vanish whole until `capacity` RBE is inside.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Eat {
     pub capacity: f32,
     pub cash_mult: f32,
@@ -3386,6 +3911,9 @@ pub struct Eat {
     /// The Full trap's own pierce (a new projectile).
     #[serde(default)]
     pub full_pierce: Option<f32>,
+    /// The Full trap's own display (GUID, an animated model under models/extra), display only.
+    #[serde(default)]
+    pub full_display: Option<String>,
     /// effectOnEatModel (prefab, scale), played at the trap on each eat (visual).
     #[serde(default)]
     pub fx: Option<(String, f32)>,
@@ -3393,11 +3921,15 @@ pub struct Eat {
 
 /// A temporary tower spawned by a projectile (Sentry): its own tier, gone after `lifespan` seconds.
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Ability {
     /// AbilityModel.livesCost: lives the activation takes (Sacrificial Totem 10).
     #[serde(default)]
     pub lives_cost: f64,
+    /// AbilityModel.animation: the animation state its activation sets on the tower's display (Ability.Activate @0x1811248c0; below 1
+    /// none). Display only.
+    #[serde(default)]
+    pub anim_state: i32,
     /// LeakDamageMultiplierModel.multiplier (Magic Barrier): the leak it went off for costs this
     /// much of its lives (0: none).
     #[serde(default)]
@@ -3406,6 +3938,13 @@ pub struct Ability {
     /// (P-GZPMSWITCH).
     #[serde(default)]
     pub gz_buff: bool,
+    /// ArtilleryCommandModel (Striker Jones's Artillery Command): buffFrames when givesBuff, else 0
+    /// (P-ARTILLERYCMD).
+    #[serde(default)]
+    pub artillery_buff: i32,
+    /// SyphonManaFromGraveyardsModel.percent (Corvus's Dark Ritual, P-SYPHONMANA).
+    #[serde(default)]
+    pub syphon_mana: f32,
     /// ToggleEffectWhileAbilityActiveModel: (effect while active, effect otherwise), display only.
     #[serde(default)]
     pub toggle_fx: Option<(Option<String>, Option<String>)>,
@@ -3452,16 +3991,16 @@ pub struct Ability {
     pub barrage: Option<Barrage>,
     /// SwordChargeModel (Sauda's Sword Charge): see `SwordCharge`.
     #[serde(default)]
-    pub track_charge: Option<SwordCharge>,
+    pub track_charge: Option<Box<SwordCharge>>,
     /// LeapingSwordModel: an impact projectile that lands after `delay`.
     #[serde(default)]
-    pub leap: Option<Leap>,
+    pub leap: Option<Box<Leap>>,
     /// PlaceProjectileAtModel (Mega Mine): placed at a picked point.
     #[serde(default)]
-    pub place_at: Option<PlaceAt>,
+    pub place_at: Option<Box<PlaceAt>>,
     /// ActivateLightningRodZapModel (Skywarden Thunder Charge).
     #[serde(default)]
-    pub rod_zap: Option<RodZap>,
+    pub rod_zap: Option<Box<RodZap>>,
     /// SyphonFundingModel.lifespan (seconds).
     #[serde(default)]
     pub syphon: f32,
@@ -3474,7 +4013,7 @@ pub struct Ability {
     pub takedown: Option<Takedown>,
     /// FinalStrikeModel (the Navarch's Final Strike).
     #[serde(default)]
-    pub final_strike: Option<FinalStrike>,
+    pub final_strike: Option<Box<FinalStrike>>,
     pub name: String,
     /// Seconds.
     pub cooldown: f32,
@@ -3499,6 +4038,9 @@ pub struct Ability {
     /// AbilityModel.maxActivationsPerRound (0 or less: no limit).
     #[serde(default)]
     pub per_round: i32,
+    /// AbilityModel.restrictAbilityAfterMaxRoundTimer (P-MAXROUNDTIMER).
+    #[serde(default)]
+    pub max_round_timer: bool,
     /// AbilityModel.resetCooldownOnTierUpgrade: it starts on its full cooldown.
     #[serde(default)]
     pub full_start: bool,
@@ -3508,6 +4050,12 @@ pub struct Ability {
     /// DetectCamoOnAbilityModel.lifespanFrames (Monkey Knowledge): camo detection per activation.
     #[serde(default)]
     pub camo_frames: i64,
+    /// BloonscrapperAbilityBehaviorModel [percentThreshold, percentCooldownPerThreshold] (P-SCRAPCOOLDOWN).
+    #[serde(default)]
+    pub scrap_cooldown: Option<[f32; 2]>,
+    /// FindDeploymentLocationModel [searchRadius, pointDistance] (Special Poperations, P-FINDDEPLOY).
+    #[serde(default)]
+    pub find_deploy: Option<[f32; 2]>,
     /// AbilityModel.cooldownSpeedScale: Ability.Process (@0x180dfafc0) takes 1 / (1 - it) off
     /// the cooldown a frame.
     #[serde(default)]
@@ -3522,6 +4070,26 @@ pub struct Ability {
     pub activate: Vec<ActivateAttack>,
     #[serde(default)]
     pub turbo: Option<Turbo>,
+    /// OverchargeModel (Boomerang Paragon's Overcharge).
+    #[serde(default)]
+    pub overcharge: Option<std::sync::Arc<Overcharge>>,
+    /// PrimordialWrathModel (Druid Paragon).
+    #[serde(default)]
+    pub primordial: Option<std::sync::Arc<Primordial>>,
+    /// ArcaneMetamorphosisModel / PhoenixRebirthModel (Magus Perfectus).
+    #[serde(default)]
+    pub metamorphosis: Option<std::sync::Arc<Metamorphosis>>,
+    #[serde(default)]
+    pub rebirth: Option<std::sync::Arc<Rebirth>>,
+    /// ActivateAttackCreateTowerPlacementModel (Engineer Paragon's sentries).
+    #[serde(default)]
+    pub sentry_place: Option<std::sync::Arc<SentryPlace>>,
+    /// CarpetBombAbilityModel (Ace Paragon).
+    #[serde(default)]
+    pub carpet: Option<std::sync::Arc<CarpetBomb>>,
+    /// SpikeaggedonModel (Spike Factory Paragon).
+    #[serde(default)]
+    pub spikeageddon: Option<std::sync::Arc<Spikeageddon>>,
     /// FlightBoostAbilityModel.lifespanFrames: Rosalia's pursuit on for that long.
     #[serde(default)]
     pub flight_boost: Option<u32>,
@@ -3529,6 +4097,13 @@ pub struct Ability {
     /// model's floats x this while the boost lasts.
     #[serde(default = "one")]
     pub flight_boost_mult: f32,
+    /// EruptionModel.projectileLifespanMult (Tack Shooter Paragon): the tower's travelling shots live
+    /// that many times longer while it runs.
+    #[serde(default)]
+    pub projectile_life_mult: Option<f32>,
+    /// EruptionModel.display: on the tower meanwhile (display only).
+    #[serde(default)]
+    pub eruption_fx: Option<String>,
     /// BrickellFreezeMinesAbilityBuffModel (Blast Chain): [multiplier (freeze duration),
     /// projectileSpeedMultiplier (SeaMineSeeking), lifespan].
     #[serde(default)]
@@ -3584,6 +4159,9 @@ pub struct Ability {
     /// MutateRemoveAllAttacksOnAbilityActivateModel.lifespan (seconds).
     #[serde(default)]
     pub mute: f32,
+    /// PauseAllOtherAttacksModel.lifespan (seconds): the ability is active that long (P-PAUSEACTIVE).
+    #[serde(default, alias = "pause_life")]
+    pub pause_all: f32,
     /// TechBotLinkModel (Tech Bot's Link).
     #[serde(default)]
     pub tech_link: Option<TechLink>,
@@ -3645,7 +4223,7 @@ pub struct Ability {
 /// MonkeyFanClubModel: up to `count` towers of the same kind within `range` whose upgrades are all
 /// at most `max_tier` become fans for `lifespan` seconds: weapon intervals x `rate`, +`pierce`,
 /// +`damage`, and immuneBloonProperties `immune`.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct FanClub {
     /// Display only: the effect on each fan as it turns, as it turns back, and on it meanwhile.
     #[serde(default)]
@@ -3676,9 +4254,18 @@ pub struct FanClub {
     /// towerDisplay: the fans' model (models/fans/<prefab>).
     #[serde(default)]
     pub display: Option<String>,
+    /// towerOriginDisplay: the model of the tower that used it (models/extra).
+    #[serde(default)]
+    pub origin_display: Option<String>,
+    /// MonkeyFanClubModel.display: every shot's display meanwhile (PlasmaBallWobble), display only.
+    #[serde(default)]
+    pub proj_display: Option<String>,
+    /// handBlurEjectEffectModel's effect (prefab, scale) at each throw, turned with the weapon (display only).
+    #[serde(default)]
+    pub hand_fx: Option<(String, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct OrbitTower {
     /// OrbitingTowerModel.offset: added to the game's y (recording wizard_paragon_r40).
     #[serde(default)]
@@ -3688,7 +4275,7 @@ pub struct OrbitTower {
 }
 
 /// SpiritOfTheForestModel: within `close` of the Druid zone 0, within `middle` zone 1, else 2.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Spirit {
     pub close: f32,
     pub middle: f32,
@@ -3716,7 +4303,7 @@ pub struct Spirit {
 }
 
 /// DamageOverTimeCustomModel: `damage` every `interval` s (x mult + add on `tags`).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SpiritZone {
     /// The zone's mutator id (mutatorId, or the zone model's name).
     #[serde(default)]
@@ -3733,6 +4320,10 @@ pub struct SpiritZone {
     /// Its DamageOverTimeCustomModel's DamageModifierForTagModels.
     #[serde(default)]
     pub tag_mods: Vec<TagMod>,
+    /// Its DamageModifierForCashAmountModels: (damageMultiplier, damageAdditive, cashThreshold)
+    /// (the Druid Paragon's vines; P-ZONECASH).
+    #[serde(default)]
+    pub cash: Vec<[f32; 3]>,
 }
 
 fn morph_max_cost() -> f32 {
@@ -3741,7 +4332,7 @@ fn morph_max_cost() -> f32 {
 
 /// MorphTowerModel (mutateAll): `max` towers on `affect` (none with an `ignore` mutator, no
 /// path above `max_tier`) become `tier` with model `display` for `lifespan` seconds.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Morph {
     pub max: u32,
     pub max_tier: u8,
@@ -3759,7 +4350,7 @@ pub struct Morph {
 
 /// FrozenCascadeModel: towers of these baseIds (towerId, comma separated) explode with
 /// `projectile` as a ring grows from the activating tower at `time_scale` a frame.
-#[derive(Deserialize)]
+#[derive(Deserialize, rrbtd6_snap::Snap)]
 pub struct Cascade {
     pub bases: Vec<String>,
     pub max: usize,
@@ -3770,7 +4361,7 @@ pub struct Cascade {
 
 /// WarcryModel: targetRange, attackIntervalFrames, maxDurationFrames, projectileTravelDistance,
 /// projectileModel / emissionModel.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, rrbtd6_snap::Snap)]
 pub struct Warcry {
     pub range: f32,
     pub interval: i64,
@@ -3781,7 +4372,7 @@ pub struct Warcry {
 }
 
 /// FrozenBurialModel: icewallSpacing, icewallDelay, timePerIcewall (frames), the wall.
-#[derive(Deserialize)]
+#[derive(Deserialize, rrbtd6_snap::Snap)]
 pub struct Burial {
     pub spacing: i32,
     pub delay: i64,
@@ -3790,7 +4381,7 @@ pub struct Burial {
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TypeBonus {
     pub masks: Vec<u32>,
     /// useOriginalType: the hit's immuneBloonPropertiesOriginal, else its current mask.
@@ -3798,7 +4389,7 @@ pub struct TypeBonus {
     pub original: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, rrbtd6_snap::Snap)]
 pub struct SilasRime {
     pub rime_id: String,
     pub freeze_id: String,
@@ -3809,9 +4400,12 @@ pub struct SilasRime {
     pub moabs: bool,
     #[serde(default)]
     pub explosion: Option<Contact>,
+    /// P-RIMESHOT: `explosion` has its tower's buffs of the throw on already.
+    #[serde(skip)]
+    pub buffed: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, rrbtd6_snap::Snap)]
 pub struct MorphSelf {
     pub tier: std::sync::Arc<Tier>,
     /// morphDelayFrames.
@@ -3825,7 +4419,7 @@ pub struct MorphSelf {
     pub links: Vec<(String, String)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Loan {
     pub amount: f64,
     /// incomeRecoveryRate: share of income that repays it.
@@ -3833,7 +4427,7 @@ pub struct Loan {
 }
 
 /// SniperAmmoSwapBehaviorModel: after `delay` seconds the tower's next `shots` shots are boosted.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AmmoSwap {
     pub delay: f32,
     pub shots: u32,
@@ -3842,13 +4436,19 @@ pub struct AmmoSwap {
     pub lifespan_mult: f32,
     /// newImmuneBloonProperties when overrideDamageType.
     pub immune: Option<u32>,
+    /// abilityDuration (the Paragon's: 12 s, no shot count).
+    #[serde(default)]
+    pub duration: f32,
+    /// paragonProjectileBehaviorsToAdd: its Shrapnel's while it lasts.
+    #[serde(default)]
+    pub effects: Vec<EffectSpec>,
     /// mainMonkeyAbilityEffect (prefab, scale): on the tower when the ammo arrives (display only).
     #[serde(default)]
     pub fx: Option<(String, f32)>,
 }
 
 /// ActivateAttackModel: `attacks` run for `lifespan` seconds (one volley when `one_shot`).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ActivateAttack {
     pub lifespan: f32,
     pub one_shot: bool,
@@ -3860,6 +4460,9 @@ pub struct ActivateAttack {
     /// cancelIfNoTargets: CanUseAbility wants an Attack of the tower that can find a target.
     #[serde(default)]
     pub cancel_no_targets: bool,
+    /// ActivateAttackUntillXAttacksModel.amtOfAttacks: they stay until that many throws (0: the lifespan).
+    #[serde(default)]
+    pub until_attacks: u32,
     /// endOnRoundEnd: the round's end takes the attacks off (P-ACTIVATEROUNDEND).
     #[serde(default)]
     pub end_on_round_end: bool,
@@ -3872,8 +4475,21 @@ pub struct ActivateAttack {
     pub mtp: Option<[f32; 2]>,
 }
 
+/// SniperParagonAbilityWeaponBehaviorModel: a shot that charges on its target (P-SINGLEOUT).
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
+pub struct SingleOut {
+    /// minimumShootingDelay / maximumShotingDelay, seconds.
+    pub min: f32,
+    pub max: f32,
+    /// baseShootingDamage, and the share of it a second of charging adds.
+    pub base: i32,
+    pub per_second: f32,
+    /// maximumPercentageThroughMapBeforeFiring.
+    pub max_perc: f32,
+}
+
 /// One AbilityDamageAllModel (see Ability::damage_all).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AbilityDamageAll {
     pub damage: i32,
     #[serde(default)]
@@ -3882,8 +4498,187 @@ pub struct AbilityDamageAll {
     pub inclusive: bool,
 }
 
+/// ActivateAttackCreateTowerPlacementModel: the attack's one shot, whose `create_tower` are the towers
+/// it makes in turn (CreateSequencedTypedTowerCurrentIndexModel).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct SentryPlace {
+    pub projectile: Proj,
+    pub emission: Emission,
+    /// projectileDisplays: the thrown one's look, by the same index (display).
+    #[serde(default)]
+    pub displays: Vec<Option<String>>,
+    /// CreateTowersInSequenceAbilityIconModel.icons: the ability's icon, by the same index (display).
+    #[serde(default)]
+    pub icons: Vec<Option<String>>,
+}
+
+/// OverchargeModel: weapon intervals x `rate` ^ stacks, from `stacks` down by `lost` every `duration`
+/// seconds (game/paragon_abilities.rs).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Spikeageddon {
+    pub projectile: Proj,
+    pub emission: Emission,
+    /// explodeProjectilesAnimationState (display).
+    #[serde(default)]
+    pub explode_anim: i32,
+}
+
+/// ArcaneMetamorphosisModel. Pairs: as it starts, as it ends.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Metamorphosis {
+    /// manaPerSecond.
+    pub mana: i32,
+    /// Display: displayDegreePaths (the tower's by degree tier), the effects on the tower and on its Dark
+    /// Phoenix, endAnimationState.
+    #[serde(default)]
+    pub displays: Vec<String>,
+    #[serde(default)]
+    pub fx: [Option<String>; 2],
+    #[serde(default)]
+    pub phoenix_fx: [Option<String>; 2],
+    pub end_anim: i32,
+}
+
+/// PhoenixRebirthModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Rebirth {
+    pub duration: f32,
+    /// Display: the effect on the tower; on the phoenix as it goes and comes back.
+    #[serde(default)]
+    pub fx: Option<String>,
+    #[serde(default)]
+    pub phoenix_fx: [Option<String>; 2],
+    /// projectileExplosionModel, projectileZOMG, their SingleEmission.
+    pub explosion: Proj,
+    pub zomg: Proj,
+    pub emission: Emission,
+    /// manaPerZombieZOMG, maxZombieZOMGs.
+    pub mana: i32,
+    pub max: i32,
+}
+
+/// PrimordialWrathModel. Pairs: while the Wrath starts / is on, and as it ends.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Primordial {
+    /// displayDegreePaths: the tower's look while Primordial Wrath is on, by display level (models/extra).
+    #[serde(default)]
+    pub displays: Vec<String>,
+    /// cashPerSecondMin / cashPerSecondMax, depletionPercent.
+    pub min: i32,
+    pub max: i32,
+    pub percent: f32,
+    /// rangeMultiplier / attackSpreadMultiplier.
+    pub range: f32,
+    pub spread: f32,
+    /// treeSubtowerId.
+    pub tree: String,
+    /// Display: the effects on the tower and on each tree, the sounds, and what the projectiles look like
+    /// meanwhile (the tower's, the trees').
+    #[serde(default)]
+    pub fx: [Option<String>; 2],
+    #[serde(default)]
+    pub tree_fx: [Option<String>; 2],
+    #[serde(default)]
+    pub sounds: [Vec<String>; 2],
+    #[serde(default)]
+    pub display: [Option<String>; 2],
+}
+
+/// DamageModifierPrimordialWrathModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct PrimordialDamage {
+    pub threshold: i32,
+    pub mult: f32,
+    pub max: f32,
+    /// extraRbePerBossSkull.
+    pub skull: i32,
+    pub active: bool,
+    /// The tag modifiers after it in the model.
+    #[serde(default)]
+    pub after: Vec<TagMod>,
+}
+
+impl PrimordialDamage {
+    /// VERIFIED-DISASM 58.2 DamageModifierPrimordialWrath.GetDamageMultiplier (@0x180fdb340): inactive 1, else
+    /// 1 + (int)((the bloons' RBE without bosses + extraRbePerBossSkull x the boss's skulls left) /
+    /// rbeThreshold) x damageMultiplier, from 1 to maxDamageMultiplier.
+    pub fn multiplier(&self, rbe: f32, skulls: i32) -> f32 {
+        if !self.active {
+            return 1.0;
+        }
+        let steps = ((skulls.wrapping_mul(self.skull) as f32 + rbe) / self.threshold as f32) as i32;
+        let m = steps as f32 * self.mult + 1.0;
+        if 1.0 > m { 1.0 } else if m > self.max { self.max } else { m }
+    }
+}
+
+/// CarpetBombAbilityModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct CarpetBomb {
+    pub projectile: Proj,
+    pub emission: Emission,
+    /// numProjectiles.
+    pub count: f32,
+    /// bomberDropDelay (seconds).
+    pub delay: f32,
+    /// bomberEjectLocations.
+    pub eject: Vec<[f32; 3]>,
+    /// minPathDistance: the shortest line the input takes.
+    #[serde(default)]
+    pub min_dist: f32,
+    /// Display: bombersPrefab, the point marker, the line's dots (green, red), their spacing and offset.
+    #[serde(default)]
+    pub bomber: Option<String>,
+    #[serde(default)]
+    pub marker: Option<String>,
+    #[serde(default)]
+    pub line: Vec<Option<String>>,
+    #[serde(default)]
+    pub dot_spacing: f32,
+    #[serde(default)]
+    pub dot_offset: f32,
+}
+
+/// CreateProjectilesAlongPathWhenCloseModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct AlongPath {
+    pub projectile: Proj,
+    pub emission: Emission,
+    pub range: f32,
+    /// amountOfProjectilesPerPath.
+    pub count: i32,
+    /// projectileCreationDelay / projectileLandingEffectDelay in frames.
+    pub create: i64,
+    pub land: i64,
+    /// emitProjectileEffectModel (at the tower) / projectileLandingEffectModel (at the spot).
+    #[serde(default)]
+    pub fire_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub land_fx: Option<(String, f32)>,
+    /// fireProjectileAnimationState (display).
+    #[serde(default)]
+    pub anim: i32,
+    #[serde(default)]
+    pub sounds: Vec<String>,
+}
+
+/// OverchargeModel (Boomerang Paragon).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Overcharge {
+    pub stacks: i32,
+    /// durationPerStack, seconds.
+    pub duration: f32,
+    pub lost: i32,
+    pub rate: f32,
+    /// Its BuffIndicatorModel (iconName, buffName; not stackable).
+    #[serde(default)]
+    pub buff_icon: Option<String>,
+    #[serde(default)]
+    pub buff_name: String,
+}
+
 /// TurboModel: weapon intervals x `mult`, +`extra_damage`, for `lifespan` seconds.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Turbo {
     pub lifespan: f32,
     pub mult: f32,
@@ -3894,11 +4689,14 @@ pub struct Turbo {
     /// projectileDisplay: the weapons' projectiles' display while it runs (display only).
     #[serde(default)]
     pub display: Option<String>,
+    /// projectileRadiusScaleBonus: every projectile's radius x (1 + this) while it runs (P-TURBORADIUS).
+    #[serde(default)]
+    pub radius_bonus: f32,
 }
 
 /// ToggleFocusStanceModel: in Focus stance range x `range`, weapon intervals x `rate`, projectile
 /// lifespans x `lifespan`, and a LongWeapon fires in place of the others.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Stance {
     pub range: f32,
     pub rate: f32,
@@ -3907,7 +4705,7 @@ pub struct Stance {
 
 /// StatePoppedBasedPierceModel: OnBloonDamaged on a bloon in one of `states` puts PierceMutator
 /// on the tower (and its sub-towers) for `duration`.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct StatePierce {
     /// bloonStates: a damaged bloon with a mutator whose id contains one of these.
     pub states: Vec<String>,
@@ -3922,7 +4720,7 @@ pub struct StatePierce {
 
 /// DamageBasedAttackSpeedModel: +`increase` attack speed per `threshold` damage dealt, up to
 /// `max_stacks`; all lost after `idle_frames` frames without damage.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DamageSpeed {
     pub threshold: f32,
     pub increase: f32,
@@ -3937,7 +4735,7 @@ pub struct DamageSpeed {
 /// bloonTargetSpeedMultiplier), grabs bloons within `radius` of it until `amount` is used up (each
 /// costs 1 + its type's penalty), hits them for `initial` and then every `rate` seconds for
 /// `grapple` (+ the MOAB / regrow modifiers), holding them still.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Grapple {
     pub speed: f32,
     /// GyrfalconPatternModel.noGrabEffect (display only).
@@ -3988,7 +4786,7 @@ pub struct Grapple {
 }
 
 /// HeliMovementModel: what HeliMovement.ApplyMovement, UpdateRotation and GetRepulsionVector read.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 #[allow(non_snake_case)]
 pub struct HeliSpec {
     pub maxSpeed: f32,
@@ -4004,10 +4802,13 @@ pub struct HeliSpec {
     pub minVelocityCapScale: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AirSpec {
     /// Prefab name under `models/air/`.
     pub display: Option<String>,
+    /// Rosalia's display while Flight Boost's emitBoth is on (flightBoostLaserPrefab).
+    #[serde(default)]
+    pub boost_display: Option<String>,
     /// HeliMovementModel.maxSpeed / PathMovementModel.speed (units/s).
     pub speed: f32,
     /// HeliMovementModel.movementForceStart (units/s²).
@@ -4050,7 +4851,7 @@ pub struct AirSpec {
     pub spirit_move: Option<SpiritMove>,
 }
 
-#[derive(Deserialize, Clone, Default, Debug)]
+#[derive(Deserialize, Clone, Default, Debug, rrbtd6_snap::Snap)]
 pub struct SpiritMove {
     pub distance: f32,
     pub tolerance: f32,
@@ -4068,7 +4869,7 @@ pub struct SpiritMove {
 
 /// RosaliaMovementModel's fields (game names).
 #[allow(non_snake_case)]
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct RosaliaSpec {
     pub maxSpeed: f32,
     pub rotationSpeed: f32,
@@ -4093,7 +4894,7 @@ fn full_turn() -> f32 {
 
 /// PathMovementModel take-off: takeOffTime / takeOffExponent, and the display's
 /// takeOffAnimTime, takeOffScale(Exponent), takeOffPitch(Exponent).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TakeOff {
     pub time: f32,
     pub exp: f32,
@@ -4104,7 +4905,7 @@ pub struct TakeOff {
     pub pitch_exp: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AirPattern {
     /// Circle, FigureEight, Infinite (FigureEightPatternModel.rotated) or Centered.
     pub mode: String,
@@ -4119,7 +4920,7 @@ pub struct AirPattern {
     pub use_tower: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SubTowerSpec {
     /// ParagonSacrificeBonusModel.bonus: Paragon power it adds when taken by the next Paragon
     /// bought (Geraldo's Paragon Power Totem).
@@ -4165,6 +4966,10 @@ pub struct SubTowerSpec {
     /// The sub-tower's TowerModel.areaTypes (pets: Piranha = water [1], others land [2]).
     #[serde(default)]
     pub areas: Vec<i32>,
+    /// CreateSequencedTypedTowerCurrentIndexModel.onlyAllowOneTowerPerType: its maker's older tower
+    /// of the same model goes as it comes (P-SENTRYPARAGON).
+    #[serde(default)]
+    pub one_of_type: bool,
     /// It has a TowerExpireModel.
     #[serde(default)]
     pub expires: bool,
@@ -4213,7 +5018,7 @@ pub struct SubTowerSpec {
 
 /// OverclockModel: the picked tower's weapon intervals x `rate` (a Village's range x
 /// `village_range`) for `frames` x tier_mult[its highest tier]. `permanent`: Ultraboost's stack.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Overclock {
     #[serde(default)]
     pub frames: f32,
@@ -4228,6 +5033,9 @@ pub struct Overclock {
     pub tier_mult: Vec<f32>,
     #[serde(default)]
     pub permanent: Option<OverclockStack>,
+    /// isParagonMode (P-OCPARAGON).
+    #[serde(default)]
+    pub paragon: Option<OverclockParagon>,
     /// initialEffect (spawned on the picked tower) and its scale.
     #[serde(default)]
     pub fx: Option<String>,
@@ -4242,6 +5050,9 @@ pub struct Overclock {
     /// TakeAim: Tower.AddMutatorIncludeSubTowers, the picked tower's child towers get it too.
     #[serde(default)]
     pub include_subs: bool,
+    /// TakeAimModel [spreadModifier, damage immunities left (0xFFFF less immunitiesGranted)]: P-TAKEAIM.
+    #[serde(default)]
+    pub take_aim: Option<[f32; 2]>,
     /// Its mutator's BuffIndicatorModel: iconName and buffName (not stackable).
     #[serde(default)]
     pub buff_icon: Option<String>,
@@ -4250,7 +5061,7 @@ pub struct Overclock {
 }
 
 /// BloodSacrificeModel (VERIFIED-DECOMP 58.2 BloodSacrifice.Activate @0x18114aea0).
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct BloodSac {
     /// xpMultiplier: the hero's XP gain is the tower's worth times this.
     pub xp_mult: f32,
@@ -4267,7 +5078,7 @@ pub struct BloodSac {
 
 /// DarkshiftModel: the new spot is within `radius` of the tower (placementZoneAssetRadius) when
 /// `restrict` (restrictToTowerRadius).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Darkshift {
     pub radius: f32,
     pub restrict: bool,
@@ -4277,6 +5088,9 @@ pub struct Darkshift {
     /// The input's helper message (a localization key): the model's helperMessageLocsKey.
     #[serde(default)]
     pub helper: String,
+    /// placementZoneAsset: the ring shown while the spot is picked (Game::darkshift_ring).
+    #[serde(default)]
+    pub zone_fx: Option<String>,
     /// disappearEffectModel / reappearEffectModel (prefab, scale), display only.
     #[serde(default)]
     pub out_fx: Option<(String, f32)>,
@@ -4292,14 +5106,23 @@ pub struct Darkshift {
     pub hide: Option<(f32, f32)>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct RangeUp {
     pub frames: f32,
     pub mult: f32,
     pub add: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct OverclockParagon {
+    /// paragonDurationMultiplier.
+    pub mult: f32,
+    /// paragonZoneRange, paragonZoneLifespanFrames.
+    pub range: f32,
+    pub frames: i32,
+}
+
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct OverclockStack {
     pub rate: f32,
     pub village_range: f32,
@@ -4313,20 +5136,20 @@ pub struct OverclockStack {
     pub buff_max: i32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Circle {
     pub speed: f32,
     pub radius: f32,
 }
 
 /// SwitchDisplayModel: the tower shows `display` (models/fans/) for `lifespan` seconds.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SwitchDisplay {
     pub display: Option<String>,
     pub lifespan: f32,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct CorvusSpec {
     #[serde(default)]
     pub attune: Option<[f32; 2]>,
@@ -4338,8 +5161,61 @@ pub struct CorvusSpec {
     pub balance: Option<[f32; 4]>,
 }
 
+/// One of Corvus's castable spells (CorvusContinuousSpellModel / CorvusInstantSpellModel,
+/// game_data 79): what CorvusManager and the spell's own behaviour read. Absent fields are zero.
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
+#[serde(default)]
+pub struct CorvusSpell {
+    /// spellType (game::corvus::spell).
+    pub id: u8,
+    /// locsId ("Spear") and the icon sprite.
+    pub name: String,
+    pub icon: String,
+    /// unlocksAtLevel.
+    pub level: u8,
+    pub continuous: bool,
+    /// initialManaCost; ongoingManaCost each manaDrainInterval seconds.
+    pub cost: i32,
+    pub drain: i32,
+    pub interval: f32,
+    pub duration: f32,
+    pub cooldown: f32,
+    /// reapplyOnUpgrade.
+    pub reapply: bool,
+    /// absorptionDuration: seconds for the Spirit to reach Corvus.
+    pub absorb: f32,
+    /// The AttackModel it unpauses (on the Spirit, or on Corvus).
+    pub attack: Option<String>,
+    pub projectile: Option<Box<Proj>>,
+    pub emission: Option<Emission>,
+    /// Echo's second Spirit.
+    pub duplicate: Option<std::sync::Arc<SubTowerSpec>>,
+    /// Aggression: sizeMultiplier, rehitCooldownMultiplier.
+    pub size: f32,
+    pub rehit: f32,
+    /// Haste: orbitSpeedMultiplier, turnSpeedMultiplier.
+    pub speed: f32,
+    pub turn: f32,
+    /// Trample: speedBonusFrames.
+    pub trample: f32,
+    pub cash_per_mana: f32,
+    pub mana_per_life: i32,
+    pub max_lives: i32,
+    pub recovery_rate: f32,
+    /// What is shown and heard: animation states, [prefab, seconds] effects at Corvus / the Spirit on
+    /// the cast and while it runs, Aggression's Spirit / Ancestral Might's Echo display, the sound.
+    pub corvus_anim: i32,
+    pub spirit_anim: i32,
+    pub corvus_fx: Option<(String, f32)>,
+    pub spirit_fx: Option<(String, f32)>,
+    pub corvus_during_fx: Option<(String, f32)>,
+    pub spirit_during_fx: Option<(String, f32)>,
+    pub swap: Option<String>,
+    pub sound: Option<String>,
+}
+
 /// A RemoveBloonModifiersModel after a projectile's first (Proj.cleanse_more).
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct CleanseMore {
     #[serde(default)]
     pub decamo: bool,
@@ -4357,7 +5233,7 @@ pub struct CleanseMore {
     pub require: Vec<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HauntSpec {
     pub bonus: f32,
     #[serde(default)]
@@ -4366,20 +5242,20 @@ pub struct HauntSpec {
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SwapB {
     pub proj: Proj,
     pub eject: [f32; 3],
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ChangeEmit {
     pub every: i32,
     pub orig: Option<String>,
     pub proj: Proj,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DupEmit {
     pub every: i32,
     pub extra: i32,
@@ -4387,7 +5263,7 @@ pub struct DupEmit {
     pub orig: Option<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Kinetic {
     pub deploy_r: f32,
     pub deploy_frames: i64,
@@ -4399,7 +5275,7 @@ pub struct Kinetic {
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AreaSpawn {
     pub interval: i64,
     pub range: f32,
@@ -4409,24 +5285,30 @@ pub struct AreaSpawn {
     pub emission: Emission,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct OnInterval {
     pub frames: f32,
     /// isBuffedByRate: OnEmit scales intervalFrames by the tower's GetTotalRateModifier.
     #[serde(default)]
     pub buffed: bool,
+    /// useRawWeaponRate: by min(1, the emitting weapon's rate in seconds) instead (P-RAWRATE).
+    #[serde(default)]
+    pub raw_rate: bool,
     pub range: f32,
     pub only_if_target: bool,
     /// onlyEmitOnce: a single shot.
     #[serde(default)]
     pub once: bool,
+    /// CreateProjectileOnIntervalModel.effect (prefab, scale), where each shot is made (display only).
+    #[serde(default)]
+    pub emit_fx: Option<(String, f32)>,
     pub projectile: Proj,
     pub emission: Emission,
 }
 
 /// DruidVengeanceEffectModel: the glow (small / medium / epic) and bolt (default / weak /
 /// medium / epic) shown for how much damage Wrath adds, from `stacks` up.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Vengeance {
     pub fx: Vec<Option<String>>,
     pub stacks: Vec<f32>,
@@ -4441,7 +5323,7 @@ impl Vengeance {
 }
 
 /// MonkeyTempleModel: the TempleTowerMutatorGroups upgrading to this tier can earn.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Temple {
     pub groups: Vec<TempleGroup>,
     /// MonkeyTempleModel.towerGroupCount: the tower sets kept, highest worth first.
@@ -4459,7 +5341,7 @@ pub struct Temple {
 
 /// TempleTowerMutatorGroupModel: applies when the towers of `set` sacrificed are worth at
 /// least `cost`. `two`: a True Sun God (Tier Two) group.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TempleGroup {
     pub set: u32,
     pub cost: f32,
@@ -4474,7 +5356,7 @@ pub struct TempleGroup {
 }
 
 /// One TowerMutatorModel of a temple group.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TempleMut {
     /// BehaviorMutator.priority (Reload / Damage / Speed / Pierce / Size / Wind 20,
     /// AddBehavior 10, AddAttack 5, Range 1).
@@ -4486,6 +5368,9 @@ pub struct TempleMut {
     /// damage / pierce / speedModifier / sizeModifier / rangeIncrease / multiplier / windChance.
     #[serde(default)]
     pub v: f32,
+    /// ProjectileSizeTowerMutatorModel.assetSizeModifier: how much bigger the shot is drawn.
+    #[serde(default)]
+    pub size: f32,
     /// conditionalId CheckTempleUnderLevelModel (tower set, cost): applied on a sacrifice only
     /// while the temple holds that set with worth < cost (VERIFIED-DECOMP @0x180c1ce10).
     #[serde(default)]
@@ -4502,14 +5387,14 @@ pub struct TempleMut {
 
 /// DamageModifierWrath.GetDamageAdditive (VERIFIED-DISASM @0xcd45f0): + active bloons' total
 /// RBE / threshold x damage, clamped to [0, max].
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Wrath {
     pub threshold: f32,
     pub damage: f32,
     pub max: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TypeMod {
     pub id: String,
     pub mult: f32,
@@ -4517,7 +5402,7 @@ pub struct TypeMod {
     pub children: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Arrive {
     pub time: f32,
     /// expireOnArrival; otherwise it stops there for the rest of its lifespan (caltrops).
@@ -4530,6 +5415,9 @@ pub struct Arrive {
     /// ArriveAtTargetModel.curveSamples (Curve.Evaluate).
     #[serde(default)]
     pub samples: Vec<f32>,
+    /// HeightOffsetProjectileModel.samples: the height it is drawn at on the way (`Projectile::look_z`).
+    #[serde(default)]
+    pub height: Vec<f32>,
     /// keepUpdatingTargetPos: targetPos = Target.Position each Process while the Target is valid.
     #[serde(default)]
     pub keep_update: bool,
@@ -4545,7 +5433,7 @@ pub struct Arrive {
 
 /// CollectCashZoneModel: attractRange, collectRange, lerpMultiplier, useTowerRange,
 /// onlyAttractsCamo, minEmitWaitTimeFrames, towerFilter.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct CollectZone {
     pub attract: f32,
     pub collect: f32,
@@ -4567,7 +5455,7 @@ pub struct CollectZone {
 }
 
 /// CashModel (+ PickupModel.collectRadius when it has to be collected by hand).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Cash {
     pub min: f32,
     pub max: f32,
@@ -4589,10 +5477,13 @@ pub struct Cash {
     /// CashModel.salvage: the share of the cash an uncollected pickup pays as it goes (P-SALVAGE).
     #[serde(default)]
     pub salvage: f32,
+    /// CreateTextEffectModel: the text effect of the pickup and useTowerPosition (at its tower, not at the pickup).
+    #[serde(default)]
+    pub text: Option<(Option<String>, bool)>,
 }
 
 /// BankModel (Monkey Bank): income is stored up to `capacity` and grows by `interest` each round.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Bank {
     pub capacity: f32,
     pub interest: f32,
@@ -4600,12 +5491,16 @@ pub struct Bank {
     #[serde(default)]
     pub collect_on_full: bool,
     pub auto: bool,
+    /// fullBankAssetId: on the bank from when its cash reaches the capacity until it is collected
+    /// (Bank.DisplayFull, VERIFIED-DECOMP 58.2 @0x181020bc0; display only).
+    #[serde(default)]
+    pub full_fx: Option<String>,
     /// BankDepositsModel.depositPercent (Monkey Knowledge), if the bank takes deposits.
     #[serde(default)]
     pub deposit: Option<f32>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Seek {
     pub distance: f32,
     /// Degrees per second.
@@ -4622,14 +5517,21 @@ pub struct Seek {
     /// TrackTarget before TravelStrait in the behaviours: it turns before the first move too
     /// (recording brickell_l10_r40: a SeaMineSeeking's first step already at its MOAB).
     #[serde(default)]
-    pub before_travel: bool,    /// TrackTargetWithinTimeModel.timeInFrames: the clamped turn is divided by this / elapsed.
+    pub before_travel: bool,
+    /// TrackTargetModel.expireOnContactTarget: it expires once it hits the bloon it steers for (P-SEEKEXPIREHIT).
+    #[serde(default)]
+    pub expire_on_target: bool,
+    /// TrackTargetModel.overrideRotation: its display keeps the rotation it was made with (screen only).
+    #[serde(default)]
+    pub keep_look: bool,
+    /// TrackTargetWithinTimeModel.timeInFrames: the clamped turn is divided by this / elapsed.
     #[serde(default)]
     pub within: Option<f32>,
 }
 
 /// AdoraTrackTargetModel: rotation (degrees a frame), speeds / acceleration (units a second),
 /// the angles that switch accelerating, lifespan (seconds).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AdoraSpec {
     pub rotation: f32,
     pub min: f32,
@@ -4647,10 +5549,33 @@ pub struct AdoraSpec {
     pub target_type: String,
 }
 
+/// SilasIceFragmentsModel (build_game_data.py): the fragment, how many of the orbits are open
+/// (iceFragmentLevel), each orbit, and its TrackManuallyGivenTargetModel (units / seconds).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct IceFragments {
+    pub projectile: Proj,
+    pub level: i32,
+    pub orbits: Vec<IceOrbit>,
+    pub min: f32,
+    pub max: f32,
+    pub accel: f32,
+    pub life: f32,
+}
+
+/// One orbit: rotationTime, orbitDistance, max shards, isCounterClockwise, minimumTowerTier.
+#[derive(Deserialize, Clone, Copy, Debug, rrbtd6_snap::Snap)]
+pub struct IceOrbit {
+    pub time: f32,
+    pub dist: f32,
+    pub max: i32,
+    pub ccw: bool,
+    pub tier: i32,
+}
+
 /// TrackTargetOrOrbitTowerModel (build_game_data.py): maxTargetRange, rotation (degrees a frame),
 /// the speeds / acceleration (units a second), the accelerate / decelerate angles, orbitSpeed
 /// (degrees a frame), orbitDistance / orbitTolerance, searchDelay (seconds), tagsToIgnore.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct OrbitTrackSpec {
     pub range: f32,
     pub rotation: f32,
@@ -4668,7 +5593,7 @@ pub struct OrbitTrackSpec {
 }
 
 /// ScrapProjectileModel's fields (build_game_data.py).
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct ScrapProj {
     pub rbe_threshold: f32,
     pub radius_per_rbe: f32,
@@ -4685,7 +5610,7 @@ pub struct ScrapProj {
 }
 
 /// AddToScrapperModel's fields (build_game_data.py).
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct ScrapperAdd {
     #[serde(default)]
     pub ignore: Vec<String>,
@@ -4700,7 +5625,7 @@ pub struct ScrapperAdd {
 }
 
 /// HoverMovementModel (build_game_data.py's tier key `hover`; HoverMovement 58.2, P-HOVER).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Hover {
     #[serde(rename = "minSpeed")]
     pub min_speed: f32,
@@ -4754,7 +5679,7 @@ pub struct Hover {
 }
 
 /// PatrolPointsSettingModel (Bloonscrapper x-x-3+; research/dumps/decomp/PatrolPointsSetting).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Patrol {
     /// Its place among the attack's Target*Models (the target button's order).
     pub at: usize,
@@ -4765,7 +5690,7 @@ pub struct Patrol {
 }
 
 /// BloonscrapperModel (58.0's Bloonscrapper; build_game_data.py's tier key `scrapper`).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Scrapper {
     pub capacity: i32,
     pub suction_speed: f32,
@@ -4786,6 +5711,9 @@ pub struct Scrapper {
     pub shred_rate_frames: i32,
     pub overfill_decay: f32,
     pub cash_mult: f32,
+    /// effectWhileFullModel (display only; Game::scrapper_full).
+    #[serde(default)]
+    pub full_fx: Option<(String, f32)>,
     /// 58.1's scrapToCashOnRoundEnd / scrapToCashValue (Bloonscrapper.OnRoundComplete
     /// @0x18102feb0: the scrap x value is paid out at the round's end).
     #[serde(default)]
@@ -4801,7 +5729,7 @@ pub struct Scrapper {
     pub suction: Option<[f32; 3]>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Wind {
     /// Listed before the DamageModel: it rolls before the damage.
     #[serde(default)]
@@ -4827,7 +5755,7 @@ pub struct Wind {
     pub tag_inclusive: bool,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct StateMod {
     pub states: Vec<String>,
     pub mult: f32,
@@ -4838,12 +5766,21 @@ pub struct StateMod {
     /// DamageModifierForBloonStateModel.mustBeModified.
     #[serde(default)]
     pub must_mod: bool,
+    /// applyOverMaxDamage, as TagMod's.
+    #[serde(default)]
+    pub over: bool,
+    /// DamageModifierForBloonStateAndTypeModel.bloonTypes: only these bloon ids (empty: any), or, with
+    /// `kind_tags` (includeChildren), bloons that have one as a tag.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    #[serde(default)]
+    pub kind_tags: bool,
 }
 
 /// BeastHandlerPetModel (tier, basePower, maxPower, enableContribution, cooldownScaleRange,
 /// pierceRange, damageRange, destroyTimeScaleRangePiranha, thrashKnockbackLifetimeRange,
 /// stunBonusDivideMicroraptor, damageRangeGrappleGyrfalcon, speedRangeGyrfalcon).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct PetPower {
     pub tier: i32,
     pub base: i32,
@@ -4864,7 +5801,7 @@ pub struct PetPower {
 }
 
 /// AddBehaviorModifierForTagModel (see `Proj::ab_mods`).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AbMod {
     #[serde(default)]
     pub tag: String,
@@ -4876,7 +5813,7 @@ pub struct AbMod {
 
 /// A bloon effect: "slow" (mult = speed multiplier; glue level), "freeze", "dot" or "brittle"
 /// (damage = extra damage per hit).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct EffectSpec {
     /// AddBehaviorToSingleBloonModel.firstHitOnly (Collide @0x180c81f70): applied on the
     /// behaviour's first collision only (hasCollided, kept by a pooled behaviour object).
@@ -4931,9 +5868,15 @@ pub struct EffectSpec {
     /// it too (None: not from one; they do).
     #[serde(default)]
     pub kids: Option<bool>,
+    /// A DamageOverTime's AddBehaviorToBloonModel.cascadeMutators (None: data before game_data 85).
+    #[serde(default)]
+    pub dot_cascade: Option<bool>,
     /// AddBehaviorToBloonModel.dontCopy: a degrade's other children don't get it.
     #[serde(default)]
     pub dont_copy: bool,
+    /// EmitOnDestroyModel.effectModel (prefab, scale), where the bloon was destroyed (display only).
+    #[serde(default)]
+    pub destroy_fx: Option<(String, f32)>,
     /// FreezeModel.bossImmunity: Bads and Minibosses aren't frozen.
     #[serde(default)]
     pub boss_immunity: bool,
@@ -4965,6 +5908,13 @@ pub struct EffectSpec {
     /// SlowForBloonModel: only bloons with one of these tags.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// AddBonusDamagePerHitToBloonModel / AddBehaviorToBloonModel `filter`: an inclusive FilterWithTagsModel
+    /// (no bloon with one of these tags), P-BONUSFILTER.
+    #[serde(default)]
+    pub not_tags: Vec<String>,
+    /// The same `filter` as a FilterMutatedTargetModel, not inclusive: no bloon under one of these mutators.
+    #[serde(default)]
+    pub not_mutated: Vec<String>,
     /// SlowForBloonModel.bloonId / bloonIds / excluding: only bloons whose id contains bloonId
     /// (one id) or is contained in one of bloonIds (several); excluding: all but those.
     #[serde(default)]
@@ -5003,6 +5953,10 @@ pub struct EffectSpec {
     /// immunities) and the projectile's own DamageModel would damage (Bloon.WillDamageBloon).
     #[serde(default)]
     pub only_if_damaged: bool,
+    /// AddBehaviorToBloonModel.filters' FilterOutTagModels: never on a bloon with one of these tags
+    /// (P-BURNFILTERS; a Village with SupportRemoveFilterOutTag switches them off).
+    #[serde(default)]
+    pub exclude_tags: Vec<String>,
     #[serde(default)]
     pub parent: Option<ParentDamage>,
     /// DamageOverTimeModel.distributeToChildren / overrideDistributionBlocker.
@@ -5048,13 +6002,23 @@ impl EffectSpec {
     /// RRBTD6_NO_ORDERLATE.
     pub fn after(&self) -> bool {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        self.after_damage || (self.late && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_ORDERLATE").is_some()))
+        // P-GOLDPASS: a GiveCashOnPop's AddBehaviorToBloonModel collisionPass (Desperado's
+        // DesperadoGiveCash, pass 1) now exported; RRBTD6_NO_GOLDPASS puts gold back before the damage.
+        static NOGOLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        // P-MAIMLATE: every SlowMaimMoabModel's collisionPass is 1 (58.2 data, all 13), so Collide
+        // (VERIFIED-DECOMP 58.2 @0x181004220) reads what the damage left: a BFB the shot pops leaves
+        // four MOABs maimed for the MOAB time (recordings types_t60/sniper_400_t60 rt 2422: Moab 417
+        // Stun:MaimMoab:179, its three siblings 180; types_t93/sniper_500_t93 rt 3300). RRBTD6_NO_MAIMLATE.
+        static NOMAIM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        (self.after_damage && !(self.kind == "gold" && *NOGOLD.get_or_init(|| std::env::var_os("RRBTD6_NO_GOLDPASS").is_some())))
+            || (self.late && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_ORDERLATE").is_some()))
+            || (matches!(self.id.as_str(), "SlowMaimMoab" | "SlowMaimMoabDamage") && !*NOMAIM.get_or_init(|| std::env::var_os("RRBTD6_NO_MAIMLATE").is_some()))
     }
 }
 
 /// Per-tag change to an effect id: skip it (prevent), replace the slow multiplier (reset), scale
 /// the freeze time, or override the lifespan.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct EffectMod {
     pub tags: Vec<String>,
     pub id: String,
@@ -5072,7 +6036,7 @@ pub struct EffectMod {
 }
 
 /// SlowBloonsZoneModel (Arctic Wind): bloons in the radius move at `scale` speed.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Zone {
     pub radius: f32,
     pub bind: bool,
@@ -5096,9 +6060,15 @@ pub struct Zone {
     /// ActivateSlowZoneOnAbilityModel.lifetime (seconds; an ability's zone only).
     #[serde(default)]
     pub lifetime: f32,
+    /// Which tower's zone and which of its zones this is (set as the frame's zones are listed).
+    #[serde(skip)]
+    pub src: (u64, u32),
+    /// Only for bloons made after (1) or before (2) this place in the process list (P-ZONEORDER).
+    #[serde(skip)]
+    pub order: (u8, u64),
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct FollowPath {
     pub points: Vec<[f32; 2]>,
     /// FollowPathModel.easePath (see FollowPath.ProcessFrame).
@@ -5112,7 +6082,7 @@ pub struct FollowPath {
     pub straight: f32,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct CarryBloon {
     pub tags: Vec<String>,
     pub damage: f32,
@@ -5120,7 +6090,7 @@ pub struct CarryBloon {
     pub speed: f32,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct PushBack {
     pub amount: f32,
     pub tag: String,
@@ -5139,7 +6109,7 @@ fn one_usize() -> usize {
 /// @0x180cbb010): when this projectile degrades a bloon (mustBePopped: only one it destroys)
 /// that has one of `states` (none: any) and one of `ids` (none: any), `projectile` through
 /// EmissionAtClosestPathSegment at the bloon.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct StateEmit {
     #[serde(default)]
     pub must_pop: bool,
@@ -5152,7 +6122,7 @@ pub struct StateEmit {
 
 /// LightningRodEmitModel (LightningRodEmit.Collide @0x180cc9580, collisionPass -1): a rod at the
 /// hit bloon once per `cooldown` s, unless one of the tower's rods is within `min_dist`.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct RodEmit {
     pub cooldown: f32,
     pub min_dist: f32,
@@ -5162,7 +6132,7 @@ pub struct RodEmit {
 
 /// ActivateLightningRodZapModel: rate / delayPerJump / duration in seconds; `proj` the
 /// lightningRod (ThunderLightning) shot along its LineProjectileEmission (useTargetAsEndPoint).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct RodZap {
     pub rate: f32,
     pub damage: f32,
@@ -5175,7 +6145,7 @@ pub struct RodZap {
 
 /// ChilledModel's ice shrapnel (Chilled.EmitIceShrapnel @0x180c9a170): shrapnelRange,
 /// shrapnelCount, its projectile and emission.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ChillShrapnel {
     pub range: f32,
     pub count: usize,
@@ -5185,7 +6155,7 @@ pub struct ChillShrapnel {
 
 /// ChilledModel's SlowNearby (Chilled.SlowNearby @0x180c9b870): slowRadius, radiusMultiplier,
 /// moabStageTwoSlowMod, affectMoab, slowDuration (s).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ChillNearby {
     pub radius: f32,
     pub mult: f32,
@@ -5195,7 +6165,7 @@ pub struct ChillNearby {
 }
 
 /// LightningRodModel (LightningRod.GetRadius @0x180cca1f0 / TryEmitLightning @0x180cca610).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Rod {
     pub radius: f32,
     #[serde(default)]
@@ -5209,7 +6179,7 @@ pub struct Rod {
 }
 
 /// WindlashModel (Skywarden): stage mutators for `duration` s; from stage 2 the arrows.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Windlash {
     pub duration: f32,
     pub min: f32,
@@ -5228,11 +6198,14 @@ pub struct Windlash {
     pub vacuum: Option<Proj>,
     #[serde(default)]
     pub vacuum_at: Option<[f32; 2]>,
+    /// vacuumEffect (prefab, scale), at the hit bloon (EmitWindVacuum; display only: WindVacuum5xx).
+    #[serde(default)]
+    pub vacuum_fx: Option<(String, f32)>,
 }
 
 /// KnockbackModel: the KnockbackMutator for `lifespan` seconds; the bloon's speed becomes
 /// speed - |m x speed|, m the MOAB / heavy (Lead, Ceramic, Fortified) / light multiplier.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct Knockback {
     #[serde(rename = "lightMultiplier", default)]
     pub light: f32,
@@ -5246,7 +6219,7 @@ pub struct Knockback {
 
 /// CashPerTowerInRangeModel: baseCash, plus extraCashPerTier[tier] for each tower in range with
 /// one of `towers`' base ids, up to maxCashGeneration.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct Bounty {
     #[serde(default)]
     pub towers: Vec<String>,
@@ -5258,9 +6231,14 @@ pub struct Bounty {
     pub max: f32,
     #[serde(default)]
     pub range_add: f32,
+    /// badPopMultiplier, bossSkullMultiplier: what a popped BAD and a boss's skull pay (P-BOUNTYEVENTS; the Druid Paragon's).
+    #[serde(default)]
+    pub bad_pop: f32,
+    #[serde(default)]
+    pub boss_skull: f32,
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, rrbtd6_snap::Snap)]
 pub struct RandomPos {
     pub min: f32,
     pub max: f32,
@@ -5273,7 +6251,7 @@ pub struct RandomPos {
 }
 
 /// UnstableConcoctionSplashModel: the explosion's damage by the exploding bloon's baseId.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct UnstableDmg {
     #[serde(default)]
     pub bloon_map: Vec<(String, f32)>,
@@ -5288,7 +6266,7 @@ pub struct UnstableDmg {
 }
 
 /// MonkeyopolisModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Mopolis {
     pub filter: String,
     /// valueRequiredForCrate.
@@ -5302,7 +6280,7 @@ pub struct Mopolis {
 }
 
 /// MonkeyopolisUpgradeCostModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MopolisCost {
     pub path: usize,
     pub per_farm: f32,
@@ -5310,7 +6288,7 @@ pub struct MopolisCost {
 }
 
 /// MagusPerfectusGraveyardStateManagerModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Magus {
     pub max: i32,
     /// Attack model names of Consuming (0), Generating (1), DrainingOverTime (2).
@@ -5323,7 +6301,7 @@ pub struct Magus {
 }
 
 /// SpawnZombieOnBloonDestroyedModel: graveyardManaCost, zombieProjectile, singleEmissionModel.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Zombie {
     pub cost: i32,
     pub projectile: Proj,
@@ -5335,7 +6313,7 @@ fn one_f32() -> f32 {
 }
 
 /// GalvanizedModel: chainLightningDamageTypes (as immunity values), projectile, emission.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct GalvChain {
     pub types: Vec<u32>,
     /// GalvanizedBehaviorModel's magnet: radius, turnStrength, maxAngle, magnetBloonProperties (bits).
@@ -5351,15 +6329,18 @@ pub struct GalvChain {
 }
 
 /// A TowerModel DisplayModel besides the tower's body (Mermonkey's base, Arctic Wind's snow).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct TierExtra {
     pub name: String,
     #[serde(default = "one_f32")]
     pub scale: f32,
+    /// DisplayModel.positionOffset (x, y; game units): Arctic Wind's snow, one up.
+    #[serde(default)]
+    pub offset: [f32; 2],
 }
 
 /// CycleAnimationModel (minAnimationState, maxAnimationState, loopMode "Loop" / "Clamp", randomize).
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct CycleAnim {
     pub min: i32,
     pub max: i32,
@@ -5370,11 +6351,17 @@ pub struct CycleAnim {
 }
 
 /// CreateGreatWhiteEffectModel (frames as GreatWhiteEffectModel.ctor: (int)(seconds x 60)).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct GreatWhite {
     /// CreateGreatWhiteEffectModel.display (model under models/extra), display only.
     #[serde(default)]
     pub display: Option<String>,
+    /// retreatEffectModel (at the pet, retreat_frames after the pull) and thrashingEffectModel (at the catch, with each
+    /// thrash): GreatWhiteEffect.UpdateRetreatEffect / UpdateThrashingProjectile, (prefab, scale), display only.
+    #[serde(default)]
+    pub retreat_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub thrash_fx: Option<(String, f32)>,
     /// layerNumber of maxGrabBloonName's model (None: any).
     #[serde(default)]
     pub max_layer: Option<u32>,
@@ -5400,7 +6387,7 @@ pub struct GreatWhite {
 
 /// LatchToBloonModel (rotateWithBloon, postBloonDestroyTimeFrames, postBloonDestroyTime,
 /// bloonSpeedMultiplier).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Latch {
     pub rotate: bool,
     pub post_frames: i64,
@@ -5410,7 +6397,7 @@ pub struct Latch {
 
 /// CreateEffectProjectileAfterTime: `fx` after `frames` (from creation; again every `frames` with
 /// `repeat`), at the projectile or its target.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct AfterFx {
     pub fx: String,
     #[serde(default = "one")]
@@ -5420,11 +6407,14 @@ pub struct AfterFx {
     pub repeat: bool,
     #[serde(default)]
     pub target: bool,
+    /// isBuffedByRate: the time follows the tower's attack rate.
+    #[serde(default)]
+    pub buffed: bool,
 }
 
 /// ScaleProjectileOverTime's effect: at the projectile + its direction x `offset`, scaled
 /// min(`base` + `per_sec` x seconds, `max`).
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct ScaleFx {
     pub fx: String,
     #[serde(default)]
@@ -5438,13 +6428,13 @@ pub struct ScaleFx {
 }
 
 /// IncomeSetModel: a round below a threshold pays its multiplier (the first such), else `final_mult`.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, rrbtd6_snap::Snap)]
 pub struct IncomeSet {
     pub thresholds: Vec<(i32, f32)>,
     pub final_mult: f32,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, rrbtd6_snap::Snap)]
 pub struct PctMax {
     pub percent: f32,
     #[serde(default)]
@@ -5453,7 +6443,7 @@ pub struct PctMax {
     pub offscreen: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, rrbtd6_snap::Snap)]
 pub struct TowerBuffOnExpire {
     pub kind: String,
     #[serde(default)]
@@ -5478,7 +6468,7 @@ fn elite_perc_default() -> f32 {
 
 /// PsiPsionicScreamModel: psiEffectChance, the WindModel mutator it adds above it, and its
 /// psiEffectModel's hold ([damagePerTick, tickRate, superCeramicPenalty, maxDurationFrames]).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct PsiScream {
     pub chance: f32,
     pub wind: Wind,
@@ -5490,7 +6480,7 @@ pub struct PsiScream {
 /// Etienne's drones: DroneSupportModel spawnMarkerStarts / Ends (Etienne's frame, game units),
 /// spawnDelayFrames (DroneIdle.inactiveFrames) and ignoreTargetingFrames; the drone's DroneIdleModel
 /// (outOfRangeRepositionTime, idleRepositionTimeMin / Max, frames) and PursuitSettingCustomModel.
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, rrbtd6_snap::Snap)]
 pub struct DroneSpec {
     #[serde(default)]
     pub starts: Vec<[f32; 2]>,
@@ -5559,7 +6549,7 @@ mod load_tests {
     }
 
     #[test]
-    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json and models/air")]
+    #[cfg_attr(not(rrbtd6_models), ignore = "needs local_extracted/models (run setup)")]
     fn bloonscrapper_hover_displays_exist_in_air_models() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted");
         let g: super::GameData = serde_json::from_str(&std::fs::read_to_string(format!("{root}/game/game.json")).unwrap()).unwrap();
@@ -5573,7 +6563,7 @@ mod load_tests {
     }
 
     #[test]
-    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json and morph models")]
+    #[cfg_attr(not(rrbtd6_models), ignore = "needs local_extracted/models (run setup)")]
     fn morph_and_fan_displays_exist_in_model_dirs() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted");
         let g: super::GameData = serde_json::from_str(&std::fs::read_to_string(format!("{root}/game/game.json")).unwrap()).unwrap();
@@ -5598,5 +6588,16 @@ mod load_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn null_tower_icon_reads_as_empty() {
+        let d: super::TowerDef = serde_json::from_value(serde_json::json!({"cost": 0, "range": 30, "radius": 6, "icon": null})).unwrap();
+        assert!(d.icon.is_empty());
+        let d: super::TowerDef = serde_json::from_value(serde_json::json!({"cost": 0, "range": 30, "radius": 6, "icon": "PontoonIcon"})).unwrap();
+        assert_eq!(d.icon, "PontoonIcon");
     }
 }

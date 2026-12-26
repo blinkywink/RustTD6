@@ -42,12 +42,22 @@ CORE_SCENES = {
         "LanguageSelectUI"]},
     # (CoopVictoryUI / CoopDefeatUI: a co-op match's end screens, CoopVictoryScreen / CoopDefeatScreen.)
     **{name: f"Assets/UI - New/Scenes/EndGame/{name}.unity" for name in ["VictoryUI", "DefeatUI", "CoopVictoryUI", "CoopDefeatUI"]},
+    # BossVictoryScreen / BossDefeatScreen: a boss game's end screens (InGame opens them in place of
+    # VictoryUI / DefeatUI; BossCoopVictoryUI for a co-op boss game).
+    **{name: f"Assets/UI - New/Scenes/EndGame/{name}.unity" for name in ["BossVictoryUI", "BossDefeatUI", "BossCoopVictoryUI"]},
 }
 
 
 class Chain(list):
     """A Ctx.parallel job made of jobs run one after another on one worker (each reads what the
     one before it wrote)."""
+
+
+POOLED = threading.local()  # .on: this thread is one of Ctx.parallel's workers
+
+
+class ShortOfMemory(subprocess.CalledProcessError):
+    """An exporter that caught a MemoryError on some items and carried on: they'd be missing without a word."""
 
 
 class Ctx:
@@ -68,7 +78,16 @@ class Ctx:
         print("  Preparing:", Path(script).stem.replace('_', ' '), flush=True)
         began = time.time()
         try:
-            self._run(cmd, full_env, progress, script)
+            for attempt in (1, 2):
+                try:
+                    self._run(cmd, full_env, progress, script)
+                    break
+                except ShortOfMemory:
+                    # On a pool's worker: parallel() runs the job again by itself, after the others.
+                    if getattr(POOLED, "on", False):
+                        raise
+                    print(f"  {Path(script).stem} ran short of memory: " + ("running it again" if attempt == 1 else
+                          "WARNING, what it named in .extract.log is missing"), flush=True)
         finally:
             # Per-exporter wall time, for finding where setup time goes.
             try:
@@ -83,6 +102,7 @@ class Ctx:
             subprocess.run(cmd, cwd=self.root, env=full_env, check=True)
             return
         tail = deque(maxlen=30)
+        short = False
         with subprocess.Popen(cmd, cwd=self.root, env=full_env, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1) as child:
             for line in child.stdout:
@@ -90,6 +110,7 @@ class Ctx:
                 if self.progress.child(line, progress):
                     continue
                 tail.append(line)
+                short = short or "MemoryError" in line
                 # Everything exporters print, for finding failures they catch and carry on from.
                 try:
                     with self.log_lock, open(self.out / ".extract.log", "a", encoding="utf-8") as log:
@@ -102,6 +123,8 @@ class Ctx:
         if code:
             print("\n".join(tail), flush=True)
             raise subprocess.CalledProcessError(code, cmd)
+        if short:
+            raise ShortOfMemory(1, cmd)
 
     def parallel(self, label, jobs, per_worker):
         """Run independent, repeatable [script, *args, optional env dict] jobs on a worker pool sized by free memory
@@ -133,6 +156,7 @@ class Ctx:
             if stopped.is_set():
                 return False
             began = time.time()
+            POOLED.on = True
             try:
                 call(job)
                 took.append((time.time() - began, job))
@@ -358,6 +382,32 @@ def drop_castle_revenge_map(c):
     (c.out / "maps/castlerevenge/map.json").unlink(missing_ok=True)
 
 
+def drop_inactive_area_maps(c):
+    """Once, on installs from before rounds_maps 13: remove the map.json of the two maps with an Area
+    under an inactive object, so they are exported again without it (P-AREAHIERARCHY)."""
+    for k in ("enchantedglade", "trickytracks"):
+        (c.out / f"maps/{k}/map.json").unlink(missing_ok=True)
+
+
+def drop_maps_without_point_ids(c):
+    """Once, on installs from before rounds_maps 13: remove every map.json whose paths lack
+    "has_id" (P-PTINFOID), so it is exported again. export_map_pair.py skips a map that has its
+    map.json, so raising the step alone left an update's maps without it."""
+    for meta in (c.out / "maps").glob("*/map.json"):
+        try:
+            paths = json.loads(meta.read_text(encoding="utf-8")).get("paths") or []
+        except (OSError, ValueError, AttributeError):
+            paths = [{"points": [1]}]  # unreadable: export it again
+        if any(p.get("points") and "has_id" not in p for p in paths):
+            meta.unlink(missing_ok=True)
+
+
+def drop_ray_of_doom_beam(c):
+    """Once, on installs from before extended_towers 14: export the Ray of Doom's beam again, with
+    its material props and translated shader (export_projectiles.py skips a finished folder)."""
+    (c.out / "models/projectiles/RayOfDoomBeam/.export_complete").unlink(missing_ok=True)
+
+
 # The maps with a rotated level over their track nodes or areas (export_map.qrot_f32, P-QUATMULVEC).
 QUATMULVEC_MAPS = ("ascent", "darkpath", "mushroomgrotto", "scrapyardderby", "spapits", "spillway", "trickytracks")
 
@@ -444,6 +494,34 @@ def drop_geraldo_item_models(c):
             shutil.rmtree(folder, ignore_errors=True)
             dropped += 1
     print(f"{dropped} Geraldo shop item models will be exported again", flush=True)
+
+
+# Models exported with their prefab root's own place or turn in them (export_animated.py, before tower_models 2 / bloon_models 16):
+# the Heli's pad 1.5 too high, Lych's later levels and the Magpie DDT skins up to 400 beside their track, the True Sun God's base,
+# the Ancient ZOMG skins, 36 Desperado crosspaths and Silas from level 3 turned round.
+ROOTED_MODELS = {
+    "tower": ("*-Desperado_Variant", "022-IceMonkey", "042-IceMonkey", "202-IceMonkey", "BloonscrapperBasexx3", "HeliPad", "HeliPad004", "Mermonkey025",
+              "Quincy", "RosaliaWorkshopBaseLvl1", "SilasLvl3", "SilasLvl7", "SilasLvl10", "SilasLvl20", "SunTempleBase", "TrueSunGodBase"),
+    "bloon": ("DdtMagpie*DS?", "LychEliteLvl[2-5]", "LychStandardLvl[23]", "ZomgAncientDS?", "ZomgAncientFortified*", "ZomgSepiaFortified"),
+    "extra": ("UnpoppedArmyBasic*", "Dynamite", "SheriffBasePistol"),
+}
+
+
+def drop_rooted_models(c, kind):
+    """Once: remove ROOTED_MODELS made without export_animated's "at_origin", so their step exports them again."""
+    places = {"tower": ("*/tiers",), "bloon": ("bloons", "bosses"), "extra": ("extra",)}[kind]
+    dropped = 0
+    for place in places:
+        for name in ROOTED_MODELS[kind]:
+            for meta in (c.out / "models").glob(f"{place}/{name}/meta.json"):
+                try:
+                    done = json.loads(meta.read_text(encoding="utf-8")).get("at_origin")
+                except (OSError, ValueError, AttributeError):
+                    done = False
+                if not done and not meta.parent.is_symlink():
+                    shutil.rmtree(meta.parent, ignore_errors=True)
+                    dropped += 1
+    print(f"{dropped} models will be exported again at their prefab's origin", flush=True)
 
 
 def drop_textureless_effects(c):
@@ -545,6 +623,7 @@ def repair_dropped_models(c, state):
 
 
 def tower_models(c):
+    drop_rooted_models(c, "tower")
     # Load shared Unity bundles once per bounded group, rather than once per model. Each prefab's
     # bundle by the container index (58.0 moved DartMonkey.prefab to asset_library).
     paths = c.containers()
@@ -562,6 +641,9 @@ def tower_models(c):
     atomic_write(plan, json.dumps(jobs))
     try:
         c.py("tools/assets/build_display_plan.py", c.game, *TOWERS)
+        # The displays game.json names that no tower plan has (the Druid / Geraldo lightning bolts, Spikeageddon's
+        # super mine and spike balls, Silas's shots...), planned from the game's catalog: display_plans/_catalog.json.
+        c.py("tools/assets/plan_catalog_displays.py")
         # The projectile displays need only the display plans: beside the tiers (as
         # export_tower_assets.py does). The base models go on the tiers' workers.
         projectiles = c.beside("tools/assets/export_projectiles.py", c.game)
@@ -613,8 +695,10 @@ def ingame_ui(c):
     dump, prefabs = "tools/assets/dump_ui_prefab.py", c.out / "ui/prefabs"
     c.parallel("In-game UI", [
         [dump, c.game, prefabs,
-         f"{p}/BossUI-RushUi.prefab", f"{p}/PowersMenu.prefab", f"{p}/GameMessageManager.prefab", f"{p}/MainHudLeftAlign.prefab", f"{p}/MainHudRightAlign.prefab", f"{p}/LeastCashUsed.prefab", f"{p}/RightPanel.prefab", f"{p}/TowerSelectionMenu.prefab", f"{p}/RemovablePanel.prefab",
+         f"{p}/BossUI-RushUi.prefab", f"{p}/BossUi.prefab", f"{p}/PowersMenu.prefab", f"{p}/GameMessageManager.prefab", f"{p}/MainHudLeftAlign.prefab", f"{p}/MainHudRightAlign.prefab", f"{p}/LeastCashUsed.prefab", f"{p}/RightPanel.prefab", f"{p}/TowerSelectionMenu.prefab", f"{p}/RemovablePanel.prefab",
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeDefault.prefab", "pid:6659321379417877030=TowerPurchaseButton",
+         # BossUI.skullPrefab (AbilityMarker): ShowSkulls puts one on the health bar per skull.
+         "field:BossUi/BossUI.skullPrefab=BossAbilityMarker",
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeMortarMonkey.prefab", f"{p}/TowerSelectionMenuPrefabs/TSMThemeSelectPointInput.prefab"],
         [dump, c.game, prefabs, *themes],
         # The AbilityMenu along the bottom left and its buttonPrefab (StackedAbilityButton).
@@ -644,6 +728,15 @@ def ingame_ui(c):
         # Geraldo's shop Animators (its open / close, the item cards' states).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/GeraldoShop.prefab",
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
+        # Corvus's spellbook (CorvusSpellbookUi): a root of a large asset file with no container
+        # path, its Animators (open / close, the spell cards' ButtonState) and its own art.
+        [dump, c.game, prefabs, "root:CorvusSpellbook"],
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "root:CorvusSpellbook",
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
+        ["tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
+         "CorvusSpellbookCover", "SpellbookPageEnd", "SpellbookPage", "CorvusSpellbookBg", "SpellbookPageNotch",
+         "SpellBookFiligree", "SpellbookFrame", "SpellbookFrameSelected", "SpellbookCornerFiligree",
+         "SpellbookFiligree2", "CastBtnSquareOff", "CastBtnSquare", "ManaBarFill"],
         ["tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_*.bundle",
          "CircleUi", "ControlBtn", "GlowUi", "GlowyStar", "GodRay", "GodRaySmallUi", "LightGradientWhite", "PerksBtn",
          "ResetIcon", "SmallPanelWhite", "SpeechBubblePoint", "SpeechBubbleSquare", "TowerContainerT5Bottom",
@@ -694,6 +787,9 @@ def core_menus(c):
          "Assets/UI - New/Popups/Prefabs/SetValuePopup.prefab",
          # PopupScreen.setNamePopup: a Named Monkey's name (InGame.SetNamedMonkeyName).
          "Assets/UI - New/Popups/Prefabs/SetNamePopup.prefab",
+         # PopupScreen.coopDisconnectedPopup: a co-op match's connection gone (coop_lost.rs).
+         "Assets/UI - New/Popups/Prefabs/CoopDisconnectedPopup.prefab",
+         "Assets/UI - New/Popups/Prefabs/CoopReconnectingPopup.prefab",
          # PopupScreen.eventPopupPR / apopalypseWarningPopup: the modes' start popups
          # (InGame.CheckGameType: CHIMPS, Half Cash, Impoppable, Deflation; Apopalypse).
          "Assets/UI - New/Popups/Prefabs/FirstTimePanel.prefab",
@@ -711,17 +807,22 @@ def core_menus(c):
         # The sandbox bloon menu's slide in / out (SandBoxSlideOut).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
          "prefab:Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab=SandboxBloonsMenu"],
+        # CommonForegroundUI's ForegroundAnimations (the Heading's HeadingActive pose).
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "CommonForegroundUI",
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;ui_scenes_all_*.bundle"}],
         # The mode start popups' scale in / out (FirstTimePopUpAnim, ApopalypsePopUpAnim).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
          "prefab:Assets/UI - New/Popups/Prefabs/FirstTimePanel.prefab=FirstTimePanel",
          "prefab:Assets/UI - New/Popups/Prefabs/ApopalypsePanel.prefab=ApopalypsePanel",
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}]], UI_WORKER)
+    # The title font materials' face / outline textures (FancyYellow's letters; ui.rs SDF_TEX_FS).
+    c.py("tools/assets/export_font_faces.py", c.game, c.out / "fonts/faces")
     # ApopalypsePanel's sprites outside the atlases (its chain fence, sign panel and pole).
     c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
          "ChainLinkTile", "WarningPanel", "WarningSignPole")
     c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "SignScrew")
     c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, "@assets",
-         *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SetNamePopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
+         *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SetNamePopup", "CoopDisconnectedPopup", "CoopReconnectingPopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
          "BloonCauseDeathDisplay")
 
 
@@ -731,14 +832,41 @@ def tower_indices(c):
     c.py("tools/assets/export_tower_tiers.py", c.game, *data["tower_tiers"])
 
 
+def split_args(args, most=24000, items=40):
+    """The arguments in groups short enough for one command each: Windows takes 32,767 characters
+    in all (WinError 206), and the extra models' effects alone passed that. At most `items` in a
+    group: a process keeps what it loaded, and about 260 sub-tower models in one ran past 11 GB."""
+    groups, size = [], 0
+    for arg in args:
+        n = len(str(arg)) + 3
+        if not groups or size + n > most or len(groups[-1]) >= items:
+            groups.append([])
+            size = 0
+        groups[-1].append(arg)
+        size += n
+    return groups
+
+
 def particles(c):
+    # (After bloon_models: the bosses' effects come from its game/bosses.json and models/bosses.)
     game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
-    names = {"UpgradeEffect", "UpgradeEffectTier5", "HeroUpgradeEffect", "HeroUpgradeEffectLv20", "SellEffect"}
+    names = {"UpgradeEffect", "UpgradeEffectTier5", "HeroUpgradeEffect", "HeroUpgradeEffectLv20", "SellEffect",
+             # (The Alchemist brews' glow and bubbles on the brewed tower, spawned by name in main.rs.)
+             "BeserkerBrewBuff", "AcidicMixtureBubbleBuff"}
 
     def visit(value):
         if isinstance(value, dict):
             for key, item in value.items():
                 # (degree_text: ParagonTowerModel.degreeTextEffectId, the degree pop-up over a new Paragon.)
+                # (ParagonAssetSwapPerDegreeModel's per-degree displays; SpiritOfTheForest's objects, the
+                # Spike Factory Paragon's carpet of spikes: effects the clone spawns by name.)
+                if key == "per_degree" or (key == "spirit" and isinstance(item, dict) and key != "x"):
+                    lists = item if key == "per_degree" else item.get("objects") or []
+                    for lst in lists if isinstance(lists, list) else []:
+                        names.update(n for n in (lst if isinstance(lst, list) else []) if isinstance(n, str) and n)
+                # (Jungle's Bounty's vine displays: JungleVineEffect's front / back sprite-animation prefabs.)
+                if key == "vine_display" and isinstance(item, list):
+                    names.update(n for n in item if isinstance(n, str) and n)
                 if key == "fx" or key.endswith("_fx") or key == "degree_text":
                     effect = item[0] if isinstance(item, list) and item else item
                     if isinstance(effect, str) and effect:
@@ -755,6 +883,24 @@ def particles(c):
                 visit(item)
 
     visit(game)
+    # The boss behaviours' effects (stun on towers, fireball / magma pool, portals, full-screen overheat...).
+    boss_keys = {"stunEffect", "towerStunEffect", "towerFreezeDisplayAsset", "effect", "destroyedItemEffect",
+                 "fireballDisplay", "magmaPoolDisplay", "expireEffect", "fullscreenEffect", "projectileExplosionEffect",
+                 "portalAsset", "camoRemovalTowerDisplay"}
+
+    def boss_visit(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in boss_keys and isinstance(item, str) and item:
+                    names.add(item)
+                boss_visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                boss_visit(item)
+
+    bosses_json = c.out / "game/bosses.json"
+    if bosses_json.exists():
+        boss_visit(json.loads(bosses_json.read_text(encoding="utf-8")))
     # What Geraldo's items show on the towers they buff (buffDisplayPath, a display GUID).
     buffs = [g for item in game.get("geraldo") or [] if (g := (item.get("params") or {}).get("buffDisplayPath"))]
     if buffs:
@@ -784,7 +930,7 @@ def particles(c):
     # 12 groups: with big bundles read from the disk cache (unitypy_lowmem) a load is cheap, while
     # 4 groups left one slow group running long after the others (Sniper + Ninja: 79 s on a Mac).
     groups = max(1, min(12, len(towers)))
-    jobs = [[script, c.game, effects, *paths], [script, c.game, effects, "projectiles"]]
+    jobs = [[script, c.game, effects, *part] for part in split_args(paths)] + [[script, c.game, effects, "projectiles"]]
     # Air units' displays (Heli, Ace, the Bloonscrapper x-x-3+ Hoverscrapper's wind circle and jet
     # flames): their particle systems as air_<display>, played on the model's joints (main.rs).
     air = set()
@@ -794,6 +940,8 @@ def particles(c):
             for key in ("air", "hover"):
                 if isinstance(value.get(key), dict) and isinstance(value[key].get("display"), str):
                     air.add(value[key]["display"])
+                if isinstance(value.get(key), dict) and isinstance(value[key].get("boost_display"), str):
+                    air.add(value[key]["boost_display"])
             for item in value.values():
                 visit_air(item)
         elif isinstance(value, list):
@@ -806,8 +954,7 @@ def particles(c):
         matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
         if matches:
             air_jobs.append(f"air:{matches[0]}")
-    if air_jobs:
-        jobs.append([script, c.game, effects, *air_jobs])
+    jobs += [[script, c.game, effects, *part] for part in split_args(air_jobs)]
     # Sub-towers' displays (the Sentry Paragon turret's lightning): their particle systems as sub_<model>.
     sub_jobs = []
     # (The towers' extra mesh displays too: the Mermonkey 5xx base's ink whirlpool.)
@@ -816,9 +963,33 @@ def particles(c):
         matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
         if matches:
             sub_jobs.append(f"sub:{matches[0]}")
-    if sub_jobs:
-        jobs.append([script, c.game, effects, *sub_jobs])
+    jobs += [[script, c.game, effects, *part] for part in split_args(sub_jobs)]
+    # Boss displays' own particle systems (BodySmokeFX, censer smoke...): boss_<model>, on the model's joints.
+    boss_jobs = []
+    if (c.out / "models/bosses").is_dir():
+        for d in sorted((c.out / "models/bosses").iterdir()):
+            matches = sorted(p for p in index if p.endswith(f"/{d.name}.prefab") and "/BossBloons/" in p)
+            if matches and d.is_dir():
+                boss_jobs.append(f"boss:{matches[0]}")
+    for i in range(0, len(boss_jobs), 12):
+        jobs.append([script, c.game, effects, *boss_jobs[i:i + 12]])
     jobs += [[script, c.game, effects, *(f"tiers:{t}" for t in towers[i::groups])] for i in range(groups)]
+    # The effects other steps made first (pending_models: hero placements, weather, CashUpSniper...; pets): they skip what
+    # exists, so an install that updates gets a newer exporter's version of those only here (364 of 2,600 on 58.2).
+    planned = {p.rsplit("/", 1)[-1].removesuffix(".prefab") for p in paths}
+    planned |= {f"{k}_{p.rsplit('/', 1)[-1].removesuffix('.prefab')}" for k, of in (("air", air_jobs), ("sub", sub_jobs), ("boss", boss_jobs)) for p in of}
+    others = []
+    for d in sorted(effects.iterdir()) if effects.is_dir() else []:
+        kind = d.name.split("_", 1)[0]
+        if d.name in planned or kind in ("tier", "proj", "map", "home") or not (d / "effect.json").is_file():
+            continue
+        prefab = json.loads((d / "effect.json").read_text(encoding="utf-8")).get("prefab") or ""
+        plain = prefab.rsplit("/", 1)[-1].removesuffix(".prefab")
+        if prefab in index and d.name == plain:
+            others.append(prefab)
+        elif prefab in index and kind in ("air", "sub", "boss", "pet") and d.name == f"{kind}_{plain}":
+            others.append(f"{kind}:{prefab}")
+    jobs += [[script, c.game, effects, *part] for part in split_args(others)]
     # Maps four to a process: most maps' effects take about a second, about what starting a
     # process (Python, UnityPy) costs; each map's bundles are freed before the next.
     maps = [f"scene:{m.parent.name}" for m in sorted((c.out / "maps").glob("*/map.json"))]
@@ -836,6 +1007,7 @@ def audio(c):
 
 
 def bloon_models(c):
+    drop_rooted_models(c, "bloon")
     # Boss tiers' behaviours and models (game/bosses.json, models/bosses): read by nothing below
     # until compact_anims, so they export beside the rest.
     bosses = c.beside("tools/assets/export_bosses.py", c.game)
@@ -855,6 +1027,31 @@ def bloon_models(c):
     # The towers Powers place (game.json power_towers): display plans, models and portraits.
     game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
     c.py("tools/assets/export_tower_assets.py", c.game, *sorted({t["name"] for t in game.get("power_towers", {}).values()}))
+    # The portraits game.json names that no tower's folder holds (Geraldo's items, the Powers'
+    # towers, Ezili's and Obyn's totems, the Sun Avatar's turret...): straight from
+    # MonkeyPortraits/<folder>/ into ui/portraits/_named, which the HUD loads with the rest.
+    named = set()
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k == "portrait" and isinstance(x, str) and x:
+                    named.add(x)
+                else:
+                    walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(game)
+    have = {f.stem for d in ("ui", "sprites") for f in (c.out / d).rglob("*.png")}
+    extra = sorted(p for p in c.containers() if p.startswith("Assets/ResizedImages/MonkeyPortraits/")
+                   and p.count("/") == 4 and p.endswith(".png") and Path(p).stem in named - have)
+    if extra:
+        plan = c.out / ".named_portraits_jobs.json"
+        atomic_write(plan, json.dumps([{"out": str(c.out / "ui/portraits/_named"), "paths": extra}]))
+        try:
+            c.py("tools/assets/export_textures.py", c.game, "--jobs", plan)
+        finally:
+            plan.unlink(missing_ok=True)
     bosses()
     c.py("tools/assets/compact_anims.py", c.out / "models")
 
@@ -877,6 +1074,8 @@ def frontend(c):
         # export_frontend_data) apart from its data, which needs the scenes.
         ["tools/assets/export_frontend_data.py", c.game, c.out, "--images-only"],
         ["tools/assets/export_rank_info.py", c.game, c.out],
+        # The boss events' sprites (BossData portraits, tabs, HUD icons): ui/boss_ui, ui/runtime/boss_ui.json.
+        ["tools/assets/export_boss_ui.py", c.game, c.out],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
          "field:StoreScreen/StoreScreen.productButtonSmallPrefab=StoreProductSmall",
          "field:StoreScreen/StoreScreen.productButtonLargePrefab=StoreProductLarge",
@@ -891,7 +1090,7 @@ def frontend(c):
         Chain([["tools/assets/export_frontend_data.py", c.game, c.out],
                ["tools/assets/sort_heroes.py", c.out],
                ["tools/assets/export_power_portraits.py", c.game, c.out]]),
-        # No Legends menu: the Legends DLC modes aren't supported (DEVIATIONS.md 4).
+        # No Legends menu: the Legends DLC modes aren't supported (DEVIATIONS.md "Removed from BTD6").
         Chain([[f"tools/assets/{s}.py", c.out] for s in ["export_knowledge_menu", "export_upgrade_xp", "export_social_menu"]]),
         # One after the other: both write ui/menu_icons.
         Chain([["tools/assets/export_store_menu.py", c.game, c.out],
@@ -1051,7 +1250,10 @@ def builtin_ui_sprites(c):
 
 def pending_models(c):
     """Models for mechanics not built yet (Paragon degree add-ons, Magus Perfectus' phoenix...)."""
+    drop_rooted_models(c, "extra")
     c.py("tools/assets/export_pending_models.py", c.game)
+    # How every projectile display is sorted and raised (models/projectiles/sorting.json): needs every display plan.
+    c.py("tools/assets/export_projectile_sorting.py", c.game)
 
 
 def anim_states(c):
@@ -1061,6 +1263,9 @@ def anim_states(c):
     # this pass a fresh install lacked them and only a later re-run of frontend added them.
     skin_effects = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out, "--effects-only")
     c.py("tools/assets/export_anim_states.py", c.game)
+    # Capes, scarves, hair, coats and flags that play a clip of their own (inner.json beside the model), and the
+    # parts a script of the prefab turns (turns.json).
+    c.py("tools/assets/export_inner_clips.py", c.game)
     skin_effects()
 
 
@@ -1075,6 +1280,7 @@ def finish(c):
     c.py("tools/assets/repack_anims.py", c.out / "models")
     c.py("tools/assets/word_anims.py", c.out / "models", "--root", c.root)
     c.py("tools/assets/patch_tmp_gradients.py", c.game, c.root)
+    c.py("tools/assets/exact_shaders.py", c.game, c.out)
     c.py("tools/assets/rebuild_shader_glsl.py", c.out)
     c.py("tools/assets/share_model_textures.py", c.out / "models")
     c.py("tools/assets/compact_json.py", c.out)
@@ -1092,6 +1298,7 @@ def gpu_assets(c):
         try:
             c.py("tools/assets/export_spin.py", "--game", c.game, "air", "subtowers", progress=(0., 0.))
             c.py("tools/assets/export_tweens.py", "--game", c.game, progress=(0., 0.))
+            c.py("tools/assets/export_toggle.py", "--game", c.game, "HeliPilot", "MonkeyAce", progress=(0., 0.))
         except BaseException as e:
             error.append(e)
     beside = threading.Thread(target=spins_and_tweens)
@@ -1157,7 +1364,7 @@ def prune_achievements(c):
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
 STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, languages, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, bloon_models, particles, audio, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
 
 
 def install_hook(root):
@@ -1222,6 +1429,8 @@ STEP_OUTPUTS = {
     "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json", "game/anim_curves.json"],
     # The upgrade screen's ability badges (export_upgrade_xp.py; frontend 18).
     "frontend": ["ui/runtime/upgrade_abilities.json"],
+    # (An update carries models/ over, not this new file.)
+    "pending_models": ["models/projectiles/sorting.json", "models/projectiles/sprite_displays.json", "models/ropes/ropes.json"],
     # Community custom maps' item tables (props' baked areas, textures).
     "map_editor": ["map_editor/map_editor.json"],
 }
@@ -1244,7 +1453,8 @@ EXPECTED = {
     "audio": [("audio/*.ogg", "sound clips"), ("ui/runtime/ui_sounds.json", "UI click sounds"), ("audio/map_sounds.json", "map sale sounds")],
     "bloon_models": [("models/bloons/*/meta.json", "bloon models"), ("models/bosses/*/meta.json", "boss models")],
     "frontend": [("models/pets/*/meta.json", "pet models"), ("ui/hero_skins/*", "hero skin images"),
-                 ("ui/menu_icons/*", "menu icons"), ("game/trophy_changes.json", "Trophy Store changes")],
+                 ("ui/menu_icons/*", "menu icons"), ("game/trophy_changes.json", "Trophy Store changes"),
+                 ("ui/boss_ui/*", "boss event sprites")],
     "home": [("models/mainmenu/meta.json", "home world model")],
     "languages": [("text/languages.json", "language list"), ("fonts/lang/ChineseSimplified/body/font.json", "CJK fonts")],
 }
@@ -1270,7 +1480,7 @@ def output_missing(c, path):
             return True
     return False
 # core_menus 2: the sandbox menu's slide animation (ui/runtime/SandboxBloonsMenu.json).
-STEP_VERSIONS["core_menus"] = 5  # 3: SetNamePopup (Named Monkeys); 4: the co-op end screens (and override controllers' clips); 5: LanguageSelectUI and its button prefab.
+STEP_VERSIONS["core_menus"] = 9  # 9 (reserved with next_step.sh): CommonForegroundUI's runtime (the Heading's pose); 8: the boss end screens (BossVictoryUI, BossDefeatUI, BossCoopVictoryUI) and fonts/faces (the title materials' face / outline textures); 3: SetNamePopup (Named Monkeys); 4: the co-op end screens (and override controllers' clips); 5: LanguageSelectUI and its button prefab; 6: CoopDisconnectedPopup; 7: CoopReconnectingPopup.
 # startup 2: the splash and initial loading screens' sprites.
 # startup 4: the title screen's BTD6Logo and the game's window icon.
 # startup 5: its plane model as skin.bin.
@@ -1290,6 +1500,8 @@ STEP_VERSIONS["rounds_maps"] = 9
 STEP_VERSIONS["rounds_maps"] = 10
 # rounds_maps 11: SwapEventObject / SwapEventTexture too, and the FourthOfJuly / Bastille Day settings in "events".
 STEP_VERSIONS["rounds_maps"] = 11
+# 12: map.json paths' has_id (which points come from a PointSource: P-PTINFOID).
+STEP_VERSIONS["rounds_maps"] = 13  # 13: no areas under an inactive object (P-AREAHIERARCHY).
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 # map_props 3: motion.json "controller" (every Animator with more than one state: states, transitions, params, clips per node) for triggered prop animations (map_motion.rs Driver).
@@ -1300,10 +1512,14 @@ STEP_VERSIONS["map_props"] = 4
 STEP_VERSIONS["map_props"] = 5
 # map_props 6: rigs of HolidaySkin objects a Map Decorations setting shows.
 STEP_VERSIONS["map_props"] = 6
+# map_props 7: queue.json, the materials drawn before the towers' ground shadows (grass, ground: export_map_blend.py).
+STEP_VERSIONS["map_props"] = 7
 STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
 STEP_VERSIONS["particles"] = 16  # 16: removeables' PlayEffectOnRemoveableSold effects (map_<key>_fx<id>: Cracked's rock burst). 15: the Paragon degree pop-up (degree_text: ParagonDegree). 14: map ambient effects marked "toggle" (under a GameObject tagged AmbientMapFxToggle: Ambient Map Effects). 13: same-named projectile prefabs' own effects, by display GUID (the Village's Shuriken trail). 12: extra mesh displays' particle systems as sub_<name> (MermonkeyBase5xx whirlpool); 11: a projectile with no particles of its own takes the same-named Effects-folder prefab (Druid BallLightning); 10: sub-towers' display effects (sub_<model>); 9: the Effects-folder prefab of a name with several variants (GlueSplatter, IceShards...); 8: every [effect, scale] entry of the *_fx lists (GlueSplatter...); 7: air units' display effects (air_<display>: the Hoverscrapper's wind circle and jet flames)
-# mapset 2: also at ui/mapset.json, where the menus read it.
-STEP_VERSIONS["mapset"] = 2
+STEP_VERSIONS["particles"] = 21  # 21: Jungle's Bounty's vine displays (vine_display). 20: boss displays' own particle systems (boss_<model>: BodySmokeFX, censer smoke). 19: boss behaviours' effects (towerStunEffect, fireballDisplay, portalAsset...). 18: Paragon per-degree displays (Druid Cyclone T3-T5) and Spike Factory spirit objects. 17: Rosalia's boost display (air_<flightBoostLaser>)
+# mapset 2: also at ui/mapset.json, where the menus read it. 3: browser-only maps (ProtectTheYacht,
+# Blons) as "browser": true, for the Custom match's map picker.
+STEP_VERSIONS["mapset"] = 3
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
@@ -1328,6 +1544,8 @@ STEP_VERSIONS["extended_towers"] = 9
 STEP_VERSIONS["extended_towers"] = 10  # 10: the Bloonscrapper x-x-3+ Hoverscrapper (AirUnit `hover` display, models/air); installs made before it drew a grey cube.
 # extended_towers 11: sprite projectiles ignore a scaled prefab root (drop_scaled_root_sprites).
 STEP_VERSIONS["extended_towers"] = 11
+STEP_VERSIONS["extended_towers"] = 13  # 13: plan_catalog_displays.py (Druid / Geraldo lightning bolts, Spikeageddon super mine, Silas shots: display_plans/_catalog.json). 12: Rosalia's hovering / Flight Boost Laser displays (RosaliaMovement.UpdatePrefabDisplay).
+STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 14)  # 14: Ray of Doom beam (Shader Graphs/BeamLight): its material props + translated shader in models/projectiles/RayOfDoomBeam.
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # home 4: the Seasonal group's HolidaySkin objects exported with "events" (Settings > Map Decorations).
@@ -1343,13 +1561,13 @@ STEP_VERSIONS["home"] = 7
 # the Christmas Ace's Santa loop from its PlayableAnimatorSimple; interact_N / event_idle_N re-made.
 STEP_VERSIONS["home"] = 8
 # ingame_ui 2: RightPanel's animators.
-STEP_VERSIONS["ingame_ui"] = 10  # 10: AbilitiesPanel + StackedAbilityButton, Image fillOrigin / fillClockwise; 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
+STEP_VERSIONS["ingame_ui"] = 13  # 13: BossAbilityMarker (BossUI.skullPrefab, the boss bar's skull marker); 12: BossUi.prefab (the boss events' HUD; BossUI-RushUi is Boss Rush's); 11: Corvus's spellbook (CorvusSpellbook prefab, Animators, sprites); 10: AbilitiesPanel + StackedAbilityButton, Image fillOrigin / fillClockwise; 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
-STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
+STEP_VERSIONS["misc_art"] = 6  # 6: HandCursorHD / HandCursorDownHD, a clean 4x of the 76 px hand for the cursor size slider (cursor_hd.py). 5: the software cursors (HandCursor48 / 76, export_cursor.py); 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
 STEP_VERSIONS["upgrade_art"] = 2  # 2: the Insta Monkeys' icons (sprites/InstaMonkeyIcons).
-STEP_VERSIONS["game_data"] = 52  # 52: tiers' insta_icon (TowerModel.instaIcon). 51: Bloonscrapper Patrol Points (P-PATROL). 50: the embedded map's reverse_spawner (P-REVSPLITTER). 49: the track arrow at the game's size (not the prefab's 0.6) over its whole rect. 48: game/track_arrows.json (export_track_arrows.py). 47: on_contact cpoep_fx (CreateProjectileOnExhaustPierceModel's own effect: Super Mines' ExplosionMedium), grapple no_grab_fx (PouakaiFx), submerge display_fx. 46: projectiles' cleanse_more (later RemoveBloonModifiersModels: Ezili SplatRemoveDdtCamo, P-CLEANSEMORE). 45: mark effects' ign (IgnoreDmgImmunityModel removeBloonProperties on a bloon mutator: Ezili HeartstopperBreakPurple, P-IGNMUTATOR). 44: SaudaAffliction lv7 / lv11 bonuses as tag modifiers' `sauda` (P-SAUDALV7). 43: SaudaAffliction lv19 tag modifiers (moab_add, P-SAUDALV19). 42: projectiles' wall_cash (WallOfTreesModel projectile / emission / rbeCashMultiplier, P-WALLCASH). 41: MultiInstantEmissionModel weapons (kind MultiInstant, count amount: Vine Crush, P-MULTIINSTANT). 40: abilities' gz_buff (GroundZeroBombBuffModel, P-GZPMSWITCH). 39: abilities' block_during (BlockAbilityDuringAbilityModel, P-BLOCKDURING). 38: DarkShift finish (P-DARKSHIFTFINISH). 37: abilities' warcry (WarcryModel, DanD); AddBehaviorToBloonModel effects' glue (glueLevel). 36: abilities' share_cd (P-SHARECD). 35: MorphTowerModel LinkedAbilityCooldowns (morph links, P-MORPHLINKCD). 34: bosses' cash 0 kept (the packed decode leaves zero floats out: DistributeCashModel came as {}); every other .get(field, non-zero default) on a decoded model field now defaults to its zero (isActive, layers, multiplier, chance, fraction, expireOnArrival, ... ; spellType / offsetRotation / canEffectThisTower by model type). 33: a MultiEmission secondary's range_radius (LinkProjectileRadiusToTowerRange naming it: the Bloonscrapper x-x-3 suction); 32: projectiles' cant_hit_immune (FilterBloonIfDamageTypeModel.damageModel, P-CANTHITDMG: Metal Muncher takes Leads); 31: FilterWithTags any-of tags ("Grow|Purple"), abilities' cancel-without-target / exhaust passOnCollidedWith fields (BAD and type sets); 30: weapons' upgrades (HasUpgradeableProjectilesModel), projectiles' upgrade_cost, tiers' block_selling / doesnt_rotate; 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 133  # 133: 129 and 128 joined. 129: Rosalia's move_speed support, min_tiers_ids. 127: Brickell's mines' ExpireProjectileOnParentDestroyed (parent_expire), Big Squeeze's pause_life. 128: min_tiers on the abilities' support zones (Grand Sabotage, P-ZONETIERS). 122: tower_bound and rotate_on_throw (below) over the branches' own numbers. 114: Battlecry's damage modifier (a DamageModifierForBloonState with no state). 111: tower_bound on Brickell's mines (P-MINEPARENT), rotate_on_throw (P-ROTONTHROW). 110: effects' not_tags / not_mutated from the behaviour's own filter (P-BONUSFILTER). 108: the Tack Shooter Paragon Eruption's projectile_life_mult (P-ERUPTION). 107: projectiles' immune_bypass (P-CHILLFROZEN), tiers' camo_block (P-CAMOBLOCK), emissions' camo_if_target (P-CAMOTARGET). 104: bloons whose icon is a SpriteReference GUID (bosses) get that sprite. 102: the Sniper Paragon's single_out, until_attacks (P-SINGLEOUT), the Engineer Paragon's sentry_place (P-SENTRYPARAGON), attack_eject (P-EJECTATTACK). 98: bloons' isImmuneToSlow, effects' after_damage from collisionPass, projectiles' shield_dmg / life_dmg, attacks' filter_moab (the gaps_boss rules). 95: heal_leak, dot_cascade (P-DOTCASCADE), supports' area_only (P-AREAONLY). 92: the Druid Paragon's vine zones' cash (P-ZONECASH), attacks' no_display (P-EJECTTOWER), the degree's boss bonus (P-PARADEGREE), boss_expires (P-BOSSPILES). 87: merge_round_sets (the boss events' MergeableRoundSets: bloonarius, vortex, dreadbloon...). 80: the Paragons' own abilities (overcharge, spikeageddon, carpet, primordial, metamorphosis, rebirth), attack_stack, exhausts' at_path. 79: Corvus's spells (tiers' spells; his Spirit keeps its spell attacks, marked spell: P-CORVUSSPELLS). 75: supports' not_subs, DamageModel max_damage / ignore_mults, damage modifiers' over, line_end_shares, brittle keep_on_degrade, on_interval raw_rate. 70: scrap_cooldown (P-SCRAPCOOLDOWN), take_aim (P-TAKEAIM), find_deploy (P-FINDDEPLOY). 67: Silas 6+ attacks' shared_type / weapons' shared_emit, projectiles' `chip` (Frozen Over's cave), abilities' `artillery_buff`, hero_supports.py (Gwendolin, Silas + ice_fragments, Obyn, Ezili, Benjamin, Poplust), range_damage / winter_damage / life_pierce / life_regen. 63: mk_sim fields nested (arrays, projectiles, models). 62: destroy_emit effects' only_if_damaged (P-DESTROYEMITDMG). 58: a tower's icon is null where TowerModel.icon is empty (SheRa, Skeletor, SpookyCreature, DungeonStatue); TechBot's is its Power's TechbotIcon. 61: attacks' retarget_frames, max_round_timer, flagship_paragon, overclock.paragon, tap_banned_model (P-FRAMESBEFORERETARGET ... P-OCPARAGON). 55: 55: TurboModel radius_bonus (P-TURBORADIUS); gold effects take their AddBehaviorToBloon collisionPass / abtb (P-GOLDPASS); Striker Jones supports (RateSupportExplosive / ProjectileRadiusSupport / RateSupportBombExpert: rate_explosive, proj_radius, bomb_expert; P-JONESRATE, P-JONESRADIUS, P-BOMBEXPERT). 54: overlayType on carry / emit / unstable / pop / destroy / brittle effects (Icicles ...). 53: Rosalia air display = hoveringLaserPrefab, boost_display. 52  # 52: tiers' insta_icon (TowerModel.instaIcon). 51: Bloonscrapper Patrol Points (P-PATROL). 50: the embedded map's reverse_spawner (P-REVSPLITTER). 49: the track arrow at the game's size (not the prefab's 0.6) over its whole rect. 48: game/track_arrows.json (export_track_arrows.py). 47: on_contact cpoep_fx (CreateProjectileOnExhaustPierceModel's own effect: Super Mines' ExplosionMedium), grapple no_grab_fx (PouakaiFx), submerge display_fx. 46: projectiles' cleanse_more (later RemoveBloonModifiersModels: Ezili SplatRemoveDdtCamo, P-CLEANSEMORE). 45: mark effects' ign (IgnoreDmgImmunityModel removeBloonProperties on a bloon mutator: Ezili HeartstopperBreakPurple, P-IGNMUTATOR). 44: SaudaAffliction lv7 / lv11 bonuses as tag modifiers' `sauda` (P-SAUDALV7). 43: SaudaAffliction lv19 tag modifiers (moab_add, P-SAUDALV19). 42: projectiles' wall_cash (WallOfTreesModel projectile / emission / rbeCashMultiplier, P-WALLCASH). 41: MultiInstantEmissionModel weapons (kind MultiInstant, count amount: Vine Crush, P-MULTIINSTANT). 40: abilities' gz_buff (GroundZeroBombBuffModel, P-GZPMSWITCH). 39: abilities' block_during (BlockAbilityDuringAbilityModel, P-BLOCKDURING). 38: DarkShift finish (P-DARKSHIFTFINISH). 37: abilities' warcry (WarcryModel, DanD); AddBehaviorToBloonModel effects' glue (glueLevel). 36: abilities' share_cd (P-SHARECD). 35: MorphTowerModel LinkedAbilityCooldowns (morph links, P-MORPHLINKCD). 34: bosses' cash 0 kept (the packed decode leaves zero floats out: DistributeCashModel came as {}); every other .get(field, non-zero default) on a decoded model field now defaults to its zero (isActive, layers, multiplier, chance, fraction, expireOnArrival, ... ; spellType / offsetRotation / canEffectThisTower by model type). 33: a MultiEmission secondary's range_radius (LinkProjectileRadiusToTowerRange naming it: the Bloonscrapper x-x-3 suction); 32: projectiles' cant_hit_immune (FilterBloonIfDamageTypeModel.damageModel, P-CANTHITDMG: Metal Muncher takes Leads); 31: FilterWithTags any-of tags ("Grow|Purple"), abilities' cancel-without-target / exhaust passOnCollidedWith fields (BAD and type sets); 30: weapons' upgrades (HasUpgradeableProjectilesModel), projectiles' upgrade_cost, tiers' block_selling / doesnt_rotate; 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1365,7 +1583,7 @@ STEP_VERSIONS["projectile_effects"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 STEP_VERSIONS["anim_states"] += 1  # the Bloonscrapper x-x-3+ Hoverscrapper models (extended_towers 10) get their states.json
 # bloon_models 2: boss models and data.
-STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
+STEP_VERSIONS["bloon_models"] = 15  # 15: ui/portraits/_named (the portraits game.json names that no tower folder holds: Geraldo items, Powers towers, totems). 13: boss_minions.json carries each minion's display ("model"). 12: boss shaders translated (PhayzeCamoDownURP, Ethereal, WindBoost; older folders are exported again, boss_export 2). 11: overlays of the carry / emit / unstable... mutators (Icicles). 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
 # 8: bloon overlays (glue, ice...). 9: each model from the bundle the container index names (58.0 moved
 # Moab3D... ZomgFortified3D and many boss tiers to asset_library; they exported as empty folders).
 # 10: game/anim_curves.json (the boss spawns' flight curves).
@@ -1374,18 +1592,80 @@ STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the 
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 28  # 28: sold scripts also from RemoveableSoldTrigger map events, useGameObjectPosition placements; 27: removeables' sold_sounds (PlaySoundOnRemoveableSold clips); 26: removeables' sold_anims / sold_fx; parts matching the models' "inactive" ones. 25: removeables' hide_delay (HideObjectOnRemoveableSold.delay). 24: logic "CycleAnim" actions (CycleAnimationsAction). 23: logic "Anim" actions (PlayAnimationAction) and clicks' handler "anim" (PlayAnimationOnClick). 22: 22: map.json reverse_spawner (PathSpawner.reverseSplitter, plain ones too: P-REVSPLITTER). 21: TowerPlaced triggers and ClickActive actions / clicks "inactive" (Luminous Cove's cave door); 20: logic "Suspend" actions (SuspendTowersOnAreaAction, Polyphemus); 19: the rotated maps' map.json again (rounds_maps 8 exports them anew); 18: logic "tower_freeze" (ApplyTowerFreeze, Glacial Trail); 17: Castle Revenge's map.json again (rounds_maps 7 exports it anew); 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
+STEP_VERSIONS["map_mechanics"] = 30  # 30: map.json areas' "takes" (placement limits, P-AREATAKES). 29: logic "ProjHit" / "Encrypted" triggers and "CreateTower" actions (Frozen Over's cave monkey, Encrypted's egg). 28: sold scripts also from RemoveableSoldTrigger map events, useGameObjectPosition placements; 27: removeables' sold_sounds (PlaySoundOnRemoveableSold clips); 26: removeables' sold_anims / sold_fx; parts matching the models' "inactive" ones. 25: removeables' hide_delay (HideObjectOnRemoveableSold.delay). 24: logic "CycleAnim" actions (CycleAnimationsAction). 23: logic "Anim" actions (PlayAnimationAction) and clicks' handler "anim" (PlayAnimationOnClick). 22: 22: map.json reverse_spawner (PathSpawner.reverseSplitter, plain ones too: P-REVSPLITTER). 21: TowerPlaced triggers and ClickActive actions / clicks "inactive" (Luminous Cove's cave door); 20: logic "Suspend" actions (SuspendTowersOnAreaAction, Polyphemus); 19: the rotated maps' map.json again (rounds_maps 8 exports them anew); 18: logic "tower_freeze" (ApplyTowerFreeze, Glacial Trail); 17: Castle Revenge's map.json again (rounds_maps 7 exports it anew); 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.
 STEP_VERSIONS["builtin_ui_sprites"] = 4
-STEP_VERSIONS["frontend"] = 19  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json). 19: pets' outlines (outline.bin by the outline pass's vertex colour rule) and their own particle systems (effects/pet_<display>).
+STEP_VERSIONS["frontend"] = 20  # 20: also ui/boss_ui + ui/runtime/boss_ui.json (BossData sprites, export_boss_ui). 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json). 19: pets' outlines (outline.bin by the outline pass's vertex colour rule) and their own particle systems (effects/pet_<display>). 20: projectile skins' model swaps (a tower's own models and models/extra displays: ChristmasSuperStorm, the Flavoured hooks...).
 # Outlines as the game draws them (export_animated.py: only NinjaKiwi/SimpleUnlitOutline has an
 # Outline pass; its width is vertex alpha x _OutlineColor.a, not _Outline): tower_models 3 drops
 # every animated model exported before (drop_outline_models) and the steps that make them run again.
 for _step in ("tower_models", "extended_towers", "bloon_models", "frontend", "startup", "home", "menu_additions",
               "pending_models", "anim_states"):
     STEP_VERSIONS[_step] += 1
+# pending_models +1: the Ace Paragon's Carpet Bomb bomber (models/extra/AceParagonBomber) and its target marker / line indicators
+# (PatrolPointMarker, PatrolPointLineMarkerGreen / Red) from export_pending_models.py's CarpetBombAbilityModel fields.
+STEP_VERSIONS["pending_models"] += 1
+# pending_models +1 and game_data +1: the Druid Paragon's Primordial Wrath looks (RootOfAllNatureWrathLvl1-5, models/extra) and
+# the `displays` of the "primordial" data.
+STEP_VERSIONS["pending_models"] += 1
+# pending_models +1: sub_<model> effects of the models this step exports (a fresh install ran particles before it).
+STEP_VERSIONS["pending_models"] += 1
+# particles +1 and pending_models +1: sub_<model> effects of meshless models keep their sprites (Herald of Everfrost's snow whirl rings).
+STEP_VERSIONS["particles"] += 1
+STEP_VERSIONS["pending_models"] += 1
+# particles +1: proj_BallLightning keeps its `Ball` sprite (the glass ball).
+STEP_VERSIONS["particles"] += 1
+# particles +1: mesh parts of translated shaders keep their material props (Sniper Paragon laser, BeamLightMesh).
+STEP_VERSIONS["particles"] += 1
+# Meshes named with a colon (Diamondback's dynamite stick) get a file name Windows can store.
+STEP_VERSIONS["particles"] += 1
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 134)  # 134 (reserved with next_step.sh): line_fx.beam_name
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 138)  # 138 (reserved with next_step.sh): effects' exclude_tags (P-BURNFILTERS)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 113)  # 113 (reserved with next_step.sh): primordial.displays
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 115)  # 115 (reserved): attacks' rotate_on_throw (P-ROTONTHROW)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 118)  # 118 (reserved): ability zones' tower tiers (P-ZONETIERS)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 31)  # 31 (reserved): map.json without the areas of inactive GameObjects (P-AREAACTIVE)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 32)  # 32 (reserved with next_step.sh): map.json boss_path / reverse_boss_path (P-BOSSPATHDATA)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 33)  # 33 (reserved with next_step.sh): a RotateArea's pivot with its height (P-AREAPIVOT, Geared)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 121)  # 121 (reserved with next_step.sh): maker_damage of FrozenRemainsExplosion
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 124)  # 124 (reserved with next_step.sh): state_mods of DamageModifierForBloonStateAndTypeModel (Skywarden x-x-1)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 130)  # 130 (reserved with next_step.sh): abilities' icon (AbilityModel.icon).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 136)  # 136 (reserved with next_step.sh): Target Focus's accuracy (ActivateTempTargetPrioSupportZoneModel), kind "point_spread".
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 137)  # 137: the heroes batch joined with 134, whole export.
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 139)  # 139: abilities' syphon_mana (P-SYPHONMANA).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 140)  # 140 (reserved with next_step.sh): marker_z of the last RotateToTargetModel (SuperMonkey-401, P-LASTROTATE).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 143)  # 143 (reserved with next_step.sh): 139 (syphon_mana) joined with 140, whole export.
+STEP_VERSIONS["pending_models"] += 1  # the bosses' effects again: export_particles.file_name (Diamondback's DynamiteStick mesh)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 145)  # 145 (reserved with next_step.sh): seek.expire_on_target of the Bomb Paragon's missile (P-SEEKEXPIREHIT).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 142)  # 142 (reserved with next_step.sh): weapons' eject_rules (where an eject effect plays)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 144)  # 144 (reserved with next_step.sh): immune_bypass of every shot (Skywarden x-x-1 / x-x-2, P-RIMEBYPASS); Obyn's druid_wrath_start and cold_chain (P-DRUIDWRATHSTART, P-COLDCHAIN).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 146)  # 146 (reserved with next_step.sh): bloons' depletion_fx (SparkHit on a hit they are immune to).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 148)  # 148 (reserved with next_step.sh): projectiles' fraction_rule (when an exhaust-fraction effect starts, moves, ends).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 147)  # 147 (reserved with next_step.sh): 143 (syphon_mana, Target Focus, marker_z) joined with 144, whole export.
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 149)  # 149 (reserved with next_step.sh): Jungle's Bounty bad_pop / boss_skull multipliers (P-BOUNTYEVENTS)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 154)  # 154 (reserved with next_step.sh): projectiles' add_heat (AddHeatToBloonModel, P-PROJHEAT)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 161)  # 161 (reserved with next_step.sh): tag_mods' bounced (DamageModifierOnRetargetModel, P-BOUNCEDMG)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 150)  # 150 (reserved with next_step.sh): mk_sim has the Powers' knowledge (P-MKPOWERS)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 155)  # 155 (reserved with next_step.sh): sounds: ability "sounds" with the random ones (Bomb Blitz), projectiles' delayed_sounds / sound_delay, Adora's god_* lines, Geraldo items' "sound".
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 159)  # 159 (reserved with next_step.sh): discount zones have their filters' tiers (Rosalia 17+).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 163)  # 163 (reserved with next_step.sh): Rosalia's worth_buff (level 11+), Obyn's obyn_buff, elite_for (Sniper x-5-x), acid_counters (Alchemist).
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 22)  # 22 (reserved with next_step.sh): ParticleGlow materials drawn with the game's own translated fragment (shaders/Shader_Graphs_ParticleGlow*.json).
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 23)  # 23 (reserved with next_step.sh): effects' move, spin, sprite-frame and one-clip animators (CustomMoveAnimator, CustomRotationSimple, CustomSpriteFrameAnimator, PlayableAnimatorSimple).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 153)  # 153 (reserved with next_step.sh): pickups' text effect (cash.text: CashUp, CashUpSniper, LivesUp, BananiteUp).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 156)  # 156 (reserved with next_step.sh): 153 (cash.text, buffed after_fx, point_marker) joined with 155, projectiles' arrive.height (HeightOffsetProjectileModel), whole export.; tiers' pool_fx (Mermonkey 5-x-x)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 160)  # 160 (reserved with next_step.sh): the Darkshift ring (zone_fx), the Sentry Expert's typed_displays
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 162)  # 162 (reserved with next_step.sh): projectiles' size on screen (look_curve, fade_at)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 164)  # 164 (reserved with next_step.sh): bloons' damage_displays (cracks), effects at a random angle (exhaust_turned, expire_turned)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 166)  # 166 (reserved with next_step.sh): syphon_model (Benjamin: multiplier, ignore_tags)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 169)  # 169 (reserved with next_step.sh): projectiles' further WindModels (`winds`, P-WINDMORE)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 6)  # 6 (reserved with next_step.sh): capes, scarves, hair, coats and flags with a clip of their own (export_inner_clips.py)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 7)  # 7 (reserved with next_step.sh): states.json of a Beast Handler's beasts, which clip each throw's state plays; the parts a prefab's script turns by itself (turns.json: propellers, gears, saws, a ship's rocking)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 26)  # 26 (reserved with next_step.sh): 22 and 23 never ran, as the step already stood at 25: SparkHit stayed on its first frame. Also legacy Animation clips (CashUp's text) and displays of sprites only (sub_ArcticWindSnow).
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 27)  # 27 (reserved with next_step.sh): each renderer's sorting layer, so an effect under the bloons is drawn under them.
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 28)  # 28 (reserved with next_step.sh): shapes' random position (jitter), forces drawn anew each frame (per_frame)
+STEP_VERSIONS["finish"] = max(STEP_VERSIONS["finish"], 24)  # 24 (reserved with next_step.sh): exact float literals of the translated shaders (exact_shaders.py)
 # Assets found by the container index, not by a bundle's name (tools/assets/bundle_index.py: 58.0 moved
 # prefabs and 2,300 sprites from asset_references to asset_library). container_index 2: rebuilt on
 # every run of the step (an update kept the previous build's index), and a changed index re-runs every
@@ -1402,7 +1682,12 @@ for _step in ("catalogs", "tower_models", "misc_art", "ingame_ui", "core_menus",
               "bloon_models", "frontend", "startup", "home", "social", "menu_additions", "profile_menu",
               "builtin_ui_sprites", "pending_models", "anim_states"):
     STEP_VERSIONS[_step] += 1
-STEP_VERSIONS["gpu_assets"] = 12  # 12: spin.json for sub-towers too (the Rare Quincy Action Figure's turntable); 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
+STEP_VERSIONS["gpu_assets"] = 14  # 14: tweens.json says which shots start at a random angle (random_angle); spin.json starts without the yaw the exported blades already have; 13: toggle.json (CustomRendererToggleAnimator: helipad / runway lights switch by a curve); 12: spin.json for sub-towers too (the Rare Quincy Action Figure's turntable); 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
+
+# tower_models +1: build_display_plan.py takes the shot, not the tower, of two prefabs with one name (Laser Cannon, Hot Shot,
+# Flash Bomb: their shots were exported as the whole tower); export_projectiles.py exports those three again.
+STEP_VERSIONS["pending_models"] += 1  # models/projectiles/sorting.json and models/ropes (a max() to 6 did nothing: it stood there already). Also CreateNearbyWaterModel's WaterPlatform effect.
+STEP_VERSIONS["tower_models"] += 1
 
 # Banana Farmer Pro assets: game_data +1 (export_missing_upgrade_icons.py: the Pro Powers' upgrade
 # icons, UpgradeIcons/Powers/<Power>/, as "<Power>__<name>"); frontend +1 (export_upgrade_xp.py maps
@@ -1410,6 +1695,27 @@ STEP_VERSIONS["gpu_assets"] = 12  # 12: spin.json for sub-towers too (the Rare Q
 # BananaCamo / BananaRegrow projectile displays, sprites: no gpu_assets pass).
 for _step in ("game_data", "frontend", "bloon_models"):
     STEP_VERSIONS[_step] += 1
+
+# game/effect_lives.json: how long each effect's display object is in use (particles.rs Factory).
+STEP_VERSIONS["game_data"] += 1
+# ROOTED_MODELS made again at their prefab's origin (drop_rooted_models).
+for _step in ("tower_models", "bloon_models", "pending_models"):
+    STEP_VERSIONS[_step] += 1
+# Beams' held time, shots made at rotation 0, contact effects at the projectile (line_fx.secs, zero_rot, contact_own).
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 168)  # 168 (reserved with next_step.sh)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 172)  # 172 (reserved with next_step.sh): the Sniper Paragon's Ammo Swap, duration and effects
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 173)  # 173 (reserved with next_step.sh): Glue Strike's DamageBoost goes on before its Embrittlement (P-BOOSTFIRST)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 170)  # 170 (reserved with next_step.sh): attacks' own_display (their throws animate that display, not the tower)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 171)  # 171 (reserved with next_step.sh): brews' block time (rebuffBlockTime)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 175)  # 175 (reserved with next_step.sh): an ability icon that is an atlas picture (Battle Cat Transform)
+# Effects' sprites at their full rect size (98 effects). (The step stood at 29: the loop above "audio" adds one next_step.sh doesn't see.)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 30)  # 30 (reserved with next_step.sh)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 31)  # 31 (reserved with next_step.sh): meshes in effects with the game's own shaders (Ray of Doom's arcs)
+# Projectile sprites' own turns, size curves, sprite frames and additive materials (layers.json signature 3), and which displays are
+# sprites and face the camera (models/projectiles/sprite_displays.json).
+for _step in ("tower_models", "bloon_models", "pending_models"):
+    STEP_VERSIONS[_step] += 1
+
 
 def drop_old_game_exports(c):
     """After a BTD6 update: remove models, maps and audio, which exporters keep when they already
@@ -1456,6 +1762,90 @@ def cleanup_bundle_cache(c):
         return 0
     print(f"== removed {size / 1e9:.2f} GB of temporary bundle data", flush=True)
     return size
+
+
+# Everything setup makes in local_extracted (and nothing the player or the game writes there).
+GENERATED_FOLDERS = ("audio", "bloon_displays", "data", "decoded", "decoded_mk", "display_plans", "effects",
+                     "engine_data", "fonts", "game", "game_model", "map_editor", "maps", "models", "shaders",
+                     "sprites", "text", "ui")
+GENERATED_FILES = ("all_container_paths.json", "cab_index.json", "asset_references_paths.json", "game_version.json",
+                   "catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
+                   "catalog_sprite_paths.json", "hosted_data_applied.json", "relink_manifest.json",
+                   "relink_report.json", ".extract_state.json", ".extract_stamps.json")
+# What the game writes there for the player (renderer: saved_games, tower XP, presets, favourites...).
+PLAYER_FILES = ("settings*.json", "local-profile*.json", "tower-xp*.json", "custom_presets*.json",
+                "community_favourites.json", "player-name.json", "mod_shaders_hang.json")
+PLAYER_FOLDERS = ("saved-games", "online")
+
+
+def outdated(previous, fp):
+    """Whether this data was made by other export tools or from another game build: some step's
+    recorded version isn't today's."""
+    done = previous.get("done") if isinstance(previous, dict) else None
+    if not isinstance(done, dict) or not done:
+        return False
+    return previous.get("fingerprint") != fp or any(STEP_VERSIONS.get(n) != v for n, v in done.items())
+
+
+def is_checkout(root):
+    """A developer's copy of the repository, whose local_extracted also holds research data."""
+    return (root / "Cargo.toml").exists() or (root / ".git").exists()
+
+
+def start_clean(c, state_file, fp):
+    """On a player's install, data from other tools or another game build is exported again from
+    nothing: exporters keep files that already exist (an interrupted setup resumes that way), so
+    re-running single steps left players with the old version's effects, models and portraits, and
+    with files the new version no longer has. True when the old data was removed."""
+    try:
+        previous = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if is_checkout(c.root) or not outdated(previous, fp):
+        return False
+    is_link = lambda path: path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    if is_link(c.out):
+        return False
+    print("== this version's data differs: exporting all of it again", flush=True)
+    # (First the mark of a finished setup, so a half-removed tree is never taken for one.)
+    (c.out / "assets_version.json").unlink(missing_ok=True)
+    for folder in [c.out / n for n in GENERATED_FOLDERS] + [c.root / "research/dumps"]:
+        if folder.is_dir() and not is_link(folder):
+            shutil.rmtree(folder)
+    for name in GENERATED_FILES:
+        (c.out / name).unlink(missing_ok=True)
+    return True
+
+
+def carry_player_files(c):
+    """An update is prepared in <install>/update/payload, which then replaces the install's
+    local_extracted whole. The launcher that does this carries over only settings, the profile,
+    the name and online/ (all releases up to 0.876): saved games, Monkey XP, presets and
+    favourites are copied here."""
+    if c.root.name != "payload" or c.root.parent.name != "update":
+        return
+    old = c.root.parent.parent / "local_extracted"
+    if not old.is_dir():
+        return
+    for pattern in PLAYER_FILES:
+        for path in old.glob(pattern):
+            if path.is_file() and not path.is_symlink():
+                shutil.copy2(path, c.out / path.name)
+    for name in PLAYER_FOLDERS:
+        if (old / name).is_dir() and not (old / name).is_symlink():
+            shutil.copytree(old / name, c.out / name, dirs_exist_ok=True)
+
+
+def remove_shipped_strays(c):
+    """The files the data packs up to 0.876 put into installs by mistake (their maker's saved game,
+    settings backup, dumps), while they are still exactly as published: see
+    data_pack.remove_shipped (never in a checkout; player-like files are moved, not deleted)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import data_pack
+    deleted, moved = data_pack.remove_shipped(c.out)
+    if deleted or moved:
+        print(f"== files an earlier data pack had added by mistake: {deleted} deleted, {moved} moved to "
+              f"{data_pack.aside_folder(c.out).name}", flush=True)
 
 
 def read_index(path):
@@ -1583,12 +1973,17 @@ def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
             drop_sold_anim_maps(c)
         if name == "rounds_maps" and not only and state["done"].get(name, 11) < 11:
             drop_event_object_maps(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 12) < 13:
+            drop_inactive_area_maps(c)
+            drop_maps_without_point_ids(c)
         if name == "extended_towers" and not only and state["done"].get(name, 5) < 5:
             drop_skinned_projectiles(c)
         if name == "extended_towers" and state["done"].get(name, 0) < 11:
             drop_scaled_root_sprites(c)
         if name == "extended_towers" and not only and state["done"].get(name, 10) < 10:
             drop_geraldo_item_models(c)
+        if name == "extended_towers" and not only and state["done"].get(name, 14) < 14:
+            drop_ray_of_doom_beam(c)
         if name == "particles" and not only and state["done"].get(name, 5) < 5:
             drop_textureless_effects(c)
         if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not only:
@@ -1654,6 +2049,8 @@ def main():
     install_hook(c.root)
     state_file = c.out / ".extract_state.json"
     fp = fingerprint(c)
+    if not args.only:
+        start_clean(c, state_file, fp)
     state = {"fingerprint": fp, "done": {}} if args.force else load_state(state_file, fp)
     if not args.only and not args.force:
         try:
@@ -1683,6 +2080,8 @@ def main():
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:
+            carry_player_files(c)
+            remove_shipped_strays(c)
             atomic_write(c.out / "assets_version.json", json.dumps({"revision": asset_revision(), "source": fp}))
         success = True
         print("Asset preparation complete. Starting RustTD6...", flush=True)

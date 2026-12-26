@@ -51,6 +51,10 @@ pub(crate) struct Profile {
     pub named_stats:std::collections::BTreeMap<String,std::collections::BTreeMap<String,u64>>,
     /// ProfileModel.continuesUsed: the first Continue ever is free.
     pub continues_used:u64,
+    /// Boss tiers beaten in boss event games, by "<family>:normal" / "<family>:elite" (bit tier - 1):
+    /// the event screen's completed tiers (Btd6Player.HasDefeatedBossTier; DEVIATIONS.md: kept
+    /// across events, as there are no rewards to claim).
+    pub boss_tiers:std::collections::BTreeMap<String,u8>,
     /// ProfileModel.instaTowers: by base tower id, each tier combination ever collected
     /// (InstaTowerModel; entries are never removed, a used-up one stays at quantity 0).
     pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
@@ -60,7 +64,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -153,7 +157,7 @@ pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap_or_else(|e|e.in
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
     let mut current=state(root).lock().unwrap_or_else(|e|e.into_inner());
     let mut next=current.clone();change(&mut next);next.revision+=1;
-    save(root,&next).map_err(|_|"Could not save the local profile. Your previous profile is unchanged.".to_owned())?;
+    save(root,&next).map_err(|e|{crate::shader_guard::save_failed(e);"Could not save the local profile. Your previous profile is unchanged.".to_owned()})?;
     *current=next;Ok(())
 }
 fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
@@ -414,12 +418,15 @@ fn disable_exclusive(root:&Path,p:&mut Profile,id:&str){
         if other!=id&&groups.get(other)==Some(group){flags.0=false;}
     }
 }
-pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool,round:usize){
+/// `clean`: the match wasn't continued from a saved game (Game::loaded_save), so the win sets
+/// MapModeInfo.completedWithoutLoadingSave (bit 3 of the packed mode; the black CHIMPS border).
+pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool,round:usize,clean:bool){
     p.highest_round=p.highest_round.max(round);
     if won {p.wins=p.wins.saturating_add(1);}else{p.losses=p.losses.saturating_add(1);}
     let Some((difficulty,variant,_))=medal_mode(mode).filter(|_|won) else{return};
     // One bit represents completion. Replaying a map does not multiply medal counts.
-    // Black CHIMPS is intentionally not awarded without a verified no-retry run.
+    // MapInfoManager.CompleteMode @0x181418080: completedWithoutLoadingSave |= the flag (kept once
+    // earned; bit 3 in MapModeInfo.ToInt64), for every mode; MapButton shows it for CHIMPS.
     // Each level an object first (`v[k]=..` panics on an array, number or string from an older
     // or hand-edited profile).
     let mut v=&mut p.maps;
@@ -428,7 +435,8 @@ pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool
         v=&mut v[key];
     }
     if !v.is_object()&&!v.is_null(){*v=json!({});}
-    v[variant]=json!(1u64<<20);
+    let kept=v[variant].as_u64().unwrap_or(0)&8;
+    v[variant]=json!((1u64<<20)|kept|if clean{8}else{0});
 }
 pub(crate) fn preview(root:&Path)->Value {
     // (Every item shows as learned: the list is read first.)
@@ -528,7 +536,7 @@ fn preview_of(p:Profile)->Value {
     #[test] fn medals_record_over_malformed_map_entries(){
         for maps in [serde_json::json!([]),serde_json::json!({"logs":5}),serde_json::json!({"logs":{"difficult":"x"}}),serde_json::json!({"logs":{"difficult":{"Easy":[1]}}})]{
             let mut p=super::Profile::default();p.maps=maps;
-            super::record_result(&mut p,"logs","Easy",false,true,40);
+            super::record_result(&mut p,"logs","Easy",false,true,40,false);
             assert_eq!(p.maps["logs"]["difficult"]["Easy"]["modes"]["Standard"],serde_json::json!(1u64<<20));
         }
     }
@@ -674,24 +682,35 @@ fn preview_of(p:Profile)->Value {
     }
     #[test] fn solo_and_coop_medals_are_independent_and_replays_do_not_duplicate_them(){
         let mut p=Profile::default();
-        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40);
-        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40);
+        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40,false);
+        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40,false);
         let data=preview_of(p.clone());
         assert_eq!(data["medals"]["SPMedals"]["Easy"],1);
         assert!(data["medals"]["CoopMedals"]["Easy"].is_null());
-        record_result(&mut p,"MonkeyMeadow","Hard HalfCash",true,true,80);
+        record_result(&mut p,"MonkeyMeadow","Hard HalfCash",true,true,80,false);
         let data=preview_of(p);
         assert_eq!(data["medals"]["CoopMedals"]["HalfCash"],1);
         assert_eq!(data["profile"]["mapInfo"]["maps"]["MonkeyMeadow"]["difficult"]["Hard"]["coopModes"]["HalfCash"],1u64<<20);
     }
     #[test] fn losses_and_custom_modes_do_not_award_native_medals_or_black_chimps(){
         let mut p=Profile::default();
-        record_result(&mut p,"Logs","Hard",true,false,79);
-        record_result(&mut p,"Logs","modded-mode",false,true,200);
+        record_result(&mut p,"Logs","Hard",true,false,79,false);
+        record_result(&mut p,"Logs","modded-mode",false,true,200,false);
         assert_eq!(preview_of(p.clone())["medals"]["SPMedals"],json!({}));
-        record_result(&mut p,"Logs","CHIMPS",true,true,100);
+        record_result(&mut p,"Logs","CHIMPS",true,true,100,false);
         let data=preview_of(p);assert_eq!(data["medals"]["CoopMedals"]["CHIMPS"],1);
         assert!(data["medals"]["CoopMedals"]["CHIMPS-BLACK"].is_null());
+    }
+    #[test] fn black_chimps_for_a_win_not_continued_from_a_save_and_kept(){
+        let mut p=Profile::default();
+        // Continued from a save: the plain CHIMPS medal only.
+        record_result(&mut p,"Logs","CHIMPS",false,true,100,false);
+        assert_eq!(p.maps["Logs"]["difficult"]["Hard"]["modes"]["Clicks"],json!(1u64<<20));
+        // A clean win sets completedWithoutLoadingSave (bit 3); a later loaded-save win keeps it.
+        record_result(&mut p,"Logs","CHIMPS",false,true,100,true);
+        record_result(&mut p,"Logs","CHIMPS",false,true,100,false);
+        assert_eq!(p.maps["Logs"]["difficult"]["Hard"]["modes"]["Clicks"],json!((1u64<<20)|8));
+        let data=preview_of(p);assert_eq!(data["medals"]["SPMedals"]["CHIMPS-BLACK"],1);
     }
     #[test] fn insta_monkeys_collect_and_complete_borders(){
         let mut p=Profile::default();
@@ -760,7 +779,7 @@ fn preview_of(p:Profile)->Value {
     }
     #[test] fn reset_clears_progress_but_keeps_the_chosen_identity(){
         let mut p=Profile{name:"Keep me".into(),experience:10000.0,wins:5,losses:2,highest_round:200,revision:7,..Default::default()};
-        record_result(&mut p,"Tutorial","Easy",true,true,40);
+        record_result(&mut p,"Tutorial","Easy",true,true,40,false);
         reset_progress(&mut p);
         assert_eq!(p.name,"Keep me");assert_eq!(p.revision,7);
         assert_eq!((p.experience,p.wins,p.losses,p.highest_round),(0.0,0,0,0));assert_eq!(p.maps,json!({}));
@@ -776,3 +795,6 @@ fn preview_of(p:Profile)->Value {
         std::fs::remove_dir(root).unwrap();
     }
 }
+
+/// The key of a boss's tiers in Profile::boss_tiers.
+pub(crate) fn boss_key(family:&str,elite:bool)->String{format!("{family}:{}",if elite{"elite"}else{"normal"})}

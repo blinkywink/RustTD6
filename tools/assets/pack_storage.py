@@ -143,7 +143,7 @@ def drop_png(paths):
     from PIL import Image
     png = paths[0]
     dims = bct_dims(png)
-    if dims is None or png.name == "shadow.png":
+    if dims is None or png.name.startswith("shadow"):
         return 0
     with png.open("rb") as f:
         head = f.read(26)

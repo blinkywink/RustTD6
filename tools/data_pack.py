@@ -3,6 +3,7 @@ our sim is verified against (58.1), so every player runs the same rules whatever
 
   python -I tools/data_pack.py build <local_extracted> <out.tar.zst> [<installed local_extracted>]
   python -I tools/data_pack.py apply <pack.tar.zst> <local_extracted>  # lay a pack over a setup
+  python -I tools/data_pack.py test <pack> <install local_extracted> <source> <scratch>  # try it on a copy
   python -I tools/data_pack.py fetch <local_extracted>                 # setup: download + apply
 
 The pack holds the numbers, text, layouts, references, round sets, effect parameters and the like
@@ -15,8 +16,10 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -31,6 +34,30 @@ DATA_EXT = (".json", ".jsonl", ".bytes", ".txt", ".xml", ".key")
 # rects, a map's animation binds): ours beside art read from another BTD6 build could mismatch it.
 ART_NAMES = ("motion.json", "binds.json")
 ART_DIRS = ("shaders", "fonts", "models", "effects", "sprites", "bloon_displays")
+# The only folders a pack holds data from.
+DATA_DIRS = ("audio", "data", "decoded", "decoded_mk", "display_plans", "game", "game_model", "map_editor",
+             "maps", "text", "ui")
+# Every file a pack may hold, each one written by a setup step (X.zst counts as X). Nothing else is
+# packed or applied, so a player's saves or a developer's dumps in the source tree can't get in: a
+# new setup output is added here by name. (Up to 0.876 the pack was filtered by exclusions and
+# shipped its maker's saved game, settings and XP backups, a co-op rejoin ticket and text dumps.)
+ALLOWED = re.compile("|".join((
+    r"relink_manifest\.json",
+    r"audio/(clip_index|map_sounds)\.json",
+    r"data/(bloon_mutator_data|income_sets|mapset|modes|round_sets)\.json",
+    r"decoded/((summary|values)\.json|records\.jsonl|named/(containers\.json|objects\.jsonl))",
+    r"decoded_mk/(values\.json|named/objects\.jsonl)",
+    r"display_plans/[A-Za-z0-9]+\.json",
+    r"game/(anim_curves|boss_minions|bosses|coop_areas|emotes|game|game_mk|mk_items|powers|track_arrows"
+    r"|trophy_changes)\.json|game/game_mk\.key|game/mk/[0-9a-f_]+\.json",
+    r"game_model/(sim_guids|sim_model)\.bytes|game_model/mod_editor/(towers/)?[A-Za-z0-9]+\.json",
+    r"map_editor/(map_editor|textures/sprites)\.json",
+    r"maps/map_clips\.json|maps/[^/]+/(map|mechanics)\.json",
+    r"text/(languages\.json|[A-Za-z ()]+\.xml)",
+    r"ui/mapset\.json|ui/(prefabs|runtime)/[^/.]+\.json",
+)))
+# What the packs up to 0.876 shipped by mistake, with each file's published content.
+STRAYS = Path(__file__).with_name("shipped_strays.json")
 # The indexes of the player's own BTD6 files (which bundle holds what): setup's later steps and the
 # sprite lookup read them, so they describe this install, never ours.
 LOCAL_INDEX = ("catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
@@ -41,16 +68,12 @@ PRIVATE = ("cache", "online", "_bundle_cache", "instance.json", "link-registered
            "relink_report.json")
 
 
+def plain(rel):
+    return rel[:-4] if rel.endswith(".zst") else rel
+
+
 def is_data(rel):
-    parts = rel.split("/")
-    top, name = parts[0], parts[-1]
-    if top.startswith(".") or top in PRIVATE or top in LOCAL_INDEX or top.startswith("local-profile") or top in ART_DIRS:
-        return False
-    if name.endswith(".zst"):
-        name = name[:-4]
-    if name in ART_NAMES:
-        return False
-    return name.endswith(DATA_EXT)
+    return ALLOWED.fullmatch(plain(rel)) is not None
 
 
 def files(root):
@@ -62,6 +85,92 @@ def files(root):
                 yield rel
 
 
+def every_file(root):
+    return {plain((Path(dp) / f).relative_to(root).as_posix()) for dp, _, fn in os.walk(root) for f in fn}
+
+
+def unlisted(root):
+    """Data-like files in the pack's folders that the list doesn't name, apart from the old packs'
+    known strays: a stray dump, or a new setup output the list still needs."""
+    known = set(json.loads(STRAYS.read_text(encoding="utf-8"))) if STRAYS.is_file() else set()
+    for top in DATA_DIRS:
+        for dp, dn, fn in os.walk(Path(root) / top):
+            dn.sort()
+            for f in sorted(fn):
+                rel = (Path(dp) / f).relative_to(root).as_posix()
+                name = plain(f)
+                if name.endswith(DATA_EXT) and name not in ART_NAMES and top != "shaders" \
+                        and not is_data(rel) and plain(rel) not in known:
+                    yield rel
+
+
+def check(pack):
+    """The names in `pack` that the list doesn't allow."""
+    import zstandard
+    with open(pack, "rb") as raw, zstandard.ZstdDecompressor().stream_reader(raw) as z, \
+            tarfile.open(fileobj=z, mode="r|") as tar:
+        return [m.name for m in tar if not (m.isfile() and is_data(m.name))]
+
+
+def is_link(path):
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def is_checkout(root):
+    """A source checkout (the folder holding tools/): its local_extracted is the developer's own."""
+    return (root / ".git").exists() or (root / "Cargo.toml").exists()
+
+
+def aside_folder(root):
+    """Where the player's files that are moved out of local_extracted go: a dated folder beside it.
+    A staged update's (<install>/update/payload) goes beside the install's, which outlives it."""
+    home = root.parent
+    if home.name == "payload" and home.parent.name == "update":
+        home = home.parent.parent
+    return home / f"moved-aside-{time.strftime('%Y-%m-%d')}"
+
+
+def remove_shipped(root):
+    """Takes out of a player's local_extracted the files old packs put there by mistake, each only
+    while its content is exactly what was published. On the packer's own machine the originals have
+    that content too, so nothing is deleted but the co-op ticket and the text dumps: saves, presets,
+    backups and the rest move to a dated folder beside local_extracted. A source checkout or a
+    linked local_extracted is left alone. Returns (deleted, moved)."""
+    root = Path(root)
+    deleted = moved = 0
+    if is_link(root) or is_checkout(root.resolve().parent):
+        return deleted, moved
+    root = root.resolve()
+    aside = aside_folder(root)
+    for rel, hashes in json.loads(STRAYS.read_text(encoding="utf-8")).items():
+        for path in (root / rel, root / (rel + ".zst")):
+            if not path.is_file() or path.is_symlink() or root not in path.resolve().parents:
+                continue
+            data = path.read_bytes()
+            if path.name.endswith(".zst"):
+                import zstandard
+                data = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)).read()
+            if hashlib.sha256(data).hexdigest() not in hashes:
+                continue
+            if rel == "coop-rejoin.json" or rel.endswith(".txt"):
+                path.unlink()
+                deleted += 1
+            else:
+                target = aside / path.relative_to(root)
+                number = 1
+                while target.exists():  # (an earlier move's copy is never replaced)
+                    number += 1
+                    target = aside / str(number) / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(path, target)
+                moved += 1
+            for folder in path.parents:
+                if folder == root or any(folder.iterdir()):
+                    break
+                folder.rmdir()
+    return deleted, moved
+
+
 def build(root, out, like=None):
     """like: an installed local_extracted; only the data files a real install has are packed (the
     dev tree holds dev-only dumps), each taken from root in whichever form (X or X.zst) root has."""
@@ -70,6 +179,10 @@ def build(root, out, like=None):
     wanted = None
     if like:
         wanted = {r[:-4] if r.endswith(".zst") else r for r in files(Path(like))}
+    unknown = [r for r in unlisted(root) if wanted is None or plain(r) in every_file(Path(like))]
+    if unknown:
+        sys.exit(f"{len(unknown)} file(s) in the data folders aren't on the pack's list (data_pack.ALLOWED): "
+                 + ", ".join(unknown[:10]))
     n = 0
     with open(out, "wb") as raw, zstandard.ZstdCompressor(level=19, threads=-1).stream_writer(raw) as z, \
             tarfile.open(fileobj=z, mode="w|", format=tarfile.PAX_FORMAT) as tar:
@@ -94,7 +207,11 @@ def build(root, out, like=None):
 def is_art(rel):
     """Art (and the files describing one art file): what the player's own extraction provides."""
     top = rel.split("/")[0]
-    if top.startswith(".") or top in PRIVATE or top in LOCAL_INDEX or top.startswith("local-profile"):
+    # (Only art folders and the art beside data: never a top-level file, a save or a dump.)
+    if "/" not in rel or top not in ART_DIRS + DATA_DIRS:
+        return False
+    name = plain(rel.split("/")[-1])
+    if name.endswith((".txt", ".jsonl")) and top not in ART_DIRS:
         return False
     return not is_data(rel) and not rel.endswith((".hosted", ".part"))
 
@@ -172,6 +289,8 @@ def relink(root, manifest):
     root = Path(root)
     looks = manifest.get("look", {}) if "files" in manifest else {}
     manifest = manifest["files"] if "files" in manifest else manifest
+    # (Art only: a list from another pack never creates a save, a preset or a ticket.)
+    manifest = {k: v for k, v in manifest.items() if is_art(k)}
     base = lambda rel: rel[:-4] if rel.endswith(".zst") else rel
     missing = [b for b in manifest if not (root / b).exists() and not (root / (b + ".zst")).exists()]
     report = {"expected": len(manifest), "missing": len(missing), "by_content": 0, "by_folder": 0}
@@ -295,6 +414,46 @@ def apply(pack, root):
     return n
 
 
+def test(pack, like, source, work):
+    """What a player's setup gets from this pack, tried on a copy of `like` in `work` (art hard
+    linked, data copied; `like` is not changed): every data file ends up byte for byte the source's,
+    nothing else is left, and no art the pack names is missing. Returns the problems (empty = good)."""
+    import shutil
+    like, source, work = Path(like), Path(source), Path(work)
+    shutil.rmtree(work, ignore_errors=True)
+    for dp, dn, fn in os.walk(like):
+        dn[:] = [d for d in dn if d != "_bundle_cache"]
+        for f in fn:
+            src = Path(dp) / f
+            rel = src.relative_to(like).as_posix()
+            dest = work / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if is_art(rel):
+                try:
+                    os.link(src, dest)
+                    continue
+                except OSError:
+                    pass
+            if rel != RELINK_REPORT:
+                shutil.copyfile(src, dest)
+    apply(pack, work)
+    problems = []
+    for rel in files(work):
+        if rel == MANIFEST:
+            continue
+        a, b = work / rel, source / rel
+        if not b.is_file():
+            problems.append(f"not the pack's: {rel}")
+        elif a.read_bytes() != b.read_bytes():
+            problems.append(f"differs from the source: {rel}")
+    report = work / RELINK_REPORT
+    if report.is_file():
+        missing = json.loads(report.read_text(encoding="utf-8")).get("still_missing", 0)
+        if missing:
+            problems.append(f"{missing} art files the pack names are missing (see {report})")
+    return problems
+
+
 def tools_fingerprint():
     """The export tools' output versions (extract_all.py STEP_VERSIONS, hosted_data aside): a pack's
     art list is only right for the tools that built the install it was made from. tools/hosted_data.json
@@ -409,8 +568,18 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "build":
         build(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
+    elif cmd == "check":
+        found = check(sys.argv[2])
+        if found:
+            sys.exit(f"the pack holds {len(found)} file(s) that may not be in it: " + ", ".join(found[:10]))
     elif cmd == "apply":
         print(apply(sys.argv[2], sys.argv[3]), "files")
+    elif cmd == "test":
+        found = test(*sys.argv[2:6])
+        for line in found[:30]:
+            print("  " + line)
+        print(f"pack test: {len(found)} problem(s)")
+        sys.exit(1 if found else 0)
     elif cmd == "check-install":
         stale = install_current(sys.argv[2])
         if stale:

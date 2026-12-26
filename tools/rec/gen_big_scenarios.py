@@ -88,7 +88,7 @@ def main():
     g = json.load(open(GAME, encoding="utf-8"))
     towers = sorted(k for k, v in g["tower_tiers"].items() if not v.get("hero") and "tiers" in v)
     heroes = [h["id"] for h in g["heroes"]]
-    maps = [m["id"] for m in json.load(open(os.path.join(os.path.dirname(GAME), "..", "data", "mapset.json")))]
+    maps = [m["id"] for m in json.load(open(os.path.join(os.path.dirname(GAME), "..", "data", "mapset.json"))) if not m.get("browser")]
     maps = [m for m in maps if os.path.exists(os.path.join(DUMPS, m + ".map"))]
     sp = {m: spots(m, False) for m in maps}
     wsp = {m: spots(m, True) for m in maps}

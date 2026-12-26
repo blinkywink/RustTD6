@@ -15,7 +15,7 @@ use super::*;
 
 /// One area: its index (CoopArea.player), its polygons (outer first, then holes) and owner
 /// (None: anyone, the game's -1).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rrbtd6_snap::Snap)]
 pub struct CoopArea {
     #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub index: u8,
@@ -24,7 +24,7 @@ pub struct CoopArea {
 }
 
 /// The selected layout (none placed: Free For All).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct CoopAreas {
     pub areas: Vec<CoopArea>,
 }

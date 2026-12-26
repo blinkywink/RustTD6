@@ -79,6 +79,9 @@ struct DrawCall {
     draw_mode: DrawMode,
     pipeline: GlPipeline,
     uniforms: Option<Vec<u8>>,
+    /// (rrbtd6) The material's textures as they were at this draw (like `uniforms`): several draws of a frame can use one
+    /// material with different textures.
+    textures: Vec<Option<MiniquadTexture>>,
     render_pass: Option<RenderPass>,
     capture: bool,
     /// (rrbtd6) An instanced draw: a static mesh (vertex, index buffers, index count) placed per
@@ -107,6 +110,7 @@ impl DrawCall {
             draw_mode,
             pipeline,
             uniforms,
+            textures: Vec::new(),
             render_pass,
             capture: false,
             instanced: None,
@@ -380,7 +384,8 @@ struct PipelineExt {
 }
 
 impl PipelineExt {
-    fn set_uniform<T>(&mut self, name: &str, uniform: T) {
+    /// (rrbtd6) Returns whether the value differs from the one it had.
+    fn set_uniform<T>(&mut self, name: &str, uniform: T) -> bool {
         let uniform_meta = self.uniforms.iter().find(
             |Uniform {
                  name: uniform_name, ..
@@ -388,7 +393,7 @@ impl PipelineExt {
         );
         if uniform_meta.is_none() {
             warn!("Trying to set non-existing uniform: {}", name);
-            return;
+            return false;
         }
         let uniform_meta = uniform_meta.unwrap();
         let uniform_format = uniform_meta.uniform_type;
@@ -402,20 +407,21 @@ impl PipelineExt {
                 uniform_byte_size,
                 size_of::<T>()
             );
-            return;
+            return false;
         }
         if uniform_byte_size != uniform_meta.byte_size {
             warn!("set_uniform do not support uniform arrays");
-            return;
+            return false;
         }
+        let mut changed = false;
         macro_rules! transmute_uniform {
             ($uniform_size:expr, $byte_offset:expr, $n:expr) => {
                 if $uniform_size == $n {
                     let data: [u8; $n] = unsafe { std::mem::transmute_copy(&uniform) };
 
-                    for i in 0..$uniform_size {
-                        self.uniforms_data[$byte_offset + i] = data[i];
-                    }
+                    let old = &mut self.uniforms_data[$byte_offset..$byte_offset + $n];
+                    changed = *old != data;
+                    old.copy_from_slice(&data);
                 }
             };
         }
@@ -424,9 +430,10 @@ impl PipelineExt {
         transmute_uniform!(uniform_byte_size, uniform_byte_offset, 12);
         transmute_uniform!(uniform_byte_size, uniform_byte_offset, 16);
         transmute_uniform!(uniform_byte_size, uniform_byte_offset, 64);
+        changed
     }
 
-    fn set_uniform_array<T: ToBytes>(&mut self, name: &str, uniform: &[T]) {
+    fn set_uniform_array<T: ToBytes>(&mut self, name: &str, uniform: &[T]) -> bool {
         let uniform_meta = self.uniforms.iter().find(
             |Uniform {
                  name: uniform_name, ..
@@ -434,7 +441,7 @@ impl PipelineExt {
         );
         if uniform_meta.is_none() {
             warn!("Trying to set non-existing uniform: {}", name);
-            return;
+            return false;
         }
         let uniform_meta = uniform_meta.unwrap();
         let uniform_byte_size = uniform_meta.byte_size;
@@ -448,12 +455,19 @@ impl PipelineExt {
                 uniform_byte_size,
                 size_of::<T>()
             );
-            return;
+            return false;
         }
-        for i in 0..uniform_byte_size {
-            self.uniforms_data[uniform_byte_offset + i] = data[i];
-        }
+        let old = &mut self.uniforms_data[uniform_byte_offset..uniform_byte_offset + uniform_byte_size];
+        let changed = *old != *data;
+        old.copy_from_slice(&data);
+        changed
     }
+}
+
+/// RRBTD6_UNIFORM_BREAK=1: every set uniform starts a new batch, changed or not (comparisons).
+fn uniform_break() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RRBTD6_UNIFORM_BREAK").is_some())
 }
 
 /// (rrbtd6) The most vertices one draw call can hold: its indices are u16.
@@ -691,6 +705,10 @@ pub struct QuadGl {
     /// ~100 MB of GPU buffers mostly empty, and copies of them the driver keeps while in use).
     /// RRBTD6_FULL_DRAW_BUFFERS: every slot at the maximum, as before.
     bind_caps: Vec<(usize, usize)>,
+    /// (rrbtd6) The vertex and index buffer of each chunk of a flush (see `upload_shared`), and
+    /// the bindings its batches draw with.
+    shared_buffers: Vec<(miniquad::BufferId, miniquad::BufferId)>,
+    shared_bindings: Option<Bindings>,
     state: GlState,
     start_time: f64,
 
@@ -735,6 +753,8 @@ impl QuadGl {
             inst_pipelines: None,
             inst_buffers: Vec::new(),
             bind_caps: Vec::new(),
+            shared_buffers: Vec::new(),
+            shared_bindings: None,
             start_time: miniquad::date::now(),
 
             white_texture,
@@ -812,46 +832,90 @@ impl QuadGl {
         self.draw_calls_count = 0;
     }
 
+    /// (rrbtd6) Uploads a flush's vertices and indices once, instead of two buffers per batch: cut
+    /// into chunks of whole batches that 16-bit indices can address, each batch's indices moved to
+    /// where its vertices lie in the chunk. Returns the chunk and first index of every batch.
+    fn upload_shared(&mut self, ctx: &mut dyn miniquad::RenderingBackend) -> Vec<(usize, usize)> {
+        let calls = &self.draw_calls[0..self.draw_calls_count];
+        let chunks = shared_chunks(calls.iter().map(|d| (d.vertices_start, d.vertices_count)));
+        let mut place = Vec::with_capacity(calls.len());
+        for (c, chunk) in chunks.iter().enumerate() {
+            let (first, last) = (&calls[chunk.start], &calls[chunk.end - 1]);
+            let (v0, v1) = (first.vertices_start, last.vertices_start + last.vertices_count);
+            let (i0, i1) = (first.indices_start, last.indices_start + last.indices_count);
+            for dc in &calls[chunk.clone()] {
+                let base = (dc.vertices_start - v0) as u16;
+                if base != 0 {
+                    for i in &mut self.batch_index_buffer[dc.indices_start..dc.indices_start + dc.indices_count] {
+                        *i = i.wrapping_add(base);
+                    }
+                }
+                place.push((c, dc.indices_start - i0));
+            }
+            if self.shared_buffers.len() <= c {
+                self.shared_buffers.push((
+                    ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<Vertex>(1)),
+                    ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u16>(1)),
+                ));
+            }
+            if v1 > v0 && i1 > i0 {
+                let (vb, ib) = self.shared_buffers[c];
+                ctx.buffer_replace(vb, BufferSource::slice(&self.batch_vertex_buffer[v0..v1]));
+                ctx.buffer_replace(ib, BufferSource::slice(&self.batch_index_buffer[i0..i1]));
+            }
+        }
+        place
+    }
+
     pub fn draw(&mut self, ctx: &mut dyn miniquad::RenderingBackend, projection: glam::Mat4) {
         let white_texture = self.white_texture;
+        // (rrbtd6) One upload per flush; RRBTD6_NO_SHARED_BUFFERS restores two per batch. (Metal's
+        // draw takes no first index, and a telemetry capture reads a batch's buffers from 0.)
+        static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let shared = *SHARED.get_or_init(|| std::env::var_os("RRBTD6_NO_SHARED_BUFFERS").is_none())
+            && matches!(ctx.info().backend, miniquad::Backend::OpenGl)
+            && !self.draw_calls[0..self.draw_calls_count].iter().any(|d| d.capture);
+        let place = if shared { self.upload_shared(ctx) } else { Vec::new() };
 
         static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let full = *FULL.get_or_init(|| std::env::var_os("RRBTD6_FULL_DRAW_BUFFERS").is_some());
-        for _ in 0..self.draw_calls.len() - self.draw_calls_bindings.len() {
-            let (vcap, icap) = if full { (self.max_vertices, self.max_indices) } else { (256, 384) };
-            self.bind_caps.push((vcap, icap));
-            let vertex_buffer = ctx.new_buffer(
-                BufferType::VertexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<Vertex>(vcap),
-            );
-            let index_buffer = ctx.new_buffer(
-                BufferType::IndexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<u16>(icap),
-            );
-            let bindings = Bindings {
-                vertex_buffers: vec![vertex_buffer],
-                index_buffer,
-                images: vec![white_texture, white_texture],
-            };
+        if !shared {
+            for _ in 0..self.draw_calls.len() - self.draw_calls_bindings.len() {
+                let (vcap, icap) = if full { (self.max_vertices, self.max_indices) } else { (256, 384) };
+                self.bind_caps.push((vcap, icap));
+                let vertex_buffer = ctx.new_buffer(
+                    BufferType::VertexBuffer,
+                    BufferUsage::Stream,
+                    BufferSource::empty::<Vertex>(vcap),
+                );
+                let index_buffer = ctx.new_buffer(
+                    BufferType::IndexBuffer,
+                    BufferUsage::Stream,
+                    BufferSource::empty::<u16>(icap),
+                );
+                let bindings = Bindings {
+                    vertex_buffers: vec![vertex_buffer],
+                    index_buffer,
+                    images: vec![white_texture, white_texture],
+                };
 
-            self.draw_calls_bindings.push(bindings);
-        }
-        assert_eq!(self.draw_calls_bindings.len(), self.draw_calls.len());
-        for (k, dc) in self.draw_calls[0..self.draw_calls_count].iter().enumerate() {
-            let (vcap, icap) = self.bind_caps[k];
-            if dc.vertices_count > vcap {
-                let cap = dc.vertices_count.next_power_of_two().min(self.max_vertices).max(dc.vertices_count);
-                ctx.delete_buffer(self.draw_calls_bindings[k].vertex_buffers[0]);
-                self.draw_calls_bindings[k].vertex_buffers[0] = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<Vertex>(cap));
-                self.bind_caps[k].0 = cap;
+                self.draw_calls_bindings.push(bindings);
             }
-            if dc.indices_count > icap {
-                let cap = dc.indices_count.next_power_of_two().min(self.max_indices).max(dc.indices_count);
-                ctx.delete_buffer(self.draw_calls_bindings[k].index_buffer);
-                self.draw_calls_bindings[k].index_buffer = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u16>(cap));
-                self.bind_caps[k].1 = cap;
+            assert_eq!(self.draw_calls_bindings.len(), self.draw_calls.len());
+            for (k, dc) in self.draw_calls[0..self.draw_calls_count].iter().enumerate() {
+                let (vcap, icap) = self.bind_caps[k];
+                if dc.vertices_count > vcap {
+                    let cap = dc.vertices_count.next_power_of_two().min(self.max_vertices).max(dc.vertices_count);
+                    ctx.delete_buffer(self.draw_calls_bindings[k].vertex_buffers[0]);
+                    self.draw_calls_bindings[k].vertex_buffers[0] = ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<Vertex>(cap));
+                    self.bind_caps[k].0 = cap;
+                }
+                if dc.indices_count > icap {
+                    let cap = dc.indices_count.next_power_of_two().min(self.max_indices).max(dc.indices_count);
+                    ctx.delete_buffer(self.draw_calls_bindings[k].index_buffer);
+                    self.draw_calls_bindings[k].index_buffer = ctx.new_buffer(BufferType::IndexBuffer, BufferUsage::Stream, BufferSource::empty::<u16>(cap));
+                    self.bind_caps[k].1 = cap;
+                }
             }
         }
 
@@ -862,7 +926,7 @@ impl QuadGl {
             c.set((n + self.draw_calls_count, v + verts, f + 1));
         });
         let (screen_width, screen_height) = miniquad::window::screen_size();
-        let time = (miniquad::date::now() - self.start_time) as f32;
+        let time = crate::time::fixed_time().unwrap_or_else(|| miniquad::date::now() - self.start_time) as f32;
         let time = glam::vec4(time, time.sin(), time.cos(), 0.);
 
         // (rrbtd6) Consecutive batches into the same target share one render pass, and a pipeline
@@ -927,10 +991,7 @@ impl QuadGl {
                 }
             }
         }
-        for (dc, bindings) in self.draw_calls[0..self.draw_calls_count]
-            .iter_mut()
-            .zip(self.draw_calls_bindings.iter_mut())
-        {
+        for (k, dc) in self.draw_calls[0..self.draw_calls_count].iter_mut().enumerate() {
             // (rrbtd6) A pipeline that no longer exists: the call is skipped (was a panic).
             let Some(pipeline) = self.pipelines.get_quad_pipeline_mut(dc.pipeline) else {
                 warn_once("a draw call's material no longer exists; skipped");
@@ -1021,20 +1082,36 @@ impl QuadGl {
                 open = Some(dc.render_pass);
             }
 
-            ctx.buffer_update(
-                bindings.vertex_buffers[0],
-                BufferSource::slice(
-                    &self.batch_vertex_buffer
-                        [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
-                ),
-            );
-            ctx.buffer_update(
-                bindings.index_buffer,
-                BufferSource::slice(
-                    &self.batch_index_buffer
-                        [dc.indices_start..(dc.indices_start + dc.indices_count)],
-                ),
-            );
+            let (bindings, first_index) = if shared {
+                let (chunk, first) = place[k];
+                let (vb, ib) = self.shared_buffers[chunk];
+                let b = self.shared_bindings.get_or_insert_with(|| Bindings {
+                    vertex_buffers: vec![vb],
+                    index_buffer: ib,
+                    images: vec![white_texture, white_texture],
+                });
+                b.vertex_buffers[0] = vb;
+                b.index_buffer = ib;
+                (b, first)
+            } else {
+                (&mut self.draw_calls_bindings[k], 0)
+            };
+            if !shared {
+                ctx.buffer_update(
+                    bindings.vertex_buffers[0],
+                    BufferSource::slice(
+                        &self.batch_vertex_buffer
+                            [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
+                    ),
+                );
+                ctx.buffer_update(
+                    bindings.index_buffer,
+                    BufferSource::slice(
+                        &self.batch_index_buffer
+                            [dc.indices_start..(dc.indices_start + dc.indices_count)],
+                    ),
+                );
+            }
 
             bindings.images[0] = dc.texture.unwrap_or(white_texture);
             bindings.images[1] = self
@@ -1046,8 +1123,8 @@ impl QuadGl {
                 .images
                 .resize(2 + pipeline.textures.len(), white_texture);
 
-            for (pos, name) in pipeline.textures.iter().enumerate() {
-                if let Some(texture) = pipeline.textures_data.get(name).copied() {
+            for (pos, texture) in dc.textures.iter().take(pipeline.textures.len()).enumerate() {
+                if let Some(texture) = *texture {
                     bindings.images[2 + pos] = texture;
                 }
             }
@@ -1079,7 +1156,7 @@ impl QuadGl {
                 pipeline.uniforms_data.as_ptr(),
                 pipeline.uniforms_data.len(),
             );
-            ctx.draw(0, dc.indices_count as i32, 1);
+            ctx.draw(first_index as i32, dc.indices_count as i32, 1);
             if !merge {
                 ctx.end_render_pass();
                 open = None;
@@ -1230,6 +1307,10 @@ impl QuadGl {
                     .map(|p| p.uniforms_data.clone())
             });
 
+            let textures = self.state.pipeline.and_then(|pipeline| self.pipelines.get_quad_pipeline_mut(pipeline))
+                .map(|p| p.textures.iter().map(|name| p.textures_data.get(name).copied()).collect::<Vec<_>>())
+                .unwrap_or_default();
+
             if self.draw_calls_count >= self.draw_calls.len() {
                 self.draw_calls.push(DrawCall::new(
                     self.state.texture,
@@ -1242,6 +1323,7 @@ impl QuadGl {
             }
             self.draw_calls[self.draw_calls_count].texture = self.state.texture;
             self.draw_calls[self.draw_calls_count].uniforms = uniforms;
+            self.draw_calls[self.draw_calls_count].textures = textures;
             self.draw_calls[self.draw_calls_count].vertices_count = 0;
             self.draw_calls[self.draw_calls_count].indices_count = 0;
             self.draw_calls[self.draw_calls_count].clip = self.state.clip;
@@ -1341,10 +1423,11 @@ impl QuadGl {
     }
 
     pub fn set_uniform<T>(&mut self, pipeline: GlPipeline, name: &str, uniform: T) {
-        self.state.break_batching = true;
-
+        // (rrbtd6) A value it already has starts no new batch (a material reading the screen always does).
         if let Some(p) = self.pipelines.get_quad_pipeline_mut(pipeline) {
-            p.set_uniform(name, uniform);
+            if p.set_uniform(name, uniform) || p.wants_screen_texture || uniform_break() {
+                self.state.break_batching = true;
+            }
         }
     }
     pub fn set_uniform_array<T: ToBytes>(
@@ -1353,10 +1436,11 @@ impl QuadGl {
         name: &str,
         uniform: &[T],
     ) {
-        self.state.break_batching = true;
-
+        // (rrbtd6) A value it already has starts no new batch (a material reading the screen always does).
         if let Some(p) = self.pipelines.get_quad_pipeline_mut(pipeline) {
-            p.set_uniform_array(name, uniform);
+            if p.set_uniform_array(name, uniform) || p.wants_screen_texture || uniform_break() {
+                self.state.break_batching = true;
+            }
         }
     }
 
@@ -1368,6 +1452,9 @@ impl QuadGl {
             return;
         }
         let quad_texture = texture.raw_miniquad_id();
+        if pipeline.textures_data.get(name) != Some(&quad_texture) {
+            self.state.break_batching = true;
+        }
         *pipeline
             .textures_data
             .entry(name.to_owned())
@@ -1409,6 +1496,37 @@ impl QuadGl {
                 images: vec![self.white_texture, self.white_texture],
             };
         }
+    }
+}
+
+/// (rrbtd6) Cuts a flush's batches (first vertex, vertex count; laid end to end) into runs that
+/// each span at most 65536 vertices, which is what 16-bit indices reach.
+fn shared_chunks(calls: impl Iterator<Item = (usize, usize)>) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    for (k, (start, count)) in calls.enumerate() {
+        match out.last_mut() {
+            Some(run) if start + count - from <= MAX_U16_VERTICES => run.end = k + 1,
+            _ => {
+                from = start;
+                out.push(k..k + 1);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod shared_chunk_tests {
+    use super::{shared_chunks, MAX_U16_VERTICES};
+
+    #[test]
+    fn runs_stay_within_u16_indices() {
+        assert!(shared_chunks(std::iter::empty()).is_empty());
+        let sizes = [4, 0, MAX_U16_VERTICES - 4, 1, MAX_U16_VERTICES, 0, 30000, 30000, 30000];
+        let mut at = 0;
+        let calls: Vec<_> = sizes.iter().map(|&n| { at += n; (at - n, n) }).collect();
+        assert_eq!(shared_chunks(calls.into_iter()), vec![0..3, 3..4, 4..6, 6..8, 8..9]);
     }
 }
 

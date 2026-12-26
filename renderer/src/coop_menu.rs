@@ -13,10 +13,15 @@ const MODS_BUTTON:&str="Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossS
 const DROPS:[&str;4]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown"];
 /// Each row's label (DROPS order).
 const LABELS:[&str;4]=["DiffLbl","GameModeLbl","PowersLbl","KnowledgeLbl"];
-/// The game type banner's text: Standard or Custom Rules (the host set rules in the editor), and
-/// the match's mods when it has any.
-fn match_label(custom:bool,mods:usize)->String{
-    let kind=if custom{crate::lang::ours("Custom Rules")}else{"Standard".to_owned()};
+/// The game type banner's text: Standard, Custom Rules (the host set rules in the editor) or the
+/// boss of the rules, and the match's mods when it has any.
+fn match_label(rules:Option<&rrbtd6_coop::Challenge>,mods:usize)->String{
+    let kind=match rules{
+        Some(rrbtd6_coop::Challenge{boss:Some(b),..})=>{
+            let name=crate::uitree::game_text(&b.family).unwrap_or_else(||crate::spaced(&b.family));
+            if b.elite{format!("{name} - {}",crate::uitree::game_text("Elite").unwrap_or_else(||"Elite".to_owned()))}else{name}
+        }
+        Some(_)=>crate::lang::ours("Custom Rules"),None=>"Standard".to_owned()};
     match mods{0=>kind,1=>crate::lang::ours_fmt("{0} + 1 Mod",&[&kind]),n=>crate::lang::ours_fmt("{0} + {1} Mods",&[&kind,&n])}
 }
 /// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
@@ -50,6 +55,10 @@ pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
     ];
     NAMES.get(difficulty as usize)?.get(mode as usize).map(|s|s.to_string())
 }
+/// The lobby's difficulty and mode for a game.json mode name (mode_name's inverse).
+pub(crate) fn mode_index(name:&str)->Option<(u8,u8)>{
+    (0..3u8).flat_map(|d|(0..8u8).map(move|m|(d,m))).find(|&(d,m)|mode_name(d,m).as_deref()==Some(name))
+}
 /// game/coop_areas.json's name for the lobby's division.
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
 pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,
@@ -80,7 +89,7 @@ fn update_through_launcher(){
     let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) else{return};
     for name in ["rrbtd6-launcher.exe","rrbtd6-launcher","RustTD6"]{
         let launcher=dir.join(name);
-        if launcher.is_file()&&std::process::Command::new(&launcher).current_dir(&dir).spawn().is_ok(){std::process::exit(0);}
+        if launcher.is_file()&&std::process::Command::new(&launcher).current_dir(&dir).spawn().is_ok(){eprintln!("exit: the launcher updates the game");std::process::exit(0);}
     }
 }
 impl Lobby{
@@ -97,10 +106,10 @@ impl Lobby{
         Self::layout(node);
         let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,loc:Default::default(),template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
-        // Autotest: RRBTD6_COOP_CUSTOM=1 starts with Custom rules (100 starting cash);
+        // Autotest: RRBTD6_COOP_CUSTOM starts with Custom rules (autotest_challenge);
         // RRBTD6_COOP_MODS=id,id with those mods; RRBTD6_CHALLENGE_EDITOR=1 opens the rules editor
         // (screenshots).
-        if autotest_env("RRBTD6_COOP_CUSTOM").is_some(){lobby.challenge=Some(rrbtd6_coop::Challenge{cash:100,..Default::default()});}
+        if let Some(rules)=autotest_challenge(){lobby.challenge=Some(rules);}
         if let Some(ids)=autotest_env("RRBTD6_COOP_MODS"){lobby.mods=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}
         if autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.edit_request=Some(false);}
         lobby.refresh(node);lobby
@@ -131,7 +140,7 @@ impl Lobby{
         if let Some(n)=node.find_mut(&format!("{BASE}/CoopPlayerInfo"))
             && let Some(crate::uitree::Layout::Line{pad,..})=&mut n.layout{pad[2]+=GROW/0.9;}
         // The code clears the eye toggle at its left.
-        if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=60.0;n.rt.size.x-=120.0;}
+        if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=72.0;n.rt.size.x-=144.0;}
         node.set_text(&format!("{SETTINGS}/PowersLbl"), &crate::lang::ours("Powers:"));
         node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), &crate::lang::ours("Monkey Knowledge:"));
         // The settings panel's background, banner and code insert are drawn first (they were
@@ -158,8 +167,7 @@ impl Lobby{
     fn refresh(&mut self,node:&mut Node){
         // The game type banner: Standard or Custom Rules, and the mods (its list isn't
         // interactable: no other game types here, as UpdateButtonStates with one valid type).
-        let custom=self.challenge.is_some();
-        node.set_text(&format!("{GAME_TYPE}/Text"),&match_label(custom,self.mods.len()));
+        node.set_text(&format!("{GAME_TYPE}/Text"),&match_label(self.challenge.as_ref(),self.mods.len()));
         node.set_interactable(&format!("{GAME_TYPE}/CoopGameTypeDropdown"),false);
         node.set_active(&format!("{GAME_TYPE}/CoopGameTypeDropdown/Arrow"),false);
         node.set_active(&format!("{GAME_TYPE}/CoopGameTypeDropdown/Template"),false);
@@ -240,6 +248,12 @@ impl Lobby{
     /// CHIMPS picked (Hard's last built-in mode).
     fn chimps(&self)->bool{self.difficulty==2&&self.mode==MODES[2].len()-1}
     pub fn take_changed(&mut self)->bool{std::mem::take(&mut self.changed)}
+    /// A match set from elsewhere (the boss button's "with friends": the event's mode and rules
+    /// with its boss): false for a mode the lobby has no row for.
+    pub fn set_match(&mut self,mode:&str,challenge:rrbtd6_coop::Challenge)->bool{
+        let Some((d,m))=mode_index(mode) else{return false};
+        self.difficulty=d as usize;self.mode=m as usize;self.challenge=Some(challenge);self.changed=true;true
+    }
     /// The host's Done in the rules editor: the editor's defaults are Standard, anything else
     /// Custom (a mod's game mode is Standard's: Custom rules go back to the plain mode).
     pub(super) fn set_rules(&mut self,rules:rrbtd6_coop::Challenge,mods:Vec<String>){
@@ -256,15 +270,23 @@ impl Lobby{
             if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();self.mods=room.mods.iter().map(|m|m.id.clone()).collect();}
             self.refresh(node);
         }
-        let waiting=session.active()&&session.room.is_none();let failed=session.error;
+        // (Also while the room moves to a new host: Reconnecting... on the wheel.)
+        let waiting=session.active()&&(session.room.is_none()||session.reconnecting&&!session.running);let failed=session.error;
         // Everyone ready (two or more): the game starts on its own (CountdownToGame: the loading
         // wheel with CoopPublicGameStart, no button).
         let starting=!failed&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready));
-        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting);
+        // (A host whose relay service hasn't answered: the room is open and keeps trying.)
+        let relay=!failed&&!starting&&session.relay_waiting&&!session.running;
+        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting||relay);
+        // (A failed join or a closed room: the reason and the button back, no spinner.)
+        node.set_active(&format!("{BASE}/LoadingObject/LoadingGame/Image"),!failed);
+        node.set_active(&format!("{BASE}/SelectionButton/ReadyButton"),!failed);
         self.update_offer=failed&&version_mismatch(&session.status);
         // (The host's reason, then the offer.)
         let status=if self.update_offer{format!("{} {}",crate::lang::ours(&session.status),crate::lang::ours("Click here to update RustTD6 (it restarts)."))}
-            else if starting{self.text("CoopPublicGameStart","Game starting soon ...").to_owned()}else{crate::lang::ours(&session.status)};
+            else if starting{self.text("CoopPublicGameStart","Game starting soon ...").to_owned()}
+            else if relay{crate::lang::ours("Connecting to the relay service... Friends can join once it answers.")}
+            else if failed{crate::coop_lost::plain_reason(&session.status)}else{crate::lang::ours(&session.status)};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),&status);
         let preview=preview();
         node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
@@ -374,6 +396,13 @@ mod tests{
     use super::*;
     use serde_json::json;
     #[test]
+    fn a_boss_rooms_mode_is_a_lobby_row(){
+        assert_eq!(mode_index("Medium"),Some((1,0)));
+        assert_eq!(mode_index("CHIMPS"),Some((2,6)));
+        for d in 0..3u8{for m in 0..7u8{if let Some(n)=mode_name(d,m){assert_eq!(mode_index(&n),Some((d,m)));}}}
+        assert_eq!(mode_index("Medium Sandbox"),None);
+    }
+    #[test]
     fn only_a_version_refusal_offers_the_update(){
         // (The host's refusals: an update offered only when updating this copy is the fix.)
         let host=rrbtd6_coop::Build{app:"0.825".into(),commit:"c".into(),btd6:"58.0".into(),platform:"windows-x86_64".into()};
@@ -416,12 +445,15 @@ mod tests{
         lobby.set_rules(rrbtd6_coop::Challenge::default(),vec!["a".into()]);
         assert!(lobby.challenge.is_none());assert_eq!(lobby.mode,MODES[1].len());
         assert_eq!(lobby.settings("Logs".into()).custom_mode.as_deref(),Some("my_mode"));
-        assert_eq!(match_label(false,lobby.mods.len()),"Standard + 1 Mod");
+        assert_eq!(match_label(lobby.challenge.as_ref(),lobby.mods.len()),"Standard + 1 Mod");
         // Custom rules: no mod mode.
         lobby.set_rules(rrbtd6_coop::Challenge{lives:5,..Default::default()},vec!["a".into(),"b".into()]);
         assert!(lobby.challenge.is_some());assert_eq!(lobby.mode,0);
-        assert_eq!(match_label(true,lobby.mods.len()),"Custom Rules + 2 Mods");
-        assert_eq!(match_label(true,0),"Custom Rules");
+        assert_eq!(match_label(lobby.challenge.as_ref(),lobby.mods.len()),"Custom Rules + 2 Mods");
+        assert_eq!(match_label(lobby.challenge.as_ref(),0),"Custom Rules");
+        // A boss room says its boss.
+        let boss=|elite|rrbtd6_coop::Challenge{boss:Some(rrbtd6_coop::ChallengeBoss{family:"Vortex".into(),elite,rounds:vec![40]}),..Default::default()};
+        assert_eq!([match_label(Some(&boss(false)),0),match_label(Some(&boss(true)),1)],["Vortex","Vortex - Elite + 1 Mod"]);
     }
     /// The host's room, as a guest's lobby receives it: every rule comes through (Custom rules,
     /// mods, a mod's game mode, Powers, Knowledge, closed slots), and what the lobby would send
@@ -485,4 +517,40 @@ mod tests{
         assert_eq!(node.find(&format!("{SETTINGS}/GameModeDropdown/Template/Viewport/Content")).unwrap().children.len(),3);
         assert!(!node.find(&format!("{SETTINGS}/DiffDropdown/Template")).unwrap().active);
     }
+}
+
+/// Autotest: RRBTD6_COOP_CUSTOM's rules. 1: Custom rules with 100 starting cash;
+/// round=<n>[:cash=<n>][:lives=<n>]: from that round.
+/// boss:<family>[:elite][:lives=<n>][:cash=<n>]: that boss on its usual rounds (40, 60...), from
+/// round 40 (the boss at once), with 20000 cash and 100000 lives unless given; :nomk without
+/// Monkey Knowledge.
+pub fn autotest_challenge()->Option<rrbtd6_coop::Challenge>{
+    let v=autotest_env("RRBTD6_COOP_CUSTOM")?;
+    let Some(boss)=v.strip_prefix("boss:") else{
+        // round=<n>[:cash=<n>][:lives=<n>]: plain Custom rules from that round (late-match tests).
+        let mut rules=rrbtd6_coop::Challenge{cash:100,..Default::default()};
+        for part in v.split(':'){match part.split_once('='){
+            Some(("round",n))=>if let Ok(n)=n.parse(){rules.start_round=n;},
+            Some(("cash",n))=>if let Ok(n)=n.parse(){rules.cash=n;},
+            Some(("lives",n))=>if let Ok(n)=n.parse(){rules.lives=n;rules.max_lives=n;},
+            _=>{},
+        }}
+        return Some(rules)
+    };
+    let mut parts=boss.split(':');
+    let family=parts.next().filter(|f|!f.is_empty()).unwrap_or("Bloonarius").to_owned();
+    let mut rules=rrbtd6_coop::Challenge{cash:20000,lives:100000,max_lives:100000,start_round:40,..Default::default()};
+    let mut elite=false;
+    for part in parts{
+        match part.split_once('='){
+            None if part=="elite"=>elite=true,
+            // (nomk: no Monkey Knowledge, for test copies that can't build the room's set.)
+            None if part=="nomk"=>rules.disable_mk=true,
+            Some(("lives",n))=>if let Ok(n)=n.parse(){rules.lives=n;rules.max_lives=n;},
+            Some(("cash",n))=>if let Ok(n)=n.parse(){rules.cash=n;},
+            _=>{},
+        }
+    }
+    rules.boss=Some(rrbtd6_coop::ChallengeBoss{family,elite,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec()});
+    Some(rules)
 }

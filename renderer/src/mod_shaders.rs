@@ -497,7 +497,7 @@ pub struct Shaders {
     pub uniforms: Vec<String>,
 }
 /// A data texture: `name`, `size` `[width, height]` (`[n]` = `[n, 1]`), `filter` nearest / linear.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct DataDecl {
     pub name: String,
@@ -517,17 +517,18 @@ pub const MAX_UNIFORMS: usize = 8;
 /// callback so no state outside the call decides a status).
 pub const CALL_BYTES: usize = 64 * 1024;
 /// A target's hook files, under the mod's `assets/` (`<folder>/<file>.glsl`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct Hooks {
     pub fragment: String,
     /// Vertex hooks were removed (2026-12-10): read only so `validate` can refuse an old manifest
     /// that names one, saying why, instead of a bare "unknown field".
     #[serde(default, skip_serializing)]
+    #[snap(skip = "always None: a manifest with one is refused")]
     pub vertex: Option<serde::de::IgnoredAny>,
 }
 /// One enabled mod's hooks as a match loads them (`GameData::mod_shaders`, in load order).
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 pub struct Decl {
     pub owner: String,
     pub name: String,
@@ -1072,12 +1073,12 @@ pub fn draw_post(tex: &macroquad::texture::Texture2D, w: f32, h: f32) -> bool {
 
 #[allow(dead_code)] // from the fork; nothing reads it yet
 /// One data texture's staging copy and the texel range marked for upload (first, last).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rrbtd6_snap::Snap)]
 pub struct Tex { pub w: u32, pub h: u32, pub bytes: Vec<u8>, pub dirty: Option<(u32, u32)>, pub linear: bool }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct ModData { pub tex: Vec<Tex>, pub uniforms: [[f32; 4]; MAX_UNIFORMS] }
 /// Every mod's staging copies, by mod id. Shared by the game and its display copies.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, rrbtd6_snap::Snap)]
 pub struct Staging { pub mods: BTreeMap<String, ModData> }
 pub type Shared = std::sync::Arc<std::sync::Mutex<Staging>>;
 

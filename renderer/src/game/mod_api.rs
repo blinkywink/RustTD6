@@ -183,7 +183,7 @@ impl Game {
                 e.frames_left = frames;
                 e.total = frames;
             } else {
-                b.effects.push(Effect { glue: 0,
+                b.effects.push(Effect { mutr: 0, orig: 0, model: 0, glue: 0,
                     kind: EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0, tm: None },
                     id: slow.id.clone().into(),
                     frames_left: frames,

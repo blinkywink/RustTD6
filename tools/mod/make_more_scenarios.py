@@ -31,6 +31,7 @@ def put(fam, s):
     s.setdefault("seed", 777127); s.setdefault("quit", True); s.setdefault("difficulty", "Hard")
     s.setdefault("mode", "Clicks"); s.setdefault("cash", 10000000); s.setdefault("spec_index", True)
     s.setdefault("ability_auto", True); s.setdefault("frames", 3600)
+    if s.get("mk") and s["mode"] == "Clicks": s["mode"] = "Standard"  # CHIMPS plays without knowledge
     d = os.path.join(OUT, fam); os.makedirs(d, exist_ok=True)
     json.dump(s, open(os.path.join(d, s["name"] + ".json"), "w")); n[fam] += 1
 

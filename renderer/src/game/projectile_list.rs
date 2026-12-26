@@ -30,7 +30,7 @@ impl End {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, rrbtd6_snap::Snap)]
 pub struct Projectiles {
     list: Vec<Projectile>,
     /// Projectiles removed since the last drain, with their reason, in order (at most `MAX_NOTES`,
@@ -38,6 +38,9 @@ pub struct Projectiles {
     /// they are dropped as each step starts. Always kept (a push per removal), so no removal can
     /// miss them, whatever state the mod runtime is in.
     pub(crate) ends: Vec<(u64, u8)>,
+    /// Whether some projectile here has an `on_interval` (`any_interval`); None: look.
+    #[snap(skip = "looked up again when missing")]
+    interval: Option<bool>,
     /// (Tests: the source lines of the removals that recorded something, and how many.)
     #[cfg(test)]
     pub(crate) sites: std::collections::BTreeMap<u32, usize>,
@@ -61,14 +64,30 @@ impl<'a> IntoIterator for &'a mut Projectiles {
 }
 impl Projectiles {
     pub fn with_capacity(n: usize) -> Self { Self { list: Vec::with_capacity(n), ..Self::default() } }
-    pub fn push(&mut self, p: Projectile) { self.list.push(p); }
-    pub fn extend(&mut self, ps: impl IntoIterator<Item = Projectile>) { self.list.extend(ps); }
+    pub fn push(&mut self, p: Projectile) {
+        if p.spec.on_interval.is_some() { self.interval = Some(true); }
+        self.list.push(p);
+    }
+    pub fn extend(&mut self, ps: impl IntoIterator<Item = Projectile>) {
+        self.interval = None;
+        self.list.extend(ps);
+    }
+    /// Whether some projectile may have an `on_interval` model (yes also a while after the last one went).
+    /// RRBTD6_SHOVER_CHECK compares a no with a fresh look.
+    pub fn any_interval(&mut self) -> bool {
+        let look = |l: &[Projectile]| l.iter().any(|p| p.spec.on_interval.is_some());
+        let any = *self.interval.get_or_insert_with(|| look(&self.list));
+        if !any && env_flag!("RRBTD6_SHOVER_CHECK") { assert!(!look(&self.list), "any_interval"); }
+        any
+    }
+    /// A projectile here has another model, or a new frame's look is due.
+    pub fn interval_again(&mut self) { self.interval = None; }
 
     #[track_caller]
     #[inline]
     fn note(&mut self, p: &Projectile, why: End) {
         note(&mut self.ends, p, why);
-        #[cfg(test)] { *self.sites.entry(std::panic::Location::caller().line()).or_default() += 1; }
+        #[cfg(test)] { *self.sites.entry(std::panic::Location::caller().line()).or_default() += 1; dbg_removed(p, why); }
     }
     #[track_caller]
     pub fn remove(&mut self, i: usize, why: End) -> Projectile {
@@ -93,7 +112,10 @@ impl Projectiles {
         let mut n = 0usize;
         self.list.retain_mut(|p| {
             let k = keep(p);
-            if !k { note(ends, p, why); n += 1; }
+            if !k {
+                note(ends, p, why); n += 1;
+                #[cfg(test)] if dbg_uid() == Some(p.uid) { eprintln!("DBGREM uid {} {} {why:?} line {line} pierce {} left {} at {:?}", p.uid, p.spec.pid, p.pierce, p.frames_left, p.pos); }
+            }
             k
         });
         #[cfg(test)] if n > 0 { *self.sites.entry(line).or_default() += n; }
@@ -103,7 +125,7 @@ impl Projectiles {
     pub fn truncate(&mut self, len: usize, why: End) {
         for k in len..self.list.len() {
             note(&mut self.ends, &self.list[k], why);
-            #[cfg(test)] { *self.sites.entry(std::panic::Location::caller().line()).or_default() += 1; }
+            #[cfg(test)] { *self.sites.entry(std::panic::Location::caller().line()).or_default() += 1; dbg_removed(&self.list[k], why); }
         }
         self.list.truncate(len);
     }
@@ -113,4 +135,16 @@ impl Projectiles {
 #[inline]
 fn note(ends: &mut Vec<(u64, u8)>, p: &Projectile, why: End) {
     if ends.len() < MAX_NOTES { ends.push((p.uid, why.code(p))); }
+}
+
+/// (Tests) `DBGREM=<uid>`: prints which source line takes that projectile out of the list.
+#[cfg(test)]
+fn dbg_uid() -> Option<u64> {
+    static U: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *U.get_or_init(|| std::env::var("DBGREM").ok().and_then(|v| v.parse().ok()))
+}
+#[cfg(test)]
+#[track_caller]
+fn dbg_removed(p: &Projectile, why: End) {
+    if dbg_uid() == Some(p.uid) { eprintln!("DBGREM uid {} {} {why:?} line {}", p.uid, p.spec.pid, std::panic::Location::caller().line()); }
 }

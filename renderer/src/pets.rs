@@ -116,7 +116,7 @@ impl MapAreas {
 }
 
 /// AreaModel.IsPointInside: in the outline, in none of the holes (game.rs in_area / point_in_poly).
-fn in_area(p: [f32; 2], a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)) -> bool {
+pub(crate) fn in_area(p: [f32; 2], a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)) -> bool {
     point_in_poly(p, &a.0) && !a.1.iter().any(|h| point_in_poly(p, h))
 }
 
@@ -165,7 +165,7 @@ fn poly_intersects_closest(poly: &[[f32; 2]], s: [f32; 2], t: [f32; 2]) -> Optio
 
 /// Area.IntersectsClosest (VERIFIED-DECOMP @0x180f48fd0): the outline's closest hit, then any hole's
 /// closer one.
-fn area_intersects_closest(a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>), s: [f32; 2], t: [f32; 2]) -> Option<[f32; 2]> {
+pub(crate) fn area_intersects_closest(a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>), s: [f32; 2], t: [f32; 2]) -> Option<[f32; 2]> {
     let d2 = |h: [f32; 2]| (h[0] - s[0]).powi(2) + (h[1] - s[1]).powi(2);
     let mut best = poly_intersects_closest(&a.0, s, t);
     for hole in &a.1 {
@@ -185,7 +185,7 @@ fn area_intersects(a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>), s: [f32; 2], t: [f32
 
 /// Math.FindIntersectionLineCircle (VERIFIED-DECOMP @0x180f1efb0): (code, first point). Code 1: both
 /// solutions on the segment, 2: only the first, 3: only the second, 0: neither.
-fn line_circle(s: [f32; 2], t: [f32; 2], c: [f32; 2], r: f32) -> (u8, [f32; 2]) {
+pub(crate) fn line_circle(s: [f32; 2], t: [f32; 2], c: [f32; 2], r: f32) -> (u8, [f32; 2]) {
     let d = [t[0] - s[0], t[1] - s[1]];
     let f = [s[0] - c[0], s[1] - c[1]];
     let a = d[0] * d[0] + d[1] * d[1];

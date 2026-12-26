@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static INBOX: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static WAITING: AtomicBool = AtomicBool::new(false);
 
-fn push(event: Event) {
+pub(super) fn push(event: Event) {
     let mut inbox = INBOX.lock().unwrap_or_else(|e| e.into_inner());
     add(&mut inbox, event);
     WAITING.store(true, Ordering::Release);
@@ -48,6 +48,8 @@ pub fn start() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         if std::env::var_os("RRBTD6_NO_GAMEPAD").is_some() { return; }
+        #[cfg(windows)]
+        let _ = std::thread::Builder::new().name("controllers-windows".into()).spawn(|| super::device_windows::run(push, |ids| left_out(Some(ids))));
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         if let Err(error) = std::thread::Builder::new().name("controllers".into()).spawn(backend::run) {
             eprintln!("controllers: {error}");
@@ -69,6 +71,13 @@ fn ignored(ids: Option<(u16, u16)>, ignore: Option<&str>, except: Option<&str>) 
     let Some(ids) = ids else { return false };
     ignore.is_some_and(|v| parse_ids(v).contains(&ids))
         || except.map(parse_ids).is_some_and(|keep| !keep.is_empty() && !keep.contains(&ids))
+}
+
+/// The same with what Steam set for this run.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn left_out(ids: Option<(u16, u16)>) -> bool {
+    let env = |name: &str| std::env::var(name).ok();
+    ignored(ids, env("SDL_GAMECONTROLLER_IGNORE_DEVICES").as_deref(), env("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").as_deref())
 }
 
 /// Whether this is something held in two hands and not a flight stick, a throttle, pedals or a wheel:
@@ -107,10 +116,8 @@ mod backend {
     }
 
     fn skip(gilrs: &Gilrs, id: GamepadId) -> bool {
-        let env = |name: &str| std::env::var(name).ok();
         let pad = gilrs.gamepad(id);
-        super::ignored(pad.vendor_id().zip(pad.product_id()),
-            env("SDL_GAMECONTROLLER_IGNORE_DEVICES").as_deref(), env("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").as_deref())
+        super::left_out(pad.vendor_id().zip(pad.product_id()))
     }
 
     fn connected(gilrs: &Gilrs, id: GamepadId) {

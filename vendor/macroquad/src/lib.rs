@@ -68,6 +68,7 @@ pub mod experimental;
 pub mod prelude;
 
 pub mod telemetry;
+pub mod frame_parts;
 
 mod error;
 
@@ -401,6 +402,7 @@ impl Context {
 
     fn begin_frame(&mut self) {
         telemetry::begin_gpu_query("GPU");
+        frame_parts::begin();
 
         self.ui_context.process_input();
 
@@ -411,6 +413,7 @@ impl Context {
     }
 
     fn end_frame(&mut self) {
+        let submit_began = miniquad::date::now();
         crate::experimental::scene::update();
 
         self.perform_render_passes();
@@ -420,6 +423,7 @@ impl Context {
         self.gl.draw(get_quad_context(), screen_mat);
 
         get_quad_context().commit_frame();
+        frame_parts::end(submit_began);
 
         #[cfg(one_screenshot)]
         {
@@ -509,6 +513,21 @@ fn get_quad_context() -> &'static mut dyn miniquad::RenderingBackend {
     }
 
     unsafe { &mut *CONTEXT.as_mut().unwrap().quad_context }
+}
+
+/// Made-up input for automatic runs (RustTD6): queued, and handled at the start of the next frame
+/// as the window's own events are.
+pub mod autotest {
+    #[derive(Clone, Copy)]
+    pub enum Input {
+        Move(f32, f32),
+        Button { right: bool, down: bool },
+        Key { key: miniquad::KeyCode, down: bool },
+    }
+    pub(crate) static QUEUE: std::sync::Mutex<Vec<Input>> = std::sync::Mutex::new(Vec::new());
+    pub fn push(input: Input) {
+        if let Ok(mut q) = QUEUE.lock() { q.push(input); }
+    }
 }
 
 struct Stage {
@@ -767,6 +786,24 @@ impl EventHandler for Stage {
                 get_context().begin_frame();
             }
 
+            let queued = autotest::QUEUE.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+            for input in queued {
+                let (x, y) = {
+                    let m = get_context().mouse_position;
+                    (m.x, m.y)
+                };
+                match input {
+                    autotest::Input::Move(x, y) => self.mouse_motion_event(x, y),
+                    autotest::Input::Button { right, down } => {
+                        let b = if right { miniquad::MouseButton::Right } else { miniquad::MouseButton::Left };
+                        if down { self.mouse_button_down_event(b, x, y) } else { self.mouse_button_up_event(b, x, y) }
+                    }
+                    autotest::Input::Key { key, down } => {
+                        if down { self.key_down_event(key, Default::default(), false) } else { self.key_up_event(key, Default::default()) }
+                    }
+                }
+            }
+
             fn maybe_unwind(unwind: bool, f: impl FnOnce() + Sized + panic::UnwindSafe) -> bool {
                 if unwind {
                     panic::catch_unwind(f).is_ok()
@@ -802,6 +839,7 @@ impl EventHandler for Stage {
             }
             get_context().frame_time = date::now() - get_context().last_frame_time;
             get_context().last_frame_time = date::now();
+            crate::time::fixed_clock_tick();
 
             // glFinish waits until the drawing is done. See https://registry.khronos.org/OpenGL-Refpages/gl4/html/glFinish.xhtml.
             // Some drivers do this by a busy loop which increases CPU usage to close to 100%.
@@ -866,6 +904,9 @@ impl EventHandler for Stage {
         if context.prevent_quit_event {
             miniquad::window::cancel_quit();
             context.quit_requested = true;
+        } else {
+            // RustTD6: a log that stops here says why.
+            eprintln!("exit: the window was closed");
         }
     }
 }

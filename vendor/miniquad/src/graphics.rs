@@ -333,6 +333,42 @@ pub mod gpu_mem {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     pub static TEXTURES: AtomicUsize = AtomicUsize::new(0);
     pub static BUFFERS: AtomicUsize = AtomicUsize::new(0);
+    /// Set by the memory report: how much the process grew during each kind of graphics call (`Grown`).
+    pub static WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static GROWN: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, isize)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    #[cfg(windows)]
+    fn committed() -> usize {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(process: isize, counters: *mut [usize; 9], size: u32) -> i32;
+        }
+        // (PROCESS_MEMORY_COUNTERS: two u32, then eight sizes, the seventh PagefileUsage.)
+        let mut c = [0usize; 9];
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, 72) };
+        c[7]
+    }
+    #[cfg(not(windows))]
+    fn committed() -> usize { 0 }
+    /// RRBTD6_MEM_TEXTURES=1 with the report: every texture as it is made, and the rarer graphics calls with the memory outside our allocator before and after (KB, from `OUTSIDE`).
+    pub static OUTSIDE: std::sync::OnceLock<fn() -> usize> = std::sync::OnceLock::new();
+    pub fn trace(kind: &str, w: u32, h: u32, bytes: usize) {
+        if let Some(f) = OUTSIDE.get() { eprintln!("gltrace {kind} {w} {h} {bytes} {}", f() >> 10); }
+    }
+    pub struct Grown(&'static str, usize, Option<usize>);
+    pub fn watch(kind: &'static str) -> Option<Grown> { WATCH.load(Relaxed).then(|| Grown(kind, committed(), OUTSIDE.get().filter(|_| !matches!(kind, "draws" | "buffer updates" | "buffers replaced" | "pass start" | "pass end")).map(|f| f()))) }
+    impl Drop for Grown {
+        fn drop(&mut self) {
+            if let (Some(b), Some(f)) = (self.2, OUTSIDE.get()) { eprintln!("glcall {} {} {}", b >> 10, f() >> 10, self.0); }
+            let by = committed() as isize - self.1 as isize;
+            let mut g = GROWN.lock().unwrap();
+            let e = g.entry(self.0).or_default();
+            e.0 += 1;
+            e.1 += by;
+        }
+    }
+    /// Per kind of call: (calls, bytes the process grew during them).
+    pub fn grown() -> Vec<(&'static str, usize, isize)> { GROWN.lock().unwrap().iter().map(|(k, v)| (*k, v.0, v.1)).collect() }
     static SIZES: std::sync::Mutex<Option<std::collections::HashMap<u32, (usize, u32, u32, bool)>>> = std::sync::Mutex::new(None);
     pub fn texture(raw: u32, bytes: usize, w: u32, h: u32) {
         let mut m = SIZES.lock().unwrap();
@@ -1341,6 +1377,11 @@ pub trait RenderingBackend {
     fn new_buffer(&mut self, type_: BufferType, usage: BufferUsage, data: BufferSource)
         -> BufferId;
     fn buffer_update(&mut self, buffer: BufferId, data: BufferSource);
+    /// (rrbtd6) Gives a stream buffer new contents of any size. OpenGL replaces its storage, so
+    /// the driver needn't wait for draws that still read the old; elsewhere a plain update.
+    fn buffer_replace(&mut self, buffer: BufferId, data: BufferSource) {
+        self.buffer_update(buffer, data);
+    }
 
     /// Size of buffer in bytes.
     /// For 1 element, u16 buffer this will return 2.

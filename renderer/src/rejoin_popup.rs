@@ -54,7 +54,7 @@ impl RejoinPopup {
             return;
         }
         self.decided = true;
-        if std::env::var_os("RRBTD6_AUTOTEST").is_none() {
+        if std::env::var_os("RRBTD6_AUTOTEST").is_none() || test_rejoin() {
             self.opened_at = Some(get_time());
         }
     }
@@ -101,7 +101,7 @@ impl RejoinPopup {
         draw_tree(n, full, ctx);
         let choice = if k < 1.0 {
             None
-        } else if n.clicked(&format!("{LAYOUT}/Buttons/ConfirmButton")) || is_key_pressed(KeyCode::Enter) {
+        } else if n.clicked(&format!("{LAYOUT}/Buttons/ConfirmButton")) || is_key_pressed(KeyCode::Enter) || test_rejoin() && get_time() - opened > 3.0 {
             Some(RejoinChoice::Rejoin)
         } else if n.clicked(&format!("{LAYOUT}/Buttons/CancelButton")) || is_key_pressed(KeyCode::Escape) {
             Some(RejoinChoice::No)
@@ -114,4 +114,10 @@ impl RejoinPopup {
         block_input(choice.is_none());
         choice
     }
+}
+
+/// Test only (RRBTD6_AUTOTEST with RRBTD6_COOP_TEST_REJOIN=1): the offer opens as it would for a
+/// player and is answered Rejoin 3 s later (screenshots of a whole leave-and-rejoin round).
+fn test_rejoin() -> bool {
+    std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var("RRBTD6_COOP_TEST_REJOIN").is_ok_and(|v| v.trim() == "1")
 }

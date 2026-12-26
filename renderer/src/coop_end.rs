@@ -15,8 +15,21 @@ use macroquad::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 
-const SCREEN: &str = "Canvas/CoopVictoryScreen";
-const CONTROLLER: &str = "CoopVictoryAnimatorOverride";
+/// CoopVictoryUI's and BossCoopVictoryUI's (a boss game's win: BossVictoryScreen) screen and
+/// Animator controller.
+const SCREENS: [&str; 2] = ["Canvas/CoopVictoryScreen", "Canvas/BossCoopVictoryScreen"];
+const CONTROLLERS: [&str; 2] = ["CoopVictoryAnimatorOverride", "BossCoopVictoryOverrideController"];
+/// BossCoopVictoryOverrideController's clip standing in for each of CoopVictoryAnimatorOverride's
+/// (both over Victory, in the same states).
+fn boss_clip(clip: &str) -> &str {
+    match clip {
+        "CoopStatsIn" => "BossCoopStatsIn",
+        "CoopStatsOut" => "BossCoopStatsOut",
+        "CoopFreeplayOut" => "BossCoopFreeplayOut",
+        "CoopFreeplayIn" => "BossCoopFreeplayIn",
+        c => c,
+    }
+}
 /// ServerEvents.Coop.freeplayTimer (online/events.json): seconds before Freeplay can be pressed.
 const FREEPLAY_TIMER: f64 = 5.0;
 
@@ -46,12 +59,19 @@ pub struct CoopEndView {
     pub reward: u64,
 }
 
-pub struct CoopEndScreen {
+/// One of the two scenes.
+struct Scene {
     node: Option<Node>,
     pristine: Option<Node>,
     runtime: serde_json::Value,
     /// CalloutUiData by calloutId, the last of each (GetComponentsInChildren, last match wins).
     callout_ui: HashMap<u32, (String, String, Option<String>)>,
+}
+
+pub struct CoopEndScreen {
+    /// CoopVictoryUI, BossCoopVictoryUI; `boss` picks one when the screen opens.
+    scenes: [Scene; 2],
+    boss: bool,
     /// The playing state (clip, since when, what its end does), the callouts picked when it
     /// opened, when the freeplay page came in, and whether Freeplay was pressed.
     state: (&'static str, f64, Option<MenuAction>),
@@ -62,31 +82,50 @@ pub struct CoopEndScreen {
 
 impl CoopEndScreen {
     pub fn load(root: &Path, dir: &Path) -> Self {
-        let path = dir.join("CoopVictoryUI.json");
-        let mut node = crate::menus::scene(&path);
-        if let Some(n) = node.as_mut() {
-            // Neither golden bloons nor Monkey Teams are in this game (DEVIATIONS.md); the callout
-            // data is only data.
-            for p in ["CalloutData", "Container/FreeplayBackground/GoldenBloonContainer", "Container/FreeplayBackground/MonkeyTeamsContainer"] {
-                n.set_active(&format!("{SCREEN}/{p}"), false);
+        let scene = |name: &str, hide: &[&str], screen: &str| {
+            let path = dir.join(format!("{name}.json"));
+            let mut node = crate::menus::scene(&path);
+            if let Some(n) = node.as_mut() {
+                for p in hide {
+                    n.set_active(&format!("{screen}/{p}"), false);
+                }
             }
-        }
+            Scene {
+                pristine: node.clone(),
+                node,
+                runtime: std::fs::read_to_string(root.join(format!("ui/runtime/{name}.json"))).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+                callout_ui: crate::menus::callout_ui(&path, true),
+            }
+        };
         Self {
-            pristine: node.clone(),
-            node,
-            runtime: std::fs::read_to_string(root.join("ui/runtime/CoopVictoryUI.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
-            callout_ui: crate::menus::callout_ui(&path, true),
+            scenes: [
+                // Neither golden bloons nor Monkey Teams are in this game (DEVIATIONS.md); the
+                // callout data is only data.
+                scene("CoopVictoryUI", &["CalloutData", "Container/FreeplayBackground/GoldenBloonContainer", "Container/FreeplayBackground/MonkeyTeamsContainer"], SCREENS[0]),
+                // The boss event's online parts (its leaderboard, rewards and claim); Play Again
+                // only for one player (BossVictoryScreen.CanPlayAgain); no freeplay after a boss.
+                scene("BossCoopVictoryUI", &["CalloutData", "Container/FreeplayBackground/LeaderboardsGroup", "Container/FreeplayBackground/Buttons/LeaderboardBtn",
+                    "Container/FreeplayBackground/LoadingImg", "Container/FreeplayBackground/Rewards", "Container/FreeplayBackground/ClaimedBanner",
+                    "Container/FreeplayBackground/Buttons/PlayAgain", "Container/FreeplayBackground/ConfirmInfo"], SCREENS[1]),
+            ],
+            boss: false,
             state: ("", 0.0, None),
             picks: Vec::new(),
             freeplay_at: None,
             pressed: false,
         }
     }
-    pub fn available(&self) -> bool {
-        self.node.is_some()
+    /// (Autotests: the opening clip `t` seconds in.)
+    pub fn rewind(&mut self, t: f64) {
+        self.state.1 -= t;
     }
-    /// Opens on the stats (CoopVictoryScreen.Open), or on the freeplay page when back from Review Map.
-    pub fn open(&mut self, reopen: bool) {
+    pub fn available(&self) -> bool {
+        self.scenes[0].node.is_some()
+    }
+    /// Opens on the stats (CoopVictoryScreen.Open), or on the freeplay page when back from Review
+    /// Map; a boss game's win (when exported) in BossCoopVictoryUI.
+    pub fn open(&mut self, reopen: bool, boss: bool) {
+        self.boss = boss && self.scenes[1].node.is_some();
         self.state = (if reopen { "CoopFreeplayIn" } else { "CoopStatsIn" }, get_time(), None);
         if reopen { self.freeplay_at.get_or_insert(get_time()); } else { self.freeplay_at = None; self.pressed = false; self.picks.clear(); }
     }
@@ -104,14 +143,17 @@ impl Hud {
         let now = get_time();
         let sc = &mut self.menus.coop_end;
         if sc.state.0.is_empty() {
-            sc.open(false);
+            sc.open(false, game.boss_game.is_some());
         }
         // CalloutManager: built when the screen opens, from GameModel.randomSeed.
         if sc.picks.is_empty() {
             let sessions: Vec<(u8, CoopSession)> = view.players.iter().map(|p| (p.slot + 1, p.session)).collect();
             sc.picks = crate::callouts::coop_pick(&sessions, &game.difficulty, game.freeplay_seed);
         }
-        let len = |clip: &str| crate::menus::end_clip_len(&sc.runtime, CONTROLLER, clip) as f64;
+        let b = sc.boss as usize;
+        let (screen, controller) = (SCREENS[b], CONTROLLERS[b]);
+        let real = |clip: &'static str| if b == 1 { boss_clip(clip) } else { clip };
+        let len = |clip: &'static str| crate::menus::end_clip_len(&sc.scenes[b].runtime, controller, real(clip)) as f64;
         let (clip, began, then) = sc.state;
         if clip == "CoopStatsOut" && now - began >= len(clip) {
             sc.state = ("CoopFreeplayIn", began + len(clip), None);
@@ -125,23 +167,31 @@ impl Hud {
         let loc = &self.menus.loc;
         let text = |key: &str| loc.get(key).cloned().unwrap_or_else(|| key.to_string());
         let sprites = &mut self.sprites;
-        let Some(n) = sc.node.as_mut() else { return out };
-        if let Some(pristine) = &sc.pristine {
-            crate::menus::reset_animated(n, pristine, &sc.runtime, CONTROLLER);
+        let scene = &mut sc.scenes[b];
+        let Some(n) = scene.node.as_mut() else { return out };
+        if let Some(pristine) = &scene.pristine {
+            crate::menus::reset_animated(n, pristine, &scene.runtime, controller);
         }
-        crate::frontend::apply_animation(n, &sc.runtime, CONTROLLER, clip, Some((now - began) as f32));
-        crate::frontend::apply_animation(n, &sc.runtime, "CoopPlayerStats", "PlayerStatsIn", Some((now - began) as f32));
+        crate::frontend::apply_animation(n, &scene.runtime, controller, real(clip), Some((now - began) as f32));
+        crate::frontend::apply_animation(n, &scene.runtime, "CoopPlayerStats", "PlayerStatsIn", Some((now - began) as f32));
+        if b == 1 && let Some(bg) = &game.boss_game {
+            // BossVictoryScreen.Open: bossIcon = BossData's normal / elite DefeatPortrait;
+            // defeatedBossTxt = Format("BossDefeated", the BossType's name).
+            let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
+            n.set_sprite(&format!("{screen}/Container/BossIcon"), portrait);
+            n.set_text(&format!("{screen}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+        }
         let stats_page = matches!(clip, "CoopStatsIn" | "CoopStatsOut");
         let callout_of = |slot: u8| sc.picks.iter().find(|p| p.0 == slot + 1).map(|p| (p.1, p.2)).unwrap_or((PARTICIPANT_AWARD, 0.0));
         for i in 0..4u8 {
             let player = view.players.iter().find(|p| p.slot == i);
             // CoopPlayerStatsPanel.Initialise.
-            let panel = format!("{SCREEN}/Container/StatsBackground/CoopPlayerStats/CoopPlayer_{}", i + 1);
+            let panel = format!("{screen}/Container/StatsBackground/CoopPlayerStats/CoopPlayer_{}", i + 1);
             n.set_active(&panel, player.is_some());
             // CoopPlayerPanelFreeplay.Initialise and its ribbon and confirm panels.
-            let info = format!("{SCREEN}/Container/FreeplayBackground/CoopPlayerInfo/CoopPlayer_{}/Player{}", i + 1, i + 1);
-            let ribbon = format!("{SCREEN}/Container/FreeplayBackground/CoopPlayerRibbons/Ribbon_{}", i + 1);
-            let confirm = format!("{SCREEN}/Container/FreeplayBackground/ConfirmInfo/ConfirmPlayer{}", i + 1);
+            let info = format!("{screen}/Container/FreeplayBackground/CoopPlayerInfo/CoopPlayer_{}/Player{}", i + 1, i + 1);
+            let ribbon = format!("{screen}/Container/FreeplayBackground/CoopPlayerRibbons/Ribbon_{}", i + 1);
+            let confirm = format!("{screen}/Container/FreeplayBackground/ConfirmInfo/ConfirmPlayer{}", i + 1);
             n.set_active(&info, player.is_some());
             let Some(p) = player else {
                 n.set_active(&ribbon, false);
@@ -150,7 +200,7 @@ impl Hud {
             };
             let (callout, value) = callout_of(i);
             let enabled = callout != PARTICIPANT_AWARD;
-            let ui = sc.callout_ui.get(&callout).cloned();
+            let ui = scene.callout_ui.get(&callout).cloned();
             stats_panel(n, &panel, p, view.me, enabled, ui.as_ref(), value, game, sprites, &text);
             // The freeplay page's player panel: name, rank, their best co-op medal, hero, banner.
             n.set_text(&format!("{info}/Name"), &p.name);
@@ -190,7 +240,7 @@ impl Hud {
             }
         }
         // The rewards: the win's Monkey Money.
-        if let (Some(template), Some(panel)) = (&self.menus.trophy_loot, n.find_mut(&format!("{SCREEN}/Container/FreeplayBackground/Rewards/LootPanel"))) {
+        if let (Some(template), Some(panel)) = (&self.menus.trophy_loot, n.find_mut(&format!("{screen}/Container/FreeplayBackground/Rewards/LootPanel"))) {
             panel.children.retain(|c| c.name != "TrophyReward");
             if view.reward > 0 {
                 let mut item = template.clone();
@@ -198,27 +248,28 @@ impl Hud {
                 panel.children.push(item);
             }
         }
-        n.set_active(&format!("{SCREEN}/Container/FreeplayBackground/Rewards"), view.reward > 0);
+        n.set_active(&format!("{screen}/Container/FreeplayBackground/Rewards"), view.reward > 0 && b == 0);
         // Freeplay: pressable once the timer has filled (and not pressed already).
         let waited = sc.freeplay_at.map_or(0.0, |t| now - t);
         // (No freeplay after a mod's `end_match`: the button goes.)
-        let ready = waited >= FREEPLAY_TIMER && !sc.pressed && game.match_result.is_none();
-        let button = format!("{SCREEN}/Container/FreeplayBackground/Buttons/FreeplayButton");
-        n.set_active(&button, game.match_result.is_none());
+        let ready = waited >= FREEPLAY_TIMER && !sc.pressed && game.match_result.is_none() && b == 0;
+        let button = format!("{screen}/Container/FreeplayBackground/Buttons/FreeplayButton");
+        n.set_active(&button, game.match_result.is_none() && b == 0);
         n.set_interactable(&button, ready);
         if let Some(i) = n.find_mut(&format!("{button}/Timer")).and_then(|t| t.img.as_mut()) {
             i.fill_amount = if waited < FREEPLAY_TIMER && !sc.pressed { (waited / FREEPLAY_TIMER) as f32 } else { 0.0 };
         }
         let mut state = sc.state;
         if stats_page {
-            if clip == "CoopStatsIn" && n.clicked(&format!("{SCREEN}/Container/Buttons/NextButton")) {
+            let next = if b == 1 { "Container/StatsBackground/Buttons/NextButton" } else { "Container/Buttons/NextButton" };
+            if clip == "CoopStatsIn" && n.clicked(&format!("{screen}/{next}")) {
                 state = ("CoopStatsOut", now, None);
             }
         } else if clip == "CoopFreeplayIn" {
-            if n.clicked(&format!("{SCREEN}/Container/FreeplayBackground/Buttons/HomeButton")) {
+            if n.clicked(&format!("{screen}/Container/FreeplayBackground/Buttons/HomeButton")) {
                 out.push(MenuAction::Home);
             }
-            if n.clicked(&format!("{SCREEN}/Container/FreeplayBackground/Buttons/ReviewMapBtn")) {
+            if n.clicked(&format!("{screen}/Container/FreeplayBackground/Buttons/ReviewMapBtn")) {
                 state = ("CoopFreeplayOut", now, Some(MenuAction::ReviewMap));
             }
             if ready && n.clicked(&button) {

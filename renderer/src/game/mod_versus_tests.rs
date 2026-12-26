@@ -774,6 +774,7 @@ fn mod_versus_lanes_example_rhai() {
 /// The Wasm twin (`src/lib.rs`), when built (`cargo build --release --target
 /// wasm32-unknown-unknown` there, then `modsdk.py build`).
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_lanes_example_wasm() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes"));
@@ -821,6 +822,7 @@ fn twin_data(root: &std::path::Path, scripts: bool) -> crate::data::GameData {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn twin_lanes_registers_validates_and_needs_its_model() {
     let root = twin_root("catalog", true);
     let maps = crate::mod_maps::catalog(&root);
@@ -837,6 +839,7 @@ fn twin_lanes_registers_validates_and_needs_its_model() {
 /// Two tracks; each side of the arena is nearer its own lane; the middle strip and the tracks
 /// hold no tower.
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn twin_lanes_geometry_and_placement() {
     let root = twin_root("geometry", true);
@@ -867,6 +870,7 @@ fn twin_lanes_geometry_and_placement() {
 /// The example's Wasm module on its own map, installed from the built mod: the same match as on
 /// Infernal (panels, own-side placing, sends, faked lives, `end_match`), the peers agreeing.
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn twin_lanes_plays_the_versus_match() {
     let root = twin_root("play", true);
@@ -915,6 +919,7 @@ fn lanes_wasm() -> Definition {
 #[test]
 fn versus_lanes_match_on_stand_in_data_rhai() { versus_lanes_on(lanes_rhai(), stand_in_pair, false); }
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn versus_lanes_match_on_stand_in_data_wasm() { versus_lanes_on(lanes_wasm(), stand_in_pair, false); }
 
 /// What a player's panel says (every text in its tree).
@@ -933,6 +938,7 @@ fn panel_text(g: &Game, player: u8) -> String {
     out.join(" | ")
 }
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn party_parade_send_only_damages_the_opposing_lane() {
     for script in [lanes_wasm(), lanes_rhai()] {
@@ -1004,12 +1010,14 @@ fn versus_lanes_rules(script: Definition) -> Vec<String> {
     log
 }
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn versus_lanes_rules_on_stand_in_data() {
     let (rhai, wasm) = (versus_lanes_rules(lanes_rhai()), versus_lanes_rules(lanes_wasm()));
     assert_eq!(rhai, wasm, "the twins play the same match");
 }
 /// Everyone out in the same second: the most lives left wins; level, no one does.
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn versus_lanes_waves_and_a_tie_on_stand_in_data() {
     for script in [lanes_rhai(), lanes_wasm()] {
         let (mut g, mut r) = stand_in_pair(vec![script.clone()]);
@@ -1023,6 +1031,7 @@ fn versus_lanes_waves_and_a_tie_on_stand_in_data() {
 /// camo waves spawn, the endless ones grow), every send unlocks, a MOAB send goes through, and
 /// neither twin is stopped for its budget on the way.
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn versus_lanes_late_waves_on_stand_in_data() {
     let play = |script: Definition| {
         let (mut g, mut r) = two_players(stand_in_leaking(0.0), vec![script.clone()]);
@@ -1057,6 +1066,7 @@ fn versus_lanes_late_waves_on_stand_in_data() {
 /// the player it is coming for, life purchases are refused, and the panel keeps the
 /// result when the match is over. Both twins the same.
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "versus-lanes"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh versus-lanes")]
 fn versus_lanes_extras_on_stand_in_data() {
     let play = |script: Definition| {
         let event = |name: &str| Action::ModEvent { owner: script.id.clone(), event: name.into() };

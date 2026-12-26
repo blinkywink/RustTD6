@@ -29,6 +29,9 @@ pub async fn yield_once(){YieldOnce(false).await;}
 /// Prepared assets remain asynchronous; this fallback prevents partially drawn
 /// or black presentations when an unexpected asset is needed immediately.
 pub fn complete_asset<F:Future>(future:F)->F::Output{
+    crate::frame_parts::timed(|p|&mut p.load,||complete(future))
+}
+fn complete<F:Future>(future:F)->F::Output{
     let mut future=std::pin::pin!(future);
     let mut cx=Context::from_waker(std::task::Waker::noop());
     loop{match future.as_mut().poll(&mut cx){Poll::Ready(value)=>return value,Poll::Pending=>std::thread::yield_now()}}

@@ -35,7 +35,14 @@ use serde::{Deserialize,Serialize};
 /// that ignores them would desync.
 /// 34: a guest whose state digest differs from the host's is resynced (Wire::Resync: rebuild the
 /// game from the match's frames) instead of taken out at once; an older build can't decode it.
-pub const VERSION:u32=34;
+/// 35: Action::Spell (Corvus's spells).
+/// 36: Action::AbilityLine (the Ace Paragon's Carpet Bomb along two points); an older build can't decode it.
+/// 37: Challenge::boss (a match's boss: family, Elite, spawn rounds) in the room's rules.
+/// 38: TowerChange::SwapWeapon (Rosalia's weapon switch); an older build can't decode it.
+/// 39: a player catching up asks for the match's state (Wire::WantState, Wire::State) instead of
+/// replaying every frame; an older build can't decode them.
+/// 40: those old frames go compressed (Wire::Frames is a text).
+pub const VERSION:u32=40;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -57,7 +64,7 @@ pub struct Settings {
 /// The Challenge Editor's rules (DailyChallengeModel's fields it edits; applied as
 /// DailyChallengeModel.ApplyDCToGameModel does: renderer game/challenge.rs). Multipliers are
 /// whole percents (the editor's sliders store multiplier x 100); -1 is "not set" for counts.
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
 #[serde(default)]
 pub struct Challenge{
     /// Towers available (TowerData), in shop order; empty: every tower, any number.
@@ -85,8 +92,20 @@ pub struct Challenge{
     /// own settings for any key not here) and never change the player's own mod settings.
     #[serde(skip_serializing_if="std::collections::BTreeMap::is_empty")]
     pub mod_settings:std::collections::BTreeMap<String,std::collections::BTreeMap<String,f64>>,
+    /// A boss in this match (ours, docs/dev/CUSTOM_MATCH.md; a boss event's game: InGameData.SetupBoss):
+    /// the boss button's games (alone or with friends) and the custom match panel both set it.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub boss:Option<ChallengeBoss>,
 }
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+/// A match's boss: its family (BossType name: "Bloonarius"...), Normal or Elite, and the rounds
+/// (0-based, BossGameData.spawnRounds) each tier comes on.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
+pub struct ChallengeBoss{
+    pub family:String,
+    pub elite:bool,
+    pub rounds:Vec<i32>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
 pub struct ChallengeTower{
     /// The tower's base id (DartMonkey) or a hero's.
     pub tower:String,
@@ -101,7 +120,7 @@ impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
     all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
     cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new(),
-    mod_settings:std::collections::BTreeMap::new()}}}
+    mod_settings:std::collections::BTreeMap::new(),boss:None}}}
 impl Challenge{
     /// The editor's ranges (ChallengeEditor sliders: server editor settings; text fields).
     pub fn valid(&self)->bool{
@@ -114,6 +133,8 @@ impl Challenge{
             &&self.round_sets.len()<=16&&self.round_sets.iter().all(|n|!n.is_empty()&&n.len()<=64&&n.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'))
             &&self.mod_settings.len()<=32&&self.mod_settings.iter().all(|(id,v)|!id.is_empty()&&id.len()<=64&&v.len()<=64
                 &&v.iter().all(|(k,x)|!k.is_empty()&&k.len()<=64&&x.is_finite()))
+            &&self.boss.as_ref().is_none_or(|b|!b.family.is_empty()&&b.family.len()<=32&&b.family.chars().all(|c|c.is_ascii_alphanumeric())
+                &&!b.rounds.is_empty()&&b.rounds.len()<=5&&b.rounds.iter().all(|&r|(0..=999).contains(&r)))
             &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric())&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
     }
 }
@@ -219,8 +240,14 @@ pub enum Command{Profile(PlayerProfile),Settings(Settings),Mods(Vec<ModPackage>)
     /// ignored), the host asks the owner. Sent again until `Event::Picture` says they arrived.
     FetchPictures(Vec<(u8,String)>),
     Ready(bool),Leave,Start,Loaded([u8;32]),Input{sequence:u64,action:Action},Advance,Ack{frame:u64,digest:[u8;32]},
+    /// Guest: ask the host for the match's state (Event::State), its game having `known`.
+    WantState{known:[u8;32]},
+    /// Host: its game's state after `frame`, for the player who asked (Event::WantState).
+    State{slot:u8,frame:u64,bytes:Vec<u8>},
     /// Tests (coop-probe --drop): end the guest's connection as if the network failed, so it rejoins.
     DropConnection,
+    /// Test: this guest has these players as away until the host says otherwise.
+    #[cfg(test)] SeesAway(Vec<u8>),
     /// This player's public profile (JSON, at most MAX_PUBLIC_PROFILE bytes): what the others see
     /// when they open it from the lobby (CoopLobbyScreen.PlayerInfoClicked -> PlayerStatsUI).
     PublicProfile(String)}
@@ -231,6 +258,9 @@ pub enum Event{
     Hosting{invite:String},
     /// The room's short code (rusttd6.com/join/<code>), once the room code service lists it.
     RoomCode(String),
+    /// A host's relay service: false while it hasn't answered (the room stays open and keeps
+    /// trying; no one can find it over the internet yet), true once it has.
+    Relay(bool),
     Joined{slot:u8},Room(Room),Error(String),Disconnected(String),
     Latency(u32),
     Prepare(MatchStart),Running,Frame(Frame),
@@ -261,13 +291,26 @@ pub enum Event{
     /// digest differed): rebuild the game as the match began and play `history` (every frame of
     /// the match so far, in order) again; later frames follow as usual.
     Resync{frame:u64,history:Vec<Frame>},
+    /// Host: player `slot`, catching up, asks for this game's state (Command::State, between two
+    /// frames). `known` must be this game's too; no answer is needed (they replay the frames).
+    WantState{slot:u8,known:[u8;32]},
+    /// The host's game after `frame`, as Command::State gave it (untrusted): the frames after it
+    /// have come or follow as usual.
+    State{frame:u64,bytes:Vec<u8>},
 }
+/// The largest state sent.
+pub const MAX_STATE:usize=16<<20;
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
-/// Frames per message while a rejoining player catches up.
-pub(crate) const REJOIN_BATCH:usize=100;
+/// Frames per message at most while a rejoining player catches up, and their JSON's size at most
+/// (they go compressed).
+pub(crate) const REJOIN_BATCH:usize=2000;
+pub(crate) const REJOIN_BYTES:usize=1<<20;
 /// The game's YouWereRemoved: the slot can't be rejoined (left, removed, or the match is over).
 pub(crate) const YOU_WERE_REMOVED:&str="Your co-op position was closed in your last game, unable to rejoin.";
+/// A stop that no Rejoin can undo: the seat is closed (YouWereRemoved) or the game fell out of sync
+/// and was dropped, so the player is told why and goes home (no Rejoin offer, the ticket goes).
+pub fn seat_closed(reason:&str)->bool{reason==YOU_WERE_REMOVED||reason.starts_with("Your game went out of sync with the match")}
 /// Join refusals, as the joining player reads them.
 pub(crate) const WRONG_CODE:&str="That room code or invite is wrong, or the room has closed. Ask the host for a new code.";
 pub(crate) const ROOM_FULL:&str="This room is full.";
@@ -319,6 +362,8 @@ enum Wire{
     Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>,
         /// The last frames this player has: a new host may lack some the old one sent.
         #[serde(default)]ahead:Vec<Frame>,
+        /// The hash of every frame before `next_frame` this player has (transport `frames_hash`).
+        #[serde(default)]frames:Option<[u8;32]>,
         /// Sent by a host that lost every player, looking for one who took the match over.
         #[serde(default)]host:bool,
         #[serde(default)]build:Option<Build>},
@@ -326,12 +371,18 @@ enum Wire{
     /// Host to a guest whose state digest for `frame` differed from the host's: rebuild the game
     /// from the match's frames (the guest has them all) and acknowledge them again.
     Resync{frame:u64},
+    /// A guest with many frames to catch up on: the match's state, please. `known`: the hash of what
+    /// its game has since the match began (the state's bytes refer to it). It replays meanwhile.
+    WantState{known:[u8;32]},
+    /// The host's game after `frame`, a piece at a time (`size` bytes in all, `data` in base64), after
+    /// every frame up to it.
+    State{frame:u64,size:u64,offset:u64,data:String},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,
     /// Host: the players away (their connection dropped).
     Away(Vec<u8>),
-    /// A batch of frames for a player catching up after a rejoin.
-    Frames(Vec<Frame>),Settings(Settings),Ready(bool),Profile(PlayerProfile),
+    /// A batch of frames for a player catching up after a rejoin (`transport::pack_frames`).
+    Frames(String),Settings(Settings),Ready(bool),Profile(PlayerProfile),
     /// A player's public profile: to the host (`slot` ignored), and from it to everyone.
     PublicProfile{slot:u8,data:String},
     Ping(u64),Pong(u64),Reject(String),
@@ -346,7 +397,10 @@ pub struct Ticket{pub invite:String,pub slot:u8,pub key:String,
     /// proves it), so a rejoin key another player saw is no use to them. Kept only on this device.
     #[serde(default)]pub secret:String,
     /// Every player's address in slot order: where the match is hosted after a host takeover.
-    #[serde(default)]pub hosts:Vec<String>}
+    #[serde(default)]pub hosts:Vec<String>,
+    /// The invite's host's direct addresses (IP:port) as last seen: a rejoin dials them as well, so
+    /// it still finds a host whose relay went away (nothing else can tell where it is then).
+    #[serde(default)]pub direct:Vec<String>}
 /// A rejoin key's hash, as players' `key_hash` (a new host checks keys against these).
 pub(crate) fn key_hash(key:&str)->String{blake3::hash(key.as_bytes()).to_hex().to_string()}
 
@@ -414,6 +468,19 @@ impl State{
 
 #[cfg(test)] mod tests{
     use super::*;
+    #[test]fn a_match_boss_reaches_every_peer_the_same_and_bad_ones_are_refused(){
+        let boss=ChallengeBoss{family:"Lych".into(),elite:true,rounds:vec![39,59,79,99,119]};
+        let c=Challenge{boss:Some(boss.clone()),..Default::default()};
+        assert!(c.valid());
+        let back:Challenge=serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.boss,Some(boss.clone()));
+        // (No boss: not written, and an older room's rules read as no boss.)
+        assert!(!serde_json::to_string(&Challenge::default()).unwrap().contains("boss"));
+        for bad in [ChallengeBoss{family:"".into(),..boss.clone()},ChallengeBoss{family:"Ly ch".into(),..boss.clone()},
+                    ChallengeBoss{rounds:vec![],..boss.clone()},ChallengeBoss{rounds:vec![1;6],..boss.clone()},ChallengeBoss{rounds:vec![-1],..boss.clone()}]{
+            assert!(!Challenge{boss:Some(bad),..Default::default()}.valid());
+        }
+    }
     #[test]fn a_hero_the_rules_leave_out_is_marked_alike_on_every_peer(){
         let tower=|t:&str,max:i32|ChallengeTower{tower:t.into(),max,blocked:[0;3]};
         let c=Challenge{towers:vec![tower("DartMonkey",-1),tower("Adora",1),tower("Quincy",0)],..Default::default()};

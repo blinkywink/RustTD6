@@ -61,37 +61,50 @@ impl AudioContext {
                 mBitsPerChannel: 32,
                 mReserved: 0,
             };
-            let mut ca_audio_queue: _saudio_AudioQueueRef = std::mem::zeroed();
-            let res = AudioQueueNewOutput(
-                &fmt,
-                Some(saudio_coreaudio_callback),
-                Box::into_raw(mixer) as *mut _,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                0,
-                &mut ca_audio_queue,
-            );
-            assert!(res == 0);
-            assert!(ca_audio_queue.is_null() == false);
-
-            // create 2 audio buffers
-            for _ in 0..2 {
-                let mut buf: _saudio_AudioQueueBufferRef = std::ptr::null_mut();
-                let buf_byte_size = consts::BUFFER_FRAMES * fmt.mBytesPerFrame;
-                let res = AudioQueueAllocateBuffer(ca_audio_queue, buf_byte_size, &mut buf);
-                assert!(res == 0);
-                assert!(buf.is_null() == false);
-                (*buf).mAudioDataByteSize = buf_byte_size;
-                std::ptr::write_bytes(
-                    (*buf).mAudioData as *mut u8,
+            // (rrbtd6) An output that can't start (no device, no audio session: a game opened over
+            // SSH) doesn't stop the game: the mixer runs silently in real time instead, as on
+            // Windows (wasapi_snd.rs). RRBTD6_NO_AUDIO_DEVICE: run as if there were none (testing).
+            let mixer = Box::into_raw(mixer);
+            let mut ca_audio_queue: _saudio_AudioQueueRef = std::ptr::null_mut();
+            let started = std::env::var_os("RRBTD6_NO_AUDIO_DEVICE").is_none()
+                && AudioQueueNewOutput(
+                    &fmt,
+                    Some(saudio_coreaudio_callback),
+                    mixer as *mut _,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
                     0,
-                    (*buf).mAudioDataByteSize as usize,
-                );
-                AudioQueueEnqueueBuffer(ca_audio_queue, buf, 0, std::ptr::null_mut());
+                    &mut ca_audio_queue,
+                ) == 0
+                && !ca_audio_queue.is_null()
+                && (0..2).all(|_| {
+                    // two audio buffers
+                    let mut buf: _saudio_AudioQueueBufferRef = std::ptr::null_mut();
+                    let buf_byte_size = consts::BUFFER_FRAMES * fmt.mBytesPerFrame;
+                    if AudioQueueAllocateBuffer(ca_audio_queue, buf_byte_size, &mut buf) != 0 || buf.is_null() {
+                        return false;
+                    }
+                    (*buf).mAudioDataByteSize = buf_byte_size;
+                    std::ptr::write_bytes((*buf).mAudioData as *mut u8, 0, (*buf).mAudioDataByteSize as usize);
+                    AudioQueueEnqueueBuffer(ca_audio_queue, buf, 0, std::ptr::null_mut());
+                    true
+                })
+                && AudioQueueStart(ca_audio_queue, std::ptr::null_mut()) == 0;
+            if !started {
+                if !ca_audio_queue.is_null() {
+                    AudioQueueDispose(ca_audio_queue, true);
+                }
+                eprintln!("audio: no usable output; running silently");
+                let mut mixer = Box::from_raw(mixer);
+                std::thread::spawn(move || {
+                    const SILENT_FRAMES: usize = 1024; // ~23 ms at 44.1 kHz
+                    let mut scratch = vec![0f32; SILENT_FRAMES * consts::CHANNELS as usize];
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(23));
+                        mixer.fill_audio_buffer(&mut scratch, SILENT_FRAMES);
+                    }
+                });
             }
-
-            let res = AudioQueueStart(ca_audio_queue, std::ptr::null_mut());
-            assert!(res == 0);
         }
 
         AudioContext { mixer_ctrl }

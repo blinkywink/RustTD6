@@ -138,6 +138,11 @@ pub struct ChallengeEditor {
     loc: std::collections::HashMap<String, String>,
     /// A guest's look at the room's rules: nothing changes, Done is Close.
     view: Option<Challenge>,
+    /// The Boss checkbox ticked with no boss chosen yet (a chosen boss ticks it by itself), the
+    /// boss list open, and the list (the dropdown's own Template, drawn over the rows below).
+    boss_checked: bool,
+    boss_open: bool,
+    boss_list: Option<Node>,
     /// The main screen's scroll (content units down), and the towers strip's tile.
     scroll: f32,
     strip_tile: Option<Node>,
@@ -172,6 +177,8 @@ pub struct ChallengeEditor {
     preset_drag: Option<(f32, f32, bool, Option<String>)>,
     map_key: String,
     map_change: Option<String>,
+    /// The bosses this install has (boss_event::Have, in BossType order): the Boss dropdown's choices.
+    bosses: Vec<String>,
     /// The preset buttons' prototypes (blue, green, red) and the list panel's background.
     preset_protos: Option<(Node, Node, Node)>,
     preset_bg: Option<Node>,
@@ -302,6 +309,103 @@ fn step_match_setting(rules: &mut Challenge, m: &ModEntry, key: &str, direction:
         rules.mod_settings.entry(m.id.clone()).or_default().insert(key.to_owned(), next);
     }
 }
+/// Ours (docs/DEVIATIONS.md), in the free room right of the Special Conditions and Round Set rows,
+/// in the panel's own parts: "Boss: [x]  Elite: [x]" (labels as Start Round's, the boxes the
+/// game's SpecialConditionAutoToggle), and under them the Boss dropdown (Special Conditions' own,
+/// its Template list kept) as wide as the Start Round label and input together, with the chosen
+/// boss's picture at its left.
+fn boss_controls(rules: &mut Node) {
+    let find = |rules: &Node, name: &str| rules.children.iter().find(|c| c.name == name).cloned();
+    let (Some(label), Some(input), Some(special), Some(round_set)) =
+        (find(rules, "StartRoundLbl"), find(rules, "StartRoundInput"), find(rules, "SpecialConditionsDropdown"), find(rules, "RoundsetDropdown")) else { return };
+    let toggle = rules.find("SpecialConditionInputGroup/SpecialConditionAutoToggle").cloned();
+    let left = label.rt.pos.x - label.rt.size.x * label.rt.pivot.x;
+    let right = input.rt.pos.x + input.rt.size.x * (1.0 - input.rt.pivot.x);
+    let (y_top, y_low) = (special.rt.pos.y, round_set.rt.pos.y);
+    let side = toggle.as_ref().map_or(123.0, |t| t.rt.size.y);
+    // A label from `x` (its left edge), `w` wide, and a box right after it.
+    let mut pair = |name: &str, text: &str, x: f32, w: f32| {
+        let mut l = label.clone();
+        l.name = format!("{name}Lbl");
+        l.rt.size.x = w;
+        l.rt.pos = vec2(x + w * l.rt.pivot.x, y_top);
+        if let Some(t) = l.txt.as_mut() { t.text = text.to_owned(); }
+        rules.children.push(l);
+        if let Some(mut b) = toggle.clone() {
+            b.name = format!("{name}Check");
+            b.active = true;
+            b.rt.amin = label.rt.amin;
+            b.rt.amax = label.rt.amax;
+            b.rt.pivot = vec2(0.0, 0.5);
+            b.rt.pos = vec2(x + w + 10.0, y_top);
+            b.rt.size = vec2(side, side);
+            b.button = true;
+            rules.children.push(b);
+        }
+    };
+    pair("Boss", &crate::lang::ours("Boss:"), left, 230.0);
+    pair("Elite", &crate::lang::ours("Elite:"), left + 230.0 + side + 70.0, 220.0);
+    let mut d = special;
+    d.name = "BossDropdown".into();
+    d.rt.pos = vec2((left + right) / 2.0, y_low);
+    d.rt.size.x = right - left;
+    let h = d.rt.size.y;
+    if let Some(t) = d.children.iter_mut().find(|c| c.name == "Text") {
+        t.rt.pos.x += h * 0.5;
+        t.rt.size.x -= h;
+        if let Some(t) = t.txt.as_mut() { t.auto = true; t.min = 30.0; t.max = t.size.max(60.0); }
+    }
+    // The chosen boss's picture (its Tick image, re-pointed).
+    if let Some(mut icon) = toggle.as_ref().and_then(|t| t.children.iter().find(|c| c.img.is_some()).cloned()) {
+        icon.name = "Icon".into();
+        icon.rt.amin = vec2(0.0, 0.5);
+        icon.rt.amax = vec2(0.0, 0.5);
+        icon.rt.pivot = vec2(0.0, 0.5);
+        icon.rt.pos = vec2(h * 0.25, 0.0);
+        icon.rt.size = vec2(h * 0.9, h * 0.9);
+        icon.children.clear();
+        d.children.push(icon.clone());
+        // And one in each of the list's rows.
+        if let Some(item) = d.find_mut("Template/Viewport/Content/Item") {
+            icon.rt.size = vec2(item.rt.size.y * 0.85, item.rt.size.y * 0.85);
+            icon.rt.pos.x = 20.0;
+            item.children.push(icon);
+            if let Some(l) = item.children.iter_mut().find(|c| c.name == "Item Label") { l.rt.pos.x += item.rt.size.y * 0.5; l.rt.size.x -= item.rt.size.y; }
+        }
+    }
+    rules.children.push(d);
+}
+
+/// The Boss dropdown's choices: the bosses this install has (boss_event::Have), in BossType order.
+fn boss_choices(root: &Path) -> Vec<String> {
+    let have = crate::boss_event::Have::read(root);
+    crate::boss_event::FAMILIES.iter().filter(|f| have.families.iter().any(|h| h == *f)).map(|f| f.to_string()).collect()
+}
+
+/// The match's boss (BossBloonManager's default spawn rounds), and with it the boss's round set
+/// when the data has it, as the boss events play (their DCM's roundSets). A boss's set goes when
+/// the boss does; another round set picked stays.
+fn set_boss(rules: &mut Challenge, boss: Option<(String, bool)>, root: &Path) {
+    let boss_set = |s: &String| crate::boss_event::family(s).is_some();
+    if rules.round_sets.iter().all(boss_set) { rules.round_sets.clear(); }
+    if let Some((family, _)) = &boss {
+        let set = family.to_ascii_lowercase();
+        if rules.round_sets.is_empty() && crate::boss_event::Have::read(root).round_sets.contains(&set) { rules.round_sets = vec![set]; }
+    }
+    rules.boss = boss.map(|(family, elite)| rrbtd6_coop::ChallengeBoss { family, elite, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec() });
+}
+
+/// The Boss dropdown's text: None, or the boss's name.
+fn boss_label(boss: Option<&rrbtd6_coop::ChallengeBoss>, loc: &HashMap<String, String>) -> String {
+    match boss {
+        None => SPECIAL[0].to_owned(),
+        Some(b) => {
+            // (Elite shows in its checkbox and the picture.)
+            loc.get(&b.family).cloned().unwrap_or_else(|| b.family.clone())
+        }
+    }
+}
+
 fn place(n: &mut Node, anchor: Vec2, pivot: Vec2, pos: Vec2, size: Vec2) {
     n.rt.amin = anchor;
     n.rt.amax = anchor;
@@ -364,8 +468,9 @@ fn compact_mod_row(row: &mut Node) {
         content.rt.size.y = 270.0;
     }
     if let Some(add) = row.find_mut("AddBtn") {
-        add.rt.pos.y = -45.0;
-        add.rt.scale = vec2(0.88, 0.88);
+        // (Small enough that its "Add" label stays inside the panel: -190 to 100.)
+        add.rt.pos.y = -35.0;
+        add.rt.scale = vec2(0.75, 0.75);
     }
     row.set_active("EditBtn", false);
     if let Some(title) = row.find_mut("Title") {
@@ -502,6 +607,7 @@ impl ChallengeEditor {
     }
 
     pub fn load(root: &Path, loc: std::collections::HashMap<String, String>) -> Self {
+        let mut boss_list = None;
         let node = crate::menus::scene(&root.join("ui/prefabs/ChallengeEditor.json")).map(|mut n| {
             // No saved challenges or map choice here: the lobby has the map.
             for p in ["TopArea/Title", "TopArea/RandomBtn", "TopArea/UndoChangesBtn",
@@ -561,26 +667,34 @@ impl ChallengeEditor {
                 if let Some(x) = n.find_mut(&format!("{MAIN}/{p}")) { x.rt.pos.y += TOP_BAND; }
             }
             if let Some(rules) = n.find_mut(RULES) {
-                // The round set (a mod's): the special condition's dropdown again, in the right
-                // column on that row (its amount input sits left of it); shown only when a mod
-                // added to the match makes round sets. Not in BTD6's editor (DEVIATIONS.md).
-                if let Some(mut d) = rules.children.iter().find(|c| c.name == "SpecialConditionsDropdown").cloned() {
-                    d.name = "RoundSetDropdown".into();
-                    d.children.retain(|c| c.name == "Text");
-                    d.active = false;
-                    d.rt.pos.x = 960.0;
-                    d.rt.size.x = 480.0;
-                    if let Some(t) = d.children.first_mut().and_then(|c| c.txt.as_mut()) {
+                // The game's Round Set dropdown (RoundsetDropdown) is as wide as the Special Conditions
+                // one, under it; it shows the match's round set (the mode's, a boss's or a mod's).
+                // Right of it, ours (DEVIATIONS.md): Boss, the Start Round label and an input-wide
+                // dropdown again: none, or a boss Normal / Elite (Challenge::boss).
+                let special = rules.children.iter().find(|c| c.name == "SpecialConditionsDropdown").map(|c| c.rt.clone());
+                if let (Some(sp), Some(d)) = (special, rules.children.iter_mut().find(|c| c.name == "RoundsetDropdown")) {
+                    d.rt.pos.x = sp.pos.x;
+                    d.rt.size.x = sp.size.x;
+                    d.rt.amin = sp.amin;
+                    d.rt.amax = sp.amax;
+                    d.children.retain(|c| c.name != "Template");
+                    if let Some(t) = d.children.iter_mut().find(|c| c.name == "Label" || c.name == "Text").and_then(|c| c.txt.as_mut()) {
                         t.auto = true;
                         t.min = 30.0;
                         t.max = t.size.max(60.0);
                     }
-                    rules.children.push(d);
                 }
+                boss_controls(rules);
+            }
+            if let Some(list) = n.find_mut(&format!("{RULES}/BossDropdown")).and_then(|d| {
+                let i = d.children.iter().position(|c| c.name == "Template")?;
+                Some(d.children.remove(i))
+            }) {
+                boss_list = Some(list);
             }
             // The modifiers' info panel: what to do (a hovered modifier's name over it).
             n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), "Modifiers");
-            n.set_text(&format!("{MODS}/Content/InfoPanel/Description"), MODIFIERS_HINT);
+            n.set_text(&format!("{MODS}/Content/InfoPanel/Description"), &crate::lang::ours(MODIFIERS_HINT));
             // The Mods section: 58.0's own row, else the modifiers' row again at the bottom; and
             // the modifiers' screen again for the mods.
             if let Some(area) = n.find_mut(&format!("{MAIN}/CollapsibleArea")).filter(|a| !a.children.iter().any(|c| c.name == "AddModsSettingsDisplay")) {
@@ -607,10 +721,10 @@ impl ChallengeEditor {
                     editor.children.insert(at + 1, screen);
                 }
             }
-            n.set_text(&format!("{MOD_SCREEN}/Content/ExcludedBanner/ExcludedLbl"), "Mods Excluded");
-            n.set_text(&format!("{MOD_SCREEN}/Content/IncludedBanner/IncludedLbl"), "Mods Included");
+            n.set_text(&format!("{MOD_SCREEN}/Content/ExcludedBanner/ExcludedLbl"), &crate::lang::ours("Mods Excluded"));
+            n.set_text(&format!("{MOD_SCREEN}/Content/IncludedBanner/IncludedLbl"), &crate::lang::ours("Mods Included"));
             n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Title"), "Mods");
-            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), MODS_HINT);
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), &crate::lang::ours(MODS_HINT));
             n
         });
         let mut node = node;
@@ -691,10 +805,10 @@ impl ChallengeEditor {
         }
         let upgrade_abilities: HashSet<String> = std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile,
+        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, boss_checked: false, boss_open: false, boss_list, scroll: 0.0, strip_tile,
             mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false, setting_mod: 0,
             tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities, map_label: String::new(), map_sprite: None,
-            root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0.0, preset_drag: None, map_key: String::new(), map_change: None, preset_protos, preset_bg,
+            root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0.0, preset_drag: None, map_key: String::new(), map_change: None, bosses: boss_choices(root), preset_protos, preset_bg,
             catalog: crate::mod_catalog::Worker::new(root), catalogue: None, installing: Vec::new(), ask: None, popup: None, wanted: Vec::new(), renaming: None, blur: None, backdrop: None }
     }
 
@@ -718,6 +832,8 @@ impl ChallengeEditor {
     #[allow(clippy::too_many_arguments)]
     pub fn open(&mut self, rules: Challenge, view_only: bool, difficulty: &str, mode: &str, towers: Vec<(String, Option<String>, bool)>, mods: Vec<ModEntry>, picked: Vec<String>) {
         self.view = view_only.then(|| rules.clone());
+        self.boss_checked = false;
+        self.boss_open = false;
         self.rules = rules;
         self.view_mods = view_only.then(|| picked.clone());
         self.mods = mods;
@@ -739,6 +855,13 @@ impl ChallengeEditor {
         // Autotest: RRBTD6_CHALLENGE_SUB=modifiers|towers|restrictions|modsettings opens on that
         // screen; RRBTD6_CHALLENGE_MODS=<id,id> adds those mods (modsettings: the first with settings).
         if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            // RRBTD6_CHALLENGE_BOSS=<family>[,elite]: that boss in the rules; "on": the box ticked,
+            // none chosen; RRBTD6_CHALLENGE_BOSS_OPEN: the boss list open.
+            if let Ok(b) = std::env::var("RRBTD6_CHALLENGE_BOSS") {
+                let (family, elite) = b.split_once(',').map_or((b.as_str(), false), |(f, e)| (f, e == "elite"));
+                if family == "on" { self.boss_checked = true; } else { set_boss(&mut self.rules, Some((family.to_owned(), elite)), &self.root.clone()); }
+            }
+            self.boss_open = std::env::var_os("RRBTD6_CHALLENGE_BOSS_OPEN").is_some();
             if let Ok(ids) = std::env::var("RRBTD6_CHALLENGE_MODS") {
                 self.picked = ids.split(',').filter(|id| self.mods.iter().any(|m| m.id == *id)).map(str::to_owned).collect();
             }
@@ -769,7 +892,7 @@ impl ChallengeEditor {
             n.set_text(&format!("{RULES}/GameModeDropdown/Text"), mode);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), if view_only { "Close" } else { "Done" });
             n.set_active(&format!("{ROOT}/Reset"), !view_only);
-            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), if view_only { MODS_VIEW_HINT } else { MODS_HINT });
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), &crate::lang::ours(if view_only { MODS_VIEW_HINT } else { MODS_HINT }));
             n.set_active(&format!("{MOD_SCREEN}/Content/InfoPanel/RemoveBtn"), !view_only);
             n.set_active(&format!("{GAME_MOD_ROW}/AddBtn"), !view_only);
         }
@@ -924,9 +1047,11 @@ impl ChallengeEditor {
         let view = self.view.is_some();
         // The round set button: shown while a mod added makes sets (a guest sees the host's pick).
         let options = round_set_options(&self.mods, &self.picked);
-        let round_label = (!options.is_empty()).then(|| {
-            let shown = rules.round_sets.last().map(|c| options.iter().find(|o| o.0 == *c).map_or(c.clone(), |o| o.1.clone()));
-            format!("Rounds: {}", shown.unwrap_or_else(|| "Mode's".into()))
+        let round_label = Some(()).map(|_| {
+            // (The mode's own: "Default"; a boss's set by the boss's name; a mod's by the mod's.)
+            rules.round_sets.last().map(|c| options.iter().find(|o| o.0 == *c).map(|o| o.1.clone())
+                .or_else(|| crate::boss_event::family(c).map(|f| self.loc.get(f).cloned().unwrap_or_else(|| f.to_owned())))
+                .unwrap_or_else(|| c.clone())).unwrap_or_else(|| DEFAULT_TEXT.to_owned())
         });
         // The game's row: a cell for each mod added.
         let cells: Option<Vec<Node>> = self.mod_cell.as_ref().map(|proto| self.mods.iter().enumerate().filter(|(_, m)| self.picked.contains(&m.id)).map(|(i, m)| {
@@ -1013,9 +1138,67 @@ impl ChallengeEditor {
             n.set_text(&format!("{RULES}/{input}/Text Area/Text"), &shown);
         }
         n.set_text(&format!("{RULES}/SpecialConditionsDropdown/Text"), SPECIAL[rules.special as usize]);
-        let round_dropdown = format!("{RULES}/RoundSetDropdown");
-        n.set_active(&round_dropdown, round_label.is_some());
-        n.set_text(&format!("{round_dropdown}/Text"), &round_label.unwrap_or_default());
+        n.set_text(&format!("{RULES}/RoundsetDropdown/Text"), &round_label.unwrap_or_default());
+        n.set_active(&format!("{RULES}/RoundsetDropdown/Arrow"), !options.is_empty() && !view);
+        // The Boss checkbox, the dropdown (greyed while off, and for a guest), Elite once one is chosen.
+        let checked = rules.boss.is_some() || (self.boss_checked && !view);
+        let elite = rules.boss.as_ref().is_some_and(|b| b.elite);
+        let picture = |family: &str| crate::boss_event::sprite(&self.root, family, if elite { "eliteBtn" } else { "normalBtn" });
+        n.set_active(&format!("{RULES}/BossCheck/Tick"), checked);
+        n.set_active(&format!("{RULES}/EliteCheck/Tick"), elite);
+        n.set_text(&format!("{RULES}/BossDropdown/Text"), &boss_label(rules.boss.as_ref(), &self.loc));
+        n.set_active(&format!("{RULES}/BossDropdown/Arrow"), checked && !view);
+        let icon = rules.boss.as_ref().and_then(|b| picture(&b.family));
+        n.set_active(&format!("{RULES}/BossDropdown/Icon"), icon.is_some());
+        n.set_sprite(&format!("{RULES}/BossDropdown/Icon"), icon.as_deref());
+        let grey = |n: &mut Node, path: &str, on: bool| {
+            n.set_img_gray(path, on);
+            if let Some(x) = n.find_mut(path) { for c in &mut x.children { if let Some(i) = c.img.as_mut() { i.gray = on; } } }
+        };
+        grey(n, &format!("{RULES}/BossCheck"), view);
+        grey(n, &format!("{RULES}/EliteCheck"), view || rules.boss.is_none());
+        grey(n, &format!("{RULES}/BossDropdown"), view || !checked);
+        let dim = Color::new(1.0, 1.0, 1.0, if view || !checked { 0.5 } else { 1.0 });
+        n.set_text_color(&format!("{RULES}/BossDropdown/Text"), dim);
+        n.set_text_color(&format!("{RULES}/EliteLbl"), Color::new(1.0, 1.0, 1.0, if view || rules.boss.is_none() { 0.5 } else { 1.0 }));
+        // The list: one row per boss, its picture and name, the chosen one marked.
+        if let Some(list) = self.boss_list.as_mut() {
+            let content = "Viewport/Content";
+            if list.find(&format!("{content}/Item")).is_some() {
+                let item = list.find(&format!("{content}/Item")).cloned();
+                if let Some(c) = list.find_mut(content) { c.children.clear(); if let Some(i) = item { c.children.push(i); } }
+            }
+            let template = list.find(&format!("{content}/Item")).cloned();
+            if let Some(mut t) = template {
+                t.active = false;
+                let h = t.rt.size.y.max(1.0);
+                let rows: Vec<Node> = self.bosses.iter().enumerate().map(|(i, f)| {
+                    let mut r = t.clone();
+                    r.name = format!("Option{i}");
+                    r.active = true;
+                    r.rt.pos.y = -(i as f32) * h;
+                    r.set_text("Item Label", &self.loc.get(f).cloned().unwrap_or_else(|| f.clone()));
+                    r.set_active("Item Selected", rules.boss.as_ref().is_some_and(|b| b.family == *f));
+                    let pic = picture(f);
+                    r.set_active("Icon", pic.is_some());
+                    r.set_sprite("Icon", pic.as_deref());
+                    r
+                }).collect();
+                let total = h * rows.len() as f32;
+                if let Some(c) = list.find_mut(content) {
+                    c.rt.size.y = total;
+                    c.children.truncate(1);
+                    c.children.extend(rows);
+                }
+                // (TMP_Dropdown.Show: hangs under its dropdown, as tall as its rows.)
+                list.active = true;
+                list.rt.amin = vec2(0.0, 0.0);
+                list.rt.amax = vec2(1.0, 0.0);
+                list.rt.pivot = vec2(0.5, 1.0);
+                list.rt.pos = vec2(0.0, 0.0);
+                list.rt.size = vec2(0.0, total);
+            }
+        }
         n.set_active(SPECIAL_INPUT, rules.special != 0);
         let special = match &focus {
             Some((5, text)) => format!("{text}|"),
@@ -1047,7 +1230,7 @@ impl ChallengeEditor {
         }
         // The towers row: how many are available, the overall max.
         let count = if rules.towers.is_empty() { "All".to_owned() } else { inc.len().to_string() };
-        n.set_text(&format!("{MAIN}/CollapsibleArea/Towers/TowersLabel"), &format!("Monkeys Available: {count}"));
+        n.set_text(&format!("{MAIN}/CollapsibleArea/Towers/TowersLabel"), &crate::lang::ours_fmt("Monkeys Available: {0}", &[&count]));
         n.set_active(&format!("{MAIN}/CollapsibleArea/Towers/MaxTowersBanner"), rules.max_towers > 0);
         n.set_text(&format!("{MAIN}/CollapsibleArea/Towers/MaxTowersBanner/Txt"), &format!("Max: {}", rules.max_towers));
         // The modifiers included, by name.
@@ -1123,7 +1306,7 @@ impl ChallengeEditor {
                 g.children = exc_tiles;
             }
             n.set_text(&format!("{base}/MaxMonkeysBanner/MaxTowersInput/Text Area/Text"),
-                &match &focus { Some((6, text)) => format!("{text}|"), _ => if rules.max_towers > 0 { rules.max_towers.to_string() } else { "No limit".to_owned() } });
+                &match &focus { Some((6, text)) => format!("{text}|"), _ => if rules.max_towers > 0 { rules.max_towers.to_string() } else { crate::lang::ours("No limit") } });
         }
         if sub == Sub::Restrictions {
             if let Some(g) = n.find_mut(RESTRICT_GRID) {
@@ -1177,7 +1360,7 @@ impl ChallengeEditor {
 
     fn save_presets(&mut self) {
         if let Err(e) = self.presets.save(&self.root) {
-            self.ask = Some(Ask::Note(format!("The presets couldn't be saved: {e}")));
+            self.ask = Some(Ask::Note(crate::lang::ours_fmt("The presets couldn't be saved: {0}", &[&e])));
         }
     }
 
@@ -1203,6 +1386,7 @@ impl ChallengeEditor {
         let (installed, catalogue) = self.mod_ids();
         let missing = crate::presets::missing(&p, &installed, &catalogue);
         self.rules = p.rules.clone();
+        self.boss_checked = false;
         self.picked = p.mods.iter().filter(|m| installed.contains(m)).cloned().collect();
         if !p.map.is_empty() && p.map != self.map_key {
             self.map_key = p.map.clone();
@@ -1342,7 +1526,7 @@ impl ChallengeEditor {
             if let Some(mut t) = label.clone() {
                 t.name = "Empty".into();
                 place(&mut t, centre, centre, Vec2::ZERO, vec2(PRESET_W - 200.0, vh));
-                if let Some(x) = t.txt.as_mut() { x.text = "No presets yet. New saves the current setup as one.".into(); x.auto = true; x.min = 24.0; x.max = 70.0; x.h = 2; x.wrap = true; x.color = WHITE; }
+                if let Some(x) = t.txt.as_mut() { x.text = crate::lang::ours("No presets yet. New saves the current setup as one."); x.auto = true; x.min = 24.0; x.max = 70.0; x.h = 2; x.wrap = true; x.color = WHITE; }
                 content.children.push(t);
             }
         }
@@ -1372,7 +1556,7 @@ impl ChallengeEditor {
             } else if let Some(name) = line("Name", &p.name, vec2(left, 42.0), 80.0, right_end - left, WHITE) {
                 row.children.push(name);
             }
-            let map = if p.map.is_empty() { "Map unchanged".to_owned() } else if let Some(code) = crate::custom_maps::code_of(&p.map) { format!("Custom Map {code}") } else { crate::spaced(&p.map) };
+            let map = if p.map.is_empty() { crate::lang::ours("Map unchanged") } else if let Some(code) = crate::custom_maps::code_of(&p.map) { format!("Custom Map {code}") } else { crate::spaced(&p.map) };
             let mods = match p.mods.len() { 0 => "No mods".to_owned(), 1 => "1 mod".to_owned(), n => format!("{n} mods") };
             if let Some(s) = line("Summary", &format!("{map}  -  {mods}"), vec2(left, -52.0), 50.0, right_end - left, Color::new(0.8, 0.9, 1.0, 1.0)) {
                 row.children.push(s);
@@ -1415,9 +1599,9 @@ impl ChallengeEditor {
         let (w, pad, gap) = (crate::frontend::mod_browser::SETTINGS_W + 200.0, 90.0, 24.0);
         let mut title = protos.text("Title", &format!("{} Settings", m.name), 150.0, true);
         if let Some(t) = title.txt.as_mut() { t.h = 2; t.size = 96.0; t.auto = true; t.min = 40.0; t.max = 96.0; }
-        let mut hint = protos.para("Hint", "For this match only: your own settings in the Mod Manager don't change.", 46.0, 0.0);
+        let mut hint = protos.para("Hint", &crate::lang::ours("For this match only: your own settings in the Mod Manager don't change."), 46.0, 0.0);
         if let Some(t) = hint.txt.as_mut() { t.h = 2; }
-        let mut use_mine = protos.button("UseMine", "Use My Settings", vec2(820.0, 170.0));
+        let mut use_mine = protos.button("UseMine", &crate::lang::ours("Use My Settings"), vec2(820.0, 170.0));
         if !self.rules.mod_settings.contains_key(&m.id) { use_mine.alpha = 0.45; }
         let mut column = vec![title, hint];
         column.extend(rows);
@@ -1467,16 +1651,16 @@ impl ChallengeEditor {
             macroquad::input::inject::drop_characters();
         }
         let (title, body, ok, cancel) = match self.ask.as_ref() {
-            Some(Ask::Name { rename, text }) => (if rename.is_some() { "Rename Preset" } else { "Save Preset" }, format!("Name:\n{text}|"), "Ok", Some("Cancel")),
-            Some(Ask::Overwrite(p)) => ("Overwrite preset?", format!("A preset named {} already exists. Replace it with the current setup?", p.name), "Ok", Some("Cancel")),
-            Some(Ask::Delete(name)) => ("Delete Preset", format!("Delete '{name}'? This can't be undone."), "Delete", Some("Back")),
-            Some(Ask::Download(ids)) => ("Missing mods", format!("This preset uses mods you don't have: {}. Download them from the mod catalogue?", ids.join(", ")), "Download", Some("Skip")),
-            Some(Ask::Note(text)) => ("Presets", text.clone(), "Ok", None),
+            Some(Ask::Name { rename, text }) => (if rename.is_some() { crate::lang::ours("Rename Preset") } else { crate::lang::ours("Save Preset") }, crate::lang::ours_fmt("Name:\n{0}|", &[text]), "Ok", Some("Cancel")),
+            Some(Ask::Overwrite(p)) => (crate::lang::ours("Overwrite preset?"), crate::lang::ours_fmt("A preset named {0} already exists. Replace it with the current setup?", &[&p.name]), "Ok", Some("Cancel")),
+            Some(Ask::Delete(name)) => (crate::lang::ours("Delete Preset"), crate::lang::ours_fmt("Delete '{0}'? This can't be undone.", &[name]), "Delete", Some("Back")),
+            Some(Ask::Download(ids)) => (crate::lang::ours("Missing mods"), crate::lang::ours_fmt("This preset uses mods you don't have: {0}. Download them from the mod catalogue?", &[&ids.join(", ")]), "Download", Some("Skip")),
+            Some(Ask::Note(text)) => (crate::lang::ours("Presets"), text.clone(), "Ok", None),
             None => return,
         };
         node.hide_named(&["Jewel", "UserId", "GameVersion", "Cross", "Tick", "Spinner", "CashInfo"]);
         node.set_active(&format!("{BASE}/Buttons/CancelButton"), cancel.is_some());
-        node.set_text(&format!("{BASE}/Banner/Title"), title);
+        node.set_text(&format!("{BASE}/Banner/Title"), &title);
         node.set_text(&format!("{BASE}/Body"), &body);
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"), ok);
         // (Delete is the game's red button; the popup node is reused, so the green comes back.)
@@ -1508,7 +1692,7 @@ impl ChallengeEditor {
             }
             Ask::Name { rename: Some(old), text } => match self.presets.rename(&old, &text) {
                 Ok(()) => self.save_presets(),
-                Err(Refused::Exists) => self.ask = Some(Ask::Note("A preset with that name already exists.".into())),
+                Err(Refused::Exists) => self.ask = Some(Ask::Note(crate::lang::ours("A preset with that name already exists."))),
                 Err(_) => self.ask = Some(Ask::Name { rename: Some(old), text }),
             },
             Ask::Overwrite(setup) => {
@@ -1657,6 +1841,14 @@ impl ChallengeEditor {
         }
         crate::uitree::block_input(false);
         draw_tree(n, full, ctx);
+        // The open boss list, over the rows below (an open TMP dropdown's own sorting canvas).
+        if self.boss_open && self.sub == Sub::Main {
+            if let (Some(list), Some(d)) = (self.boss_list.as_mut(), n.rect(&format!("{RULES}/BossDropdown"))) {
+                let k = ctx.scale.max(1e-3);
+                let parent = R { min: vec2(d.x / k, ctx.canvas_h - (d.y + d.h) / k), size: vec2(d.w, d.h) / k };
+                draw_tree(list, parent, ctx);
+            }
+        }
         // (A click the popup answered doesn't reach the editor under it.)
         let asking = self.ask.is_some();
         self.draw_popup(full, ctx);
@@ -1679,7 +1871,19 @@ impl ChallengeEditor {
         let at = vec2(mx, my);
         let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let main_view = n.in_view(VIEWPORT, at);
-        let click = is_mouse_button_pressed(MouseButton::Left) && !asking;
+        let mut click = is_mouse_button_pressed(MouseButton::Left) && !asking;
+        // The open boss list takes the next click (a row chooses that boss) and Escape: either closes it.
+        let boss_esc = self.boss_open && is_key_pressed(KeyCode::Escape);
+        if self.boss_open && (click || boss_esc || self.sub != Sub::Main) {
+            let row = self.boss_list.as_ref().filter(|_| click)
+                .and_then(|l| (0..self.bosses.len()).find(|i| l.rect(&format!("Viewport/Content/Option{i}")).is_some_and(|r| r.contains(at))));
+            if let Some(i) = row {
+                let elite = self.rules.boss.as_ref().is_some_and(|b| b.elite);
+                set_boss(&mut self.rules, Some((self.bosses[i].clone(), elite)), &self.root);
+            }
+            self.boss_open = false;
+            click = false;
+        }
         // The modifiers' info panel names the one under the pointer.
         if self.sub == Sub::Modifiers {
             let slots = format!("{MODS}/Content/ScrollRect/Content");
@@ -1750,7 +1954,16 @@ impl ChallengeEditor {
                         if self.rules.special == 0 {
                             self.rules.special_amount = -1;
                         }
-                    } else if main_view && !round_set_options(&self.mods, &self.picked).is_empty() && hit(n, &format!("{RULES}/RoundSetDropdown")) {
+                    } else if main_view && self.view.is_none() && hit(n, &format!("{RULES}/BossCheck")) {
+                        // Off takes the boss out (and its round set); on with none chosen is no boss yet.
+                        let on = !(self.boss_checked || self.rules.boss.is_some());
+                        self.boss_checked = on;
+                        if !on { set_boss(&mut self.rules, None, &self.root); }
+                    } else if main_view && self.view.is_none() && self.rules.boss.is_some() && hit(n, &format!("{RULES}/EliteCheck")) {
+                        if let Some(b) = self.rules.boss.as_mut() { b.elite = !b.elite; }
+                    } else if main_view && self.view.is_none() && (self.boss_checked || self.rules.boss.is_some()) && hit(n, &format!("{RULES}/BossDropdown")) {
+                        self.boss_open = true;
+                    } else if main_view && !round_set_options(&self.mods, &self.picked).is_empty() && hit(n, &format!("{RULES}/RoundsetDropdown")) {
                         let options = round_set_options(&self.mods, &self.picked);
                         self.rules.round_sets = next_round_set(self.rules.round_sets.last(), &options).into_iter().collect();
                     } else if main_view && hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
@@ -1789,6 +2002,7 @@ impl ChallengeEditor {
                     } else if hit(n, &format!("{ROOT}/Reset/ClearBtn")) {
                         self.rules = Challenge::default();
                         self.picked.clear();
+                        self.boss_checked = false;
                     } else if main_view && self.view.is_none() && (hit(n, &format!("{MAP_PANEL}/MapMask")) || hit(n, &format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"))) {
                         let custom = hit(n, &format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"));
                         self.commit_focus();
@@ -1960,7 +2174,7 @@ impl ChallengeEditor {
                 }
             }
         }
-        if is_key_pressed(KeyCode::Escape) && !asking && !rename_keys {
+        if is_key_pressed(KeyCode::Escape) && !asking && !rename_keys && !boss_esc {
             if self.sub != Sub::Main {
                 self.commit_focus();
                 self.sub = Sub::Main;
@@ -2053,6 +2267,22 @@ mod tests {
         assert_eq!(mods_title(&mods, &[]), "Mods Included: none");
         assert_eq!(mods_title(&mods, &["b".into(), "a".into()]), "Mods Included: Alpha, Beta");
         assert_eq!(mod_sprite(&mods[0]), MOD_ICON);
+    }
+
+    #[test]
+    fn a_boss_brings_its_round_set_and_takes_it_away_again() {
+        let mut c = Challenge::default();
+        // A boss's own round set goes with the boss; a mod's stays.
+        c.round_sets = vec!["lych".into()];
+        set_boss(&mut c, None, Path::new("no-such-data"));
+        assert!(c.round_sets.is_empty());
+        c.round_sets = vec!["modset".into()];
+        set_boss(&mut c, Some(("Lych".into(), true)), Path::new("no-such-data"));
+        assert_eq!(c.round_sets, ["modset"]);
+        assert_eq!(c.boss.as_ref().unwrap().rounds, crate::boss_event::SPAWN_ROUNDS);
+        let loc: HashMap<String, String> = [("Lych".to_string(), "Lych".to_string()), ("BossElite".to_string(), "Elite".to_string())].into();
+        assert_eq!(boss_label(c.boss.as_ref(), &loc), "Lych");
+        assert_eq!(boss_label(None, &loc), "None");
     }
 
     #[test]

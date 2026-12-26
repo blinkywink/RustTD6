@@ -69,10 +69,11 @@ pub(crate) async fn lookup(code:&str)->Result<String,String>{
         200=>{},
         404=>return Err("That room code wasn't found. Check it, or ask the host for a new one.".into()),
         429=>return Err("Too many room code tries. Wait a minute and try again.".into()),
-        n=>return Err(format!("The room code service had a problem ({n})")),
+        n=>return Err(format!("The room code service had a problem ({n}). Try again, or paste the host's full invite code instead.")),
     }
-    let v=json(response).await?;
-    v["invite"].as_str().filter(|s|s.len()<=160).map(str::to_owned).ok_or("Invalid room code service answer".into())
+    const UNREADABLE:&str="The room code service gave an answer this game couldn't read. Try again, or paste the host's full invite code instead.";
+    let v=json(response).await.map_err(|_|UNREADABLE.to_owned())?;
+    v["invite"].as_str().filter(|s|s.len()<=160).map(str::to_owned).ok_or(UNREADABLE.into())
 }
 /// Takes a listed room down (the match started, or the room closed).
 pub(crate) async fn unlist(listing:&Listing){

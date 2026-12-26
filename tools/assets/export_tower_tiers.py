@@ -24,11 +24,14 @@ def plan(towers):
         # (tier, prefab, bundle) of every model to export: the tier's display, then its attack
         # displays (attack.json: tier -> [{dir, offset, scale}], drawn on the tower at its aim).
         jobs = []
-        for tier, t in sorted(plan["towers"].items()):
-            stem = os.path.splitext(os.path.basename(t["prefab"]))[0].strip().replace(" ", "_")
-            index[tier] = stem
-            jobs.append((tier, t))
-            for a in t.get("attack_displays", []):
+        # (The Paragon's own model: export_tower_assets.py.)
+        shown = [(tier, t, t.get("attack_displays", [])) for tier, t in sorted(plan["towers"].items())]
+        shown.append(("paragon", None, plan.get("paragon_attack_displays", [])))
+        for tier, t, attack in shown:
+            if t:
+                index[tier] = os.path.splitext(os.path.basename(t["prefab"]))[0].strip().replace(" ", "_")
+                jobs.append((tier, t))
+            for a in attack:
                 astem = os.path.splitext(os.path.basename(a["prefab"]))[0].strip().replace(" ", "_")
                 attack_index.setdefault(tier, []).append({"dir": astem, "offset": a["offset"], "scale": a["scale"], "attack": a.get("attack", 0)})
                 jobs.append((tier, a))
@@ -40,7 +43,7 @@ def plan(towers):
             meta = os.path.join(out, "meta.json")
             if os.path.exists(os.path.join(out, "outline.bin")) and os.path.exists(meta):
                 with open(meta, encoding="utf-8") as meta_file:
-                    if "shadow" in json.load(meta_file):
+                    if "shadows" in json.load(meta_file):
                         done[stem] = 0
                         continue
             bundle_glob = t["bundle"].rsplit("_", 1)[0]

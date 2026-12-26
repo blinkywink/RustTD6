@@ -1,5 +1,7 @@
-"""Export the game's hardware cursor textures (Assets.Cursor: HandCursor / HandCursorDown 64x64)
-to local_extracted/ui. Usage: tools/.venv/Scripts/python.exe -I tools/assets/export_cursor.py <game install>
+"""Export the game's cursor textures (Assets.Cursor: hardware HandCursor / HandCursorDown 64x64, and
+the Hotkeys screen's software Large / X-Large configs: HandCursor48 / HandCursorDown48, HandCursor76 /
+HandCursorDown76)
+to local_extracted/ui, and HandCursorHD / HandCursorDownHD, 4x the 76 px ones (cursor_hd.py). Usage: tools/.venv/Scripts/python.exe -I tools/assets/export_cursor.py <game install>
 """
 import UnityPy, os, sys, glob
 G=sys.argv[1]; AA=os.path.join(G,"BloonsTD6_Data","StreamingAssets","aa","StandaloneWindows64","Full")
@@ -36,7 +38,10 @@ for p in paths:
                     try:
                         tex=objs[pp["m_PathID"]].read()
                         out[f]=(tex.m_Name, tex.m_Width, tex.m_Height) if tex else pp
-                        if k=="hardware": tex.image.save(os.path.join("local_extracted","ui",tex.m_Name+".png"))
+                        if k in ("hardware","softwareLarge","softwareXLarge"): tex.image.save(os.path.join("local_extracted","ui",tex.m_Name+".png"))
                     except Exception as e: out[f]=str(e)[:40]
                 print(" ",k,out,v.get("hotspot"))
+            # Above 76 px the cursor is drawn from a clean 4x version (cursor_hd.py).
+            import cursor_hd
+            cursor_hd.main(os.path.join("local_extracted","ui"))
             sys.exit()

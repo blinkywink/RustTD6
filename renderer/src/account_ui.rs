@@ -137,7 +137,7 @@ impl AccountUi {
             Ask::Reset=>("Reset Profile","Reset your level, stats, Monkey Money, knowledge and medals? Your name, settings and mods are kept.\nMake a backup first if you might want them back.","Reset","RedBtnLong"),
             Ask::Restore(i)=>{
                 let Some(b)=self.backups.get(i) else{return};
-                n.set_text(&format!("{CONFIRM}/Body"),&format!("Load the backup from {}?\n{}, level {}. Your current profile is backed up first.",when(&b.label),b.name,b.rank));
+                n.set_text(&format!("{CONFIRM}/Body"),&crate::lang::ours_fmt("Load the backup from {0}?\n{1}, level {2}. Your current profile is backed up first.",&[&when(&b.label),&b.name,&b.rank]));
                 ("Restore Backup","","Restore","GreenBtnLong")
             }
         };
@@ -161,7 +161,7 @@ impl AccountUi {
                     Ok(saved)=>{
                         self.changed();
                         self.local_name=crate::local_profile::get(&self.root).name;
-                        self.status=format!("Restored the backup from {}. Your previous profile was saved in {}. Restart RustTD6 to apply its settings.",when(&b.label),saved.display());
+                        self.status=crate::lang::ours_fmt("Restored the backup from {0}. Your previous profile was saved in {1}. Restart RustTD6 to apply its settings.",&[&when(&b.label),&saved.display()]);
                     }
                     Err(error)=>self.status=error,
                 }
@@ -250,7 +250,7 @@ impl AccountUi {
         match (self.view,hit){
             (View::Main,Some("Backup"))=>{
                 self.status=match crate::profile_backup::backup(&self.root){
-                    Ok(dir)=>format!("Backed up to {}",dir.display()),
+                    Ok(dir)=>crate::lang::ours_fmt("Backed up to {0}",&[&dir.display()]),
                     Err(error)=>error,
                 };
             }
@@ -273,7 +273,7 @@ impl AccountUi {
 
 /// Where Backup puts its copies (shown until something else is said).
 fn default_status()->String{
-    crate::profile_backup::folder().map(|f|format!("Backups are saved in {}",f.display())).unwrap_or_default()
+    crate::profile_backup::folder().map(|f|crate::lang::ours_fmt("Backups are saved in {0}",&[&f.display()])).unwrap_or_default()
 }
 
 /// A backup folder's name ("2026-11-30 22.41.05", maybe " (2)") as a date and time to read.

@@ -68,6 +68,8 @@ pub struct NamedUi {
     edit: Option<NameEdit>,
     /// The selected tower's owner when it's another co-op player's (set each frame by the caller).
     pub other_owner: Option<u8>,
+    /// A co-op match: names show, nobody has the pencil (`can_edit`).
+    pub coop: bool,
     /// Other co-op players' names (slot -> key -> name), as they sent them.
     pub player_names: HashMap<u8, BTreeMap<String, String>>,
     /// The install root (the local profile).
@@ -199,6 +201,13 @@ impl NamedUi {
     }
 }
 
+/// Whether the pencil shows on a named monkey (TowerSelectionMenuThemeManager.ShowCustomNameAsync, VERIFIED-DECOMP 58.2
+/// @0x180eef350): the player's own tower, not a hero, never in co-op (InGame.IsCoop). Child accounts and players without
+/// the Trophy Store item have none either (everything is owned here).
+pub fn can_edit(key: Option<&str>, other_owner: Option<u8>, coop: bool) -> bool {
+    key.is_some() && other_owner.is_none() && !coop
+}
+
 /// Whether `key` is a base tower's named monkey ("<base id>1" for a base tower id): the only keys
 /// that can be renamed (heroes are keyed by their skin's name and keep it).
 pub fn is_base_key(key: &str, base: &str, hero: bool) -> bool {
@@ -210,6 +219,13 @@ mod tests {
     use super::*;
     fn seen(id: u64, base: &'static str, owner: u8) -> Seen<'static> {
         Seen { id, base, owner, hero: None, pops: 0, cash: 0.0, tiers: 0 }
+    }
+    #[test]
+    fn no_pencil_in_co_op() {
+        assert!(can_edit(Some("DartMonkey1"), None, false));
+        assert!(!can_edit(Some("DartMonkey1"), None, true));
+        assert!(!can_edit(Some("DartMonkey1"), Some(1), true));
+        assert!(!can_edit(None, None, false));
     }
     #[test]
     fn only_a_tower_placed_while_its_owner_has_none_of_its_kind_is_number_one() {

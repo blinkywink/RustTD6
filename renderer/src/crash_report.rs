@@ -15,6 +15,30 @@ const KEEP: usize = 10;
 const TAIL_BYTES: u64 = 256 << 10;
 
 static GPU: OnceLock<String> = OnceLock::new();
+/// What the game was doing ("mode", "map"), for a later report; set by `note`.
+static CONTEXT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remembers one fact for a crash report (`note("map", "Logs")`, `note("mode", "Standard")`); a new
+/// value replaces the old one. Cheap; call it where a match starts.
+pub fn note(key: &str, value: &str) {
+    if let Ok(mut c) = CONTEXT.lock() {
+        c.retain(|(k, _)| k != key);
+        c.push((key.to_owned(), value.chars().filter(|c| !c.is_control()).take(80).collect()));
+    }
+}
+
+/// Names of the installed mods (folders under `mods` beside the data folder).
+fn mod_names(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.parent().unwrap_or(root).join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
 
 /// Where game.log is and crash reports go: the launcher passes its `logs` folder in
 /// RRBTD6_LOG_DIR; without the launcher, `logs` beside the data folder.
@@ -70,7 +94,11 @@ pub fn save(root: &Path, info: &std::panic::PanicHookInfo) -> Option<PathBuf> {
     let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
     let dir = log_dir(root);
     let log = tail(&dir.join("game.log"), LOG_LINES);
+    let context = CONTEXT.try_lock().map(|c| c.clone()).unwrap_or_default();
+    let mods = mod_names(root);
     let text = report(&Report {
+        context: &context,
+        mods: &mods,
         version: env!("RRBTD6_VERSION"),
         os: &os_line(),
         gpu: GPU.get().map(String::as_str),
@@ -89,6 +117,9 @@ pub struct Report<'a> {
     pub os: &'a str,
     pub gpu: Option<&'a str>,
     pub thread: &'a str,
+    /// "mode", "map" and the like, when the game noted them (`note`).
+    pub context: &'a [(String, String)],
+    pub mods: &'a [String],
     pub error: &'a str,
     pub backtrace: &'a str,
     /// The log's last lines; None: no log (started without the launcher).
@@ -99,7 +130,12 @@ pub struct Report<'a> {
 /// `backtrace:`, so those keep their names.
 pub fn report(r: &Report) -> String {
     let mut text = String::from("RustTD6 crash report. It stays on this computer unless you send it.\n\n");
-    text.push_str(&format!("version: {}\nos: {}\ngpu: {}\nthread: {}\n\nerror:\n{}\n\nbacktrace:\n", r.version, r.os, r.gpu.unwrap_or("not known yet"), r.thread, r.error.trim()));
+    text.push_str(&format!("version: {}\nos: {}\ngpu: {}\nthread: {}\n", r.version, r.os, r.gpu.unwrap_or("not known yet"), r.thread));
+    for (k, v) in r.context {
+        text.push_str(&format!("{k}: {v}\n"));
+    }
+    text.push_str(&format!("mods: {}\n", if r.mods.is_empty() { "none".to_owned() } else { r.mods.join(", ") }));
+    text.push_str(&format!("\nerror:\n{}\n\nbacktrace:\n", r.error.trim()));
     for line in r.backtrace.lines() {
         text.push_str(line);
         text.push('\n');
@@ -185,6 +221,8 @@ mod tests {
     fn a_report_has_every_part() {
         let log = vec!["loading maps".to_owned(), "map ready".to_owned()];
         let text = report(&Report {
+            context: &[("mode".to_owned(), "Standard".to_owned()), ("map".to_owned(), "Logs".to_owned())],
+            mods: &["alpha".to_owned()],
             version: "0.870",
             os: "windows x86_64",
             gpu: Some("NVIDIA GeForce RTX 3060, OpenGL 4.6"),
@@ -193,11 +231,11 @@ mod tests {
             backtrace: "   0: std::backtrace::Backtrace::force_capture\n   1: btd6_game::hud::Hud::draw\n             at ./renderer/src/hud.rs:10:5",
             log: Some(&log),
         });
-        for part in ["version: 0.870\n", "os: windows x86_64\n", "gpu: NVIDIA GeForce RTX 3060, OpenGL 4.6\n", "thread: main\n", "error:\npanicked at", "backtrace:\n   0: std::backtrace", "btd6_game::hud::Hud::draw", "last 2 log lines:\nloading maps\nmap ready\n"] {
+        for part in ["version: 0.870\n", "os: windows x86_64\n", "gpu: NVIDIA GeForce RTX 3060, OpenGL 4.6\n", "thread: main\n", "map: Logs\n", "mode: Standard\n", "mods: alpha\n", "error:\npanicked at", "backtrace:\n   0: std::backtrace", "btd6_game::hud::Hud::draw", "last 2 log lines:\nloading maps\nmap ready\n"] {
             assert!(text.contains(part), "{part:?} missing from\n{text}");
         }
-        let text = report(&Report { version: "1", os: "linux", gpu: None, thread: "sim", error: "e", backtrace: "", log: None });
-        assert!(text.contains("gpu: not known yet") && text.contains("log: none"), "{text}");
+        let text = report(&Report { context: &[], mods: &[], version: "1", os: "linux", gpu: None, thread: "sim", error: "e", backtrace: "", log: None });
+        assert!(text.contains("gpu: not known yet") && text.contains("mods: none") && text.contains("log: none"), "{text}");
     }
 
     #[test]

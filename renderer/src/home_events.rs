@@ -8,7 +8,9 @@ use super::{ScrollDrag,ScrollInput,ScrollState,scroll_limit};
 const BASE:&str="MainMenuCanvas/MainMenu/EventButtonGroup";
 const VIEW:&str="MainMenuCanvas/MainMenu/EventButtonGroup/Viewport";
 const CONTENT:&str="MainMenuCanvas/MainMenu/EventButtonGroup/Viewport/Content";
-struct Events { rx:mpsc::Receiver<Value>, data:Value, keys:Vec<String>,scroll:ScrollState,drag:Option<ScrollDrag>,origin:Option<Vec2>,second:u64,hidden:Vec<EventKind> }
+struct Events { rx:mpsc::Receiver<Value>, data:Value, keys:Vec<String>,scroll:ScrollState,drag:Option<ScrollDrag>,origin:Option<Vec2>,second:u64,hidden:Vec<EventKind>,bosses:Option<&'static str> }
+/// The Boss Challenge button's name in the event slot (no live boss event).
+const CHALLENGE:&str="BossChallenge";
 static EVENTS:OnceLock<Mutex<Events>>=OnceLock::new();
 
 fn template(row:&Value)->Option<&'static str> {
@@ -23,7 +25,7 @@ fn template(row:&Value)->Option<&'static str> {
         _=>return None,
     })
 }
-/// Event kind, for the main menu toggles in Advanced settings (DEVIATIONS.md 3).
+/// Event kind, for the main menu toggles in Advanced settings (DEVIATIONS.md "Settings").
 pub(crate) fn kind(row:&Value)->Option<EventKind> {
     Some(match row["type"].as_str()? {
         "bossBloon"=>EventKind::Boss,_=>return None,
@@ -40,6 +42,13 @@ fn active(row:&Value,now:u64)->bool {
     let (Some(start),Some(end))=(row["start"].as_u64(),row["end"].as_u64()) else{return false};
     let platform=row["skusSelected"].as_array().is_none_or(|a|a.is_empty()||a.iter().any(|s|s.as_u64()==Some(1136)));
     platform && start<=now && now<end
+}
+
+/// The clock events are shown by (Unix ms); autotests can set it (RRBTD6_EVENTS_AT=<ms>) to see a
+/// cached event that has ended.
+pub(super) fn now_ms()->u64 {
+    std::env::var("RRBTD6_EVENTS_AT").ok().and_then(|v|v.parse().ok())
+        .unwrap_or_else(||SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64)
 }
 
 /// Ninja Kiwi services are contacted only when RRBTD6_NK_ONLINE=1 is set explicitly.
@@ -66,23 +75,27 @@ fn state(root:&Path)->&'static Mutex<Events> {
                 std::thread::sleep(std::time::Duration::from_secs(900));
             }
         });
-        Mutex::new(Events {rx,data:Value::Null,keys:Vec::new(),scroll:Default::default(),drag:None,origin:None,second:0,hidden:Vec::new()})
+        Mutex::new(Events {rx,data:Value::Null,keys:Vec::new(),scroll:Default::default(),drag:None,origin:None,second:0,hidden:Vec::new(),bosses:None})
     })
 }
 
 /// `hidden`: event kinds the player turned off; the remaining buttons close up (VerticalLayoutGroup).
-pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind])->Option<super::menu_pages::MenuPage> {
+/// `bosses`: with no live boss event shown, one boss button still stands in the slot, this boss's
+/// (BossEventScreen opens in Boss Challenge mode then; DEVIATIONS.md "Bosses button").
+pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind],bosses:Option<&'static str>)->Option<super::menu_pages::MenuPage> {
     let state=state(root);
     let Ok(mut state)=state.try_lock() else{return None};
     let update=state.rx.try_iter().last();
-    let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let now=now_ms();
     let changed=update.is_some();if let Some(data)=update{state.data=data;}
-    if changed || state.second!=now/1000 || state.hidden.as_slice()!=hidden {
-        state.hidden=hidden.to_vec();
+    if changed || state.second!=now/1000 || state.hidden.as_slice()!=hidden || state.bosses!=bosses {
+        state.hidden=hidden.to_vec();state.bosses=bosses;
         state.second=now/1000;
         let rows:Vec<_>=state.data["live"]["events"].as_array().into_iter().flatten()
             .filter(|row|active(row,now)).filter(|row|kind(row).is_none_or(|k|!hidden.contains(&k)))
             .filter_map(|row|Some((row["id"].as_str()?.to_owned(),template(row)?))).collect();
+        let challenge=bosses.and_then(|b|template(&serde_json::json!({"type":"bossBloon","name":b})));
+        let rows=match challenge{Some(file) if rows.is_empty()=>vec![(CHALLENGE.to_owned(),file)],_=>rows};
         let keys:Vec<_>=rows.iter().map(|(id,_)|id.clone()).collect();
         if keys!=state.keys {
             if let Some(content)=node.find_mut(CONTENT) {
@@ -108,9 +121,10 @@ pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind])->Option<s
     if let Some(content)=node.find_mut(CONTENT){content.rt.pos=state.origin.unwrap_or(content.rt.pos)+vec2(0.0,state.scroll.offset);}
     if !clicked || !area.contains(input.pointer){return None;}
     let id=&node.find(CONTENT)?.children.iter().find(|c|c.active && c.screen.contains(input.pointer))?.name;
-    let row=state.data["live"]["events"].as_array()?.iter().find(|r|r["id"].as_str()==Some(id.as_str()))?;
     use super::menu_pages::MenuPage;
-    (row["type"]=="bossBloon").then_some(MenuPage::BossRules)
+    if id==CHALLENGE{return Some(MenuPage::BossEvent);}
+    let row=state.data["live"]["events"].as_array()?.iter().find(|r|r["id"].as_str()==Some(id.as_str()))?;
+    (row["type"]=="bossBloon").then_some(MenuPage::BossEvent)
 }
 
 /// Trophy Store live state: TrophyStoreBankData prices, the SKU's trophyStore hidden / new
@@ -118,7 +132,7 @@ pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind])->Option<s
 pub(super) fn trophy_live(root:&Path)->Option<Value> {
     let mut state=state(root).try_lock().ok()?;
     if let Some(data)=state.rx.try_iter().last(){state.data=data;}
-    let now=SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+    let now=now_ms();
     let events:Vec<_>=state.data["live"]["events"].as_array().into_iter().flatten()
         .filter(|row|row["type"]=="trophyStore"&&active(row,now)).cloned().collect();
     Some(serde_json::json!({"prices":state.data["trophyBank"]["prices"],"sku":state.data["live"]["response"]["body"]["settings"]["trophyStore"],
@@ -144,7 +158,7 @@ pub(super) fn remaining(seconds:u64)->String {
 pub(super) fn detail(root:&Path,key:&str)->Option<Value>{
     let mut state=state(root).try_lock().ok()?;
     if let Some(data)=state.rx.try_iter().last(){state.data=data;}
-    let now=SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+    let now=now_ms();
     let row=state.data["live"]["events"].as_array()?.iter().find(|r|r["type"]==if key=="bossElite"{"bossBloon"}else{key}&&active(r,now))?;
     let body=&state.data["nativeEventData"][row["id"].as_str()?]["body"];
     let challenge=if key=="bossElite"{&body["eliteDcm"]}else{&body["normalDcm"]};

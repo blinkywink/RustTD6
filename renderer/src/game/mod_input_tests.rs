@@ -252,6 +252,7 @@ fn mod_input_spike_drop_example_rhai() {
     spike_drop(Some(rhai("spike-drop:drop", source)));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "spike-drop"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh spike-drop")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_spike_drop_example_wasm() { spike_drop(None); }
 
@@ -376,6 +377,7 @@ fn mod_camera_orbit_example_rhai() {
     orbit_camera(Some(rhai("orbit-camera:orbit", source)));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "orbit-camera"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh orbit-camera")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
 
@@ -388,6 +390,7 @@ fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
 /// key is held, and ends exactly where the sim does. Running it every frame leaves the game's
 /// digest exactly as a twin game's that never runs it (the twin gets the same batches).
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "predict-walk"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh predict-walk")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn presentation_module_predicts_and_never_snaps() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
@@ -463,6 +466,7 @@ fn predict_walk_speed() -> f64 { 60.0 }
 /// The sim treats messages as untrusted: malformed, old and repeated ones change nothing, and the
 /// time budget caps a flood (`on_message`, predict-walk).
 #[test]
+#[cfg_attr(not(rrbtd6_mod = "predict-walk"), ignore = "needs the example mod built: sh tools/mod_examples/build_all.sh predict-walk")]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn predict_walk_refuses_bad_messages() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");

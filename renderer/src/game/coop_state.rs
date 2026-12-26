@@ -1,24 +1,30 @@
 //! Canonical diagnostic state for replay checks. Excludes visual/audio queues.
 //! It covers primary combat state and clocks, not every nested mutator yet.
 use super::*;
-trait Feed{fn feed(&self,h:&mut blake3::Hasher);}
-macro_rules! ints{($($t:ty),*)=>{$(impl Feed for $t{fn feed(&self,h:&mut blake3::Hasher){h.update(&self.to_le_bytes());}})*};}
+/// The digest's hasher; with `trace` it also keeps every value fed, under the name it was fed by
+/// (`coop_digest_trace`: a co-op desync's first differing field).
+pub(crate) struct Sink{h:blake3::Hasher,trace:Option<Vec<(&'static str,Vec<u8>)>>,label:&'static str}
+impl Sink{
+    fn update(&mut self,bytes:&[u8]){self.h.update(bytes);if let Some(t)=&mut self.trace{t.push((self.label,bytes.to_vec()));}}
+}
+trait Feed{fn feed(&self,h:&mut Sink);}
+macro_rules! ints{($($t:ty),*)=>{$(impl Feed for $t{fn feed(&self,h:&mut Sink){h.update(&self.to_le_bytes());}})*};}
 ints!(u64,u32,u8,i32,i64);
-impl Feed for usize{fn feed(&self,h:&mut blake3::Hasher){(*self as u64).feed(h);}}
-impl Feed for f32{fn feed(&self,h:&mut blake3::Hasher){self.to_bits().feed(h);}}
-impl Feed for f64{fn feed(&self,h:&mut blake3::Hasher){self.to_bits().feed(h);}}
-impl Feed for bool{fn feed(&self,h:&mut blake3::Hasher){(*self as u8).feed(h);}}
-impl Feed for str{fn feed(&self,h:&mut blake3::Hasher){self.len().feed(h);h.update(self.as_bytes());}}
-impl Feed for String{fn feed(&self,h:&mut blake3::Hasher){self.as_str().feed(h);}}
-impl<T:Feed+?Sized> Feed for &T{fn feed(&self,h:&mut blake3::Hasher){T::feed(*self,h);}}
-impl<T:Feed> Feed for Option<T>{fn feed(&self,h:&mut blake3::Hasher){self.is_some().feed(h);if let Some(v)=self{v.feed(h);}}}
-impl<T:Feed> Feed for Vec<T>{fn feed(&self,h:&mut blake3::Hasher){self.len().feed(h);for v in self{v.feed(h);}}}
-impl<T:Feed,const N:usize> Feed for [T;N]{fn feed(&self,h:&mut blake3::Hasher){for v in self{v.feed(h);}}}
-impl<A:Feed,B:Feed> Feed for (A,B){fn feed(&self,h:&mut blake3::Hasher){self.0.feed(h);self.1.feed(h);}}
-impl<A:Feed,B:Feed,C:Feed> Feed for (A,B,C){fn feed(&self,h:&mut blake3::Hasher){self.0.feed(h);self.1.feed(h);self.2.feed(h);}}
-impl<A:Feed,B:Feed,C:Feed,D:Feed> Feed for (A,B,C,D){fn feed(&self,h:&mut blake3::Hasher){self.0.feed(h);self.1.feed(h);self.2.feed(h);self.3.feed(h);}}
-impl<K:Feed,V:Feed> Feed for std::collections::BTreeMap<K,V>{fn feed(&self,h:&mut blake3::Hasher){self.len().feed(h);for (key,value) in self{key.feed(h);value.feed(h);}}}
-macro_rules! feed{($h:expr,$($value:expr),+)=>{$($value.feed($h);)+};}
+impl Feed for usize{fn feed(&self,h:&mut Sink){(*self as u64).feed(h);}}
+impl Feed for f32{fn feed(&self,h:&mut Sink){self.to_bits().feed(h);}}
+impl Feed for f64{fn feed(&self,h:&mut Sink){self.to_bits().feed(h);}}
+impl Feed for bool{fn feed(&self,h:&mut Sink){(*self as u8).feed(h);}}
+impl Feed for str{fn feed(&self,h:&mut Sink){self.len().feed(h);h.update(self.as_bytes());}}
+impl Feed for String{fn feed(&self,h:&mut Sink){self.as_str().feed(h);}}
+impl<T:Feed+?Sized> Feed for &T{fn feed(&self,h:&mut Sink){T::feed(*self,h);}}
+impl<T:Feed> Feed for Option<T>{fn feed(&self,h:&mut Sink){self.is_some().feed(h);if let Some(v)=self{v.feed(h);}}}
+impl<T:Feed> Feed for Vec<T>{fn feed(&self,h:&mut Sink){self.len().feed(h);for v in self{v.feed(h);}}}
+impl<T:Feed,const N:usize> Feed for [T;N]{fn feed(&self,h:&mut Sink){for v in self{v.feed(h);}}}
+impl<A:Feed,B:Feed> Feed for (A,B){fn feed(&self,h:&mut Sink){self.0.feed(h);self.1.feed(h);}}
+impl<A:Feed,B:Feed,C:Feed> Feed for (A,B,C){fn feed(&self,h:&mut Sink){self.0.feed(h);self.1.feed(h);self.2.feed(h);}}
+impl<A:Feed,B:Feed,C:Feed,D:Feed> Feed for (A,B,C,D){fn feed(&self,h:&mut Sink){self.0.feed(h);self.1.feed(h);self.2.feed(h);self.3.feed(h);}}
+impl<K:Feed,V:Feed> Feed for std::collections::BTreeMap<K,V>{fn feed(&self,h:&mut Sink){self.len().feed(h);for (key,value) in self{key.feed(h);value.feed(h);}}}
+macro_rules! feed{($h:expr,$($value:expr),+)=>{$($h.label=stringify!($value);$value.feed($h);)+};}
 impl Game{
     /// A player's ability on their tower `t` (index into its tier's abilities): the single-player
     /// activation for that tower (Game::ability_on_tower_plain / ability_at_tower / ability_tower_on:
@@ -45,13 +51,30 @@ impl Game{
             self.ability_on_tower_plain(t,&name)
         }
     }
+    /// Co-op: the hero this player places, into the shop's hero slot (what the HUD offers). A co-op
+    /// match's game data is built without the player's own hero (`game_data_with(.., None, ..)`):
+    /// Game::new orders the tower definitions by shop position, so with each player's hero in the
+    /// slot a hero's definition index differed between players and the first hero placed put the
+    /// match out of sync (co-op soak, 2026-12-21). Only the shop changes here, not the definitions.
+    pub(crate) fn coop_local_hero(&mut self,hero:&str){
+        let Some(item)=self.heroes.iter().find(|h|h.id==hero).cloned()else{return};
+        if self.challenge.as_ref().is_some_and(|c|!challenge::challenge_shop_allows(c,hero,true)){return;}
+        if let Some(slot)=self.shop.iter().position(|s|s.hero){self.shop[slot]=item;}
+    }
     pub(crate) fn coop_pointer(&self,id:u64)->Option<[f32;2]>{
         if self.coop_pointers.is_empty(){return self.pointer;}
         if let Some(point)=self.coop_pointers.get(&id){return *point;}
         self.towers.iter().find(|t|t.id==id).and_then(|t|t.sub.as_ref()).and_then(|s|self.coop_pointers.get(&s.parent).copied().flatten())
     }
     pub(crate) fn coop_digest(&self)->[u8;32]{
-        let mut hasher=blake3::Hasher::new();let h=&mut hasher;
+        let mut sink=Sink{h:blake3::Hasher::new(),trace:None,label:""};self.coop_digest_into(&mut sink);*sink.h.finalize().as_bytes()
+    }
+    /// What `coop_digest` hashes, value by value with its name (a soak replay's dump, tools/coop_soak).
+    #[cfg(test)]
+    pub(crate) fn coop_digest_trace(&self)->Vec<(&'static str,Vec<u8>)>{
+        let mut sink=Sink{h:blake3::Hasher::new(),trace:Some(Vec::new()),label:""};self.coop_digest_into(&mut sink);sink.trace.unwrap_or_default()
+    }
+    fn coop_digest_into(&self,h:&mut Sink){
         let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.debt_rate),|w|(w.total(),w.debt(),0.0));
         self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners);}
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
@@ -66,7 +89,7 @@ impl Game{
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);
         for t in &self.towers{
-            feed!(h,t.id,t.def,t.pos,t.tiers,t.invested,t.target.label(),t.point,t.weapons.iter().map(|w|(w.last as u64,w.anim as u64,w.missed,w.round_shots)).collect::<Vec<_>>(),t.shots,t.bank,t.pops,t.xp,t.auto_t,t.focus,t.mute,t.ultra,t.overclock,t.range_up,t.rage,t.angle);
+            feed!(h,t.id,t.def,t.pos,t.tiers,t.invested,t.target.label(),t.point,t.weapons.iter().map(|w|(w.last as u64,w.anim as u64,w.missed,w.round_shots)).collect::<Vec<_>>(),t.shots,t.bank,t.pops,t.xp,t.auto_t,t.focus,t.weapon_b,t.mute,t.ultra,t.overclock,t.range_up,t.rage,t.angle);
             feed!(h,t.peel_credit,t.regrow_link,t.regrow_count,t.tech_manual,t.tech_bots,t.tech_spawn,t.tech_select,t.tech_zone,t.tech_go_last,t.tech_x2_last,t.tech_x2_at,t.area_on,t.hover_target,t.hover_carry,t.hover_deploy,t.redeploying);
             let mut abilities:Vec<_>=t.ability_cd.iter().collect();abilities.sort_unstable_by_key(|(key,_)|*key);abilities.feed(h);
             t.air.is_some().feed(h);if let Some(a)=&t.air{feed!(h,a.pos,a.vel,a.angle,a.phase,a.height,a.dive,a.grab,a.wait,a.tick,a.on_path,a.bank,a.pitch,a.scale,a.tt,a.age);}
@@ -96,10 +119,27 @@ impl Game{
         }
         self.projectiles.len().feed(h);
         for p in &self.projectiles{
-            feed!(h,p.uid,p.owner,p.pos,p.vel,p.frames_left,p.pierce,p.target,p.origin,p.wait,p.bounces,p.camo,p.fwd,p.path_d,p.on_track,p.clear_t,p.seek,p.moving,p.rounds_left,p.value,p.refresh_t,p.interval_t,
+            feed!(h,p.uid,p.owner,p.pos,p.vel,p.frames_left,p.pierce,p.target,p.origin,p.wait,p.bounces,p.bounces_more,p.camo,p.fwd,p.path_d,p.on_track,p.clear_t,p.seek,p.moving,p.rounds_left,p.value,p.refresh_t,p.interval_t,
                 p.cash_base,p.spec.damage,p.spec.pierce,p.spec.radius,p.spec.immune,p.spec.speed,p.spec.lifespan,p.spec.pierce_cost);
             if p.hit.big.is_empty(){p.hit.small.feed(h);}else{let mut ids:Vec<_>=p.hit.big.iter().copied().collect();ids.sort_unstable();ids.feed(h);}
         }
+        // Only with a Corvus, so checksums without one are unchanged.
+        for (id,c) in &self.corvus{
+            feed!(h,id,c.mana,c.will,c.attune,c.balance,c.haunt_mana,c.recovering,c.recovery_frames,c.barrier_absorbed,c.barrier_max,c.absorb,c.absorb_at,c.duplicate,c.echo_due,c.cancel_at,c.grown);
+            c.shots.len().feed(h);for s in &c.shots{feed!(h,s.0,s.1,s.2);}
+            for d in [&c.continuous,&c.instant,&c.cooldown]{d.entries().iter().map(|(id,t)|(*id,t.frames,t.total)).collect::<Vec<_>>().feed(h);}
+        }
+        // Only with a boss, so checksums without one are unchanged.
+        if let Some(b)=&self.boss_game{
+            feed!(h,b.family,b.elite,b.spawn_rounds,b.current,b.spawn_times,b.timers,b.waits,b.invulnerable,b.round_ending,b.death_end,b.immunity,b.rock_spawn,b.emit_imm,b.emit_seq,b.armour.len(),b.flights.len());
+            let mut anims:Vec<_>=b.anim_index.iter().map(|(k,v)|(*k,*v)).collect();anims.sort_unstable();
+            let mut immune:Vec<_>=b.set_immune.iter().map(|(k,v)|(*k,*v)).collect();immune.sort_unstable();
+            feed!(h,anims,immune,b.heat.level,b.heat.active,b.heat.cooldown,b.heat.last,b.pierce_add);
+            b.reflect.len().feed(h);for r in &b.reflect{feed!(h,r.0,r.1);}
+            b.tombs.len().feed(h);for t in &b.tombs{feed!(h,t.id,t.enabled,t.tier,t.last,t.spawns,t.speed_mod,t.destroy_at,t.timers);}
+        }
+        // Only while a Paragon's own ability runs, so checksums without one are unchanged.
+        for t in &self.towers{if t.pab.running(){t.id.feed(h);t.pab.digest(|v|v.feed(h));}}
         // Appended only with mods, so checksums without them are unchanged.
         if self.mod_runtime.loaded()||self.bloons.iter().any(|b|b.mod_hold.is_some()||b.mod_tags.is_some()||b.mod_data.is_some())
             ||self.towers.iter().any(|t|t.mod_data.is_some())||self.projectiles.iter().any(|p|p.mod_data.is_some()){
@@ -108,15 +148,15 @@ impl Game{
                 b.mod_hold.feed(h);
                 let tags=b.mod_tags.as_deref().map_or(&[][..],|v|v);
                 tags.len().feed(h);for (tag,expires,inherit) in tags{feed!(h,tag,expires,inherit);}
-                crate::mod_refs::hash_slots(&b.mod_data,h);
+                crate::mod_refs::hash_slots(&b.mod_data,&mut h.h);
             }
-            for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,h);}
-            for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,h);}
-            self.mod_runtime.hash_state(h);
+            for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,&mut h.h);}
+            for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,&mut h.h);}
+            self.mod_runtime.hash_state(&mut h.h);
             // (Stage C's events and sources, and the leak state `before_leak` can change: only
             // with an api 2 script.)
             if self.mod_runtime.has_v2(){
-                self.mod_events.hash(h);
+                self.mod_events.hash(&mut h.h);
                 self.projectiles.ends.len().feed(h);for &(u,r) in &self.projectiles.ends{feed!(h,u,r);}
                 feed!(h,self.shield.to_bits(),self.took_leak_damage);
                 // (`mod_spawn`'s caps.)
@@ -128,6 +168,5 @@ impl Game{
                 for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
             }
         }
-        *hasher.finalize().as_bytes()
     }
 }

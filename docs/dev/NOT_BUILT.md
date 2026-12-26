@@ -63,38 +63,20 @@ reads them yet.
 `audit_visuals.py --all` lists every model behaviour the data builder never reads, visual or not; a Paragon's are
 under the tier "Paragon". The ones only Paragons have show where they differ most from the game:
 
-- **Magus Perfectus**: the clone fires all four attacks at once. The game's `MagusPerfectusGraveyardStateManagerModel`
-  switches the attack set by graveyard state (`attackManagerStates`: Consuming, Generating, DrainingOverTime) as the
-  graveyard fills and drains (`MagusPerfectusGraveyardModel` per attack: Arcane Spike -50, another +250; max 99999,
-  rate bonus past half). Also missing: `ArcaneMetamorphosisModel`, `PhoenixRebirthModel`, `TowerCreateParagonTowerModel`
-  (its own phoenix, `MagusPerfectusPhoenixLvl1`-`5`), `SpawnZombieOnBloonDestroyedModel`,
-  `EmissionAtClosestPathSegmentModel`. Its art is exported: the graveyard displays `models/extra/MagusLvlFirst` /
-  `MagusLvlLast`, and the particle effects `effects/MagusTextFloat` and `effects/MagusPerfectusPhoenixLvl1`-`5`. The upgrade panel already follows the states
-  (`TSMThemeMagusPerfectus`; hud.rs, STAND-IN Consuming).
+- **Paragon abilities** (Overcharge, Spikeageddon, Carpet Bomb, Primordial Wrath, Arcane Metamorphosis, Phoenix
+  Rebirth): simulated since 2026-12-22 (game_data 80, `renderer/src/game/paragon_abilities.rs`, addresses in its
+  comments). Not built yet, all display: what a tower shows while one runs (`Tower.pab`: `anim`, `metamorphosis`'
+  `displays`, `primordial`'s `display`, `carpet`'s `bombers` / `dropped`, its `line` and `marker` while aiming). Sim gaps:
+  `ExpireProjectileOnBossSpawnedModel` (spike piles go as a boss spawns), the degree's bonus on tag modifiers'
+  `damageAddative` (PowerDegreeMutator).
 - **Degree displays** (`ParagonAssetSwapModel`, `ParagonAssetSwapPerDegreeModel`): Bomb, Boomerang, Ninja, Sniper,
   Tack and Druid swap parts of their display by degree (`BOMBParagonAddonLvl2`-`5`, `AscendedShadowShurikenLvl4`-`5`,
   `SniperParagonPlatformLvl1`...); they're exported to `models/extra/` (indexed by display GUID in its index.json).
-- **Abilities and mechanics**: Ace (`CarpetBombAbilityModel`), Engineer (`CreateTowersInSequenceModel`), Ice
+- **Abilities and mechanics**: Engineer (`CreateTowersInSequenceModel`), Ice
   (`AbilityTriggerEclipseModel`, `ActivateSlowZoneOnAbilityModel`), Sub (`FinalStrikeModel`,
-  `MonkeySubParagonSupportModel`), Spike Factory (`SpikeaggedonModel`, `SpikeParagonDamageZoneModel`), Druid
-  (`PrimordialWrathModel`), Boomerang (`OverchargeModel`), Tack (`EruptionModel`), Sniper (its ability and
-  `TargetSniperParagonTargetingModel`), Buccaneer (`MultiHookManagerModel`).
-- **Primordial Wrath** (Druid Paragon; research 2026-11-16, decompiles in research/dumps/decomp/PrimordialWrath/):
-  a toggle (`PrimordialWrath.active` +0x88). CanUseAbility (@0x180e4f000): always while active, else when the
-  owner's cash >= `cashPerSecondMin`. Process (@0x180e4f980), only while active and rounds are on: cash below
-  `cashPerSecondMin` turns it off (vtable 0x8c8); else every 61 frames (`depletionTimer` reaches 0x3d) removes
-  cash x `depletionPercent` clamped to [`cashPerSecondMin`, `cashPerSecondMax`] (Simulation.RemoveCash, type 2).
-  Activate (@0x180e4e1b0) flips `active`, plays `wrathActiveSound` / `wrathInactiveSound`. Turning on: spawns
-  `effectTowerModel` at the tower (Simulation.SpawnEffect), adds `buffMutator` to the tower
-  (Tower.AddParagonMutator), creates the `cashModZone` behaviour (range delegate, upgrade hooks), resets
-  `depletionTimer`, then each child tower (TowerManager.GetChildTowers: the trees, `treeSubtowerId`) gets
-  `effectSubtowerModel` and `subTowerMutator`. Turning off: removes `buffMutator`, destroys the zone, spawns the
-  `effectEnd*` models and removes the sub-tower mutators. The mutators carry `wrathProjectileDisplay` /
-  `wrathSubtowerProjectileDisplay` and the buffs (`rangeMultiplier`, `attackSpreadMultiplier`,
-  `damageMultiplierPerThreshold` per `buffRbeThreshold` RBE, + `extraRbePerBossSkull`, up to `maxMultiplier`);
-  AddDebuff (@0x180e4ef30) gives towers in its zone (`InitializeZone` @0x180e4f680, `ZoneRange`) the
-  `cashGenMutator` (a Paragon mutator on paragons). Display: its ToggleEffectWhileAbilityActiveModel already
-  draws the inactive cyclone (docs/dev/VISUALS.md); the Wrath cyclone needs `active`.
+  `MonkeySubParagonSupportModel`), Spike Factory (`SpikeParagonDamageZoneModel`), Tack (`EruptionModel`), Sniper
+  (`TargetSniperParagonTargetingModel`). Built 2026-12-22: Single Out (P-SINGLEOUT, never recorded), the
+  Engineer's sentry (P-SENTRYPARAGON), the Navarch's hooks (P-HOOKBOOK).
 - **Corvus' spellbook** (research 2026-11-16, decompiles in research/dumps/decomp/Malevolence/): the clone has
   no Corvus spells. Malevolence is a continuous spell (Simulation.Corvus.Spells.Continuous.Malevolence) run by
   the player's CorvusManager: state (+0x78) 1 = starting, 2 = paused, 3 = toggled off, 4 = running. ToggleOn

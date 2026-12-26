@@ -8,7 +8,7 @@ pub fn donation_amount(cash:f64)->f64{
     if !cash.is_finite()||cash<=0.0{0.0}else if cash<100.0{cash}else{(cash/5.0).floor().max(100.0)}
 }
 
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug, rrbtd6_snap::Snap)]
 pub struct Wallets{
     pub players:Vec<u8>,pub balances:[f64;MAX_PLAYERS],pub debts:[f64;MAX_PLAYERS],
     pub repayment:[f64;MAX_PLAYERS],pub actor:Option<u8>,pub owners:BTreeMap<u64,u8>,

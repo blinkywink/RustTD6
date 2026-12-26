@@ -254,7 +254,7 @@ impl Hud {
 }
 
 /// "<loc> description level N" for the highest N reached (else "<loc> description"), and N.
-fn level_desc(loc: &std::collections::HashMap<String, String>, base: &str, level: u32) -> (String, u32) {
+pub(crate) fn level_desc(loc: &std::collections::HashMap<String, String>, base: &str, level: u32) -> (String, u32) {
     (1..=level)
         .rev()
         .find_map(|l| loc.get(&format!("{base} description level {l}")).map(|d| (d.clone(), l)))

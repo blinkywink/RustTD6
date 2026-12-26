@@ -121,9 +121,12 @@ const TROPHY_TABS:[(&str,Option<i64>);6]=[("All",None),("Heroes",Some(1)),("Monk
 struct ScrollRegion {
     view: String, content: String, origin: Vec2, axes: Vec2, offset: Vec2, velocity: Vec2,
     sensitivity: f32, drag: Option<Vec2>,
+    /// The ScrollRect's own Scrollbar.
+    bar: String,
 }
 impl Page {
     pub(super) fn coop_settings(&self,map:String)->rrbtd6_coop::Settings{self.coop.as_ref().map(|c|c.settings(map.clone())).unwrap_or(rrbtd6_coop::Settings{map,..Default::default()})}
+    pub(super) fn coop_set_match(&mut self,mode:&str,challenge:rrbtd6_coop::Challenge)->bool{self.coop.as_mut().is_some_and(|c|c.set_match(mode,challenge))}
     pub(super) fn coop_changed(&mut self)->bool{self.coop.as_mut().is_some_and(|c|c.take_changed())}
     /// The lobby's Mods button asks for the rules editor: (view only, the rules, difficulty, mode,
     /// the match's mods).
@@ -299,7 +302,16 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
             if let Some(content)=self.node.find_mut(&scroll.content) {
                 content.rt.pos=scroll.origin+vec2(-bounded.x,bounded.y);
             }
+            if scroll.axes.y>0.0 {
+                // (The Mod Manager's list is drawn by the page's own scroll view.)
+                let manager="Canvas/JukeboxScreen/ModManager";
+                let popup=scroll.view.contains("/AvailableTracks/")&&self.node.find(manager).is_some_and(|n|n.active);
+                let bar=if popup{format!("{manager}/Panel/List/Scrollbar")}else{scroll.bar.clone()};
+                super::scroll_bar(&mut self.node,&bar,bounded.y,limit.y,view.h/input.scale);
+            }
         }
+        let page=crate::controller::page_turned();
+        if page!=0 && self.mods.as_mut().is_some_and(|m|m.turn_page(&mut self.node,page)) {self.reset_mod_scrolls();}
         if input.released {
             let clicked=self.pointer_start.take().is_some() && !self.pointer_dragged;
             if clicked && self.mods.as_mut().is_some_and(|m|m.click(&mut self.node,input.pointer)){
@@ -903,18 +915,40 @@ fn scroll_regions(data: &serde_json::Value, node: &Node) -> Vec<ScrollRegion> {
         let Some(target)=node.find(content) else {continue};
         regions.push(ScrollRegion {view:view.clone(),content:content.clone(),origin:target.rt.pos,
             axes:vec2(c["m_Horizontal"].as_i64().unwrap_or(0) as f32,c["m_Vertical"].as_i64().unwrap_or(0) as f32),
-            offset:Vec2::ZERO,velocity:Vec2::ZERO,sensitivity:c["m_ScrollSensitivity"].as_f64().unwrap_or(150.0) as f32,drag:None});
+            offset:Vec2::ZERO,velocity:Vec2::ZERO,sensitivity:c["m_ScrollSensitivity"].as_f64().unwrap_or(150.0) as f32,drag:None,bar:format!("{owner}/Scrollbar")});
     }
     regions.sort_by_key(|r|std::cmp::Reverse(r.view.matches('/').count()));
     regions
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum MenuPage { CoopLobby,BossRules,BossEliteRules,Profile, Knowledge, KnowledgeTree, Social, Powers, Store, TrophyStore, QuickMatch, JoinMatch, Jukebox, Mods, Mailbox }
+pub enum MenuPage { CoopLobby,BossEvent,BossPlay,BossRules,BossEliteRules,Profile, Knowledge, KnowledgeTree, Social, Powers, Store, TrophyStore, QuickMatch, JoinMatch, Jukebox, Mods, Mailbox }
 
 /// PlaySocialScreen's co-op cards (58.0) and the height we give their panel.
 pub(crate) const SOCIAL_REJOIN:&str="PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/RejoinMatch";
 pub(crate) const SOCIAL_BUTTONS:&str="PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Buttons";
+
+/// The Social screen's two panels (Play with friends, Custom Content): the game's panel width,
+/// our height, the gap between them, and Social's header strip.
+const SOCIAL_W:f32=1882.3;const SOCIAL_H:f32=661.6;const SOCIAL_GAP:f32=20.0;const SOCIAL_HEADER:f32=76.888;
+/// A 16:9 canvas's width (RatioCanvasScaler 3840x2600 over 1920x1080), where the panels take
+/// 1.15 (4352 of 4622 units).
+const SOCIAL_FULL_W:f32=2600.0*16.0/9.0;
+/// Places the two Social panels for a canvas `canvas_w` units wide: 1.15x on a 16:9 canvas or
+/// wider, shrunk on narrower ones (4:3: 3840 units) so both stay on screen with the same margin.
+pub(crate) fn social_fit(node:&mut Node,canvas_w:f32){
+    const BASE:&str="PlaySocialCanvas/PlaySocialScreen";
+    let row=2.0*SOCIAL_W+SOCIAL_GAP;
+    let k=(1.15f32).min((canvas_w-(SOCIAL_FULL_W-row*1.15))/row).max(0.1);
+    let x=(SOCIAL_W+SOCIAL_GAP)*0.5*k;
+    for (path,x) in [("LeftGroup",-x),("ContentBrowserPanel",x)] {
+        if let Some(n)=node.find_mut(&format!("{BASE}/Content/{path}")){
+            n.layout=None;
+            n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);
+            n.rt.pos=vec2(x,0.0);n.rt.size=vec2(SOCIAL_W,SOCIAL_H);n.rt.scale=Vec2::splat(k);
+        }
+    }
+}
 
 /// The Social screen's state here (see the Social arm of `load`).
 fn social_edits(node:&mut Node){
@@ -922,52 +956,56 @@ fn social_edits(node:&mut Node){
     // (Off in the game's own prefab for this platform: the Amazon Kids and offline panels, the
     // accolade list and the Nexus button, Couch Co-op.)
     for path in ["SocialAmazonKids","OfflinePanel","AccoladeNotificationsPanel",
-        // Removed by the owner (DEVIATIONS.md 14): Team Events, the co-op events line, Featured.
+        // Removed by the owner (DEVIATIONS.md "Co-op"): Team Events, the co-op events line, Featured.
         "Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
         "Content/ContentBrowserPanel/Content/FeaturedGroup",
-        // Quick Match (public matchmaking) has no RustTD6 counterpart and never will (the owner,
-        // 2026-12-17): Create and Join fill the row like the Custom Content panel's two cards.
-        "Content/LeftGroup/Social/Content/Buttons/QuickMatch",
         // No team (My Team) and everything unlocked (no editor lock).
-        "JewelBar/MyTeamBtn","Content/ContentBrowserPanel/Content/TopButtons/Create/LockVisuals"] {
+        "JewelBar/MyTeamBtn","Content/ContentBrowserPanel/Content/TopButtons/Create/LockVisuals",
+        // AccoladeNotificationButton.RefreshAccoladePips hides it, its async load shows it again
+        // only with accolade notifications (none here).
+        "TopInfo/Inner/AccoladeNexusBtnGroup/NotificationsButton"] {
         node.set_active(&format!("{BASE}/{path}"),false);
     }
     // What is left, laid out by us: the game's two panels (Play with friends, Custom Content) at
     // their own size, side by side and centred, the same height, scaled up together to fill the
-    // screen (uniform, so no artwork is stretched). Their insides keep the game's own placement
-    // of header, panel and cards.
-    const W:f32=1882.3;const H:f32=661.6;const K:f32=1.15;const GAP:f32=20.0;
-    const HEADER:f32=76.888;
-    let place=|n:&mut Node,x:f32,size:Vec2|{
-        n.layout=None;
-        n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);
-        n.rt.pos=vec2(x,0.0);n.rt.size=size;n.rt.scale=Vec2::splat(K);
-    };
+    // screen (uniform, so no artwork is stretched; `social_fit` each frame). Their insides keep
+    // the game's own placement of header, panel and cards.
     if let Some(content)=node.find_mut(&format!("{BASE}/Content")){content.layout=None;}
-    let x=(W+GAP)*0.5*K;
-    if let Some(n)=node.find_mut(&format!("{BASE}/Content/LeftGroup")){place(n,-x,vec2(W,H));}
-    if let Some(n)=node.find_mut(&format!("{BASE}/Content/ContentBrowserPanel")){place(n,x,vec2(W,H));}
+    social_fit(node,SOCIAL_FULL_W);
     for path in ["Content/LeftGroup/Social","Content/ContentBrowserPanel/Content"] {
         if let Some(n)=node.find_mut(&format!("{BASE}/{path}")){
             n.layout=None;
             if path.ends_with("Social"){
-                n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);n.rt.pos=Vec2::ZERO;n.rt.size=vec2(W,H);
+                n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);n.rt.pos=Vec2::ZERO;n.rt.size=vec2(SOCIAL_W,SOCIAL_H);
             }else{
                 // (Under its header like Social's own Content: the panel less the header strip.)
-                n.rt.amin=Vec2::ZERO;n.rt.amax=Vec2::ONE;n.rt.pivot=vec2(0.5,0.5);n.rt.pos=vec2(0.0,-HEADER*0.5);n.rt.size=vec2(0.0,-HEADER);
+                n.rt.amin=Vec2::ZERO;n.rt.amax=Vec2::ONE;n.rt.pivot=vec2(0.5,0.5);n.rt.pos=vec2(0.0,-SOCIAL_HEADER*0.5);n.rt.size=vec2(0.0,-SOCIAL_HEADER);
             }
         }
     }
     // The rows of cards fill the panel's content strip, 480 tall, as the game's cards are.
     for (path,card_h) in [(SOCIAL_BUTTONS,480.0f32),("PlaySocialCanvas/PlaySocialScreen/Content/ContentBrowserPanel/Content/TopButtons",470.0)] {
         if let Some(row)=node.find_mut(path){
-            row.rt.pos=Vec2::ZERO;row.rt.size=vec2(-54.662,-(H-HEADER-card_h));
+            row.rt.pos=Vec2::ZERO;row.rt.size=vec2(-54.662,-(SOCIAL_H-SOCIAL_HEADER-card_h));
             row.rt.amin=Vec2::ZERO;row.rt.amax=Vec2::ONE;
             if path==SOCIAL_BUTTONS{
-                // Two cards (Create, Join) since Quick Match went: each takes half the row, like the
-                // Custom Content panel's two wide cards beside it.
+                // The game's three cards (Create, Join, and Boss from Quick Match's card), equal widths.
                 for card in &mut row.children{card.le_flex.x=1.0;card.le_pref.x=480.0;}
             }
+        }
+    }
+    // Quick Match (public matchmaking) has no RustTD6 counterpart (the owner, 2026-12-17): its card,
+    // the row's first of the game's three, is Boss (the owner, 2026-12-24): the Boss Challenge
+    // screen, whose Co-op button opens a room with the boss (bosses on rounds 40, 60, 80...).
+    if let Some(card)=node.find_mut(&format!("{SOCIAL_BUTTONS}/QuickMatch")){card.name="BossMatch".into();}
+    node.set_sprite(&format!("{SOCIAL_BUTTONS}/BossMatch/QuickMatchButton"),Some("BloonariusEventIcon"));
+    node.set_text(&format!("{SOCIAL_BUTTONS}/BossMatch/QuickMatchButton/Type"),&crate::lang::ours("BOSS"));
+    // Boss is the last of the three (the owner, 2026-12-24): Create, Join, Boss.
+    if let Some(row)=node.find_mut(SOCIAL_BUTTONS){
+        if let Some(from)=row.children.iter().position(|n|n.name=="BossMatch"){
+            let boss=row.children.remove(from);
+            let to=row.children.iter().position(|n|n.name=="JoinMatch").map_or(row.children.len(),|i|i+1);
+            row.children.insert(to,boss);
         }
     }
     // Keep the three normal cards fixed. A confirmed match gets its own action below them.
@@ -993,7 +1031,7 @@ impl MenuPage {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
-            "boss_rules"=>Self::BossRules,"boss_elite_rules"=>Self::BossEliteRules,
+            "boss_event"=>Self::BossEvent,"boss_play"=>Self::BossPlay,"boss_rules"=>Self::BossRules,"boss_elite_rules"=>Self::BossEliteRules,
             "mods"=>Self::Mods,"profile"=>Self::Profile,"jukebox"=>Self::Jukebox,"mailbox"=>Self::Mailbox,
 
             "coop_lobby"=>Self::CoopLobby,
@@ -1007,6 +1045,9 @@ impl MenuPage {
     pub(super) fn spec(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::BossRules|Self::BossEliteRules=>("ChallengeRulesUI","ChallengeRulesAnim","ChallengeRulesOpen"),
+            // (MainMenuEventPanel.OpenBossEventScreen; BossEventScreen.OpenPlayPanel's popup.)
+            Self::BossEvent=>("BossEventUI","BossEventUiAnimation","Open"),
+            Self::BossPlay=>("BossEventPlayUI","PopupWithBgAnim","PopupWithBgOpen"),
             Self::CoopLobby => ("CoopLobbyUI","LobbyMatchAnimation2","LobbyPanelOpen2"),
             Self::Profile => ("PlayerStatsUI","PlayerStats","Open"),
             Self::Jukebox => ("JukeboxUI","JukeboxAnimation","Open"),
@@ -1074,7 +1115,7 @@ impl MenuPage {
             // 58.2's PlaySocialScreen as the game lays it out (its layout groups, no placement of
             // ours): the co-op cards, Team Events and Custom Content (the Content Browser's Play /
             // Create). What this install has no data or service for shows the game's own empty
-            // state, controls present but inert (DEVIATIONS.md 10 and 14).
+            // state, controls present but inert (DEVIATIONS.md "Removed from BTD6" and "Co-op").
             Self::Social => social_edits(&mut node),
             Self::Store => {
                 if let Some(catalog)=std::fs::read_to_string(root.join("ui/runtime/store_menu.json")).ok()
@@ -1425,18 +1466,21 @@ mod catalog_tests {
         // The game's three panels and the co-op cards, none of ours placed by hand.
         for p in ["Content/LeftGroup/Social","Content/ContentBrowserPanel",
             "Content/ContentBrowserPanel/Content/TopButtons/Play","Content/ContentBrowserPanel/Content/TopButtons/Create",
-            "Content/LeftGroup/Social/Content/Buttons/CreateMatch","Content/LeftGroup/Social/Content/Buttons/JoinMatch",
-            "TopInfo/Inner/AccoladeNexusBtnGroup/NotificationsButton"] {
+            "Content/LeftGroup/Social/Content/Buttons/BossMatch","Content/LeftGroup/Social/Content/Buttons/CreateMatch","Content/LeftGroup/Social/Content/Buttons/JoinMatch"] {
             assert_eq!(on(p),Some(true),"{p}");
         }
         // Team Events, the co-op events line and Featured are gone (the owner, 2026-12-09).
         for p in ["Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
-            "Content/ContentBrowserPanel/Content/FeaturedGroup","Content/LeftGroup/Social/Content/Buttons/QuickMatch"] {assert_eq!(on(p),Some(false),"{p}");}
+            "Content/ContentBrowserPanel/Content/FeaturedGroup",
+            "TopInfo/Inner/AccoladeNexusBtnGroup/NotificationsButton"] {assert_eq!(on(p),Some(false),"{p}");}
         // The two panels side by side, centred, the same size and scale.
         let (l,r)=(node.find(&format!("{base}/Content/LeftGroup")).unwrap(),node.find(&format!("{base}/Content/ContentBrowserPanel")).unwrap());
         assert_eq!((l.rt.size,l.rt.scale),(r.rt.size,r.rt.scale));assert_eq!(l.rt.pos.x,-r.rt.pos.x);assert!(l.layout.is_none()&&r.layout.is_none());
         assert_eq!(on("OfflinePanel"),Some(false));
         assert!(!node.find(SOCIAL_BUTTONS).unwrap().children.iter().any(|n|n.name=="RejoinMatch"));
+        let order:Vec<_>=node.find(SOCIAL_BUTTONS).unwrap().children.iter().map(|n|n.name.as_str())
+            .filter(|n|matches!(*n,"CreateMatch"|"JoinMatch"|"BossMatch")).collect();
+        assert_eq!(order,["CreateMatch","JoinMatch","BossMatch"]);
         let action=node.find(SOCIAL_REJOIN).unwrap();
         assert!(!action.active && action.button);
         assert!(action.rt.amax.y==0.0 && action.rt.pivot.y==1.0 && action.rt.pos.y<0.0);

@@ -66,7 +66,8 @@ impl Drop for Run{
     }
 }
 enum Entry{Cached(Run),Stream(usize)}
-pub struct Geometry{entries:Vec<Entry>,programs:Rc<Programs>,bytes:usize,runs:usize}
+/// (Each entry with whether it lies below the towers' shadows: Model::below.)
+pub struct Geometry{entries:Vec<(bool,Entry)>,programs:Rc<Programs>,bytes:usize,runs:usize}
 #[derive(Default)]pub struct DrawStats{pub cached_draws:usize,pub streamed_parts:usize}
 
 struct Pending{sources:Vec<usize>,vertices:Vec<Vertex>,indices:Vec<u16>,texture:Option<Texture2D>,gradient:Option<Grad>}
@@ -102,20 +103,23 @@ impl Geometry{
     pub async fn build(model:&Model,budget:&mut crate::load_work::Budget)->Option<Self>{
         if !enabled()||!model.fx.iter().any(Option::is_none){return None;}
         let programs=Programs::shared()?;let mut entries=Vec::new();let mut pending:Option<Pending>=None;let mut bytes=0;let mut runs=0;
-        for (i,mesh) in model.parts.iter().enumerate(){
+        let mut layer=false;
+        for i in model.draw_order(){
+            let mesh=&model.parts[i];let below=model.below.get(i).copied().unwrap_or(false);
             if model.fx[i].as_ref().is_some_and(|f|f.shader.transparent){continue;}
             // (Blended standard materials draw in Model::draw_blended, not here.)
             if model.blend.get(i).is_some_and(|&b|b>0){continue;}
             // Animated props (Model::dynamic) stream their live vertices.
             let stream=model.fx[i].is_some()||model.dynamic.get(i).copied().unwrap_or(false);
-            if stream||pending.as_ref().is_some_and(|p|!p.accepts(mesh,model.grads[i])){
-                if let Some(p)=pending.take(){let (run,size)=p.upload();bytes+=size;runs+=1;entries.push(Entry::Cached(run));budget.checkpoint().await;}
+            if stream||below!=layer||pending.as_ref().is_some_and(|p|!p.accepts(mesh,model.grads[i])){
+                if let Some(p)=pending.take(){let (run,size)=p.upload();bytes+=size;runs+=1;entries.push((layer,Entry::Cached(run)));budget.checkpoint().await;}
             }
-            if stream{entries.push(Entry::Stream(i));}
+            layer=below;
+            if stream{entries.push((below,Entry::Stream(i)));}
             else if let Some(p)=pending.as_mut(){p.append(i,mesh);}
             else{pending=Some(Pending::new(i,mesh,model.grads[i]));}
         }
-        if let Some(p)=pending{let (run,size)=p.upload();bytes+=size;runs+=1;entries.push(Entry::Cached(run));budget.checkpoint().await;}
+        if let Some(p)=pending{let (run,size)=p.upload();bytes+=size;runs+=1;entries.push((layer,Entry::Cached(run)));budget.checkpoint().await;}
         if runs==0{return None;}
         Some(Self{entries,programs,bytes,runs})
     }
@@ -124,13 +128,14 @@ impl Geometry{
     /// The caller guarantees identity model transform and no scissor. Pass
     /// viewport explicitly: None means the full current render target, not the
     /// logical window dimensions (important for DPI and render scaling).
-    pub fn draw(&self,hidden:&[bool],viewport:Option<(i32,i32,i32,i32)>,mut stream:impl FnMut(usize))->DrawStats{
+    pub fn draw(&self,hidden:&[bool],viewport:Option<(i32,i32,i32,i32)>,layer:Option<bool>,mut stream:impl FnMut(usize))->DrawStats{
         let projection=unsafe{get_internal_gl()}.quad_gl.get_projection_matrix();
         let base=||BaseUniforms{model:Mat4::IDENTITY.to_cols_array(),projection:projection.to_cols_array()};
         let mut raw=false;let mut stats=DrawStats::default();
         // (A mod's `map` override on: everything streams through its material, mod_shaders.)
         let modded=crate::mod_shaders::raw_generation("map").is_some();
-        for entry in &self.entries{
+        for (below,entry) in &self.entries{
+            if layer.is_some_and(|l|l!=*below){continue;}
             let draw=match entry{Entry::Cached(run) if !modded&&run.sources.iter().all(|&i|!hidden[i])=>Some(run),_=>None};
             if let Some(run)=draw{
                 if !raw{

@@ -19,7 +19,7 @@ for cat, items in ITEMS.items():
                 for rnd in ([63, 33] if item == "Wingmonkey" else [63]):
                     sfx = "" if rnd == 63 else f"_r{rnd}"
                     base = dict(map=home["map"], round=rnd, frames=3600, ability_auto=True, seed=777125, quit=True,
-                                difficulty="Hard", mode="Clicks", cash=10000000, spec_index=True,
+                                difficulty="Hard", mode="Standard", cash=10000000, spec_index=True,
                                 towers=[dict(id=f"{tid}-{tk}", x=t0["x"], y=t0["y"])])
                     on = dict(base, name=f"{pre}_{tk}_mk{item}{sfx}_on", mk_nodes=[item])
                     off = dict(base, name=f"{pre}_{tk}_mk_off{sfx}")

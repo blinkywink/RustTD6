@@ -38,7 +38,7 @@ impl Game {
             Origin::Ability => ABILITY,
             Origin::Mod => MOD,
             // (Source 0, unknown, is an attack.)
-            Origin::Child(_, src) => self.mod_events.sources.get(*src as usize).map_or(ATTACK, |s| s.cause),
+            Origin::Child(_, src, _) => self.mod_events.sources.get(*src as usize).map_or(ATTACK, |s| s.cause),
         };
         self.mod_source(attacker, owner, Some(tiers), cause)
     }
@@ -53,11 +53,18 @@ impl Game {
     }
     /// `apply_effects` for projectile `p`'s hit: the effects get its source.
     pub(super) fn apply_effects_from(&mut self, p: usize, i: usize, spec: &Proj, owner: u64, dmg: f32, after: bool) {
-        if !self.mod_runtime.v2 { return self.apply_effects(i, spec, owner, dmg, after); }
+        self.hit_by = self.projectiles[p].emitted_by;
+        self.effects_by = Some(self.hit_by);
+        if !self.mod_runtime.v2 {
+            self.apply_effects(i, spec, owner, dmg, after);
+            self.effects_by = None;
+            return;
+        }
         let hit = self.mod_proj_hit(p, true);
         let saved = std::mem::replace(&mut self.mod_hit, hit);
         self.apply_effects(i, spec, owner, dmg, after);
         self.mod_hit = saved;
+        self.effects_by = None;
     }
     /// A projectile's hit: its own source, itself.
     pub(crate) fn mod_proj_hit(&self, p: usize, quiet: bool) -> Hit {

@@ -96,7 +96,7 @@ pub fn fill_settings(value: &mut Value, values: &BTreeMap<String, f64>) -> Resul
 }
 
 /// Limits on a tower's tier states; each field set replaces the rule it overrides.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct Limits<N> {
     /// How many paths may have upgrades (1 to 3).
@@ -137,7 +137,7 @@ pub struct Spec {
 }
 
 /// Upgrade rules in game data: BTD6's by default.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct UpgradeRules {
     pub max_paths: u8,

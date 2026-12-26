@@ -16,6 +16,7 @@ read the game install and write under `local_extracted/`, which is never committ
 | `site_social_card.sh` | Regenerates the site's link preview image |
 | `checkpoint.sh` | Commits only the paths given (+ HANDOFF.md) after a verified step; publish separately |
 | `check.sh` | Unit tests with one line per test file (`--rust` adds cargo tests) |
+| `sweep.py` | Crash and robustness sweep of the built game before a release: every screen, map, mode, tower path, Paragon, hero, Power, settings toggle, save / continue, co-op lobby and mod, through the autotest hooks in a sandboxed data folder (about 70 minutes) |
 | `claude_api_launch.ps1` | Runs one Claude Code job on the Max plan's API credits (masked key popup) |
 
 ## Setup pipeline

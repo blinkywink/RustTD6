@@ -13,6 +13,7 @@ particles step writes them. Proprietary art: local use only.
 import json
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
 from pathlib import Path
 
@@ -34,6 +35,8 @@ FIELDS = {
     ("MonkeyFanClubModel", "towerOriginDisplay"),
     ("MoabTakedownModel", "displayAtEjectId"),
     ("TargetSelectedPointModel", "display"),
+    ("TargetSelectedPointModel", "displayInvalid"),
+    ("TargetSelectedPointOrDefaultModel", "displayInvalid"),
     # A tower's extra displays (TowerModel.behaviors DisplayModel besides its body): Mermonkey's base,
     # Arctic Wind's snow, Ball Lightning's base, Superstorm's cloud, the Paragon platforms.
     ("DisplayModel", "display"),
@@ -44,9 +47,23 @@ FIELDS = {
     # The Great White / Orca / Megalodon grab's display (CreateGreatWhiteEffectModel.display):
     # animated, under models/extra (its static projectile copy has no clips).
     ("CreateGreatWhiteEffectModel", "display"),
+    # The Ace Paragon's Carpet Bomb: the bomber (animated), the target marker and the green / red line indicators.
+    # The dots of a selected Ace's or patrolling tower's path (Game::path_marks).
+    ("CirclePatternModel", "display"),
+    ("PatrolPointsSettingModel", "display"),
+    # The mark of a selected Beast Handler's bird (Game::bird_mark).
+    ("GyrfalconPatternModel", "selectPointDisplay"),
+    # The dots between merged Beast Handlers (Game::beast_lines).
+    ("BeastHandlerLeashModel", "contributedToLineDisplayPath"),
+    ("BeastHandlerLeashModel", "contributedFromLineDisplayPath"),
+    ("CarpetBombAbilityModel", "bombersPrefab"),
+    ("CarpetBombAbilityModel", "targetDisplay"),
+    ("CarpetBombAbilityModel", "lineDisplayGreenIndicator"),
+    ("CarpetBombAbilityModel", "lineDisplayRedIndicator"),
 }
 # (model type, field) whose prefab is a particle effect or text pop-up.
 EFFECT_FIELDS = {
+    ("CreateNearbyWaterModel", "freezeAsset"),
     ("EffectModel", "assetId"),
     ("AssetPathModel", "assetPath"),
     ("CreateTextEffectModel", "assetId"),
@@ -64,8 +81,41 @@ EFFECT_FIELDS = {
 }
 
 
+# Prefabs wanted as models that are really sprite effects (no mesh): also exported as effects/<name>.
+WRATH_DISPLAYS = [f"RootOfAllNatureWrathLvl{i}" for i in range(1, 6)]
+SPRITE_EFFECTS = {"BeastLineMarkerIn", "BeastLineMarkerOut", "PatrolPointMarker", "PatrolPointLineMarker", "PatrolPointLineMarkerGreen", "PatrolPointLineMarkerRed"}
+
+
 def key(name):
     return name.strip().lower().replace(" ", "_")
+
+
+def export_chunks(chunks, count, command, run=subprocess.run):
+    """Each chunk of effect prefabs in its own process, `count` side by side; then what ran out of
+    memory (the exporter prints "<prefab> -> FAIL MemoryError" and carries on) or whose process
+    died, again, a few at a time and one process after another. Left to the step's rerun they were
+    never tried again: a rerun has no models pending, and setup finished without those effects."""
+    def export(chunk):
+        done = run(command(chunk), check=False, capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        return chunk, done.returncode, done.stdout + done.stderr
+
+    again = []
+    with ThreadPoolExecutor(count) as pool:
+        for chunk, code, output in pool.map(export, chunks):
+            short = set()
+            for line in output.splitlines():
+                prefab, fail, why = line.partition(" -> FAIL ")
+                if fail and why.startswith("MemoryError"):
+                    short.add(prefab)
+                else:
+                    print(line, flush=True)
+            again += chunk if code else [prefab for prefab in chunk if prefab in short]
+    if again:
+        print(f"{len(again)} effects ran out of memory: exporting them again, a few at a time", flush=True)
+    for i in range(0, len(again), 8):
+        # (Printed as they are: a "MemoryError" still in them has extract_all.py run the step again.)
+        print(export(again[i:i + 8])[2], end="", flush=True)
 
 
 def main():
@@ -93,7 +143,19 @@ def main():
 
     wanted = {}  # name -> (kind, guids)
     effects = set()  # effect prefab names
-    with open(L / "decoded/named/objects.jsonl", encoding="utf-8") as stream:
+    # --only A,B: just these prefabs (a model each, as models/extra; one with no mesh goes to effects/),
+    # without the scan of the decoded dump (a quick run into a private root: run from a folder whose
+    # local_extracted has catalog_prefabs.json and all_container_paths.json).
+    only = next((a.split("=", 1)[1] if "=" in a else sys.argv[i + 1] for i, a in enumerate(sys.argv) if a.startswith("--only")), "")
+    only = [n for n in only.split(",") if n]
+    for n in only:
+        wanted[n] = ("extra", set())
+    # The Druid Paragon's look while Primordial Wrath is on (PrimordialWrathModel.displayDegreePaths, one per display level):
+    # mesh prefabs reached only through AssetPathModel, which is otherwise an effect field.
+    for n in WRATH_DISPLAYS:
+        if not (L / "models/extra" / n / "meta.json").exists():
+            wanted[n] = ("extra", set())
+    with (open(L / "decoded/named/objects.jsonl", encoding="utf-8") if not only else open(os.devnull, encoding="utf-8")) as stream:
         for line in stream:
             record = json.loads(line)
             typ = record["type"]
@@ -138,7 +200,6 @@ def main():
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import threading
-    from concurrent.futures import ThreadPoolExecutor
     from model_batch import run as run_models, worker_count
 
     def pending_effects(names):
@@ -160,10 +221,8 @@ def main():
         count = max(1, min(len(chunks), worker_count(per_worker=2 << 30, max_workers=12),
                            int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
 
-        def export(chunk):
-            subprocess.run([sys.executable, "tools/assets/export_particles.py", GAME, str(L / "effects"), *chunk], check=False)
-        with ThreadPoolExecutor(count) as pool:
-            list(pool.map(export, chunks))
+        export_chunks(chunks, count, lambda chunk: [sys.executable, "tools/assets/export_particles.py", GAME,
+                                                    str(L / "effects"), *chunk])
 
     # The effects the model names start once the models' last groups have (the models' tail leaves
     # workers idle); the prefabs that turn out to have no mesh follow the models.
@@ -191,6 +250,19 @@ def main():
         effect_thread.join()
     if effect_errors:
         raise effect_errors[0]
+    # The models' own particle systems / sprites as sub_<model> (what the particles step does for the models that exist
+    # when it runs: on a fresh install this step comes after it, so the Herald of Everfrost's snow whirl etc. had none).
+    # Also those of an earlier run of this step (a rerun, after it ran short of memory).
+    models = {j[0]: j[2] for j in jobs}
+    for done in sorted(exported_before):
+        cand = sorted(p for p in PREFABS.get(f"{done.rsplit('/', 1)[-1]}.prefab", ()))
+        if cand:
+            models.setdefault(str(L / "models" / done), cand[0])
+    subs = [f"sub:{prefab}" for out, prefab in models.items() if (Path(out) / "meta.json").exists()
+            and not (L / "effects" / ("sub_" + os.path.basename(out)) / "effect.json").exists()]
+    if subs:
+        print(len(subs), "model particle effects to export", flush=True)
+        export_effects(subs)
 
     # GUID -> folder, for what exported (a prefab with no mesh writes no meta.json).
     index = {}
@@ -203,7 +275,14 @@ def main():
     old = json.loads((extra / "index.json").read_text(encoding="utf-8")) if (extra / "index.json").exists() else {}
     old.update(index)
     (extra / "index.json").write_text(json.dumps(old, indent=1, sort_keys=True), encoding="utf-8")
-    meshless = {n for n, (k, _) in wanted.items() if not (L / "models" / k / n.strip() / "meta.json").exists()}
+    # (The Carpet Bomb markers are sprite effects: their model export writes an empty meta.json (0 vertices),
+    # so they count as meshless here and go to effects/ too; the model folder keeps its clip data.)
+    def no_mesh(n, k):
+        meta = L / "models" / k / n.strip() / "meta.json"
+        if not meta.exists():
+            return True
+        return n in SPRITE_EFFECTS and not json.loads(meta.read_text(encoding="utf-8")).get("vertex_count")
+    meshless = {n for n, (k, _) in wanted.items() if no_mesh(n, k)}
     print(len(index), "display GUIDs indexed;", len(meshless), "had no mesh", flush=True)
     rest = pending_effects(meshless - effects)  # (the effects' own were tried above)
     export_effects(rest)

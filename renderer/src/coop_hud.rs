@@ -1,5 +1,6 @@
 //! Original CoopManager prefab; connection state stays outside the UI tree.
 use super::*;
+const BUTTON:&str="SliderPanel/CoopButton";
 const GROUP:&str="SliderPanel/SliderGroup";
 const PLAYERS:&str="SliderPanel/SliderGroup/PlayerSlider/Players";
 const SORTER:&str="SliderPanel/SliderGroup/EmoteSliderPanel/Emotics/Mask/EmoticSorter";
@@ -13,6 +14,8 @@ pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_
     emote_nodes:std::collections::HashMap<String,Option<(Node,serde_json::Value)>>,buttons:std::collections::HashMap<String,Option<Node>>,dir:std::path::PathBuf,
     /// Players whose emotes are muted here (CoopInGamePlayerPanel.MuteButtonClicked), and the
     /// disconnected player being asked about removing (RemoveClicked's popup).
+    /// The round button and the open slider are off the map (`away`), and since when.
+    button_away:(bool,Option<f64>),slider_away:bool,
     muted:[bool;4],removing:Option<u8>,built_emotes:Vec<String>,
     /// Floating banner (UiCoopManager.RecievedDisplayMessage -> CoopMessageboardText).
     board:Option<(u8,String,f64)>}
@@ -36,13 +39,13 @@ impl CoopHud{
         }
         let emotes=std::fs::read_to_string(dir.join("../../game/emotes.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).unwrap_or_default()
             .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32,effect:e["effect"].as_str().map(str::to_owned)})).collect();
-        Self{tree,open:std::env::var_os("RRBTD6_COOP_PANEL").is_some(),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
-            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),muted:[false;4],removing:None,built_emotes:Vec::new(),board:None}
+        Self{tree,open:std::env::var("RRBTD6_COOP_PANEL").is_ok_and(|v|v!="closed"),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
+            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),button_away:(false,None),slider_away:false,muted:[false;4],removing:None,built_emotes:Vec::new(),board:None}
     }
     pub fn blocks(&self,p:Vec2)->bool{
         self.active&&(self.removing.is_some()||(crate::hud::Hud::layout().map.contains(p)&&
             self.tree.as_ref().is_some_and(|n|n.rect("SliderPanel/CoopButton/Button").is_some_and(|r|r.contains(p))||
-                (self.open&&n.rect(GROUP).is_some_and(|r|r.contains(p))))))
+                (self.open&&!self.slider_away&&n.rect(GROUP).is_some_and(|r|r.contains(p))))))
     }
     /// An emote display (ui/prefabs/Emote_<id>.json) and its animations, binding paths made relative
     /// to it (as the CoopManager's), loaded once.
@@ -75,28 +78,46 @@ impl Hud{
         if (slot as usize)<4&&!text.is_empty(){self.coop.board=Some((slot,text.to_owned(),get_time()));}
     }
     pub fn coop_blocks(&self,p:Vec2)->bool{!self.mode_popup.is_open()&&!self.powers.covers(p)&&self.coop.blocks(p)}
-    pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,out:&mut Vec<Action>){
+    pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,placing:bool,out:&mut Vec<Action>){
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
         let Some(n)=&mut self.coop.tree else{return;};
+        let l=Self::layout();let s=l.scale;
+        let mut map=R{min:l.map.point()/s,size:l.map.size()/s};
+        if l.bottom && let Some(tray)=self.powers.tray_area {
+            // Keep the player slider and its hit targets beside the tray as it moves.
+            map.size.x=map.size.x.min(tray.min.x-map.min.x-20.0);
+        }
+        // The game slides the button away while a tower is placed (UiCoopManager.OnEnterTowerPlacementMode
+        // @0x180daa600: buttonAnimator VisibilityState 1, back to 0 @0x180daa650). Ours goes from under the
+        // upgrade panel too, and so does the open slider (DEVIATIONS.md, Co-op); both come back when it closes.
+        let panels:Vec<R>=["Ratio/Scaler/BG1",INFO].iter().filter(|_|self.tsm.active).filter_map(|p|self.tsm.active_node(p))
+            .map(|p|R{min:p.screen.point()/s,size:p.screen.size()/s}).collect();
+        let covered=|of:&str|resting(n,of,map).is_some_and(|r|panels.iter().any(|p|overlap(r,*p)));
+        let (button_away,slider_away)=(placing||covered(BUTTON),covered(GROUP));
+        if button_away!=self.coop.button_away.0{self.coop.button_away=(button_away,Some(get_time()));}
+        if slider_away!=self.coop.slider_away{self.coop.slider_away=slider_away;if self.coop.open{self.coop.changed=Some(get_time());}}
         let was_open=self.coop.open;
-        if n.clicked("SliderPanel/CoopButton/Button"){
+        if !button_away&&n.clicked("SliderPanel/CoopButton/Button"){
             crate::ui_sound::play("MenuManager.buttonClickSound",1.0,"CoopManager.CoopButton");
             self.coop.open= !self.coop.open;
         }
-        if self.coop.open&&n.clicked(&format!("{GROUP}/CloseButton")){
+        if self.coop.open&&!slider_away&&n.clicked(&format!("{GROUP}/CloseButton")){
             crate::ui_sound::play("MenuManager.buttonClickSound",1.0,"CoopManager.CloseButton");
             self.coop.open=false;
         }
         if was_open!=self.coop.open{self.coop.changed=Some(get_time());}
-        if self.coop.open&&self.tsm.active{out.push(Action::Close);}
+        if self.coop.open&&!was_open&&self.tsm.active{out.push(Action::Close);}
+        let slider=self.coop.open&&!slider_away;
         let any_req=requests.is_some_and(|r|(0..4usize).any(|p|p!=slot as usize&&r[p].is_some_and(|at|frame.saturating_sub(at)<50)));
         n.set_active("SliderPanel/CoopButton/Notice",!self.coop.open&&any_req);
-        n.set_active(GROUP,self.coop.open);
+        n.set_active(GROUP,slider);
+        let since=self.coop.button_away.1.map(|t|(get_time()-t) as f32);
+        if crate::frontend::apply_animation(n,&self.coop.runtime,"CoopButtonVisiblity",if button_away{"CoopButtonVisibiltyHide"}else{"CoopButtonVisibiltyShow"},since){self.coop.button_away.1=None;}
         let elapsed=self.coop.changed.map(|t|(get_time()-t) as f32);
-        if crate::frontend::apply_animation(n,&self.coop.runtime,"CoopPlayersSlideOut",if self.coop.open{"4PSlideOutOpen"}else{"4PSlideOutClose"},elapsed){self.coop.changed=None;}
+        if crate::frontend::apply_animation(n,&self.coop.runtime,"CoopPlayersSlideOut",if slider{"4PSlideOutOpen"}else{"4PSlideOutClose"},elapsed){self.coop.changed=None;}
         let cash=game.coop_wallets.as_ref().map(|w|w.balances).unwrap_or([0.0;4]);
         let amount=rrbtd6_coop::economy::donation_amount(cash[slot as usize]);
-        let interact_players=self.coop.open&&!self.coop.emotes_open&&self.coop.removing.is_none();
+        let interact_players=slider&&!self.coop.emotes_open&&self.coop.removing.is_none();
         for player in 0..4u8{
             let path=format!("{PLAYERS}/Player{}Info",player+1);
             let entry=setup.room.players.iter().find(|p|p.slot==player);
@@ -148,7 +169,7 @@ impl Hud{
         };
         let emotic=format!("{GROUP}/EmoticButton");
         let players_btn=format!("{GROUP}/PlayersButton");
-        let show_tabs=self.coop.open&&!owned.is_empty();
+        let show_tabs=slider&&!owned.is_empty();
         if show_tabs&&self.coop.removing.is_none(){
             if n.clicked(&players_btn){
                 crate::ui_sound::play("MenuManager.buttonClickSound",1.0,"CoopManager.PlayersButton");
@@ -162,7 +183,7 @@ impl Hud{
         }
         if !self.coop.open||owned.is_empty(){self.coop.emotes_open=false;}
         sync_slider_tabs(n,show_tabs,self.coop.emotes_open);
-        if self.coop.emotes_open{
+        if self.coop.emotes_open&&slider{
             // Check clicks BEFORE updating sorter.children so last frame's laid-out screen rects
             // stay intact, and only rebuild sorter.children when the owned emote list changes.
             if self.coop.removing.is_none(){
@@ -184,7 +205,7 @@ impl Hud{
                 if over_mask{self.coop.emote_scroll=(self.coop.emote_scroll-crate::hud::wheel_notches()*60.0).clamp(0.0,max);}
                 sorter.rt.pos.y=self.coop.emote_scroll;
             }
-        }else{
+        }else if !self.coop.emotes_open{
             self.coop.built_emotes.clear();
         }
         // Each player's emote at their spot (EmotePlayerUi.ShowEmote), animated, for its
@@ -223,12 +244,7 @@ impl Hud{
             false
         };
         let _=show_board;
-        let l=Self::layout();let s=l.scale;let canvas=vec2(screen_width()/s,screen_height()/s);
-        let mut map=R{min:l.map.point()/s,size:l.map.size()/s};
-        if l.bottom && let Some(tray)=self.powers.tray_area {
-            // Keep the player slider and its hit targets beside the tray as it moves.
-            map.size.x=map.size.x.min(tray.min.x-map.min.x-20.0);
-        }
+        let canvas=vec2(screen_width()/s,screen_height()/s);
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:Some(l.map)};
         draw_tree(n,map,&mut ctx);
         // RemoveClicked's popup: Remove sends RunRemovePlayer's action; a player back meanwhile stays.
@@ -243,6 +259,19 @@ impl Hud{
             }
         }
     }
+}
+
+/// Where the button or the slider lies on the map when it's in (both hang from its top right corner), in
+/// canvas units, whatever its slide has done to it by now.
+fn resting(n:&Node,of:&str,map:R)->Option<R>{
+    let rt=&n.find(of)?.rt;
+    let x=if of==GROUP{-349.0}else{-33.0};
+    let min=vec2(map.min.x+map.size.x+x-rt.pivot.x*rt.size.x,map.min.y-rt.pos.y-(1.0-rt.pivot.y)*rt.size.y);
+    let end=(min+rt.size).min(map.min+map.size);
+    Some(R{min,size:end-min})
+}
+fn overlap(a:R,b:R)->bool{
+    a.min.x<b.min.x+b.size.x&&b.min.x<a.min.x+a.size.x&&a.min.y<b.min.y+b.size.y&&b.min.y<a.min.y+a.size.y
 }
 
 /// PlayerSlider and EmoteSliderPanel share `[1180, 1800]`; keep them mutually exclusive so
@@ -325,6 +354,23 @@ mod tests {
         sync_slider_tabs(&mut root, true, false);
         assert!(root.rect(&format!("{GROUP}/PlayerSlider")).is_some());
         assert!(root.rect(&format!("{GROUP}/EmoteSliderPanel")).is_none());
+    }
+
+    #[test]
+    fn an_upgrade_panel_on_the_right_covers_the_button_and_one_on_the_left_neither() {
+        let part = |name: &str, x: f32, y: f32, size: [f32; 2], pivot: [f32; 2]| json!({"name": name, "active": true,
+            "rect": {"anchor_min": [1.0, 1.0], "anchor_max": [1.0, 1.0], "pos": [x, y], "size": size, "pivot": pivot, "scale": [1.0, 1.0], "rot_z": 0.0}});
+        // (CoopManager.json's own numbers; the button slid out, which must not matter.)
+        let root = Node::from_json(&json!({"name": "CoopManager", "active": true, "children": [{"name": "SliderPanel", "active": true, "children": [
+            part("CoopButton", 817.0, -511.0, [256.0, 256.0], [1.0, 0.5]), part("SliderGroup", 2200.0, -1306.2, [1180.0, 2192.0], [0.5, 0.5])]}]}));
+        let map = R { min: vec2(50.0, 0.0), size: vec2(3230.0, 2160.0) };
+        let (button, slider) = (resting(&root, BUTTON, map).unwrap(), resting(&root, GROUP, map).unwrap());
+        assert_eq!((button.min, button.size), (vec2(2991.0, 383.0), vec2(256.0, 256.0)));
+        assert_eq!((slider.min.x, slider.min.x + slider.size.x), (2341.0, 3280.0), "cut at the map's edge");
+        let right = R { min: vec2(2500.0, 120.0), size: vec2(760.0, 1780.0) };
+        let left = R { min: vec2(60.0, 120.0), size: vec2(760.0, 1780.0) };
+        assert!(overlap(button, right) && overlap(slider, right));
+        assert!(!overlap(button, left) && !overlap(slider, left));
     }
 
     #[test]

@@ -4,3 +4,6 @@
 *.rgba binary
 *.res binary
 *.ico binary
+# Lists every session adds lines to: keep both sides instead of stopping a merge.
+docs/dev/history/sim-fixes-done.md merge=union
+docs/dev/research/sim/open-issues.md merge=union

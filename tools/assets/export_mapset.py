@@ -2,7 +2,8 @@
 
 Usage: tools/.venv/Scripts/python.exe tools/assets/export_mapset.py <game install> <out.json>
 Writes [{"id", "difficulty" (0 beginner .. 3 expert), "music"}, ...] in the game's order,
-leaving out debug and browser-only maps. Proprietary data: local use only.
+leaving out debug maps and BaseEditorMap; browser-only maps carry "browser": true. Proprietary data:
+local use only.
 """
 import glob
 import json
@@ -20,8 +21,12 @@ obj = env.container[path]
 obj = obj.deref() if hasattr(obj, "deref") else obj
 gd = obj.read_typetree()
 ms = obj.assets_file.objects[gd["mapSet"]["m_PathID"]].read_typetree()
-maps = [{"id": m["id"], "difficulty": m["difficulty"], "music": m.get("mapMusic")}
-        for m in ms["Maps"]["items"] if not m.get("isDebug") and not m.get("isBrowserOnly")]
+# Browser-only maps (58.2: ProtectTheYacht, Blons) as "browser": true, in their MapSet places (the
+# end): the map select leaves them out, the Custom match's map picker lists them, as the Challenge
+# Editor's (DailyChallenge.MapSelectPanel.Open) lists MapSet.GetStandardAndCompletedBrowserMaps:
+# the standard maps and the browser-only ones completed, never BaseEditorMap (@0x18163f200).
+maps = [{"id": m["id"], "difficulty": m["difficulty"], "music": m.get("mapMusic"), **({"browser": True} if m.get("isBrowserOnly") else {})}
+        for m in ms["Maps"]["items"] if not m.get("isDebug") and m["id"] != "BaseEditorMap"]
 # Map select image (MapImages atlas). Most are MapSelect<Id>Button / <Id>MapButton; a few names
 # differ from the id (the mapSprite reference isn't resolvable offline).
 ALIAS = {"Tutorial": "MonkeyMeadow", "SkullTweak": "SkullPeak", "QuietStreet": "QuietSteet", "Cornfield": "Cornfields"}

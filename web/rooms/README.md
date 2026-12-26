@@ -59,10 +59,29 @@ Cloudflare account and Node.js. Run these in a terminal in this folder (`web/roo
 
 To update the Worker later, run `npx wrangler deploy` again.
 
+## Crash reports
+
+The same Worker takes the launcher's crash reports (`POST /crash`, `src/crash.js`). To turn them on
+(in this folder, after `wrangler login`):
+
+```
+npx wrangler d1 execute rusttd6-rooms --remote --file migrations/0002_crashes.sql
+npx wrangler secret put CRASH_KEY          # any long random string: opens the list page
+npx wrangler secret put DISCORD_WEBHOOK    # optional: a message for each new crash signature
+npx wrangler deploy
+```
+
+The list is `https://rusttd6-rooms.thetrueblue27.workers.dev/crashes?key=<CRASH_KEY>` (newest first,
+count and first/last seen, a click opens the latest report). 5 reports a minute per address, 150 KB
+each, 2000 groups, groups unseen for 90 days are deleted hourly. The launcher sends there by default
+only when the player ticks "Send crash report"; `crash_report_url` in rrbtd6.json (empty = never
+send) or `RRBTD6_CRASH_REPORT_URL` changes it. Tests: `node web/rooms/test/test_crash.mjs`.
+
 ## Testing locally (nothing to install besides Node 22.5+)
 
 ```
 node web/rooms/test/test_worker.mjs          # the Worker's rules
+node web/rooms/test/test_crash.mjs           # the crash report routes
 node web/rooms/test/dev_server.mjs 8788      # a local stand-in for Cloudflare
 ```
 

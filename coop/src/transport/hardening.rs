@@ -21,7 +21,7 @@ fn running(room:&Room)->(match_flow::Flow,MatchStart){
 fn guest_state(room:Room,slot:u8,running:bool)->GuestState{
     GuestState{room,slot,key:String::new(),prepared:running,running,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:false,acks:VecDeque::new(),unconfirmed:VecDeque::new(),
         start:None,history:Vec::new(),away:Vec::new(),left:[false;MAX_PLAYERS],host:0,host_left:false,
-        ticket:Ticket{invite:String::new(),slot,key:String::new(),secret:String::new(),hosts:Vec::new()},early:Default::default()}
+        ticket:Ticket{invite:String::new(),slot,key:String::new(),secret:String::new(),hosts:Vec::new(),direct:Vec::new()},early:Default::default(),public:Default::default(),host_has:0,input_sent:0,restarting:false}
 }
 /// A small deterministic shuffle (tests only: nothing here feeds a simulation).
 fn shuffle<T>(items:&mut [T],seed:&mut u64){
@@ -49,7 +49,7 @@ fn every_action()->Vec<Action>{
         tower(TowerChange::CamoPriority(true)),tower(TowerChange::Submerged(false)),tower(TowerChange::Reverse),tower(TowerChange::Hand{left:true}),
         tower(TowerChange::LeftTarget(2)),tower(TowerChange::DefaultPoint),tower(TowerChange::Stance),tower(TowerChange::CollectBank),
         tower(TowerChange::BankDeposit),tower(TowerChange::MovePet{slot:1,at:[3.0,3.0]}),tower(TowerChange::Merge{slot:2,into:9}),
-        tower(TowerChange::RegrowLink{farm:4}),tower(TowerChange::TechManual(true)),
+        tower(TowerChange::RegrowLink{farm:4}),tower(TowerChange::TechManual(true)),tower(TowerChange::SwapWeapon(true)),
         Action::CollectBanks,Action::Removeable{index:3},Action::Paragon{tower:1,extra:100.0},
         Action::Item{index:1,at:None},Action::Power{id:"MonkeyBoost".into(),at:[1.0,1.0]},
         Action::ModEvent{owner:"mod:script".into(),event:"click".into()},Action::ModTowerEvent{owner:"mod:script".into(),event:"e".into(),tower:4},
@@ -58,7 +58,7 @@ fn every_action()->Vec<Action>{
             InputEvent::Move{spot,delta:[1.0,-1.0]},InputEvent::Wheel{x:0.0,y:1.0,mods:0,spot}],dropped:2,look:Some([10.0,5.0]),
             messages:vec![ModMessage{to:"mod:script".into(),bytes:vec![1,2,3]}]},
         Action::Leave,Action::Emote{id:"Wave".into()},Action::MonkeyName{key:"DartMonkey1".into(),name:"Pops".into()},
-        Action::Remove{slot:2},Action::Continue,Action::Restart,Action::MapClick{index:1},Action::Gizmo{index:1},Action::ThemeUpgrade{tower:1},
+        Action::Remove{slot:2},Action::Continue,Action::Restart,Action::MapClick{index:1},Action::Gizmo{index:1},Action::ThemeUpgrade{tower:1},Action::Spell{tower:1,spell:2},Action::AbilityLine{tower:1,index:0,from:[1.0,1.0],to:[2.0,2.0]},
     ];
     let kind=|a:&Action|match a{
         Action::Place{..}=>0,Action::Upgrade{..}=>1,Action::Sell{..}=>2,Action::Target{..}=>3,Action::Point{..}=>4,Action::Ability{..}=>5,
@@ -66,10 +66,10 @@ fn every_action()->Vec<Action>{
         Action::Special{..}=>12,Action::Donate{..}=>13,Action::RequestCash=>14,Action::Tower{..}=>15,Action::CollectBanks=>16,Action::Removeable{..}=>17,
         Action::Paragon{..}=>18,Action::Item{..}=>19,Action::Power{..}=>20,Action::ModEvent{..}=>21,Action::ModTowerEvent{..}=>22,Action::ModPick{..}=>23,
         Action::ModInput{..}=>24,Action::Leave=>25,Action::Emote{..}=>26,Action::MonkeyName{..}=>27,Action::Remove{..}=>28,Action::Continue=>29,
-        Action::Restart=>30,Action::MapClick{..}=>31,Action::Gizmo{..}=>32,Action::ThemeUpgrade{..}=>33,
+        Action::Restart=>30,Action::MapClick{..}=>31,Action::Gizmo{..}=>32,Action::ThemeUpgrade{..}=>33,Action::Spell{..}=>34,Action::AbilityLine{..}=>35,
     };
     let kinds:std::collections::BTreeSet<usize>=all.iter().map(kind).collect();
-    assert_eq!(kinds.len(),34,"every kind of action is sampled");
+    assert_eq!(kinds.len(),36,"every kind of action is sampled");
     all
 }
 /// One of every wire message (the match fails to compile when a new kind is added, until it is
@@ -83,8 +83,8 @@ fn every_message()->Vec<Wire>{
         Wire::CheckRejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into()},Wire::RejoinAvailable(true),
         Wire::Hello{version:VERSION,token:"t".into(),identity:"i".into(),name:"Guest".into(),build:build.clone()},
         Wire::Welcome{version:VERSION,slot:1,room:room.clone(),key:"k".into()},Wire::Room(room.clone()),
-        Wire::Rejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into(),next_frame:4,acks:vec![(3,[9;32])],ahead:vec![frame.clone()],host:true,build},
-        Wire::Resume{sequence:4},Wire::Resync{frame:3},Wire::Bye,Wire::Away(vec![1,2]),Wire::Frames(vec![frame.clone(),Frame{number:4,actions:Vec::new()}]),
+        Wire::Rejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into(),next_frame:4,acks:vec![(3,[9;32])],ahead:vec![frame.clone()],frames:None,host:true,build},
+        Wire::Resume{sequence:4},Wire::Resync{frame:3},Wire::WantState{known:[5;32]},Wire::State{frame:3,size:3,offset:0,data:"AAEC".into()},Wire::Bye,Wire::Away(vec![1,2]),Wire::Frames(pack_frames(&[frame.clone(),Frame{number:4,actions:Vec::new()}]).unwrap()),
         Wire::Settings(Settings::default()),Wire::Ready(true),Wire::Profile(PlayerProfile{hero:"Quincy".into(),level:12,..Default::default()}),
         Wire::PublicProfile{slot:1,data:"{}".into()},Wire::Ping(17),Wire::Pong(17),Wire::Reject("No".into()),
         Wire::Prepare(start),Wire::Loaded([3;32]),Wire::Running,Wire::Frame(frame),Wire::Ack{frame:3,digest:[4;32]},
@@ -95,10 +95,10 @@ fn every_message()->Vec<Wire>{
         Wire::CheckRejoin{..}=>0,Wire::RejoinAvailable(_)=>1,Wire::Hello{..}=>2,Wire::Welcome{..}=>3,Wire::Room(_)=>4,Wire::Rejoin{..}=>5,
         Wire::Resume{..}=>6,Wire::Bye=>7,Wire::Away(_)=>8,Wire::Frames(_)=>9,Wire::Settings(_)=>10,Wire::Ready(_)=>11,Wire::Profile(_)=>12,
         Wire::PublicProfile{..}=>13,Wire::Ping(_)=>14,Wire::Pong(_)=>15,Wire::Reject(_)=>16,Wire::Prepare(_)=>17,Wire::Loaded(_)=>18,
-        Wire::Running=>19,Wire::Input{..}=>20,Wire::Frame(_)=>21,Wire::Ack{..}=>22,Wire::AssetRequest{..}=>23,Wire::AssetChunk{..}=>24,Wire::Resync{..}=>25,
+        Wire::Running=>19,Wire::Input{..}=>20,Wire::Frame(_)=>21,Wire::Ack{..}=>22,Wire::AssetRequest{..}=>23,Wire::AssetChunk{..}=>24,Wire::Resync{..}=>25,Wire::WantState{..}=>26,Wire::State{..}=>27,
     };
     let kinds:std::collections::BTreeSet<usize>=all.iter().map(kind).collect();
-    assert_eq!(kinds.len(),26,"every kind of message is sampled");
+    assert_eq!(kinds.len(),28,"every kind of message is sampled");
     all
 }
 fn json(w:&Wire)->serde_json::Value{serde_json::to_value(w).unwrap()}
@@ -434,7 +434,7 @@ where F:FnOnce(tokio::io::DuplexStream)->Fut,Fut:std::future::Future<Output=()>+
     let (mut r,mut w)=tokio::io::split(guest_end);
     let (_commands_tx,mut commands)=channel::channel(8);let (events,rx)=mpsc::sync_channel(1<<12);
     let started=tokio::time::Instant::now();
-    let end=guest_session(&mut w,&mut r,st,fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,st,fetch,&mut commands,&events).await.unwrap();
     task.abort();
     (end,rx.try_iter().collect(),started.elapsed())
 }
@@ -510,7 +510,7 @@ async fn guest_session_drains_commands_when_writes_stall(){
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
-    let end=guest_session(&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
     feeder.abort();
     assert!(matches!(end,SessionEnd::Dropped(_)),"expected clean session drop when writes stall, got left");
 }
@@ -561,7 +561,7 @@ async fn lagged_and_jittered_guest_session_handles_bursts_and_40_frames(){
         }
         std::future::pending::<()>().await;
     });
-    let end=guest_session(&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
     feeder.abort();host.abort();drop((r,w));t1.abort();t2.abort();
     // Host closing with Bye while st.running sets host_left, then after HOST_SILENT drops cleanly.
     assert!(matches!(end,SessionEnd::Dropped(_)));
@@ -626,4 +626,32 @@ fn an_invite_survives_being_pasted_with_spaces_and_as_a_link(){
     }
     assert!(Invite::parse(&format!("{text}-extra")).is_err());
     assert!(Invite::parse(&format!("RR2-{id}-{token}")).is_err());
+}
+#[test]
+fn old_frames_come_back_the_same_in_messages_that_fit(){
+    // A long quiet match, one with an action in every frame, and one with room for few frames a message.
+    let quiet:Vec<Frame>=(1..=40_000).map(|number|Frame{number,actions:Vec::new()}).collect();
+    let busy:Vec<Frame>=(1..=5_000).map(|number|Frame{number,actions:every_action().into_iter().enumerate().map(|(n,action)|Input{slot:1,sequence:n as u64+1,action}).collect()}).collect();
+    for (history,most) in [(quiet,40),(busy,200)]{
+        let (mut at,mut messages)=(0,0);
+        while at<history.len(){
+            let (message,n)=old_frames(&history[at..]);
+            let frame=encode(&message).unwrap();
+            let got=match decode(&frame[4..]).unwrap(){Wire::Frames(packed)=>unpack_frames(&packed).unwrap(),Wire::Frame(frame)=>vec![frame],_=>panic!("not frames")};
+            assert_eq!(got,history[at..at+n as usize]);
+            at+=n as usize;messages+=1;
+        }
+        assert!(messages<=most,"{} frames took {messages} messages",history.len());
+    }
+}
+#[test]
+fn old_frames_that_unpack_too_large_are_refused(){
+    use base64::Engine as _;
+    let packed=|json:&[u8]|base64::engine::general_purpose::STANDARD.encode(zstd::bulk::compress(json,3).unwrap());
+    // 200 MB of spaces in a message that fits, too many frames, and frames that aren't.
+    let large=packed(&vec![b' ';200<<20]);
+    assert!(large.len()<MAX_FRAME&&unpack_frames(&large).is_err());
+    let many:Vec<Frame>=(1..=REJOIN_BATCH as u64+1).map(|number|Frame{number,actions:Vec::new()}).collect();
+    assert!(unpack_frames(&packed(&serde_json::to_vec(&many).unwrap())).is_err());
+    for bad in ["","AAEC","not base64!",packed(b"{}").as_str()]{assert!(unpack_frames(bad).is_err(),"{bad}");}
 }

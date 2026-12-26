@@ -35,7 +35,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - `P-ACIDDOT` (renderer/src/game.rs:4165)
 - `P-ACIDPOOL` (renderer/src/game.rs:7377)
 - `P-ACTIVATEFRAME` (renderer/src/game.rs:27336)
-- `P-ACTIVERBE` (renderer/src/game.rs:32487)
 - `P-AIRLOS` (renderer/src/game.rs:23798)
 - `P-ALT` (renderer/src/game.rs:57)
 - `P-ALTRESET` (renderer/src/game.rs:25783)
@@ -67,7 +66,7 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - `P-CTSORDER` (renderer/src/game.rs:32782)
 - `P-DANGERLIVE` (renderer/src/game.rs:27193)
 - `P-DARTTIMESUB` (renderer/src/game/powers.rs:180)
-- `P-DEADCOPIES` (renderer/src/game.rs:19785)
+- `P-DEADLINEAGE` (renderer/src/game.rs:19785)
 - `P-DECK` (renderer/src/game.rs:9128)
 - `P-DEPOSITCASH` (renderer/src/game.rs:17452)
 - `P-DESTROYEMIT` (renderer/src/game.rs:20051)
@@ -227,17 +226,14 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 64 `TargetDesperadoFirstModel`: Desperado
 - 64 `AnimateAirUnitOnFireModel`: HeliPilot
 - 64 `PatrolPointsSettingModel`: HeliPilot
-- 64 `ChipMapBasedObjectModel`: MortarMonkey
 - 64 `ZephyrSenseToggleModel`: Skywarden
 - 64 `DamageModifierForBloonStateAndTypeModel`: Skywarden
 - 64 `BeastHandlerPetDisplayStepModel`: BeastHandler
 - 63 `EmissionCamoIfTargetIsCamoModel`: MonkeySub
-- 46 `AddHeatToBloonModel`: IceMonkey, Mermonkey, Skywarden
 - 37 `IgnoreThrowMarkerModel`: BoomerangMonkey, HeliPilot, MonkeySub
 - 37 `FilterHighestTowerTierModel`: Skywarden
 - 26 `FilterOfftrackModel`: WizardMonkey
 - 26 `DestroyIfTargetLostModel`: Alchemist
-- 26 `PierceFromLivesGainedModel`: Druid
 - 21 `IgnoreTowersBlockerModel`: MonkeyBuccaneer, WizardMonkey
 - 21 `ProjectileZeroRotationModel`: Druid, MortarMonkey, WizardMonkey
 - 16 `SubmergedTargetModel`: MonkeySub
@@ -266,7 +262,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 10 `UseTowerRangeModel`: SuperMonkey
 - 10 `BonusCashZoneModel`: SuperMonkey
 - 10 `MultiInstantEmissionModel`: Druid
-- 10 `PoplustSupportModel`: Druid
 - 10 `SelectParentOnSelectedModel`: Mermonkey
 - 10 `DrawSubtowerRangeCircleModel`: Mermonkey
 - 10 `CamoBlockZoneModel`: Skywarden
@@ -287,8 +282,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 5 `RemovePermaBrewModel`: Alchemist
 - 5 `IgnoreInsufficientPierceModel`: Druid
 - 5 `CreateNearbyWaterModel`: Mermonkey
-- 5 `TowerRangeDamageBuffModel`: Skywarden
-- 5 `WintersMercyTowerBuffModel`: Skywarden
 - 5 `CollectCreatedProjectileModel`: EngineerMonkey
 - 4 `CreateEffectOnAbilityEndModel`: Alchemist
 - 1 `FilterParagonModel`: BoomerangMonkey
@@ -298,7 +291,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 1 `PowerProjectileModel`: IceMonkey
 - 1 `ActivateSlowZoneOnAbilityModel`: IceMonkey
 - 1 `SniperParagonAbilityProjectileBehaviorModel`: SniperMonkey
-- 1 `DamageModifierOnRetargetModel`: SniperMonkey
 - 1 `TargetSniperParagonTargetingModel`: SniperMonkey
 - 1 `SniperParagonAbilityWeaponBehaviorModel`: SniperMonkey
 - 1 `ActivateAttackUntillXAttacksModel`: SniperMonkey
@@ -335,7 +327,7 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 20 `ZephyrSenseToggleModel`: Quincy
 - 20 `CanBuffIndicatorModel`: PatFusty
 - 20 `ExpireProjectileOnBossSpawnedModel`: AdmiralBrickell
-- 20 `ExpireProjectileOnParentDestroyedModel`: AdmiralBrickell
+- (exported since 2026-12-23, `parent_expire`) `ExpireProjectileOnParentDestroyedModel`: AdmiralBrickell
 - 20 `DestroyProjectileIfModelChangedModel`: Corvus
 - 20 `SyncCamoDetectionWithTowerModel`: Corvus
 - 20 `AnimateParentTowerOnCollideModel`: Corvus
@@ -357,23 +349,15 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 18 `HasteModel`: Corvus
 - 18 `EchoModel`: Corvus
 - 18 `BlockAbilityDuringAbilityModel`: DanDMonke
-- 17 `RateSupportExplosiveModel`: StrikerJones
-- 17 `LifeRegenModel`: Benjamin
 - 17 `CorvusOnSpellEndEffectsModel`: Corvus
-- 16 `PyrotechnicsSupportModel`: Gwendolin
-- 16 `PyrotechnicsSupportFilterModel`: Gwendolin
-- 16 `BananaCashIncreaseSupportModel`: Benjamin
-- 16 `ObynGlobalSupportModel`: ObynGreenfoot
 - 16 `FrostboundModel`: Corvus
 - 16 `AggressionModel`: Corvus
 - 16 `VisionModel`: Corvus
-- 16 `FreezeDurationSupportModel`: Silas
 - 16 `FilterTowerBehaviorModel`: Silas
 - 15 `SkimBloonsModel`: Benjamin
 - 15 `EmberModel`: Corvus
 - 15 `CheckIsOverTrackModel`: Corvus
-- 14 `ActivateTempTargetPrioSupportZoneModel`: StrikerJones
-- 14 `ProjectileRadiusSupportModel`: StrikerJones
+- 14 `ActivateTempTargetPrioSupportZoneModel`: StrikerJones (its scatter is in, P-TARGETFOCUS; not its pointer aiming)
 - 14 `MutationImunityTowerModel`: Ezili
 - 14 `IncreaseWorthTextEffectModel`: Benjamin
 - 14 `BloodSacrificeModel`: Adora
@@ -381,8 +365,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 14 `SaudaAfflictionDamageModifierModel`: Sauda
 - 14 `SpiritTowerSupportModel`: Corvus
 - 14 `HideAttackDisplayIfPausedModel`: Corvus
-- 14 `AddHeatToBloonModel`: Silas
-- 13 `RateSupportBombExpertModel`: StrikerJones
 - 13 `ScaleHeroXpWithTowerCountModel`: Silas
 - 13 `ReduceLeakDamageModel`: DanDMonke
 - 12 `BuffBlowbackZoneModel`: DanDMonke
@@ -403,14 +385,13 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 11 `ActivateDamageModifierSupportZoneModel`: DanDMonke
 - 11 `ActivateNearbyOnLeakAbilitiesOnAbilityModel`: DanDMonke
 - 11 `WarcryModel`: DanDMonke
-- 10 `EziliSupportModel`: Ezili
 - 10 `TargetZoneDefenceModel`: Etienne
 - 8 `OverloadModel`: Corvus
 - 8 `SilasIceMonkeyUpgradeLockModel`: Silas
 - 7 `HealLeakOverTimeModel`: DanDMonke
 - 7 `CarryBloonModel`: DanDMonke
-- 4 `DamageUpTowersModel`: Gwendolin
-- 4 `DamageUpTagTowersModel`: Gwendolin
+- (exported since 2026-12-23, P-HEATDAMAGE) `DamageUpTowersModel`: Gwendolin
+- (exported since 2026-12-23, P-HEATDAMAGE) `DamageUpTagTowersModel`: Gwendolin
 - 4 `TargetFirstWithPreferenceModel`: Psi
 - 3 `DruidOfWrathBuffModel`: ObynGreenfoot
 - 3 `ColdChainBuffModel`: ObynGreenfoot

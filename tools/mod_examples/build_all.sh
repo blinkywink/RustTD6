@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds every example mod with the current Rust SDK (tools/modsdk-rs) and bakes the manifests, so the
-# host tests that load a built example run against it (they fail, not skip, when one is missing).
+# host tests that load a built example run against it (they are ignored while it is not built).
 #
 #   sh tools/mod_examples/build_all.sh            # all examples
 #   sh tools/mod_examples/build_all.sh leak-insurance orbit-camera
@@ -18,6 +18,8 @@ fi
 if [ "$#" -gt 0 ]; then examples="$*"; else
   examples="$(cd "$here" && for d in */; do d="${d%/}"; [ -f "$d/mod.py" ] && echo "$d"; done)"
 fi
+# (On Windows `python3` can be the Store's stub.)
+py=python3; "$py" -V >/dev/null 2>&1 || py=python
 for e in $examples; do
   dir="$here/$e"
   [ -f "$dir/mod.py" ] || { echo "no such example: $e" >&2; exit 1; }
@@ -26,6 +28,7 @@ for e in $examples; do
     (cd "$dir" && cargo build --release --target wasm32-unknown-unknown --quiet)
   fi
   echo "== $e: modsdk build"
-  python3 -I "$root/tools/modsdk.py" build "$dir/mod.py" --out "$dir/out/mod.json" >/dev/null
+  "$py" -I "$root/tools/modsdk.py" build "$dir/mod.py" --out "$dir/out/mod.json" >/dev/null
 done
+touch "$root/renderer/build.rs"   # its cfg(rrbtd6_mod) flags
 echo "built: $(echo $examples | wc -w | tr -d ' ') examples"

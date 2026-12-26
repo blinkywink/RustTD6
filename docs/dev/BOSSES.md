@@ -15,9 +15,17 @@ framework for every family); `boss_bloonarius_dart_204` matches except the boss-
 - `models/bosses/<prefab>`: skinned models with their clips and particle attach points. `game.json`'s bloon
   `model` stays empty for bosses, because `model3d()` only accepts prefabs with "3D" in the name; use
   `bosses.json` instead. `attach.bin` is stored as `attach.bin.zst` because it's most of their size.
-- `ui/prefabs/BossUI-RushUi.json`: the HUD, script `Races.BossUI`: health bar, armour bars, skulls, immunity
+- `ui/prefabs/BossUi.json` (ingame_ui 12): the boss events' HUD, script `Races.BossUI`. `BossUI-RushUi.json` is
+  Boss Rush's variant (script RushUI: StandardIcon / KillCounter, RushUI.SetupRushUI / ShowBossAliveUI),
+  used only when BossUi.json is missing, with those two hidden. Both: health bar, armour bars, skulls, immunity
   icons and timers. Its methods show what it needs: `ShowSkulls`, `UpdateHealthAndShield`, `UpdateHeat`,
   `UpdateTail`, `UpdateLychRegrow`, `BossPenaltyTimerUpdate`.
+- Skull markers (drawn): `ShowSkulls` puts one `skullPrefab` (`ui/prefabs/BossAbilityMarker.json`, ingame_ui 13,
+  GameObject AbilityMarker) per value under AbilityMarkersGroup at x = InnerBar width x value. The values are the
+  first HealthPercentTrigger whose model isn't `repeatFirst` (Bloonarius's 1% bleed is skipped), else the Lych's
+  `etherealHealthPercentageValues`. `Update` sets the marker Animator's bool `Ability` while health proportion
+  <= value: the lit skull (SkullActivated, with flames). Not drawn: SkullIce, the frozen-skull state ShowSkulls
+  triggers when the bridge's flags say so.
 
 ## The manager
 
@@ -209,7 +217,8 @@ The GetModifiedDamage rule is read from the 58.2 disassembly.
 
 1. (done: boss animation curves, exported and evaluated as Unity does. Not kept: curvePosY (the height) and
    curveScale, display only; the renderer draws flying spawns at their bloon height.)
-2. (done, P-BOSSDEATH, but the victory isn't ported.) **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
+2. (done, P-BOSSDEATH; the victory too since 2026-12-22: BloonDestroyed's checkForVictory is read by Simulation.RoundEnd
+   @0x180bf7d60 (gameType 4) -> SetVictory @0x180bf9960; CeaseAllEmissions @0x1812b1910 = the queued emissions go.) **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
    IsInvulnerable, RemoveAllMutators, the "Die" animation, destroyed at endDeathAnimTime = now + (int)(len x 60) + 1
    (Blastapopoulos 5 s, others 3 s); then `BossBloonManager.BloonDestroyed` (@0x18128e860: currentBoss null,
    UnblockRoundEnding, victory when it was the last tier). Not ported: cash / pop counting at the boss's 0 health
@@ -235,12 +244,22 @@ The GetModifiedDamage rule is read from the 58.2 disassembly.
    42 methods). Each needs its own recording first (x_boss_<family>).
 8. **BossBloonManager.Process**: the penalty timer and `PauseCashAbilities` (cash abilities stop after a round's
    emission ends with the boss out), and the boss time scoring.
-9. **Menus**: start a boss game as BTD6 does: BossEventScreen (ui/prefabs/BossEventUI.json) -> play panel
-   (BossEventPlayUI.json, Normal / Elite) -> `BossEventScreenPlayPanel.StartNewSinglePlayerGame` ->
-   InGameData.SetupBoss(eventId, bossType, ranked, elite, spawnRounds, the event's DailyChallengeModel) -> load.
-   The rules screen exists (event_details.rs, home_events::detail gives normalDcm / eliteDcm). Needed: DCM JSON ->
-   rrbtd6_coop::Challenge (map, difficulty, mode, towers, start rules) and `game.boss_game` set at load (main.rs
-   ~1839, next to `loaded.challenge`).
+9. **Menus** (done 2026-12-22, boss_event.rs): Home's boss event -> BossEventScreen (BossEventUI, Normal / Elite tabs,
+   Start Boss Event) -> play panel (BossEventPlayUI: map, mode, lives, cash, the rules button) -> Play: the event's
+   normalDcm / eliteDcm as the solo challenge (community_index::plan) and `game.boss_game` at load
+   (StartNewSinglePlayerGame @0x1809be890: spawn rounds are BossBloonManager's default 39/59/79/99/119; the event
+   gives none). The game runs to the DCM's startRules.endRound (140: Simulation.GetEndRound reads the map model's
+   end round). The DCM's roundSets ("bloonarius"...) are MergeableRoundSets: RoundSetModModel.Mutate takes one of
+   that name first and Merge (@0x1814914b0) puts each entry into round roundNumber - 1 of the round set (replacing
+   its groups, or after them with addToRound; outside the set skipped): game.json merge_round_sets (game_data 87).
+   Restart keeps the rules and the boss. Not here: the boss save slots (GetMapSaveId(8, elite): a boss game isn't
+   saved, so no Continue), co-op boss games (Coop / Couch buttons hidden), the Boss Challenge mode, leaderboards, ranked mode,
+   rewards (the tier panels' LootPanel), the BossWorld 3D scene (BossData.worldScene / titlePrefab). Screens: BossData's
+   sprites (GameData.bosses, tools/assets/export_boss_ui.py, frontend step 20) on the Normal / Elite tabs (normalBtn /
+   eliteBtn, LoadBossBackground @0x180d1ea50), the play panel (normalPortrait / elitePortrait, <Open>d__30) and the
+   boss bar (normal/eliteHudIcon); tier titles Format("TierX", i + 1) (TierRewardPanel.Setup @0x180d1bf70); the
+   countdown (Update @0x180d23ee0; its subtraction of the span at bossEvent+0x28 +0x20 isn't mapped); the door opens
+   (BossDoor DoorOpenMiddle). After the last tier: checkForVictory -> Simulation.RoundEnd -> SetVictory (item 2).
 10. **HUD**: skull markers (AbilityMarkersGroup, ShowSkulls), armour / heat / tail / regrow bars, immunity icons,
     timers and the panel animations.
 
@@ -264,7 +283,7 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 | SlowMaimMoab.Collide: class by baseId Contains Moab / Bfb / Zomg / Ddt, else TypedTagsBitmask 0x1000 (Bad) / 0x8000 (Miniboss) -> the BAD mutator ("MaimBad", no BadImmunity tag matches it); a boss (tags Moabs, Boss, Bad) takes it. Its Mutate always adds bloonPerHitDamageAddition (Cripple MOAB +5 a hit); the slow only off Bad / Miniboss, or with overrideBadSlowImmunity on one without 0x4000 (INFERRED: Boss) | VERIFIED-DECOMP 58.2 SlowMaimMoab.Collide @0x181004220, get_badMutator @0x18154b390, Mutator.Mutate @0x181541730; x_boss_* rt 182-183 (every hit +5 after the Sniper's) | `RRBTD6_NO_MAIMBOSS` |
 | Vortex BuffBloonSpeed: OnBloonSpawned gives every non-boss bloon made while it is out "BossBloonBuffSpeed" (x speedBoost 2.5, for good); Process on frames % 15 (or % 5 while the boss's TotalSpeedFrames < 0) takes it off a bloon on the boss's path no more than debuffInRadius (40) behind it, or on another path within 40 of it. Process runs in the boss's own Process, after its move and before the bloons listed after it move | VERIFIED-DECOMP 58.1 @0x1813254d0 / @0x181325630; x_boss_vortex rt 31 (MOAB 1.302 a frame), rt 288 (Black loses it against the knocked-back boss) | `RRBTD6_NO_BOSSBUFFSPEED` |
 | A boss spawn flying (MoveWithAnimator, offTrackCount) or landed this frame isn't on its path segment lists (Path.Process files them before the bloons move), so seekers don't find it there | x_boss_bloonarius rt 274 (Green 5756 lands; an Archmage bolt within 80 doesn't turn) | `RRBTD6_NO_BOSSLANDSEG` |
-| Vortex StunTowersInRadiusAction: each tower (Factory order) within radius but power towers, ignoreStun / cantBeStunned ones and Beast Handler pets (they stun their handler) gets TowerFreezeMutator for (int)(stunDuration x 60) (x paragonStunTimeMultiplier on a paragon), sub-towers too; StunTower sets WeaponModel.isStunned, Weapon.Process doesn't fire | VERIFIED-DECOMP 58.2 @0x181332a10, Mutate @0x1814cd850, StunTower @0x181270ac0, Weapon.Process @0x180f41f80; x_boss_vortex (no throws rt 287-1246) | `RRBTD6_NO_BOSSSTUN` |
+| Vortex StunTowersInRadiusAction: each tower (Factory order) within radius but power towers, ignoreStun / cantBeStunned ones and Beast Handler pets (they stun their handler, by their own distance; the handler's stun reaches its pets through the leash model, P-STUNPETS) gets TowerFreezeMutator for (int)(stunDuration x 60) (x paragonStunTimeMultiplier on a paragon), sub-towers too; StunTower sets WeaponModel.isStunned, Weapon.Process doesn't fire | VERIFIED-DECOMP 58.2 @0x181332a10, Mutate @0x1814cd850, StunTower @0x181270ac0, Weapon.Process @0x180f41f80; x_boss_vortex (no throws rt 287-1246) | `RRBTD6_NO_BOSSSTUN` |
 | Vortex DestroyProjectilesInRadiusAction: each projectile within radius but PowerProjectiles and DontDestroyOnContinue ones is destroyed | VERIFIED-DECOMP 58.2 @0x18130e260 | `RRBTD6_NO_BOSSDESTROY` |
 | Vortex ReflectProjectilesInRadiusAction: until finalTick (roundTime - (int)(lifespan x -60)), in the boss's Process, each CanBeReflected projectile within outerRadius is destroyed inside innerRadius, else turned by a synced draw when it points at the boss (a = ((float)(2r) - 1) x PI / 5 + PI) | VERIFIED-DECOMP 58.2 @0x181376120 / @0x181376170 / @0x181376630, CanBeReflected @0x180fb48b0 | `RRBTD6_NO_BOSSREFLECT` |
 | BuffBloonSpeed: a spawn made on a frame the boss's Process already ran gets the radius test at once | x_boss_vortex rt 433 | `RRBTD6_NO_BOSSBUFFSPAWNPROC` |

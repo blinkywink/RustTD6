@@ -35,11 +35,11 @@ pub enum Click {
 }
 
 /// The game's clips for setups without ui_sounds.json (the values it exports).
-const FALLBACK: [(&str, &str); 10] = [
+const FALLBACK: [(&str, &str); 12] = [
     ("MenuManager.buttonClick2Sound", "UIClick02"), ("MenuManager.return2Sound", "UIReturn02"),
     ("Popup.clickSound", "UIClick01"), ("InGame.clickSound", "UIClick02"), ("RightMenu.clickSound", "UIClick01"),
     ("TowerSelectionMenu.returnSound", "UIReturn01"), ("MenuManager.buttonClickSound", "UIClick01"),
-    ("CoopPlayerSliderPanel.cashReceivedSound", "UIGetGold"), ("CoopPlayerSliderPanel.alertSound", "UIAlert"),
+    ("CoopPlayerSliderPanel.cashReceivedSound", "UIGetGold"), ("CoopPlayerSliderPanel.alertSound", "UIAlert"), ("VictoryScreen.victorySound", "UIVictory"), ("DefeatScreen.defeatSound", "UIDefeat"),
     ("UiCoopManager.disconnectedSound", "UIDisconnected"),
 ];
 /// TSMThemeDefault's buttons, the same way.
@@ -116,11 +116,16 @@ pub fn clicked(click: &Click, path: &str) {
 }
 
 /// Resolves a loaded prefab's clicks: TSMButtons by their theme (the nearest node named
-/// TSMTheme* / ControlPadTSMTheme*, else the default theme), and a Popup's ConfirmButton /
+/// TSMTheme* / ControlPadTSMTheme* or another theme of ui_sounds (CorvusSpellbook), else the
+/// default theme), and a Popup's ConfirmButton /
 /// CancelButton to its clickSound.
 pub fn annotate(root: &mut crate::uitree::Node) {
     fn walk(n: &mut crate::uitree::Node, theme: &str, popup: bool) {
-        let theme = if n.name.starts_with("TSMTheme") || n.name.starts_with("ControlPadTSMTheme") { n.name.clone() } else { theme.to_owned() };
+        let theme = if n.name.starts_with("TSMTheme") || n.name.starts_with("ControlPadTSMTheme") || table().tsm.contains_key(&n.name) {
+            n.name.clone()
+        } else {
+            theme.to_owned()
+        };
         let popup = popup || n.click == Some(Click::Popup);
         match &n.click {
             Some(Click::Tsm(id)) => {

@@ -22,7 +22,7 @@ const ID_LEN: usize = 32;
 pub const IMMUNE: u32 = 3;
 pub const FULL: u32 = 4;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, rrbtd6_snap::Snap)]
 #[serde(rename_all = "snake_case")]
 pub enum Reapply {
     /// Stacks the larger of the two, time left the new duration.
@@ -37,7 +37,7 @@ pub enum Reapply {
 }
 
 /// Modifiers while the status is on: once whatever its stacks, or per stack (`Decl::per_stack`).
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct Modify {
     /// Bloons: speed x this; damage taken (+ add) x mult.
@@ -56,7 +56,7 @@ fn one() -> u32 { 1 }
 fn is_one(v: &u32) -> bool { *v == 1 }
 
 /// A manifest's status declaration.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, rrbtd6_snap::Snap)]
 #[serde(deny_unknown_fields)]
 pub struct Decl {
     pub id: String,
@@ -179,7 +179,7 @@ pub fn validate(list: &[Decl], api: u32) -> Result<(), String> {
 }
 
 /// What an instance carries from its declaration.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Fx {
     pub speed: f32, pub taken_add: f32, pub taken_mult: f32,
     pub range: f32, pub rate: f32, pub damage: f32, pub pierce: f32,
@@ -187,7 +187,7 @@ pub struct Fx {
 }
 
 /// A status on an entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Status {
     /// `Game::mod_statuses` index.
     pub key: u16,
@@ -214,7 +214,7 @@ impl Status {
 }
 
 /// A status a script removed (`remove`), for `on_status_end` at the next boundary.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct Ended { pub at: u64, pub r: i64, pub key: u16, pub stacks: u32, pub credit: u64, pub src: u32 }
 impl Ended {
     pub fn hash(&self, h: &mut blake3::Hasher) {

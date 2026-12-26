@@ -31,10 +31,12 @@ target/worth/damage/cash earned/pops/lives gained/hero XP in level/ability coold
 rebuilt by place + upgrade (cash restored after). Account Monkey XP is not match state.
 Files: `<profile root>/saved-games/<map key>.json`, written through `save_file::write` (temp file,
 flushed, renamed over the old save: a crash or full disk mid-save keeps the previous one).
-Invalidation: `fingerprint` (game.json, Monkey Knowledge). Not the RustTD6 version: since format 2
-the save names its build in `version`, and a newer build loads an older one's saves.
-
-Format: `format` (saved_games::FORMAT, now 2). A save of an older format is converted on load
+Invalidation: `fingerprint` is the Monkey Knowledge only (format 3). Formats 1 and 2 hashed game.json, which most updates
+re-export (game_data 133 -> 138 alone), so every save of the last release would have been refused; their fingerprint is
+dropped on load. BTD6 keeps saves across versions; `restore` refuses a tower or bloon the data lacks, and then moves the
+save to `.damaged.json` (the new match on the map would write over it). Open: the game's MapSaveDataModel stores
+`activeKnowledge` (+0x178), probably loading with it; we refuse a save when the knowledge differs.
+Format: `format` (saved_games::FORMAT, now 3). A save of an older format is converted on load
 (`upgrade`, one step per format; 1 -> 2 drops the old fingerprint, which mixed the build in, so a
 format 1 save loads and `restore` still refuses towers or bloons the game data lacks). A file that
 can't be read (damaged, or a newer format) shows its Continue anyway; Continue says "This save
@@ -70,19 +72,69 @@ CTDefeatScreen have RestoreMapSaves (bosses / Contested Territory, not modelled 
 RRBTD6_SAVEDUMP=<file> appends a JSON line (event saved / loaded / defeat-continue, sim_elapsed,
 the snapshot) for comparison with recordings.
 
+## Boss games (BTD6 58.2, 2026-12-22, P-BOSSSAVE)
+
+The game saves boss events (also ranked and elite). VERIFIED-DECOMP unless marked:
+
+- **Slot:** one per boss type, Normal and Elite together: DailyChallengeExtensions.GetMapSaveId(0xd, 0, boss type). The
+  save's metaData holds BossEventIsElite / BossEventIsRanked. CreateMapSave refuses only gameType 4 with
+  GetBossBloonTier > 5.
+- **Continue button** (BossEventScreen.SetSavedGameButtons @0x180d21a50): shown when the save's map is the event's and its
+  elite / ranked are the picked ones; any other save there makes New Game ask before it overwrites.
+  ContinueClicked @0x180d1a950 sets the boss up from the event and loads the save.
+- **Saved:** LoadMapSaveData sets time / roundTime first. Per bloon (Bloon.GetSaveData): model id, hp, emissionIndex,
+  spawnRound, path, distance, lowestLayer, cosmetic, armour, TowerSetImmunity, and the metaData of behaviours that
+  implement Get/LateSetSaveMetaData. BossBloonManager: tier, bossTimes, penaltyTime.
+- **Lost in the real game on load, and here too:** queued SpawnBloons, minions in flight, the entrance and death
+  animations, bloon mutators (slows, damage over time, timed PauseMovement), TimeTrigger pauses, Lych's queued tombstones,
+  exitEtherealAt and pause counts, a tombstone's queued spawns, the Undead model's speed / maxHealth overrides.
+  isSpeedChanged is saved only for the untimed SetSpeedPercent; Redirect only while roundsRemaining >= 1.
+- **OPEN:** whether a boss's stuns on towers are saved (we drop them).
+
+RustTD6: `Save.boss` (renderer/src/game/bosses/save.rs) with `time`, `round_time` and the bloons' `spawn_round`; an event's
+save is `_boss_<family>`, its setup in `custom.event`. A save without `boss` finds the boss among its bloons, with the
+skulls its health has passed. `RRBTD6_NO_BOSSSAVE`, `RRBTD6_NO_SAVECLOCK`. Real-game recordings:
+`_save/save_boss_bloonarius`, `_save/save_boss_blastapopoulos`. Tests: game/bosses/save/tests.rs.
+
+## Projectiles and potions (2026-12-26, P-SAVEPROJ, P-SAVEPERMABREW; renderer/src/game/saved_projectiles.rs)
+- CreateMapSaveData (58.2 @0x1807b1170) saves a projectile only if its model has a PowerProjectileModel (Road Spikes, Glue Trap,
+  MOAB Mine, Camo Trap) or a `saveId`. Ordinary spike piles (0-0-0 to 0-0-4), bananas and crates are lost in the game too.
+- With a saveId: the 0-0-5 Spike Factory's piles, its Paragon's piles and ability piles, Obyn's Brambles and Wall of Trees,
+  Brickell's mines, Geraldo's blade traps / nails / glue tubes, Bloon Traps (filling and full), Sauda's Leaping Sword, the Sub
+  Paragon's fallout, Bloonscrapper's magma, Pre Game Prep's spikes. Our data has no saveId: `save_id` tells it from the model.
+- Kept: position, rotation, pierce, owner, age, rounds left, the trap's and wall's counters (GetSaveData @0x180fb23e0, SetSaveData
+  @0x180fb3c10). Not kept: what it has hit. A pile saved in flight lies where it was. Model: by saveId in the tower that made it
+  as it is now, else the first in the whole model; one model for each saveId. PreGamePrep.OnMatchReady (@0x181255330) puts no new
+  spikes down in a resumed match.
+- Potions: GetMutatorSaveData (@0x1807b2d00) has none, so Berserker Brew, Stronger Stimulant and Acidic Mixture Dip are lost in
+  the game too. LoadAlchemistBrewInfo (5-x-x only; @0x181063bb0, @0x181063ec0, ApplyToTower @0x1810639f0) saves the towers with
+  Permanent Brew and puts it back, always with the permanent Acidic Mixture.
+- **OPEN:** the saveId'd projectiles that move (Magus' zombies, Kinetic Charge, Corvus' shots, magic barriers...) are still lost;
+  whether the loaded model has the tower's buffs (ours: not) has no recording.
+
 ## Open
-- Projectiles (ProjectileSaveDataModel: pierce, baseId, position, rotation, owner, emittedBy,
-  metaData): bananas / crates on the ground, spikes, mines, traps are lost. RustTD6 has no
-  projectile constructor outside emission; a restore needs the spec found from the owner
-  tower's tier by pid (Weapon.projectile) plus the emission-time modifiers.
 - Bloons: effects (status mutators: slow, freeze, DoT, stun...), children / layer state,
   emissionIndex and the Spawner's progress when the next round was already sent (that round's
   remaining spawns are lost; the round is not running after load).
-- Sub-towers (SavedSubTower: sentries, Tech Bots' bots, Spirit / pets beyond sync_pets), Paragon
-  towers (isParagon, degree), Sun Temple sacrifices, totems, Geraldo items, the ~140 other
+- Paragons are back (P-SAVEPARAGON, `Game::paragon_save` / `paragon_restore`): the degree, the rest of the sacrifice, the
+  graveyard, the vines' / spikes' radius, Turbo Charge, Arcane Metamorphosis and Phoenix Rebirth under way, Carpet Bomb's
+  line. As in the game's own saves, Primordial Wrath is off after loading. Lost: mines and bombers under way.
+- Sub-towers (SavedSubTower: Tech Bots' bots, Spirit / pets beyond sync_pets), Sun Temple sacrifices, totems, Geraldo items, the ~140 other
   behaviours' metaData (Ability charges / frameAdded, Overclock, Ultraboost, Monkeyopolis, ...).
 - extraShield, gizmos / map events, regen removeables, tower history and max-placed counts.
   (Sold removeables are restored before the towers, untested on a map that has them.)
+
+## Three load bugs, ours (2026-12-24)
+
+- A sub-tower that stays (Dark Phoenix, permanent Phoenix, a Beast Handler's beast, Comanche Defence, totems) has `frames_left`
+  infinite; serde_json writes that as `null`, and no such save could be read ("damaged"). `null_is_forever` reads `null` as
+  infinite, so files already written load too. Co-op state for a joining player is raw float bits (rrbtd6_snap), not this JSON.
+- The match's clock (`sim_elapsed`, `flush_from`, `round_clock`) was set after the towers, so what is counted from it (a Paragon's
+  running abilities) was put back on the new match's clock. `restore` sets it first, as LoadMapSaveData does.
+- Comanche Defence's helis weren't found in the Heli Pilot's tier (`sub_spec_for`) and were dropped; new ones took their place.
+- Tests (saved_games.rs): `saves_hold_only_numbers_json_can_and_permanent_sub_towers_stay` (every tower at tier 5 of each path and
+  every Paragon; any infinite or NaN number in the save), `a_loaded_match_plays_the_same_at_any_clock` (one save loaded with its
+  clock as it is and 100000 frames later, compared over 1800 frames).
 
 ## Ground-truth recordings (SimRecorder, 2026-12-17)
 Scenario fields (tools/mod/SimRecorder/SimRecorder.cs, Scenario): `save_exit` (frame) or `save_exit_round`

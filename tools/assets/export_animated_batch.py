@@ -8,7 +8,7 @@ import sys
 def complete(folder):
     folder = Path(folder)
     try:
-        return (folder / "outline.bin").is_file() and "shadow" in json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        return (folder / "outline.bin").is_file() and "shadows" in json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return False
 

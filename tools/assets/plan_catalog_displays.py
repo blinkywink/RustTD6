@@ -20,12 +20,18 @@ OUT = os.path.join(L, "display_plans", "_catalog.json")
 
 
 def main():
+    needed = [os.path.join(L, "game", "game.json"), os.path.join(L, "catalog_prefabs.json"), os.path.join(L, "all_container_paths.json")]
+    absent = [f for f in needed if not os.path.exists(f)]
+    if absent:
+        print("catalog display plan skipped: missing", ", ".join(os.path.relpath(f, L) for f in absent))
+        return
     g = json.load(open(os.path.join(L, "game", "game.json"), encoding="utf-8"))
     planned = set()
     for f in glob.glob(os.path.join(L, "display_plans", "*.json")):
         if os.path.abspath(f) != OUT:
             planned |= set(json.load(open(f))["projectiles"])
-    guids = json.load(open(os.path.join(L, "catalog_guids.json")))
+    _gp = os.path.join(L, "catalog_guids.json")
+    guids = json.load(open(_gp)) if os.path.exists(_gp) else {}
     prefabs = json.load(open(os.path.join(L, "catalog_prefabs.json")))
     paths = json.load(open(os.path.join(L, "all_container_paths.json")))
     by_base = {}
@@ -48,7 +54,7 @@ def main():
             for x in o:
                 walk(x, tower)
 
-    for tower, tt in g["tower_tiers"].items():
+    for tower, tt in (g.get("tower_tiers") or {}).items():
         walk(tt, tower)
     walk(g.get("heroes"), "Heroes")
     out, missing = {}, []

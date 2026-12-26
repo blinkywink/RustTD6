@@ -296,13 +296,16 @@ DONE
 - Render scale above 100%. -> Now 20-100%.
 - Advanced settings click-through. -> FPS limit, render scale and anti-aliasing are sliders;
   the rest are on/off toggles.
-- Cursor size default. -> The cursor is the game's own 64 px hand cursor (Normal; the game's
-  Large is 96 px, X-Large 128 px) with its hotspot. The slider shows % of Normal, snaps to it,
-  and has a tick at the default. (It lives in Hotkeys > Sandbox > Cursor, like the game.)
+- Cursor size default. -> The game's own hand cursor with its hotspot, Normal by default.
+  Hotkeys > Sandbox > Cursor has the game's three presets (Normal 32 px, not measured yet; Large
+  48 px; X-Large 76 px) AND our size slider (32-128 px, % of Normal; an intended extra, listed in
+  docs/DEVIATIONS.md: keep it). A preset moves the slider; the slider snaps onto a preset's size
+  and lights it. Sharp at every size: resized from a clean 4x hand made at setup.
 - Black bars on maps. -> The map now fills the whole window with the shop panel drawn over its
   right edge, like the game.
 - Hotkeys menu identical to the original. -> Monkeys / Gameplay / Sandbox columns and the
-  Advanced Hotkeys section like the game's; the cursor size slider replaced the three boxes.
+  Advanced Hotkeys section like the game's; the cursor box has the game's three presets plus
+  our size slider under them (owner decision 2026-12-23: the slider stays).
 - Auto start between rounds maybe too slow? -> Ours starts the next round on the very frame
   the last bloon is gone. The real game is the slower one: it holds auto start for a moment in
   some round ranges to clean up memory (SimulationGcManagerSettings.autoPlayDelayRoundRanges);
@@ -321,7 +324,8 @@ DONE
 - Keybinds. -> BTD6's default keys (Q W E R T Y, Z X C V B N M, A S D F G, H J K L, U hero,
   , . / upgrades, Tab targeting, Backspace sell, 1-0 abilities, Space play), rebindable in
   Settings > Hotkeys (click a key, press the new one; Restore Defaults). Our debug keys moved
-  to F1-F6.
+  to F1-F6, and since 2026-12-23 they only work with RRBTD6_DEV_KEYS=1 (players pressed them by
+  accident); F11 stays.
 - Primary / Military / Magic Only, CHIMPS: other towers shouldn't show. -> They're removed
   from the shop.
 - Logs leaves flat. -> The leaves' shader (Gradient_3Color) shades each leaf along its length

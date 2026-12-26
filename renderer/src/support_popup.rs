@@ -43,13 +43,13 @@ impl SupportPopup {
                     b.rt.size.x = 820.0;
                 }
                 let path = format!("{LAYOUT}/Buttons/{button}/{text}");
-                n.set_text(&path, label);
+                n.set_text(&path, &crate::lang::ours(label));
                 if let Some(t) = n.find_mut(&path).and_then(|t| t.txt.as_mut()) {
                     t.size = 64.0;
                 }
             }
-            n.set_text(&format!("{LAYOUT}/Banner/Title"), "Support Ninja Kiwi");
-            n.set_text(&format!("{LAYOUT}/Body"), BODY);
+            n.set_text(&format!("{LAYOUT}/Banner/Title"), &crate::lang::ours("Support Ninja Kiwi"));
+            n.set_text(&format!("{LAYOUT}/Body"), &crate::lang::ours(BODY));
             n
         });
         Self { node, opened_at: None, backdrop: None }

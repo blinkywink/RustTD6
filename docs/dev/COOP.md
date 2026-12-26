@@ -114,7 +114,7 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   - For when they're made (not in RustTD6 yet): Adora's Blood Sacrifice only the owner's towers
     (`BloodSacrifice.IsBanned`); the Support Chinook's Redeploy and the Tech Bot's link likewise
     (`Redeploy.IsBanned`, `TechBotLink.IsBanned`, `DoorGunner.IsBanned`); Striker Jones's
-    Artillery Command and Silas's level 13+ support only buff the owner's towers
+    Artillery Command and Target Focus (kind `point_spread`) and Silas's level 13+ support only buff the owner's towers
     (`FilterInOwnedByModel`, the only 22 uses).
   - Not owner-only: Overclock (any tower), Banana Central (`BananaCentralBuff.TestTower`), Sun
     Temple and Paragon sacrifices.
@@ -180,14 +180,55 @@ the game every frame so far (`Event::Resync{frame,history}`); the game rebuilds 
 began (`Replica::resync`, from `Replica::start`), replays them as a backlog (the rejoin catch-up)
 and acknowledges each; the first frame still awaited that it acknowledges brings it back, its
 digest checked again. A desync that comes back after the resyncs are used up takes the guest out
-with the frame named ("went out of sync with the match at frame N"). There is no in-memory state
-snapshot sent from the host: the simulation has no full-state serializer (a save leaves out
-cooldowns and more, see the determinism guard), so the rebuild replays the match's own frames.
+with the frame named ("went out of sync with the match at frame N"). Far into a match the rebuilt
+game takes the host's state instead of replaying to the end ("Saved state" below).
 Tests: `match_flow` (detection, budget, forgotten acknowledgements), `transport` (real loopback
 connections: a guest resynced and playing on, one taken out after its resyncs, a desync while
 another guest's connection drops and comes back), `coop_game`
 `a_desynced_client_rebuilds_from_the_match_frames_and_agrees_again` (two clients on stand-in data,
 no game data).
+
+## Saved state (since 2026-12-22)
+
+A match's whole state as bytes, for a player who comes back late or went out of sync. Replaying a long
+match takes minutes (soak match x4b on the PC, no drawing: 60 frames/s at first, 26 near frame
+40,000; 20 minutes in all, while the match itself makes 10 a second, 30 at speed 3).
+
+- `snap/` (crate `rrbtd6-snap`): `#[derive(Snap)]` writes and reads every field a type has, so a new
+  field is in by itself and one that can't be saved doesn't compile. `#[snap(skip = "why")]` leaves a
+  field out; `#[snap(local = "why")]` keeps this player's own (the shop with their hero).
+- `renderer/src/saved_state.rs`: `save` / `load` for `Game` + `Replica`, between two frames. Models and
+  tables both sides have since the match began go as numbers (`Known`, whose hash must agree); the rest
+  goes bit for bit, maps sorted, zstd. A load writes the state again and compares the bytes, and
+  changes nothing when it fails. Lengths, numbers, nesting and memory are checked (not to be trusted).
+- Matches whose mods run scripts can't be saved (`Writer::refuse`): they replay.
+- Proof: `coop_replay_tests` (a loaded game plays on beside the others, every byte equal each frame), and
+  for a recorded match `coop_soak::replay` with `SOAK_SNAP=<frames>`, then in a new process
+  `SOAK_SNAP_LOAD=<file>`; `SOAK_FULL=1` hashes the whole state every frame into `whole.log`, and
+  `SOAK_SNAP_DIFF=<a>,<b>` names the fields that differ.
+- "No state for player N: their game's data differs" on the host: the two games' starts don't have the same
+  content (the guest replays instead). `RRBTD6_COOP_DEBUG=1` on both prints a hash per part ("co-op start: ..."):
+  diff them. 2026-12-23: a hand-copied data folder with a `game_mk.json` built from an older `game.json` (its key
+  lists only the knowledge items; setup deletes the key when it rebuilds `game.json`).
+- A player who loaded the state is waited for at once, up to 900 frames behind (`STATE_LAG`, match_flow.rs): the others'
+  match pauses until it has played the frames since, and says who for. The first wait lasts at most 10 s (`CATCH_UP_WAIT`,
+  transport.rs). A player not there by then gets one more state, for which the match holds still, and has
+  20 s in all to load it and play 40 frames with the others (`PACE`: about 2 to 3 a second; soak `slow`). After that
+  (`STATE_WAITS`) the match goes on without it; it is back once it has kept up by itself for as long. A player whose connection
+  is lost again within 5 minutes (`DROPS_AGAIN`) is noticed after 3 s, not 5, and gets no wait at all: it comes back in the
+  background. Display queues (`#[snap(skip)]`) are not in the state.
+- The state is only ever sent between players, never saved to a file. Its header's hash holds the build's field layout
+  (`RRBTD6_STATE_LAYOUT`, renderer/build.rs): another layout is refused and the guest replays. Builds that aren't
+  releases carry it as their commit, so two that differ refuse to join.
+- Soak: a round standing still for 3,000 frames fails the run (`SOAK_STILL`, compare.py's STANDSTILL).
+- On the wire (VERSION 40; the state since 39): a guest with more than 150 frames to catch up on (a rejoin, a resync) sends
+  `Wire::WantState` with the hash of what its game has since the start, and replays meanwhile. The host
+  sends every old frame first (compressed, up to 2,000 a message, `pack_frames`), then has its game write its state between two frames (about 4 ms, packed on
+  another thread; `coop_game::States`), and sends it in 40 KB pieces (`Wire::State`, about 140 KB late
+  in a match). The guest loads it, drops the frames up to it and acknowledges that frame, whose digest
+  the host checks as any other. Until then it is away and nobody waits for it (`Flow::load`).
+  A refused, damaged, late or missing state leaves the replay going. Every player still has every frame,
+  for a host takeover.
 
 ## Dropping out and rejoining
 
@@ -214,6 +255,43 @@ others).
   both and keeps the ticket for a retry. The displayed offer expires after 16 seconds without
   confirmation. A host from before CheckRejoin cannot confirm a seat. The match replays from
   its start as fast as a frame's time allows ("Rejoining..."), then goes on live.
+- A match that stops by itself (the reconnect attempts run out, the host refuses this player back,
+  or the match can't go on): as InGame.TriggerCoopDisconnectDefeat @0x180de2b00, the match stops
+  under CoopDisconnectedPopup (`coop_lost.rs`; prefab from core_menus step 6): "Disconnected",
+  "Connection lost. Rejoin your co-op game?", Cancel and Rejoin. The connection is suspended, not
+  left, so the ticket stays (before 2026-12-21 the ticket was deleted here and no rejoin was
+  offered after). Rejoin (OnRejoinClicked) shows "Rejoining..." with the throbber, rejoins from
+  the ticket at once (`Session::rejoin_now`, no host check first) and, once the host sends the
+  match, loads it from the main menu (FrontAction::Coop) and replays it; a failure brings the
+  buttons back with the reason. Cancel asks "Quit Game?" / ConfirmQuitCoopMessage (OnCloseClicked);
+  OK forgets the ticket and goes to the main menu. With no ticket left (YouWereRemoved) the reason
+  is the body and Rejoin is hidden.
+- While this player's own connection comes back, and while the rejoined match catches up:
+  CoopReconnectingPopup (`coop_lost.rs` `CoopRejoining`; core_menus step 7), as
+  NetworkedUnityToSimulation.OnYouRejoined @0x1807f3310 -> ShowCoopRejoiningPopup, closed on
+  FinishRejoining -> InGame.OnReconnected. "Rejoining...", the spinner and Home. The body is
+  CoopReconnectMessage ("Reconnecting to your game ..."), not the prefab's WaitingEndRound ("Waiting
+  for the end of the current round"): NK's server lets a player back at a round's end, ours at once.
+  Home asks "Quit Game" / ConfirmQuitCoopMessage (ReturnHomeClicked); OK leaves the match for good
+  (ticket forgotten, Leave sent) and goes home. Before 2026-12-21 this was only a helper-bar line.
+- Host leaving the lobby before the match: BTD6 sends everyone out of it (coop-flow's finding,
+  2026-12-21; the earlier note here that its lobby survives was wrong). Ours goes on, on purpose
+  (docs/DEVIATIONS.md "Co-op"; transport.rs take_over_room,
+  2026-12-21): on the host's goodbye, or its silence with no answer when asked again, the lowest
+  player left hosts the room in slot 0 with a new invite and code; the others come over with their
+  rejoin keys (LOBBY_RETURN 20 s each) to their own seats. Everyone readies again. A room with mods
+  that have files loses its mods (the new host may not have them all to give on).
+- The game's join texts CoopLobbyNotFound / CoopLobbyIsFull / CoopHostDisconnected are not used by
+  any 58.2 code (no reference to their literal slots), so join failures keep RustTD6's own texts.
+- A player out of the match for good shows to the others as "<name> has left the game"
+  (UiCoopManager.PlayerLeftGame @0x180daa900, CoopPlayerLeftMessage) or, after Remove, "<name> has
+  been removed from the game" (PlayerRemovedFromGame @0x180daaa70, PlayerKickedFromGame), with the
+  disconnected sound (read from the frames' Leave / Remove actions as they arrive, `Session::departures`;
+  not during a catch-up replay).
+- Not built: CoopSyncingPopup ("Waiting for other players ..." with the culprit's name and a
+  countdown; InGame.Initialise's <>c__DisplayClass184_0.<Initialise>b__3 @0x180dfbe30 ->
+  ShowDarkBlueCoopSyncingPopup). Its countdown and trigger come from NK's lobby server, which this
+  lockstep doesn't have; a guest whose host stalls sees no message.
 - The others see "<name> disconnected" and "<name> has rejoined the game" (PlayerRejoinedGame) in the
   helper message.
 - Tested over the relays: `tools/tests/test_coop_transport.py <coop-probe> --match --drop` (the
@@ -267,6 +345,30 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
 
 ## Room codes and links
 
+- **Host's relay gone mid-match (2026-12-22).** The rejoin ticket keeps the host's direct addresses
+  (`Ticket.direct`, refreshed at the start and every 600 frames) and a rejoin dials them, so a
+  restarted guest finds a host whose relay went away (its published record names only the relay).
+  Linux pair, host's internet cut 5 s into the match (docker bridge kept): 600 frames played; a drop
+  at frame 300 reconnects; a crash at frame 300 rejoins from the ticket; digests equal.
+  `coop-probe --drop-at=N` moves the drop/crash frame.
+- **No relay (2026-12-22).** A relay that never comes up (25 s) ends only a host's room (nobody can
+  find a host without one); a joiner that got in plays on directly. Test switch: RRBTD6_AUTOTEST +
+  RRBTD6_COOP_TEST_NO_RELAY=1 (a relay that never answers). A Linux guest without a relay played 400
+  frames (40 s), reconnected after a drop and rejoined after a crash, digests equal. `coop-probe
+  --frames=N` sets the match length.
+- **Join at once (2026-12-22).** Joiners don't wait for their own relay either: Join -> in the lobby
+  went from 4.5 s to 1.7-2.1 s for a Linux guest at 150 ms ping (Mac guest 1.0 s); relay-only joins
+  pass. Start -> frame 1: 0.5-0.9 s without the map load. `coop-probe` writes `times.txt` (ms from
+  its start to invite / joined / room / start / prepare / running / frame 1).
+- **Invite at once (2026-12-22).** A host shows its room and invite before its relay is up (the
+  invite is only its endpoint id; joiners look its addresses up): 0.2 s on the PC instead of 3.4 s.
+  The relay keeps coming up behind the lobby and still ends the room with "Relay service could not
+  be reached" after 25 s. Joiners wait for theirs first. The 3.4 s was bind 2.3 s, all of it
+  `SendARP` for the Wi-Fi gateway's MAC in netdev's interface scan (1.15 s a call; nothing uses
+  the MAC; the vendored netdev now reads only the neighbour cache, and netwatch on Windows now uses
+  the vendored netdev at all: it had pulled netdev 0.45 from crates.io), then about 3 s in iroh's
+  first network report waiting out its probe timeout. `coop-probe --features probe-log` with
+  `RRBTD6_COOP_LOG=iroh=debug` prints iroh's own log.
 - **Codes.** The host's game lists its invite with the room code service (`web/rooms`, a
   Cloudflare Worker at its own workers.dev address, `SERVICE` in `codes.rs`) and gets an 8-character code, `K7QP-M3XD`, shown in
   the lobby. Its button copies the room's link. Typed codes (any case, dashes or spaces) are looked
@@ -278,6 +380,10 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   into the room from any menu (after a match under way).
   - On Windows the game registers that link type for the player (HKCU) when it starts, once per
     game location.
+  - On Linux it writes a hidden desktop entry (`~/.local/share/applications/rusttd6-link.desktop`,
+    MimeType x-scheme-handler/rrbtd6) and makes it the default with `xdg-mime`, once per game
+    location (`links::register`); an AppImage registers the AppImage (`$APPIMAGE`), whose launcher
+    passes the link on. Before 2026-12-21 Linux had no handler: join links did nothing there.
   - A link opened while the game runs goes to it over a local socket (`links.rs`: 127.0.0.1, a
     random key in `instance.json` in the data folder) instead of starting a second copy.
   - The launcher passes a link on to the game.
@@ -405,3 +511,30 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no
     platform friends).
 
+- Test-only network cut: with RRBTD6_AUTOTEST and RRBTD6_COOP_TEST_CUT=<seconds> set, a guest's
+  connection goes dead that long after its match starts and its rejoin attempts fail from then on
+  (`transport::test_cut`), to bring up the Disconnected popup on any platform without admin network
+  changes. `tools/coop_soak/cut3.sh` (mini PC, three soak clients in docker): the cut guest showed
+  Reconnecting 1..6 then Disconnected after ~30 s; host and the other guest finished in step
+  (2026-12-22). With two players the cut guest no longer takes the match over: it shows the same.
+- **A guest hosts only when the host is gone, not its own network** (`transport::host_check`,
+  2026-12-22). Before a takeover the successor opens a new endpoint: no relay answers = its own
+  network is out (it keeps dialing until the popup with Rejoin); the host answers = keep dialing;
+  a relay answers and the host doesn't = take over (about 6 s after the host is lost, 5 s before).
+  A new endpoint, because the match's own one can take a dead relay connection for a live one.
+  Without a relay (LAN, relays blocked: never reached one this session) nothing tells a dead cable
+  from a dead host, so it hosts as before: a crashed host is the likelier case, and two matches
+  that went on apart come back together (`find_host`, `rebase`), one of them rebuilt.
+  Cost, accepted: a LAN pair that had reached a relay, whose internet fails and whose host then
+  crashes, looks like its own network being out: the guest gets the popup instead of the match.
+  (`TAKEOVER_AFTER`, 3 s, is the least; the first failed attempt makes it about 5 s on a LAN.)
+- **Any-system test switch.** `RRBTD6_COOP_ANY_PLATFORM=1` with `RRBTD6_AUTOTEST` (both players)
+  leaves the system out of the room identity (`identity::any_platform`), for cross-system soaks and
+  friend tests while the platform limit is on. Versions and game data still have to match.
+- `tools/coop_soak/friend.sh <run> <host> <guest>` (pc | mac | linux): invite -> join -> play ->
+  drop -> crash/rejoin with the real simulation and the any-system switch, every frame compared
+  (debug test builds; a release test build OOMs the 15 GB mini PC). 2026-12-22: Mac host, Linux
+  guest PASS (1500 frames, drop@500, crash@1000, rejoin from the ticket); Windows host / Mac guest,
+  Mac host / Windows guest and Windows host / Linux guest PASS too (every frame equal).
+- The Disconnected and ErrorRejoining popups show internal protocol errors ("Duplicate frame
+  acknowledgement") as a plain sentence (`coop_lost::plain_reason`); the original goes to stderr.

@@ -25,9 +25,10 @@ _d3d = None
 
 def disassemble(code):
     """The program's text, as d3dcompiler_47's D3DDisassemble writes it, on every system
-    (dxbc_disasm.py; tools/tests/test_dxbc_disasm.py checks they match)."""
+    (dxbc_disasm.py; tools/tests/test_dxbc_disasm.py checks they match), but with every digit of its
+    float literals: six decimals make other noise of 1/289."""
     import dxbc_disasm
-    return dxbc_disasm.disassemble(code)
+    return dxbc_disasm.disassemble(code, exact=True)
 
 
 def disassemble_d3d(code):
@@ -80,9 +81,14 @@ SKIP_PASSES = {"shadowcaster", "depthonly", "depthnormals", "depthnormalsonly", 
                "scenepass", "scene selection pass", "scenepicking", "picking"}
 
 
-def pick_subprogram(prog):
-    """The keyword-free variant of a stage (first tier that has one)."""
+def pick_subprogram(prog, want=frozenset()):
+    """The keyword-free variant of a stage (first tier that has one); `want` (keyword indices): the variant with just those, if there is one."""
     tiers = prog.get("m_PlayerSubPrograms") or []
+    if want:
+        for tier in [*tiers, prog.get("m_SubPrograms") or []]:
+            for sp in tier:
+                if set(sp.get("m_KeywordIndices") or ()) == want:
+                    return sp
     best = None
     for tier in tiers:
         for sp in tier:
@@ -556,9 +562,19 @@ def cb_layout(pass_, prog, names):
     return out, tex, loose
 
 
-def translate(shader_obj):
+def stream_variant(vs):
+    """The vertex shader with TEXCOORD0.zw taken from normal.xy (where particles.rs puts the custom vertex streams) and its own
+    normal input zeroed: the <shader>_uvzw.json files."""
+    vs = vs.replace("vec4(texcoord.x, 1.0 - texcoord.y, 0.0, 0.0)", "vec4(texcoord.x, 1.0 - texcoord.y, normal.x, normal.y)")
+    return vs.replace("vec4(normal.x, normal.y, -normal.z, 0.0)", "vec4(0.0, 0.0, 1.0, 0.0)")
+
+
+def translate(shader_obj, keywords=()):
+    """`keywords`: the material's; of them only _SURFACE_TYPE_TRANSPARENT counts here (without it the program's alpha is 1:
+    the Ray of Doom's soft sides)."""
     t = shader_obj.read_typetree()
     pf = t["m_ParsedForm"]
+    want = {i for i, k in enumerate(pf.get("m_KeywordNames") or []) if k == "_SURFACE_TYPE_TRANSPARENT" and k in keywords}
     entries = blob_entries(t)
     ss = pf["m_SubShaders"][0]
     for pi, p in enumerate(ss["m_Passes"]):
@@ -568,7 +584,7 @@ def translate(shader_obj):
         tags = dict(p["m_Tags"]["tags"]) if p.get("m_Tags") else {}
         if tags.get("LightMode", "").lower() in SKIP_PASSES:
             continue
-        vsp, fsp = pick_subprogram(p["progVertex"]), pick_subprogram(p["progFragment"])
+        vsp, fsp = pick_subprogram(p["progVertex"], want), pick_subprogram(p["progFragment"], want)
         if not vsp or not fsp:
             continue
         vcode, fcode = dxbc_in(entries[vsp["m_BlobIndex"]]), dxbc_in(entries[fsp["m_BlobIndex"]])
@@ -595,6 +611,7 @@ def translate(shader_obj):
                       "zwrite_prop": st["zWrite"].get("name"), "src_prop": rb["srcBlend"].get("name"),
                       "dst_prop": rb["destBlend"].get("name"), "cull_prop": st["culling"].get("name")},
             "asm": {"vs": vs_asm, "fs": fs_asm},
+            "exact": True,
         }
     raise ValueError("no forward pass")
 

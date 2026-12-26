@@ -48,7 +48,7 @@ pub const CAUSES: [&str; 5] = ["attack", "ability", "damage_over_time", "status"
 
 /// Who an attack or effect is from, taken when it is made: interned (`Events::sources`), so a
 /// projectile or effect holds only its index (0: unknown).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, rrbtd6_snap::Snap)]
 pub struct Source {
     /// The tower that made it (a sub-tower is itself), and the tower credited (its owner).
     pub attacker: u64,
@@ -62,7 +62,7 @@ pub struct Source {
 /// The hit being dealt (`Game::mod_hit`): its source, a cause that replaces the source's (a
 /// damage-over-time tick of an attack's effect), the projectile, and whether `on_hit` has already
 /// run for it (a further Bloon.Damage of the same hit).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, rrbtd6_snap::Snap)]
 pub struct Hit { pub src: u32, pub cause: Option<u8>, pub projectile: u64, pub quiet: bool }
 impl Hit {
     pub fn of(src: u32, cause: u8) -> Self { Self { src, cause: Some(cause), ..Self::default() } }
@@ -80,6 +80,7 @@ pub const END_REASONS: [&str; 3] = ["pierce", "expired", "removed"];
 /// A bloon left the list (`Game::mod_note_removed`).
 #[derive(Clone, Debug, PartialEq)]
 /// (`path`, the bloon's track then, is derived from the bloon and not hashed.)
+#[derive(rrbtd6_snap::Snap)]
 pub struct Note { pub id: u64, pub layer: u64, pub kind: usize, pub pos: [f32; 2], pub reason: u8, pub hit: Hit, pub path: u8 }
 
 /// Notes and recorded ends per step; more are dropped, the same way on every player.
@@ -88,7 +89,7 @@ const MAX_SOURCES: usize = 65536;
 
 /// Stage C's state (`Game::mod_events`: hooks see the game while the runtime is taken out of it);
 /// default, and not hashed, without an api 2 script.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, rrbtd6_snap::Snap)]
 pub struct Events {
     pub notes: Vec<Note>,
     /// Bloons made since the last drain (`Game::spawn_at`, not a first child), in order.

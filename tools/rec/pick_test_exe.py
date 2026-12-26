@@ -27,6 +27,10 @@ def pick(lines):
             msg = json.loads(line)
         except ValueError:
             continue
+        if isinstance(msg, dict) and msg.get("reason") == "compiler-message":
+            m = msg.get("message") or {}
+            if m.get("level") == "error" and m.get("rendered"):   # JSON output keeps errors out of the log
+                print(m["rendered"], file=sys.stderr)
         if not isinstance(msg, dict) or msg.get("reason") != "compiler-artifact":
             continue
         target = msg.get("target") or {}

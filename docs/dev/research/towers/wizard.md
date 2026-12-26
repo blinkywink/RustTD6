@@ -10,7 +10,8 @@
    a degrade only from a bloon it subscribed (BloonEnter, @0xd4bd80); a heard degrade uses the
    subscription up, every new bloon (first child too) enters afresh on the next Process
    (P-GRAVESUB, `grave_zone`, `grave_zones()` before the tower phase); with a Prince (tier 5)
-   every degrade is heard (P-GRAVET5). wizard_004 / 005 / 025 MATCH. Phoenix 040/050/052/250
+   the same (P-GRAVEENTER, 2026-12-22, replaced P-GRAVET5's "every degrade is heard"); the zone's
+   range is the live model's, range mutators in (P-GRAVERANGE, GetRange 58.2 @0x18107bb20). wizard_004 / 005 / 025 MATCH. Phoenix 040/050/052/250
    MATCH: PathMovementFromScreenCenter.Process moves the Phoenix in 3D, Vector3.MoveTowards
    (@0xf47cf0, dx² + dy² + dz² unfused) to (point, 250) by speedFrames = speed x 0.016666668 (the
    model's .ctor @0x1225980); the Phoenix starts at z 250 (P-PHOENIXZ0); the point switch is

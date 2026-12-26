@@ -163,6 +163,20 @@ thread_local! {
 }
 
 /// Sets the camera globals from the 3D camera (GL space, render3d::gl: z negated).
+thread_local! {
+    static NOW: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The shaders' _Time during a match: Time.time, so it runs with the game's speed and stands still while paused. None outside one.
+pub fn set_now(t: Option<f32>) {
+    NOW.with(|n| n.set(t));
+}
+
+/// The time the game's shaders read, seconds.
+pub fn now() -> f32 {
+    NOW.with(|n| n.get()).unwrap_or_else(|| get_time() as f32)
+}
+
 pub fn set_camera(cam: &Camera3D) {
     let flip = Mat4::from_scale(vec3(1.0, 1.0, -1.0));
     let view = Mat4::look_at_rh(cam.position, cam.target, cam.up) * flip;

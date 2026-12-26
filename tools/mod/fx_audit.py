@@ -10,6 +10,7 @@ def roots(path, real):
     c = collections.Counter()
     for l in open(path, errors="replace"):
         if not l.startswith("S "): continue
+        if real and l.split()[-1] == "0": continue  # (a system with no live particles: nothing drawn)
         p = l.split(" ")[1]
         p = re.sub(r"\(Clone\)", "", p)
         if real:
@@ -19,6 +20,7 @@ def roots(path, real):
 ours_f = os.path.join(os.environ.get("TEMP", "/tmp"), f"fxa_{tower}_{tiers}.fx")
 env = dict(os.environ, RRBTD6_FXDUMP=ours_f, RRBTD6_SPEED="1", RRBTD6_AUTOTEST=ours_f + ".png", RRBTD6_TOWERS=tower,
            RRBTD6_PATHS=paths, RRBTD6_ABILITY=os.environ.get("AUDIT_ABILITY", "600"), RRBTD6_CASH="10000000", RRBTD6_ROUND="30", RRBTD6_FRAMES=frames)
+if re.fullmatch(r"l\d+", tiers): env["RRBTD6_HERO_LEVEL"] = tiers[1:]; env["RRBTD6_PATHS"] = ""  # (hero level: looks only)
 # Place the one tower where the capture's scenario had it (the clone's y is the game's negated).
 sc = os.path.join(os.path.dirname(__file__), "scenarios", "visual", f"vis_{tower.lower()}_{tiers}.json")
 if os.path.exists(sc):

@@ -547,7 +547,7 @@ impl Poly {
 // ---------------------------------------------------------------------------------------------
 // The Map Editor tables (local_extracted/map_editor/map_editor.json, export_map_editor.py).
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorArea {
     #[serde(default)]
@@ -567,7 +567,7 @@ pub struct EditorArea {
     pub blocker_circles: Vec<[f32; 3]>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
 pub struct EditorProp {
     pub id: i32,
     #[serde(default)]
@@ -737,6 +737,56 @@ pub fn areas_json(map: &CustomMap, editor: &MapEditorData) -> Vec<Value> {
         "isDisabled": a.is_disabled,
         "isBlocker": a.is_blocker,
     })).collect()
+}
+
+/// PropBase.OnPlace -> OnAddAreas (@0x18127ab40, as `areas_json`'s props) for a prop the simulation
+/// makes itself: its areas at `pos` (simulation space), scaled by `scale`, SetRotation's `rot`
+/// degrees (rot x Deg2Rad x -1), renderHeightOffset `offset`; in our frame, ids from `first_id`.
+pub fn prop_areas(ep: &EditorProp, pos: V2, scale: f32, rot: f32, offset: f32, first_id: i64) -> Vec<crate::data::Area> {
+    let angle = rot * 0.017453292 * -1.0;
+    let ours = |p: &V2| [p[0], -p[1]];
+    ep.areas
+        .iter()
+        .enumerate()
+        .map(|(k, ea)| {
+            let mut poly = Poly::new(ea.polygon.clone());
+            poly.translate(pos);
+            let holes: Vec<Poly> = ea.holes.iter().map(|h| {
+                let mut h = Poly::new(h.clone());
+                h.translate(pos);
+                h
+            }).collect();
+            let mut circles: Vec<[f32; 3]> = ea.blocker_circles.iter().map(|c| [c[0] + pos[0], c[1] + pos[1], c[2]]).collect();
+            let mut height = ea.height;
+            if scale != 1.0 {
+                poly.scale(pos, scale);
+                if ea.kind != 3 {
+                    height *= scale;
+                }
+                circles = poly.fill(2.0);
+            }
+            for c in &mut circles {
+                let r = rotate_around([c[0], c[1]], pos, angle);
+                c[0] = r[0];
+                c[1] = r[1];
+            }
+            poly.rotate(pos, angle);
+            crate::data::Area {
+                id: first_id + k as i64,
+                kind: ea.kind,
+                points: poly.pts.iter().map(ours).collect(),
+                holes: holes.iter().map(|h| h.pts.iter().map(ours).collect()).collect(),
+                height,
+                render_offset: offset,
+                blockers: if ea.is_blocker { circles.iter().map(|c| [c[0], -c[1], c[2]]).collect() } else { Vec::new() },
+                is_disabled: ea.is_disabled,
+                is_blocker: ea.is_blocker,
+                is_input_blocking: false,
+                buffs: Vec::new(),
+                takes: None,
+            }
+        })
+        .collect()
 }
 
 /// The custom map's spawner splitter when its paths have a round pattern:
@@ -999,6 +1049,15 @@ mod tests {
         // RotateAroundPoint turns by -angle: +90 degrees takes (1, 0) to (0, -1).
         let r = rotate_around([1.0, 0.0], [0.0, 0.0], std::f32::consts::FRAC_PI_2);
         assert!((r[0]).abs() < 1e-6 && (r[1] + 1.0).abs() < 1e-6, "{r:?}");
+    }
+    /// A Blastapopoulos rock (prop 30441, scale 2) as recording gaps_boss/blastapopoulos_dartling_050
+    /// has it at rt 485: its first vertex at (-103.14927, 26.46899), turned by 0.129136 x 180.
+    #[test]
+    fn prop_areas_place_a_recorded_rock() {
+        let ep = EditorProp { id: 30441, areas: vec![EditorArea { polygon: vec![[-1.4761479, -7.871903], [1.1517198, -8.58368], [7.315854, -2.0278745], [-0.50286365, 9.098258], [-7.1536407, 6.0263972]], height: 100.0, kind: 3, is_blocker: true, ..Default::default() }], ..Default::default() };
+        let a = prop_areas(&ep, [-106.649994, 42.1], 2.0, (0.12913619174116114f64 * 180.0) as f32, 0.0, 1);
+        assert!((a[0].points[0][0] + 103.14927).abs() < 1e-3 && (a[0].points[0][1] + 26.46899).abs() < 1e-3, "{:?}", a[0].points[0]);
+        assert!(a[0].is_blocker && a[0].height == 100.0 && !a[0].blockers.is_empty());
     }
     /// Areas: higher first; equal heights by Area.oo (the later document area first); a prop's
     /// areas go in before the first area not above them.

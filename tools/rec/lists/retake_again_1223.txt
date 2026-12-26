@@ -1,0 +1,5 @@
+# retakes recorded 2026-12-23 11:27-12:58 with the same-frame upgrade check (a real upgrade written as # upgrade_refused): record again
+more/combo1/cmb0865_ninja_heli_bucc.json retake cursor
+more/combo1/cmb0927_druid_dartling_brickell.json retake cursor
+more/combo1/cmb0959_wizard_heli_mermonkey_benjamin.json retake cursor
+map_cargo_dart_205_mk.json mk_maps

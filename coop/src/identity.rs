@@ -28,12 +28,21 @@ pub struct Build{
 /// `notes` (comments).
 pub const DERIVED_FIELDS:&[&str]=&["grid_offsets","overlays","notes"];
 
+/// Test switch: RRBTD6_COOP_ANY_PLATFORM=1 (with RRBTD6_AUTOTEST) leaves the system out of the
+/// identity, so the cross-system soaks and friend tests can play while the platform limit is still
+/// on (both players need it). Everything else (versions, game data) still has to match.
+pub fn any_platform()->bool{
+    static ON:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ON.get_or_init(||std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var("RRBTD6_COOP_ANY_PLATFORM").is_ok_and(|v|v.trim()=="1"))
+}
+
 /// The identity: the protocol salt, the build and every data file's canonical hash (by file name).
 /// Missing files are named as missing, so one player lacking a file the other has differs.
 pub fn identity(salt:&str,build:&Build,files:&[&Path])->Result<String,String>{
     let mut hash=blake3::Hasher::new();
     hash.update(b"rrbtd6-identity-2\0");
-    for part in [salt,&build.app,&build.commit,&build.btd6,&build.platform]{hash.update(&(part.len() as u64).to_le_bytes());hash.update(part.as_bytes());}
+    let platform=if any_platform(){""}else{build.platform.as_str()};
+    for part in [salt,&build.app,&build.commit,&build.btd6,platform]{hash.update(&(part.len() as u64).to_le_bytes());hash.update(part.as_bytes());}
     for path in files{
         let name=path.file_name().and_then(|n|n.to_str()).unwrap_or_default();
         hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());
@@ -128,7 +137,7 @@ pub fn mismatch(host:&Build,guest:Option<&Build>)->String{
     if guest.commit!=host.commit{
         return format!("You and the host have different builds of RustTD6 {}. Both players need the released build: {UPDATE_HINT} (the host too).",shown(&host.app));
     }
-    if guest.platform!=host.platform{
+    if guest.platform!=host.platform&&!any_platform(){
         return format!("You're on {}, the host is on {}. Co-op works only between players on the same kind of system for now.",system(&guest.platform),system(&host.platform));
     }
     if guest.btd6!=host.btd6{

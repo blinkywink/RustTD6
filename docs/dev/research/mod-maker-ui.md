@@ -4,7 +4,7 @@
 ModManager asset) and the view classes in `research/dumps/update/methods-58.0.jsonl`
 (`Assets.Scripts.Unity.GameEditor.*`). Ours: `renderer/src/mod_editor.rs` (editor),
 `mod_browser.rs` (Mod Manager popup, Content Browser, Creator Hub, mod page), `community_mods.rs`,
-`mod_icon.rs` (icon rendering). What is left out on purpose: DEVIATIONS.md section 7.
+`mod_icon.rs` (icon rendering). What is left out on purpose: DEVIATIONS_DETAILS.md "Mods".
 
 ## Screens
 
@@ -28,7 +28,7 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
 | Icon Studio: IconStudio.prefab (IconStudioView, StickerShelf, ColorBoardView, IconLayerRowView, TextEditPanelView, StickerStylePanelView) | mod_icon.rs renders ModIconModel; no editor | gap |
 | Mod Manager: ModManagerUI, SubscribedModItem (ModItemView), ModPartsView / ModPartRow | mod_browser.rs | built; parts list (per-part switches) missing |
 | ModListPopup | mod_browser.rs | built |
-| Content Browser: ContentBrowserUI + Mod / Challenge / Map panels | mod_browser.rs, community_index.rs, custom_maps.rs | built (DEVIATIONS 7) |
+| Content Browser: ContentBrowserUI + Mod / Challenge / Map panels | mod_browser.rs, community_index.rs, custom_maps.rs | built (DEVIATIONS "Mods") |
 
 ## Gaps in order (value for the effort)
 

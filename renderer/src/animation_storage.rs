@@ -100,6 +100,100 @@ fn decode_skin(dir:&Path,expected:u64)->io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Whether a model's animation is only there as skinning data (`read` would expand it from skin.bin).
+pub fn skin_only(dir:&Path)->bool {
+    !["anim_q.bin","anim_q.bin.z","anim_q.bin.dz","anim_q.bin.wz"].iter().any(|n|dir.join(n).exists()) && crate::packed::exists(&dir.join("skin.bin"))
+}
+
+/// skin.bin kept as it is instead of every frame expanded (`decode_skin`): a frame is worked out when it is shown (`pose`),
+/// to the same bytes. About a seventh of the expanded frames' memory.
+pub struct Skin {
+    nv:usize,
+    frames:usize,
+    /// Matrix values per frame (12 a slot).
+    stride:usize,
+    k:usize,
+    lo:[f32;3],
+    span:[f32;3],
+    /// Position and normal per vertex.
+    rest:Vec<[f32;6]>,
+    /// First matrix value of its slot and the weight, `k` per vertex.
+    links:Vec<(u32,f32)>,
+    /// The different frames' matrices, and which of them each frame shows.
+    matrices:Vec<f32>,
+    rows:Vec<u32>,
+}
+
+impl Skin {
+    /// `data`: the file (`skin.bin`), `lo` / `hi`: the meta's "quant" box.
+    pub fn parse(data:&[u8],lo:[f32;3],hi:[f32;3])->io::Result<Self> {
+        if data.len()<32 || &data[..8]!=b"RRSKIN01"{return Err(invalid());}
+        let u32_at=|o:usize|u32::from_le_bytes(data[o..o+4].try_into().unwrap()) as usize;
+        let (nv,slots,frames,k)=(u32_at(8),u32_at(12),u32_at(16),u32_at(20));
+        let size=u64::from_le_bytes(data[24..32].try_into().unwrap());
+        let sum=|parts:&[&[usize]]|parts.iter().try_fold(0usize,|t,p|p.iter().try_fold(1usize,|n,&f|n.checked_mul(f)).and_then(|n|t.checked_add(n)));
+        let total=sum(&[&[nv,24],&[nv,k,6],&[frames,slots,48]]).ok_or_else(invalid)?;
+        if total as u64!=size || k==0{return Err(invalid());}
+        let mut body=Vec::with_capacity(total);
+        zstd::stream::read::Decoder::new(&data[32..])?.single_frame().take(size+1).read_to_end(&mut body)?;
+        if body.len()!=total{return Err(invalid());}
+        let f=|o:usize|f32::from_le_bytes(body[o..o+4].try_into().unwrap());
+        let rest=(0..nv).map(|v|std::array::from_fn(|i|f(if i<3{v*12+i*4}else{nv*12+v*12+(i-3)*4}))).collect();
+        let (ids,weights)=(nv*24,nv*24+nv*k*2);
+        let mut links=Vec::with_capacity(nv*k);
+        for i in 0..nv*k {
+            let slot=u16::from_le_bytes(body[ids+i*2..ids+i*2+2].try_into().unwrap()) as usize;
+            if slot>=slots{return Err(invalid());}
+            links.push((slot as u32*12,f(weights+i*4)));
+        }
+        let bytes=slots*48;
+        let (mut matrices,mut rows)=(Vec::new(),Vec::with_capacity(frames));
+        let mut seen:std::collections::HashMap<blake3::Hash,u32>=Default::default();
+        let mut row=vec![0u8;bytes];
+        for frame in 0..frames {
+            // Each frame's bytes are stored minus the previous frame's.
+            for (b,d) in row.iter_mut().zip(&body[weights+nv*k*4+frame*bytes..][..bytes]){*b=b.wrapping_add(*d);}
+            let next=seen.len() as u32;
+            let at=*seen.entry(blake3::hash(&row)).or_insert(next);
+            if at==next{matrices.extend(row.chunks_exact(4).map(|c|f32::from_le_bytes(c.try_into().unwrap())));}
+            rows.push(at);
+        }
+        matrices.shrink_to_fit();
+        let span=std::array::from_fn(|a|if hi[a]-lo[a]>1e-9{hi[a]-lo[a]}else{1.0});
+        Ok(Self{nv,frames,stride:slots*12,k,lo,span,rest,links,matrices,rows})
+    }
+    pub fn size(&self)->(usize,usize){(self.nv,self.frames)}
+    pub fn bytes(&self)->usize{self.rest.len()*24+self.links.len()*8+self.matrices.len()*4+self.rows.len()*4}
+    /// Frames that look the same have the same number.
+    pub fn row(&self,frame:usize)->u32{self.rows[frame]}
+    /// A row's vertices in order: quantized position and normal, as `decode_skin` writes them.
+    pub fn pose(&self,row:u32,put:impl FnMut([u16;3],[i8;3])) {
+        match self.k {1=>self.pose_k::<1>(row,put),2=>self.pose_k::<2>(row,put),4=>self.pose_k::<4>(row,put),_=>self.pose_k::<0>(row,put)}
+    }
+    /// `K`: the weights per vertex where known, 0 where not.
+    fn pose_k<const K:usize>(&self,row:u32,mut put:impl FnMut([u16;3],[i8;3])) {
+        let matrix=&self.matrices[row as usize*self.stride..][..self.stride];
+        let k=if K==0{self.k}else{K};
+        for (rest,links) in self.rest.iter().zip(self.links.chunks_exact(k)) {
+            let [x,y,z,a,b,c]=*rest;
+            let (mut p,mut n)=([0f32;3],[0f32;3]);
+            for &(at,weight) in links {
+                if weight==0.0{continue;}
+                let m:&[f32;12]=matrix[at as usize..at as usize+12].try_into().unwrap();
+                for axis in 0..3 {
+                    let r=&m[axis*4..axis*4+4];
+                    p[axis]+=weight*(r[0]*x+r[1]*y+r[2]*z+r[3]);
+                    n[axis]+=weight*(r[0]*a+r[1]*b+r[2]*c);
+                }
+            }
+            let length=(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]).sqrt().max(1e-9);
+            // (Adding 2^23, or 1.5 x 2^23 where it may be negative, and taking it off again rounds to even without a library call.)
+            put(std::array::from_fn(|i|((((p[i]-self.lo[i])/self.span[i]*65535.0).clamp(-1.0,65536.0)+8388608.0)-8388608.0).clamp(0.0,65535.0) as u16),
+                std::array::from_fn(|i|(((n[i]/length).clamp(-1.0,1.0)*127.0+12582912.0)-12582912.0) as i8));
+        }
+    }
+}
+
 fn decode_words(mut reader:impl BufRead+Seek,expected:u64)->io::Result<Vec<u8>> {
     let mut header=[0u8;40];reader.read_exact(&mut header)?;
     let mut crc=flate2::Crc::new();crc.update(&header[..36]);
@@ -496,6 +590,11 @@ mod skin_tests {
         assert_eq!(vertex(0,1),([0,65535,0],[0,0,127]));
         assert_eq!(vertex(1,0),([65535,0,0],[0,0,127]));
         assert_eq!(vertex(1,1),([32768,65535,0],[0,0,127]),"half of the 2-unit move, ties to even");
+        // Worked out a frame at a time, it is the same.
+        assert!(skin_only(&dir));
+        let skin=Skin::parse(&std::fs::read(dir.join("skin.bin")).unwrap(),[0.;3],[2.,1.,1.]).unwrap();
+        assert_eq!(skin.size(),(2,2));assert_ne!(skin.row(0),skin.row(1));
+        for f in 0..2{let mut v=0;skin.pose(skin.row(f),|p,n|{assert_eq!((p,n),vertex(f,v));v+=1;});assert_eq!(v,2);}
         // A packed vertex-frame file wins, and a wrong size or body is refused.
         assert!(read(&dir,"anim_q.bin",10).is_err());
         assert!(read(&dir,"anim.bin",40).is_err());
@@ -505,6 +604,41 @@ mod skin_tests {
 
 #[cfg(test)]
 mod skin_fixture_tests {
+    /// Every exported model's frames (each 17th model; all with RRBTD6_ALL_SKINS=1): worked out one at a time against all at once.
+    #[test]
+    fn single_frames_are_the_expanded_ones() {
+        fn folders(dir:&std::path::Path,out:&mut Vec<std::path::PathBuf>){
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten(){
+                if e.file_type().is_ok_and(|t|t.is_dir()){folders(&e.path(),out);}
+                else if e.file_name()=="skin.bin"{out.push(dir.to_path_buf());}
+            }
+        }
+        let mut dirs=Vec::new();folders(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/models"),&mut dirs);
+        dirs.sort();
+        let step=if std::env::var_os("RRBTD6_ALL_SKINS").is_some(){1}else{17};
+        let (mut models,mut vertices,mut time)=(0,0usize,0.0);
+        for dir in dirs.iter().step_by(step).filter(|d|super::skin_only(d)){
+            let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join("meta.json")).unwrap()).unwrap();
+            let bound=|k:&str|->[f32;3]{std::array::from_fn(|i|meta["quant"][k][i].as_f64().unwrap() as f32)};
+            let skin=super::Skin::parse(&std::fs::read(dir.join("skin.bin")).unwrap(),bound("min"),bound("max")).unwrap();
+            let (nv,frames)=skin.size();
+            let all=super::read(dir,"anim_q.bin",(nv*frames*10) as u64).unwrap();
+            let mut out:Vec<([u16;3],[i8;3])>=Vec::with_capacity(nv);
+            for f in 0..frames{
+                out.clear();
+                let start=std::time::Instant::now();skin.pose(skin.row(f),|p,n|out.push((p,n)));time+=start.elapsed().as_secs_f64();
+                assert_eq!(out.len(),nv);
+                for (o,c) in out.iter().zip(all[f*nv*10..].chunks_exact(10)){
+                    let p=[0,1,2].map(|i|u16::from_le_bytes([c[i*2],c[i*2+1]]));let n=[6,7,8].map(|i|c[i] as i8);
+                    assert!(*o==(p,n),"{} frame {f}",dir.display());
+                }
+            }
+            models+=1;vertices+=nv*frames;
+        }
+        // (With models at hand some must have been compared: a wrong folder passed with none.)
+        assert!(models>0||std::env::var_os("RRBTD6_ALL_SKINS").is_none(),"no models found");
+        eprintln!("single frames: {models} models the same, {vertices} vertices, {:.1} ns each",time*1e9/vertices.max(1) as f64);
+    }
     /// RRBTD6_SKIN_FIXTURES=<dir of model folders with skin.bin, meta.json and anim_q.ref from
     /// skin_anims.quantized>: this decoder against the Python rebuild, and its time.
     #[test]

@@ -1,4 +1,4 @@
-//! Not in BTD6 (DEVIATIONS.md 14): joining a private room that uses mods first shows a
+//! Not in BTD6 (DEVIATIONS.md "Co-op"): joining a private room that uses mods first shows a
 //! CommonPopup listing them, asking whether to download them to play. Download keeps a copy of
 //! each one the player doesn't have yet in their own mods folder (left disabled; the room uses
 //! the host's copies either way) and joins; Leave leaves the room.

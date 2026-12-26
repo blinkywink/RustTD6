@@ -4,6 +4,7 @@ use super::pad::{Axis, Button};
 use super::targets::{self, Target};
 use super::tests::{Desk, Did, SIZE};
 use macroquad::math::{Rect, Vec2, vec2};
+use macroquad::prelude::KeyCode;
 
 /// Four by three tiles, a back button in the corner and a wide button at the bottom.
 fn tiles() -> Vec<Target> {
@@ -476,4 +477,146 @@ fn a_screen_that_comes_back_has_the_hand_where_it_was() {
     flick(&mut d, 0.0, -1.0);
     d.frames(60);
     assert_eq!(on(&d), Some(10));
+}
+
+/// A node of the game's own files with its place on the screen, told to the controller as uitree.rs does when it draws.
+fn told(nodes: &[(&str, Rect, usize, bool)]) -> (Vec<Target>, Vec<Target>) {
+    use super::{on_card, takes_clicks};
+    fn tell(nodes: &[(&str, Rect, usize, bool)], i: &mut usize, depth: usize) {
+        while let Some(&(name, r, d, button)) = nodes.get(*i).filter(|n| n.2 >= depth) {
+            assert_eq!(d, depth);
+            if button || takes_clicks(name) { targets::drawn(r, r, None, name); }
+            let _card = (button || name.starts_with("Card") && r.h > 200.0).then(|| on_card(r));
+            *i += 1;
+            tell(nodes, i, depth + 1);
+        }
+    }
+    let (mut out, mut away, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+    targets::turn_all(true, SIZE, &mut out, &mut away, &mut parts);
+    tell(nodes, &mut 0, 0);
+    targets::turn_all(true, SIZE, &mut out, &mut away, &mut parts);
+    (out, parts)
+}
+
+/// Map select as its file has it (1920x1080): six maps with a picture, a ribbon and three team badges each, the arrows, the
+/// dots, the four difficulties, search and back.
+fn map_select(maps: usize) -> (Vec<Target>, Vec<Target>) {
+    let names = ["Map_1", "Map_2", "Map_3", "Map_4", "Map_5", "Map_6"];
+    let mut all = vec![("Back", Rect::new(20.0, 20.0, 100.0, 100.0), 0, true), ("SearchButton", Rect::new(1780.0, 40.0, 90.0, 90.0), 0, true)];
+    for i in 0..maps {
+        let (x, y) = (280.0 + 460.0 * (i % 3) as f32, 130.0 + 370.0 * (i / 3) as f32);
+        all.push((names[i], Rect::new(x, y, 437.0, 340.0), 0, true));
+        all.push(("MapMask", Rect::new(x + 15.0, y + 12.0, 407.0, 263.0), 1, false));
+        all.push(("NewRibbon", Rect::new(x - 10.0, y - 10.0, 70.0, 70.0), 1, false));
+        all.push(("New", Rect::new(x - 10.0, y - 10.0, 70.0, 70.0), 2, false));
+        for (k, n) in ["Card1", "Card3", "Card2"].into_iter().enumerate() { all.push((n, Rect::new(x + 130.0 + 60.0 * k as f32, y + 200.0, 60.0, 70.0), 1, false)); }
+    }
+    all.push(("PageLeftBtn", Rect::new(60.0, 420.0, 130.0, 160.0), 0, true));
+    all.push(("PageRightBtn", Rect::new(1730.0, 420.0, 130.0, 160.0), 0, true));
+    for (k, n) in ["Pip0", "Pip1", "Pip2", "Pip3", "Pip4", "Pip11", "Pip12"].into_iter().enumerate() { all.push((n, Rect::new(700.0 + 40.0 * k as f32, 868.0, 32.0, 32.0), 0, false)); }
+    for (k, n) in ["BeginnerBtn", "IntermediateBtn", "AdvancedBtn", "ExpertBtn"].into_iter().enumerate() {
+        let x = 400.0 + 290.0 * k as f32;
+        all.push((n, Rect::new(x, 930.0, 270.0, 120.0), 0, true));
+        all.push(("New", Rect::new(x - 10.0, 920.0, 60.0, 60.0), 1, false));
+    }
+    told(&all)
+}
+
+#[test]
+fn map_select_has_one_stop_a_map_and_none_on_the_dots() {
+    let (stops, parts) = map_select(6);
+    // Back, search, six maps, two arrows, four difficulties.
+    assert_eq!((stops.len(), parts.len()), (14, 0), "{stops:#?}");
+    assert_eq!(stops.iter().filter(|t| t.rect.w == 437.0).count(), 6);
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = stops.clone();
+    d.pointer = stops[2].rect.center();
+    d.frames(40);
+    // Along a row: a map a flick; past its end the page turns and the hand is on the row's other end. Back the same way.
+    for to in [3, 4] { flick(&mut d, 1.0, 0.0); d.frames(30); assert_eq!(on(&d), Some(to)); }
+    assert_eq!(d.did(), []);
+    flick(&mut d, 1.0, 0.0);
+    d.frames(30);
+    assert_eq!((d.did(), on(&d)), (vec![Did::KeyDown(KeyCode::Right), Did::KeyUp(KeyCode::Right)], Some(2)));
+    flick(&mut d, -1.0, 0.0);
+    d.frames(30);
+    assert_eq!((d.did(), on(&d)), (vec![Did::KeyDown(KeyCode::Left), Did::KeyUp(KeyCode::Left)], Some(4)));
+    // Down: the lower row, then the difficulties, never a dot. They don't turn the page.
+    flick(&mut d, 0.0, -1.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(7));
+    flick(&mut d, 0.0, -1.0);
+    d.frames(30);
+    assert!(on(&d).is_some_and(|i| i >= 10));
+    for _ in 0..6 { flick(&mut d, 1.0, 0.0); d.frames(30); }
+    assert_eq!(d.did(), []);
+    // The first page has no arrow back, the last one fewer maps: nothing turns, and the hand is never lost.
+    d.core.targets = map_select(6).0.into_iter().filter(|t| t.page >= 0).collect();
+    d.pointer = d.core.targets[2].rect.center();
+    d.frames(40);
+    flick(&mut d, -1.0, 0.0);
+    d.frames(30);
+    assert!(d.did().is_empty() && on(&d).is_some());
+    d.core.targets = map_select(2).0;
+    d.frames(60);
+    assert!(on(&d).is_some());
+    // Every stop can be reached from every map, but for the arrows: LB, RB and the edge do what they do.
+    let mut all = Desk::new(Place::Front);
+    all.core.targets = map_select(6).0;
+    for from in 0..all.core.targets.len() { assert!(all.core.out_of_reach(from).iter().all(|t| t.page != 0), "from {from}"); }
+}
+
+#[test]
+fn x_goes_to_the_small_buttons_of_a_card() {
+    // Two cards of the Content Browser: a heart and Play on each, and an upvote that takes no press.
+    let mut all = Vec::new();
+    for (k, name) in ["Card0", "Card1"].into_iter().enumerate() {
+        let x = 300.0 + 400.0 * k as f32;
+        all.push((name, Rect::new(x, 300.0, 340.0, 340.0), 0, false));
+        all.push(("MapMask", Rect::new(x + 20.0, 340.0, 300.0, 170.0), 1, false));
+        all.push(("LikeToggle", Rect::new(x + 10.0, 520.0, 50.0, 50.0), 1, true));
+        all.push(("FavouriteToggle", Rect::new(x + 150.0, 520.0, 50.0, 50.0), 1, true));
+        all.push(("PlayButton", Rect::new(x + 270.0, 450.0, 70.0, 70.0), 1, false));
+    }
+    let (stops, parts) = told(&all);
+    assert_eq!((stops.len(), parts.len()), (2, 4));
+    let mut d = Desk::new(Place::Front);
+    (d.core.targets, d.core.parts, d.pointer) = (stops.clone(), parts.clone(), vec2(470.0, 400.0));
+    d.frames(40);
+    flick(&mut d, 1.0, 0.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(1));
+    assert!(!parts.iter().any(|p| p.rect.contains(d.pointer)), "A on the card is the card, not one of its buttons");
+    assert_eq!(d.core.hint(), Some(Rect::new(970.0, 450.0, 70.0, 70.0)), "the hint for X");
+    // X: Play, the heart, the card again; A presses what the hand is on.
+    for r in [Rect::new(970.0, 450.0, 70.0, 70.0), Rect::new(850.0, 520.0, 50.0, 50.0)] {
+        assert_eq!(d.tap(Button::West), []);
+        d.frames(30);
+        assert!(r.contains(d.pointer), "{}", d.pointer);
+        assert_eq!((d.tap(Button::South), r.contains(d.pointer)), (vec![Did::Down, Did::Up], true));
+    }
+    d.tap(Button::West);
+    d.frames(30);
+    assert!(stops[1].rect.contains(d.pointer) && !parts.iter().any(|p| p.rect.contains(d.pointer)));
+    // From a small button the stick goes on from its card.
+    d.tap(Button::West);
+    d.frames(30);
+    flick(&mut d, -1.0, 0.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(0));
+    // A small button on one that is no stop now is a stop of its own.
+    let (alone, none) = told(&[("Panel", Rect::new(0.0, 0.0, 1900.0, 1000.0), 0, true), ("FavouriteToggle", Rect::new(500.0, 500.0, 80.0, 80.0), 1, true)]);
+    assert_eq!((alone.len(), none.len()), (1, 0));
+    // The Challenge Editor's New is a button by itself; a team badge after a game is none.
+    let (alone, _) = told(&[("New", Rect::new(300.0, 900.0, 200.0, 80.0), 0, false), ("Card1", Rect::new(900.0, 500.0, 60.0, 70.0), 0, false),
+        ("PlayButton", Rect::new(1220.0, 210.0, 360.0, 240.0), 0, true)]);
+    assert_eq!(alone.iter().map(|t| t.rect.x).collect::<Vec<_>>(), [300.0, 1220.0]);
+    // The main menu's picture of the player, whose click is asked for over the whole bar: one stop and nothing for X. A
+    // song: its row, and X for the plus.
+    let (one, none) = told(&[("PlayerAvatar", Rect::new(40.0, 20.0, 90.0, 90.0), 0, true), ("Toggle", Rect::new(10.0, 0.0, 600.0, 130.0), 1, true)]);
+    assert_eq!((one.len(), none.len()), (1, 0));
+    let (row, plus) = told(&[("Track0", Rect::new(230.0, 300.0, 700.0, 63.0), 0, true), ("TrackIcon", Rect::new(297.0, 318.0, 33.0, 33.0), 1, true),
+        ("AddButton", Rect::new(233.0, 309.0, 53.0, 53.0), 1, true), ("SelectTrackButton", Rect::new(290.0, 304.0, 630.0, 63.0), 1, false),
+        ("BtnOnject", Rect::new(290.0, 304.0, 630.0, 63.0), 2, true)]);
+    assert_eq!((row.len(), plus.len(), plus[0].rect.x), (1, 1, 233.0));
 }

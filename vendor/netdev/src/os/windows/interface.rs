@@ -26,15 +26,13 @@ use crate::net::device::NetworkDevice;
 #[cfg(feature = "gateway")]
 use crate::net::ip::get_local_ipaddr;
 #[cfg(feature = "gateway")]
-use std::mem::MaybeUninit;
-#[cfg(feature = "gateway")]
 use std::net::Ipv4Addr;
 #[cfg(feature = "gateway")]
 use std::sync::OnceLock;
 #[cfg(feature = "gateway")]
 use windows_sys::Win32::Foundation::WIN32_ERROR;
 #[cfg(feature = "gateway")]
-use windows_sys::Win32::NetworkManagement::IpHelper::{MIB_IPNET_ROW2, SendARP};
+use windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPNET_ROW2;
 #[cfg(feature = "gateway")]
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 #[cfg(feature = "gateway")]
@@ -44,28 +42,6 @@ fn sanitize_u64(val: u64) -> Option<u64> {
     if val == u64::MAX { None } else { Some(val) }
 }
 
-#[cfg(feature = "gateway")]
-fn get_mac_through_arp(src_ip: Ipv4Addr, dst_ip: Ipv4Addr) -> Option<MacAddr> {
-    let src_ip_int = u32::from_ne_bytes(src_ip.octets());
-    let dst_ip_int = u32::from_ne_bytes(dst_ip.octets());
-    let mut out_buf_len = 6;
-    let mut target_mac_addr = MaybeUninit::<[u8; 6]>::uninit();
-    let res = unsafe {
-        SendARP(
-            dst_ip_int,
-            src_ip_int,
-            target_mac_addr.as_mut_ptr().cast(),
-            &mut out_buf_len,
-        )
-    };
-    if res == NO_ERROR && out_buf_len == 6 {
-        Some(MacAddr::from_octets(unsafe {
-            target_mac_addr.assume_init()
-        }))
-    } else {
-        None
-    }
-}
 
 #[derive(Clone, Copy)]
 struct ParsedSocketAddress {
@@ -358,12 +334,12 @@ pub fn interfaces() -> Vec<Interface> {
                     let neighbor_mac = get_neighbor_mac(gateway.sockaddr, cur.Luid);
                     match gateway.ip_addr {
                         IpAddr::V4(ipv4) => {
-                            let mac = neighbor_mac.or_else(|| {
-                                ipv4_vec
-                                    .first()
-                                    .and_then(|source| get_mac_through_arp(source.addr(), ipv4))
-                            });
-                            gateway_candidates.add_ipv4(ipv4, mac);
+                            // RustTD6: the neighbor cache only. Upstream fell back to SendARP,
+                            // which blocks ~1 s per gateway missing from the cache (seconds more
+                            // for one that doesn't answer), on every interface scan: iroh's
+                            // Endpoint::bind took 2.3 s on Windows for it. Nothing here uses the
+                            // gateway's MAC (netwatch takes its address only).
+                            gateway_candidates.add_ipv4(ipv4, neighbor_mac);
                         }
                         IpAddr::V6(ipv6) => {
                             gateway_candidates.add_ipv6(ipv6, neighbor_mac);
