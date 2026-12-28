@@ -188,7 +188,7 @@ def results():
             for line in f:
                 x = line.rstrip("\n").split("\t")
                 if len(x) == 5 and x[4].isdigit():
-                    of = out.setdefault(x[0], {})
+                    of = out.setdefault(x[0].replace("/", os.sep), {})      # (the file has "/", also on Windows)
                     if x[1] not in of or int(x[4]) >= of[x[1]][0]:
                         of[x[1]] = (int(x[4]), x[1], x[2], x[3])
     except OSError:
@@ -465,7 +465,7 @@ def rename_clashes(j, only=()):
                 os.remove(a)
                 os.symlink(to if os.path.isabs(was) else os.path.relpath(to, os.path.realpath(os.path.dirname(where))), where)
     # Results and notes are by path: they follow their files.
-    rel = {os.path.relpath(a, root): os.path.relpath(b, root) for a, b in renames}
+    rel = {os.path.relpath(a, root).replace(os.sep, "/"): os.path.relpath(b, root).replace(os.sep, "/") for a, b in renames}
     for path, column, table in [(RESULTS, 0, rel)] + [(os.path.join(NOTES, n), 0, dict(moved))
                                                     for n in ("not_counted.txt", "remove.txt", "superseded.txt")]:
         try:
