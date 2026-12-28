@@ -562,6 +562,8 @@ impl Flow{
     fn check_digests(&mut self,frame:u64,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
         let Some(host)=acks[self.host as usize] else{return};
         for (s,d) in acks.iter().enumerate(){
+            // (Not one who has left, or whose connection went since: back again, it acknowledges anew, and that is checked.)
+            if self.left[s]||self.away[s]{continue;}
             if d.is_some_and(|d|d!=host)&&!self.diverged.iter().any(|x|x.slot==s as u8){self.diverged.push(Desync{slot:s as u8,frame});}
         }
     }
@@ -783,6 +785,17 @@ name"));
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}
     #[test]fn loading_barrier_and_initial_digest(){let mut f=Flow::default();let mut r=room();r.players[1].ready=false;assert!(f.begin(&r).is_err());r.players[1].ready=true;f.begin(&r).unwrap();assert!(f.advance().is_err());f.loaded(0,[1;32]).unwrap();assert!(f.loaded(1,[2;32]).is_err());assert!(!f.running);assert!(f.loaded(1,[1;32]).unwrap());}
     #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();f.input(1,1,Action::StartRound).unwrap();assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
+    /// A guest's wrong digests come before the host's own, and its connection goes meanwhile: it was taken out
+    /// of the match, and once more for the next frame, which ended the host's match.
+    #[test]fn a_player_whose_connection_went_is_not_taken_out_for_what_it_acknowledged_before(){
+        let mut f=running();for n in 1..=3{f.advance().unwrap().unwrap();f.ack(1,n,[2;32]).unwrap();}
+        f.set_away(1).unwrap();
+        for n in 1..=3{f.ack(0,n,[1;32]).unwrap();}
+        assert!(f.take_diverged().is_empty());
+        // Back and still wrong: found then.
+        f.rejoining(1);f.ack(1,3,[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:3}]);
+    }
     #[test]fn slow_peer_bounds_memory_and_duplicate_acks_are_refused(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());assert!(f.take_diverged().is_empty());}
     #[test]fn a_guest_whose_digest_differs_from_the_hosts_is_marked_whoever_acks_first(){
         // Host first: the guest's different digest marks the guest.

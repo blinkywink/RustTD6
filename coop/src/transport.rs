@@ -2355,6 +2355,27 @@ mod tests{
         assert!(seats.iter().all(|p|p.digest==seats[0].digest),"everyone's state agrees again");
     }
 
+    /// A guest goes out of sync and its game closes before the host's own game has got that far: the match
+    /// ended for the host ("Invalid player departure"). Now it goes on, and the guest can come back.
+    #[test]
+    fn a_guest_out_of_sync_whose_game_closes_ends_nobodys_match(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        seats[1].lie=Some((seats[1].frames+3,1));
+        // The host's game is busy: only its clock goes on.
+        let end=Instant::now()+Duration::from_millis(600);
+        while Instant::now()<end{for s in &mut seats[1..]{s.step(3);}seats[0].send(Command::Advance);std::thread::sleep(Duration::from_millis(5));}
+        assert!(seats[1].lying);
+        let ticket=seats[1].ticket.clone().unwrap();seats[1].client_gone();
+        std::thread::sleep(Duration::from_millis(500));
+        let at=seats[2].frames;
+        play(&mut seats,3,40,"the others playing on",|s|s[0].ended.is_some()||[0,2].iter().all(|&i|s[i].frames>=at+20));
+        seats[1]=Seat::rejoin(ticket,"Guest 1");
+        play(&mut seats,3,40,"all three",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=at+60));
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|&s.ended).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
     #[test]
     fn a_guest_whose_connection_drops_reconnects_and_misses_nothing(){
         let mut seats=table(2);

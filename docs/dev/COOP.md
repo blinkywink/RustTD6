@@ -180,7 +180,8 @@ the game every frame so far (`Event::Resync{frame,history}`); the game rebuilds 
 began (`Replica::resync`, from `Replica::start`), replays them as a backlog (the rejoin catch-up)
 and acknowledges each; the first frame still awaited that it acknowledges brings it back, its
 digest checked again. A desync that comes back after the resyncs are used up takes the guest out
-with the frame named ("went out of sync with the match at frame N"). Far into a match the rebuilt
+with the frame named ("went out of sync with the match at frame N"). A player already gone or away is
+not checked: it can't be resynced, and taking it out again used to end the match for everyone. Far into a match the rebuilt
 game takes the host's state instead of replaying to the end ("Saved state" below).
 Tests: `match_flow` (detection, budget, forgotten acknowledgements), `transport` (real loopback
 connections: a guest resynced and playing on, one taken out after its resyncs, a desync while
