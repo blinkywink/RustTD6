@@ -832,6 +832,48 @@ impl Sprites {
         self.fallbacks.insert(name.to_owned(),fallback.to_owned());self.loaded.remove(name);
     }
 
+    /// Makes the sprite `name` (300 x 300) of other sprites, each at (middle x, middle y, size of its longer side),
+    /// the first behind. False: one of them has no picture.
+    pub(crate) fn compose(&mut self, name: &str, parts: &[(String, [f32; 3])]) -> bool {
+        const N: usize = 300;
+        let mut out = vec![[0.0f32; 4]; N * N]; // premultiplied
+        for (part, [cx, cy, size]) in parts {
+            let Some(img) = self.record(part).and_then(|r| std::fs::read(&r.0).ok()).and_then(|b| Image::from_file_with_format(&b, Some(ImageFormat::Png)).ok()) else { return false };
+            let (w, h) = (img.width as usize, img.height as usize);
+            let px = |x: usize, y: usize| { let i = (y * w + x) * 4; let p = &img.bytes[i..i + 4]; let a = p[3] as f32 / 255.0; [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a] };
+            // (Its drawn part: the icons have empty edges of different widths.)
+            let seen: Vec<(usize, usize)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| img.bytes[(y * w + x) * 4 + 3] > 8).collect();
+            let (Some(x0), Some(x1)) = (seen.iter().map(|p| p.0).min(), seen.iter().map(|p| p.0).max()) else { return false };
+            let (y0, y1) = (seen.iter().map(|p| p.1).min().unwrap(), seen.iter().map(|p| p.1).max().unwrap());
+            let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
+            let k = bw.max(bh) / size;
+            let (left, top) = (cx - bw / k / 2.0, cy - bh / k / 2.0);
+            for y in 0..N {
+                for x in 0..N {
+                    // Sixteen samples a pixel.
+                    let mut c = [0.0f32; 4];
+                    for s in 0..16 {
+                        let u = (x as f32 + (s % 4) as f32 / 4.0 + 0.125 - left) * k;
+                        let v = (y as f32 + (s / 4) as f32 / 4.0 + 0.125 - top) * k;
+                        if u < 0.0 || v < 0.0 || u >= bw || v >= bh { continue; }
+                        let p = px((x0 + u as usize).min(w - 1), (y0 + v as usize).min(h - 1));
+                        for i in 0..4 { c[i] += p[i] / 16.0; }
+                    }
+                    let o = &mut out[y * N + x];
+                    for i in 0..4 { o[i] = c[i] + o[i] * (1.0 - c[3]); }
+                }
+            }
+        }
+        let bytes = out.iter().flat_map(|p| {
+            let a = p[3].max(1e-6);
+            [p[0] / a, p[1] / a, p[2] / a, p[3]].map(|v| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8)
+        }).collect();
+        let tex = Texture2D::from_image(&Image { bytes, width: N as u16, height: N as u16 });
+        tex.set_filter(FilterMode::Linear);
+        self.loaded.insert(name.to_owned(), Some(Sprite { tex: std::rc::Rc::new(tex), border: [0.0; 4], ppu: 10.8 }));
+        true
+    }
+
     /// A sprite of this name exists.
     pub fn has(&self, name: &str) -> bool {
         self.record(name).is_some() || crate::custom_picture::lookup(name).is_some()
@@ -973,7 +1015,9 @@ pub static UPGRADE_ICONS: std::sync::OnceLock<std::collections::HashMap<String, 
 pub fn find_icon(icons: &std::collections::HashMap<String, String>, name: &str, tower: &str, path: usize, tier: usize) -> Option<String> {
     // The upgrade's own icon reference first; the name matching below only covers what wasn't exported.
     // (Only when that sprite was exported: a stale entry falls through to the name matching.)
-    if let Some(icon) = UPGRADE_ICONS.get().and_then(|m| m.get(name)).and_then(|i| icons.get(&icon_key(i))) {
+    // (A mod's squad names its upgrades "<squad><path><tier>-<the game's upgrade>".)
+    let shown = name.split_once('-').map_or(name, |x| x.1);
+    if let Some(icon) = UPGRADE_ICONS.get().and_then(|m| m.get(name).or_else(|| m.get(shown))).and_then(|i| icons.get(&icon_key(i))) {
         return Some(icon.clone());
     }
     // The tower's own copy of a name several towers share ("TackShooter__FasterShooting...").

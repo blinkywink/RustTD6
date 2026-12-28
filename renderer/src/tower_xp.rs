@@ -25,7 +25,8 @@ fn load(root: &Path) -> BTreeMap<String, f64> {
     }
     let recovered = ["tower-xp.backup.json", "tower-xp.tmp"].into_iter().find_map(|file| read(&root.join(file)));
     if main.exists() {
-        let kept = std::fs::copy(&main, root.join("tower-xp.damaged.json")).is_ok();
+        let copy = root.join("tower-xp.damaged.json");
+        let kept = std::fs::copy(&main, &copy).is_ok() || std::fs::rename(&main, &copy).is_ok();
         eprintln!("tower-xp.json is damaged; {}.{}", if recovered.is_some() { "using the totals from before it" } else { "tower XP starts again" }, if kept { " The damaged file is kept as tower-xp.damaged.json." } else { "" });
     }
     recovered.unwrap_or_default()
@@ -57,6 +58,14 @@ fn save(root: &Path, xp: &BTreeMap<String, f64>) -> std::io::Result<()> {
     saved
 }
 
+/// `save` of what `latest` gives, one at a time: rounds can end faster than a slow disk saves, and two saves at
+/// once wrote into the same temporary file, or left the older totals in place.
+fn save_latest(root: &Path, latest: impl FnOnce() -> BTreeMap<String, f64>) -> std::io::Result<()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    save(root, &latest())
+}
+
 fn state(root: &Path) -> &'static Mutex<BTreeMap<String, f64>> {
     XP.get_or_init(|| Mutex::new(load(root)))
 }
@@ -81,17 +90,16 @@ pub fn drain(root: &Path, game: &mut crate::game::Game) {
     if game.xp_towers.is_empty() {
         return;
     }
-    let snapshot = {
+    {
         let mut xp = state(root).lock().unwrap();
         // (Only finite amounts: one that isn't would make the total unreadable when saved.)
         for (id, x) in game.xp_towers.drain(..).filter(|(_, x)| x.is_finite()) {
             *xp.entry(id).or_insert(0.0) += x as f64;
         }
-        xp.clone()
-    };
+    }
     let root = root.to_path_buf();
     std::thread::spawn(move || {
-        if let Err(e) = save(&root, &snapshot) {
+        if let Err(e) = save_latest(&root, || state(&root).lock().unwrap().clone()) {
             crate::shader_guard::save_failed(e);
         }
     });
@@ -161,6 +169,22 @@ mod tests {
             std::fs::write(root.join(file), b"[").unwrap();
         }
         assert!(load(&root).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Rounds ending faster than the disk saves: two saves at once wrote into the same temporary file.
+    #[test]
+    fn saves_at_the_same_time_never_mix() {
+        let root = folder("together");
+        let totals: Vec<BTreeMap<String, f64>> = (0..8).map(|n| (0..400 * (n + 1)).map(|i| (format!("Tower{i}"), n as f64)).collect()).collect();
+        std::thread::scope(|s| {
+            for xp in &totals {
+                let root = &root;
+                s.spawn(move || for _ in 0..20 { super::save_latest(root, || xp.clone()).unwrap(); });
+            }
+        });
+        assert!(totals.contains(&read(&root.join("tower-xp.json")).expect("readable")));
+        assert!(totals.contains(&read(&root.join("tower-xp.backup.json")).expect("readable")));
         std::fs::remove_dir_all(root).unwrap();
     }
 

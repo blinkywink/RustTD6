@@ -11,6 +11,7 @@
 #     (Linux only: 100% loss from second 40 for 8 s, ...).
 # A client ending with exit 3 (SOAK_CHAOS crash@F) is started again as a rejoin after 5 s.
 # SOAK_PCBIN / SOAK_MACBIN / SOAK_LINUXBIN: the program to run (the last two inside ~/rrbtd6-coop); else the newest build there.
+# SOAK_MACSLOT=1: each Mac client takes a slot of the Mac's runs line first (long runs).
 # Results: $SOAK_RUNS/<run-name>/<client>/{events,digests}.log (default scratch folder below).
 set -u
 RUN=$1; HOST=$2; GUESTS=$3; shift 3
@@ -36,7 +37,7 @@ start(){ # start <client> <role> [invite]
            if [ $? = 3 ]; then sleep 5; env $envs SOAK_ROLE=rejoin SOAK_CHAOS= SOAK_DIR="$d" SOAK_ROOT="${SOAK_PCROOT:-C:/Users/Admin/AppData/Local/Temp/coop_soak_root}" "$PCBIN" coop_soak::soak --ignored --exact --nocapture >> "$d/stdout.txt" 2>&1; fi
            echo "$c exit $?" >> "$OUT/exits.txt" ) & ;;
     mac*) ( $MAC "setopt nonomatch; cd ~/rrbtd6-coop && rm -rf runs/$RUN/$c && mkdir -p runs/$RUN/$c && B=${SOAK_MACBIN:-}; [ -n \"\$B\" ] || B=\$(ls -t code/target/game/deps/btd6_game-* code/target/game/build/btd6-game/*/out/btd6_game-* code/target/release/deps/btd6_game-* code/target/release/build/btd6-game/*/out/btd6_game-* 2>/dev/null | grep -E '/btd6_game-[0-9a-f]+\$' | head -1) &&
-           env $envs SOAK_DIR=runs/$RUN/$c SOAK_ROOT=${SOAK_REMOTEROOT:-root} \$B coop_soak::soak --ignored --exact --nocapture > runs/$RUN/$c/stdout.txt 2>&1;
+           env $envs SOAK_DIR=runs/$RUN/$c SOAK_ROOT=${SOAK_REMOTEROOT:-root} ${SOAK_MACSLOT:+env MAC_SLOT_DIR=\$HOME/.mac_runs \$HOME/mac_slot.sh} \$B coop_soak::soak --ignored --exact --nocapture > runs/$RUN/$c/stdout.txt 2>&1;
            if [ \$? = 3 ]; then sleep 5; env $envs SOAK_ROLE=rejoin SOAK_CHAOS= SOAK_DIR=runs/$RUN/$c SOAK_ROOT=${SOAK_REMOTEROOT:-root} \$B coop_soak::soak --ignored --exact --nocapture >> runs/$RUN/$c/stdout.txt 2>&1; fi" < /dev/null
            echo "$c exit $?" >> "$OUT/exits.txt" ) & ;;
     linux*) ( $LNX "cd ~/rrbtd6-coop && rm -rf runs/$RUN/$c && mkdir -p runs/$RUN/$c && docker rm -f soak-$c >/dev/null 2>&1;
@@ -74,7 +75,9 @@ fi
 # (An earlier run of this name left its invite, of a host long gone: wait for another one, 2026-12-22.)
 OLD=$(fetch "$HOST" invite.txt)
 start "$HOST" host
-INVITE=""; for i in $(seq 1 90); do INVITE=$(fetch "$HOST" invite.txt); [ -n "$INVITE" ] && [ "$INVITE" != "$OLD" ] && break; INVITE=""; sleep 2; done
+# (A host waiting for its Mac slot sends its invite late.)
+TRIES=90; [ -n "${SOAK_MACSLOT:-}" ] && TRIES=1800
+INVITE=""; for i in $(seq 1 $TRIES); do INVITE=$(fetch "$HOST" invite.txt); [ -n "$INVITE" ] && [ "$INVITE" != "$OLD" ] && break; INVITE=""; sleep 2; done
 [ -z "$INVITE" ] && { echo "no invite from $HOST"; fetch "$HOST" stdout.txt | tail -5; exit 1; }
 for g in $(echo "$GUESTS" | tr ',' ' '); do start "$g" join "$INVITE"; done
 wait

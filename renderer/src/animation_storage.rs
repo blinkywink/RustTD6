@@ -4,6 +4,7 @@
 use std::{io::{self, BufRead, Read, Seek}, path::Path};
 
 pub fn read(dir: &Path, name: &str, expected: u64) -> io::Result<Vec<u8>> {
+    if expected > crate::packed::MAX_UNPACKED { return Err(invalid()); }
     let path = dir.join(name);
     // A fresh developer export must win over an older packed copy.
     match std::fs::read(&path) {
@@ -51,7 +52,7 @@ fn decode_skin(dir:&Path,expected:u64)->io::Result<Vec<u8>> {
     let matrices=frames.checked_mul(stride).ok_or_else(invalid)?;
     let (rest,indices,weights)=(nv.checked_mul(12).ok_or_else(invalid)?,nv.checked_mul(k).and_then(|n|n.checked_mul(2)).ok_or_else(invalid)?,nv.checked_mul(k).and_then(|n|n.checked_mul(4)).ok_or_else(invalid)?);
     let total=rest.checked_mul(2).and_then(|n|n.checked_add(indices)).and_then(|n|n.checked_add(weights)).and_then(|n|n.checked_add(matrices)).ok_or_else(invalid)?;
-    if total as u64!=size || (nv as u64).checked_mul(frames as u64).and_then(|n|n.checked_mul(10))!=Some(expected) || k==0{return Err(invalid());}
+    if total as u64!=size || (nv as u64).checked_mul(frames as u64).and_then(|n|n.checked_mul(10))!=Some(expected) || k==0 || size>crate::packed::MAX_UNPACKED{return Err(invalid());}
     let mut body=Vec::with_capacity(total);
     zstd::stream::read::Decoder::new(&data[32..])?.single_frame().take(size+1).read_to_end(&mut body)?;
     if body.len()!=total{return Err(invalid());}
@@ -133,7 +134,7 @@ impl Skin {
         let size=u64::from_le_bytes(data[24..32].try_into().unwrap());
         let sum=|parts:&[&[usize]]|parts.iter().try_fold(0usize,|t,p|p.iter().try_fold(1usize,|n,&f|n.checked_mul(f)).and_then(|n|t.checked_add(n)));
         let total=sum(&[&[nv,24],&[nv,k,6],&[frames,slots,48]]).ok_or_else(invalid)?;
-        if total as u64!=size || k==0{return Err(invalid());}
+        if total as u64!=size || k==0 || slots==0 || size>crate::packed::MAX_UNPACKED{return Err(invalid());}
         let mut body=Vec::with_capacity(total);
         zstd::stream::read::Decoder::new(&data[32..])?.single_frame().take(size+1).read_to_end(&mut body)?;
         if body.len()!=total{return Err(invalid());}

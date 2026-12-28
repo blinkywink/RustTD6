@@ -481,6 +481,8 @@ pub struct LogicState {
     pub body_spots: Vec<(u64, [f32; 2])>,
     /// P-ATTACKTURN: the Rotation the towers had before this frame's spin, until their next turn.
     pub attack_rot: Vec<(u64, f32)>,
+    /// The step those turns were made in (P-ATTACKTURNHIT).
+    pub attack_rot_step: u64,
     /// The sub-towers this frame's spin has turned already (P-SUBSPINORDER).
     turned_new: Vec<u64>,
     /// The towers turned last: tower id, its rotation and place before, the step, the action's first turn (P-SPINSHOTROT).
@@ -564,6 +566,7 @@ impl LogicState {
             air_turns: Vec::new(),
             body_spots: Vec::new(),
             attack_rot: Vec::new(),
+            attack_rot_step: 0,
             turned_new: Vec::new(),
             turned_from: Vec::new(),
             turned_air: Vec::new(),
@@ -1574,6 +1577,15 @@ impl Game {
         self.logic.attack_rot.iter().find(|x| x.0 == owner).map(|x| x.1)
     }
 
+    /// P-ATTACKTURNHIT (P-ATTACKTURN's Emission.GetDirection 58.2 @0x180f2e790): what a hit makes (CreateProjectileOnContact) goes by that
+    /// same transform. Recording exam_a_027 rt 77025 (Sanctuary): a Bomb Shooter 0-0-2 rides a platform that turns it by 0.23 a frame; the
+    /// frags of a hit in that frame start from 131.10431, its rotation before the turn, not 131.3349. RRBTD6_NO_ATTACKTURNHIT.
+    /// Only a turn of this very step: the hits come before the next one. Recording cov_boss_bloonarius_elite_t4 rt 404 (Geared): the
+    /// Shurikens of the Ascended Shadow's flash bomb go by its rotation as the last step ended, -123.93225.
+    pub(crate) fn attack_rot_hit(&self, owner: u64) -> Option<f32> {
+        if env_flag!("RRBTD6_NO_ATTACKTURNHIT") || self.logic.attack_rot_step != self.steps as u64 { None } else { self.attack_rot(owner) }
+    }
+
     /// Map.RotateArea (@0x180f5e130): area `area`'s outline and holes, then (with `towers`) the
     /// towers on it, turned by `a` radians about `pivot`.
     /// `towers`: the action's first turn (`spin_born`); None: the outline only.
@@ -1619,6 +1631,7 @@ impl Game {
                         let id = self.towers[t].id;
                         if !self.logic.attack_rot.iter().any(|x| x.0 == id) {
                             self.logic.attack_rot.push((id, r));
+                            self.logic.attack_rot_step = self.steps as u64;
                         }
                     }
                     let (tw, now) = (&self.towers[t], self.sim_elapsed);

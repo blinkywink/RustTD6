@@ -1,0 +1,2399 @@
+{
+  "api_version": 2,
+  "id": "army-war",
+  "name": "Army War",
+  "version": "1.0.0",
+  "description": "Normal rounds as a zoomed out war. You buy squads, not towers: mixed armies and a city, each placed, aimed, upgraded and sold as one. The bloons march in pushes behind a leader, some with a boss, and every map is four times larger. Your hero comes along at a soldier's price. Mouse wheel zooms, hold right click to move the view. On while this mod is enabled.",
+  "content": [
+    {
+      "op": "squad",
+      "id": "army-war-infantry",
+      "base": "DartMonkey",
+      "radius": 48,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeyVillage",
+          "count": [
+            0,
+            0,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "220",
+            "230",
+            "240"
+          ],
+          "count_by": 0,
+          "tiers_by": 0,
+          "reach": 2.0
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "040",
+            "050"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "SuperMonkey",
+          "count": [
+            0,
+            1,
+            2,
+            2,
+            2,
+            2
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "002",
+            "002",
+            "002"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "NinjaMonkey",
+          "count": [
+            3,
+            4,
+            4,
+            4,
+            5,
+            5
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            3,
+            4,
+            4,
+            4,
+            5,
+            5
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            6,
+            7,
+            7,
+            8,
+            8,
+            9
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "022",
+            "023",
+            "023",
+            "023"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "infantry11-Sharp Shots",
+          "infantry12-Bigger Radius",
+          "infantry13-Jungle Drums",
+          "infantry14-Monkey Intelligence Bureau",
+          "infantry15-Call to Arms"
+        ],
+        [
+          "infantry21-Enhanced Eyesight",
+          "infantry22-Very Quick Shots",
+          "infantry23-Crossbow",
+          "infantry24-Sharp Shooter",
+          "infantry25-Crossbow Master"
+        ],
+        [
+          "infantry31-Laser Blasts",
+          "infantry32-Plasma Blasts",
+          "infantry33-Ultravision",
+          "infantry34-Super Monkey Fan Club",
+          "infantry35-Plasma Monkey Fan Club"
+        ]
+      ],
+      "set": 1,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "infantry11-Sharp Shots": "More troops",
+        "infantry11-Sharp Shots Description": "+ 1 dart monkey, 1 boomerang monkey, 1 ninja.",
+        "infantry12-Bigger Radius": "Village",
+        "infantry12-Bigger Radius Description": "A Monkey Village goes up in the middle.",
+        "infantry13-Jungle Drums": "Jungle drums",
+        "infantry13-Jungle Drums Description": "The village makes squads around it attack faster and see camo. + 1 dart monkey.",
+        "infantry14-Monkey Intelligence Bureau": "Headquarters",
+        "infantry14-Monkey Intelligence Bureau Description": "The village lets squads around it pop every bloon type. + 1 boomerang monkey, 1 ninja.",
+        "infantry15-Call to Arms": "Call to arms",
+        "infantry15-Call to Arms Description": "Ability: squads around it attack much faster. + 1 dart monkey.",
+        "infantry21-Enhanced Eyesight": "Better eyes",
+        "infantry21-Enhanced Eyesight Description": "More range. Darts see camo, boomerangs pop lead.",
+        "infantry22-Very Quick Shots": "Faster hands",
+        "infantry22-Very Quick Shots Description": "Darts and boomerangs attack faster, ninja stars seek.",
+        "infantry23-Crossbow": "New weapons",
+        "infantry23-Crossbow Description": "Crossbows, glaives and double shots for everyone.",
+        "infantry24-Sharp Shooter": "Officers",
+        "infantry24-Sharp Shooter Description": "+ 1 Sharp Shooter, 1 M.O.A.R Glaives.",
+        "infantry25-Crossbow Master": "Leaders",
+        "infantry25-Crossbow Master Description": "+ 1 Crossbow Master, 1 Glaive Lord.",
+        "infantry31-Laser Blasts": "Super Monkey",
+        "infantry31-Laser Blasts Description": "+ 1 Super Monkey.",
+        "infantry32-Plasma Blasts": "Second Super Monkey",
+        "infantry32-Plasma Blasts Description": "+ 1 Super Monkey.",
+        "infantry33-Ultravision": "Super vision",
+        "infantry33-Ultravision Description": "The Super Monkeys see further and see camo.",
+        "infantry34-Super Monkey Fan Club": "Fan club",
+        "infantry34-Super Monkey Fan Club Description": "Ability: dart monkeys turn super for a while.",
+        "infantry35-Plasma Monkey Fan Club": "Plasma fan club",
+        "infantry35-Plasma Monkey Fan Club Description": "Ability: more of them, and with plasma.",
+        "army-war-infantry": "Infantry",
+        "army-war-infantry Description": "Dart, boomerang and ninja monkeys. Cheap, quick to place, good at everything small. Grows into a camp with a village."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-artillery",
+      "base": "BombShooter",
+      "radius": 48,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            1,
+            2,
+            3,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "SniperMonkey",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            4,
+            5,
+            5,
+            6,
+            7,
+            8
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "artillery11-Bigger Bombs",
+          "artillery12-Heavy Bombs",
+          "artillery13-Really Big Bombs",
+          "artillery14-Bloon Impact",
+          "artillery15-Bloon Crush"
+        ],
+        [
+          "artillery21-Frag Bombs",
+          "artillery22-Heavy Bombs",
+          "artillery23-Cluster Bombs",
+          "artillery24-Recursive Cluster",
+          "artillery25-Bomb Blitz"
+        ],
+        [
+          "artillery31-MOAB Mauler",
+          "artillery32-MOAB Mauler",
+          "artillery33-Frag Bombs",
+          "artillery34-Artillery Battery",
+          "artillery35-Pop and Awe"
+        ]
+      ],
+      "set": 1,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "artillery11-Bigger Bombs": "Another gun",
+        "artillery11-Bigger Bombs Description": "+ 1 bomb shooter.",
+        "artillery12-Heavy Bombs": "Second battery",
+        "artillery12-Heavy Bombs Description": "+ 1 mortar, 1 sniper.",
+        "artillery13-Really Big Bombs": "Third battery",
+        "artillery13-Really Big Bombs Description": "+ 1 bomb shooter.",
+        "artillery14-Bloon Impact": "Big battery",
+        "artillery14-Bloon Impact Description": "+ 1 bomb shooter, 1 sniper.",
+        "artillery15-Bloon Crush": "Every gun we have",
+        "artillery15-Bloon Crush Description": "+ 1 bomb shooter, 1 sniper.",
+        "artillery21-Frag Bombs": "Fast and burning",
+        "artillery21-Frag Bombs Description": "Snipers fire faster, bombs throw frags, mortars burn.",
+        "artillery22-Heavy Bombs": "Heavy shells",
+        "artillery22-Heavy Bombs Description": "Bigger blasts, and every shot hits harder.",
+        "artillery23-Cluster Bombs": "Cluster bombs",
+        "artillery23-Cluster Bombs Description": "Bombs split, mortars stun, snipers hit even harder.",
+        "artillery24-Recursive Cluster": "Officers",
+        "artillery24-Recursive Cluster Description": "+ 1 Recursive Cluster, 1 The Big One.",
+        "artillery25-Bomb Blitz": "Leaders",
+        "artillery25-Bomb Blitz Description": "+ 1 Bomb Blitz, 1 The Biggest One.",
+        "artillery31-MOAB Mauler": "MOAB gun",
+        "artillery31-MOAB Mauler Description": "+ 1 MOAB Mauler, made for blimps.",
+        "artillery32-MOAB Mauler": "Second MOAB gun",
+        "artillery32-MOAB Mauler Description": "+ 1 MOAB Mauler.",
+        "artillery33-Frag Bombs": "Third MOAB gun",
+        "artillery33-Frag Bombs Description": "+ 1 MOAB Mauler, and all three throw frags.",
+        "artillery34-Artillery Battery": "Artillery battery",
+        "artillery34-Artillery Battery Description": "+ 1 mortar that never pauses. Ability: it fires even faster.",
+        "artillery35-Pop and Awe": "Pop and awe",
+        "artillery35-Pop and Awe Description": "Ability: that mortar hits every bloon on the map.",
+        "army-war-artillery": "Artillery",
+        "army-war-artillery Description": "Bomb shooters, mortars and snipers. Slow, but every shell lands in a crowd. Mortars find their own targets, snipers reach the whole map."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-air-force",
+      "base": "MonkeyAce",
+      "radius": 62,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            1,
+            1,
+            2,
+            2,
+            2
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "032",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "520",
+            "520",
+            "520",
+            "520",
+            "520",
+            "520"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "420",
+            "420",
+            "420",
+            "420",
+            "420",
+            "420"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Skywarden",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            4,
+            4
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            2,
+            3,
+            3,
+            4,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            1,
+            1,
+            2,
+            2,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "020",
+            "220",
+            "320",
+            "320",
+            "320"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "airforce11-Rapid Fire",
+          "airforce12-Lots More Darts",
+          "airforce13-Fighter Plane",
+          "airforce14-Operation: Dart Storm",
+          "airforce15-Sky Shredder"
+        ],
+        [
+          "airforce21-Sharper Darts",
+          "airforce22-Lots More Darts",
+          "airforce23-Neva-Miss Targeting",
+          "airforce24-Apache Dartship",
+          "airforce25-Flying Fortress"
+        ],
+        [
+          "airforce31-Bomber Ace",
+          "airforce32-Centered Path",
+          "airforce33-Bomber Ace",
+          "airforce34-Ground Zero",
+          "airforce35-Tsar Bomba"
+        ]
+      ],
+      "set": 2,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "airforce11-Rapid Fire": "Wingman",
+        "airforce11-Rapid Fire Description": "+ 1 ace.",
+        "airforce12-Lots More Darts": "Squadron",
+        "airforce12-Lots More Darts Description": "+ 1 helicopter, 1 skywarden.",
+        "airforce13-Fighter Plane": "Second wingman",
+        "airforce13-Fighter Plane Description": "+ 1 ace.",
+        "airforce14-Operation: Dart Storm": "Air fleet",
+        "airforce14-Operation: Dart Storm Description": "+ 1 helicopter, 1 skywarden.",
+        "airforce15-Sky Shredder": "Black sky",
+        "airforce15-Sky Shredder Description": "+ 1 ace.",
+        "airforce21-Sharper Darts": "Better planes",
+        "airforce21-Sharper Darts Description": "Sharper darts, and helicopters that see camo.",
+        "airforce22-Lots More Darts": "More darts",
+        "airforce22-Lots More Darts Description": "Aces and helicopters shoot more darts.",
+        "airforce23-Neva-Miss Targeting": "Never miss",
+        "airforce23-Neva-Miss Targeting Description": "Ace darts seek bloons, helicopters cut with their rotors.",
+        "airforce24-Apache Dartship": "Officer",
+        "airforce24-Apache Dartship Description": "+ 1 Apache Dartship.",
+        "airforce25-Flying Fortress": "Leaders",
+        "airforce25-Flying Fortress Description": "+ 1 Flying Fortress, 1 Apache Prime.",
+        "airforce31-Bomber Ace": "Bomber",
+        "airforce31-Bomber Ace Description": "+ 1 Bomber Ace.",
+        "airforce32-Centered Path": "Better bomber",
+        "airforce32-Centered Path Description": "The bomber's darts are sharper, and it flies in the middle.",
+        "airforce33-Bomber Ace": "Second bomber",
+        "airforce33-Bomber Ace Description": "+ 1 Bomber Ace.",
+        "airforce34-Ground Zero": "Ground zero",
+        "airforce34-Ground Zero Description": "+ 1 bomber. Ability: one very large bomb.",
+        "airforce35-Tsar Bomba": "Tsar bomba",
+        "airforce35-Tsar Bomba Description": "Ability: its bomb is much larger.",
+        "army-war-air-force": "Air Force",
+        "army-war-air-force Description": "Aces, helicopters and skywardens. The planes fly over everything, so where the airfield is hardly matters to them."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-navy",
+      "base": "MonkeySub",
+      "radius": 48,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            1,
+            2,
+            3,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Mermonkey",
+          "count": [
+            2,
+            3,
+            3,
+            3,
+            4,
+            4
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            2,
+            2,
+            2,
+            3,
+            3,
+            4
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            3,
+            4,
+            5,
+            6,
+            6,
+            7
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "navy11-Buccaneer-Faster Shooting",
+          "navy12-Twin Guns",
+          "navy13-Buccaneer-Destroyer",
+          "navy14-Triple Guns",
+          "navy15-Buccaneer-Carrier Flagship"
+        ],
+        [
+          "navy21-Buccaneer-Crow's Nest",
+          "navy22-Buccaneer-Double Shot",
+          "navy23-Buccaneer-Destroyer",
+          "navy24-Armor Piercing Darts",
+          "navy25-Sub Commander"
+        ],
+        [
+          "navy31-Ballistic Missile",
+          "navy32-Ballistic Missile",
+          "navy33-Airburst Darts",
+          "navy34-First Strike Capability",
+          "navy35-Pre-emptive Strike"
+        ]
+      ],
+      "set": 2,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "navy11-Buccaneer-Faster Shooting": "Patrol",
+        "navy11-Buccaneer-Faster Shooting Description": "+ 1 sub, 1 mermonkey.",
+        "navy12-Twin Guns": "Another sub",
+        "navy12-Twin Guns Description": "+ 1 sub.",
+        "navy13-Buccaneer-Destroyer": "Flotilla",
+        "navy13-Buccaneer-Destroyer Description": "+ 1 sub, 1 buccaneer.",
+        "navy14-Triple Guns": "Another mermonkey",
+        "navy14-Triple Guns Description": "+ 1 mermonkey.",
+        "navy15-Buccaneer-Carrier Flagship": "Armada",
+        "navy15-Buccaneer-Carrier Flagship Description": "+ 1 sub, 1 buccaneer.",
+        "navy21-Buccaneer-Crow's Nest": "Lookouts",
+        "navy21-Buccaneer-Crow's Nest Description": "Ships see further and see camo, subs fire faster.",
+        "navy22-Buccaneer-Double Shot": "Faster guns",
+        "navy22-Buccaneer-Double Shot Description": "Ships shoot faster, tridents are sharper, subs see further.",
+        "navy23-Buccaneer-Destroyer": "Destroyers",
+        "navy23-Buccaneer-Destroyer Description": "Destroyers, triple guns and abyss dwellers for everyone.",
+        "navy24-Armor Piercing Darts": "Officers",
+        "navy24-Armor Piercing Darts Description": "+ 1 Armor Piercing sub, 1 Aircraft Carrier.",
+        "navy25-Sub Commander": "Leaders",
+        "navy25-Sub Commander Description": "+ 1 Sub Commander, 1 Carrier Flagship.",
+        "navy31-Ballistic Missile": "Missile sub",
+        "navy31-Ballistic Missile Description": "+ 1 Ballistic Missile sub.",
+        "navy32-Ballistic Missile": "Second missile sub",
+        "navy32-Ballistic Missile Description": "+ 1 Ballistic Missile sub.",
+        "navy33-Airburst Darts": "Third missile sub",
+        "navy33-Airburst Darts Description": "+ 1 Ballistic Missile sub, and all three fire faster.",
+        "navy34-First Strike Capability": "First strike",
+        "navy34-First Strike Capability Description": "+ 1 sub. Ability: a missile that breaks the strongest blimp.",
+        "navy35-Pre-emptive Strike": "Pre-emptive strike",
+        "navy35-Pre-emptive Strike Description": "It also hits every blimp as it comes in.",
+        "army-war-navy": "Navy",
+        "army-war-navy Description": "Subs, buccaneers and mermonkeys. Strong for the money, but only on water."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-mages",
+      "base": "WizardMonkey",
+      "radius": 48,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "IceMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            1,
+            2,
+            3,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "IceMonkey",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            2,
+            2
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Alchemist",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            3,
+            4
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "220",
+            "320",
+            "320",
+            "320"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            3,
+            4,
+            4,
+            5,
+            5,
+            6
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            4,
+            5,
+            5,
+            6,
+            7,
+            7
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "mages11-Guided Magic",
+          "mages12-Acidic Mixture Dip",
+          "mages13-Arcane Mastery",
+          "mages14-Arcane Spike",
+          "mages15-Archmage"
+        ],
+        [
+          "mages21-Monkey Sense",
+          "mages22-Arcane Blast",
+          "mages23-Arcane Mastery",
+          "mages24-Arcane Spike",
+          "mages25-Archmage"
+        ],
+        [
+          "mages31-Dragon's Breath",
+          "mages32-Dragon's Breath",
+          "mages33-Monkey Sense",
+          "mages34-Snowstorm",
+          "mages35-Absolute Zero"
+        ]
+      ],
+      "set": 4,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "mages11-Guided Magic": "Apprentices",
+        "mages11-Guided Magic Description": "+ 1 wizard, 1 druid.",
+        "mages12-Acidic Mixture Dip": "Another alchemist",
+        "mages12-Acidic Mixture Dip Description": "+ 1 alchemist.",
+        "mages13-Arcane Mastery": "Academy",
+        "mages13-Arcane Mastery Description": "+ 1 wizard, 1 druid.",
+        "mages14-Arcane Spike": "Conclave",
+        "mages14-Arcane Spike Description": "+ 1 wizard, 1 ice monkey.",
+        "mages15-Archmage": "Every mage there is",
+        "mages15-Archmage Description": "+ 1 druid, 1 alchemist.",
+        "mages21-Monkey Sense": "Second sight",
+        "mages21-Monkey Sense Description": "Wizards see camo, druids throw lightning.",
+        "mages22-Arcane Blast": "Stronger magic",
+        "mages22-Arcane Blast Description": "Wizards, druids and acid all hit harder.",
+        "mages23-Arcane Mastery": "Mastery",
+        "mages23-Arcane Mastery Description": "Brews that boost squads, ice shards, wrath and arcane mastery.",
+        "mages24-Arcane Spike": "Officers",
+        "mages24-Arcane Spike Description": "+ 1 Arcane Spike wizard, 1 Poplust druid.",
+        "mages25-Archmage": "Leaders",
+        "mages25-Archmage Description": "+ 1 Archmage, 1 Avatar of Wrath.",
+        "mages31-Dragon's Breath": "Dragon",
+        "mages31-Dragon's Breath Description": "+ 1 Dragon's Breath wizard.",
+        "mages32-Dragon's Breath": "Second dragon",
+        "mages32-Dragon's Breath Description": "+ 1 Dragon's Breath wizard.",
+        "mages33-Monkey Sense": "Third dragon",
+        "mages33-Monkey Sense Description": "+ 1 Dragon's Breath wizard, and all three see camo.",
+        "mages34-Snowstorm": "Snowstorm",
+        "mages34-Snowstorm Description": "+ 1 ice monkey. Ability: it freezes the whole map.",
+        "mages35-Absolute Zero": "Absolute zero",
+        "mages35-Absolute Zero Description": "Ability: it freezes for longer.",
+        "army-war-mages": "Mages",
+        "army-war-mages Description": "Wizards, druids, alchemists and an ice monkey. Dear, but they pop what darts can't, and the alchemists' brews help their neighbours."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-city",
+      "base": "BananaFarm",
+      "radius": 54,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "SpikeFactory",
+          "count": [
+            0,
+            1,
+            1,
+            2,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "302",
+            "240",
+            "250"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "EngineerMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "EngineerMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "SpikeFactory",
+          "count": [
+            1,
+            1,
+            1,
+            2,
+            2,
+            2
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "EngineerMonkey",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            2,
+            3,
+            3,
+            4,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "city11-Increased Production",
+          "city12-Oversize Nails",
+          "city13-Banana Plantation",
+          "city14-Sprockets",
+          "city15-Banana Central"
+        ],
+        [
+          "city21-Sentry Gun",
+          "city22-Greater Production",
+          "city23-Marketplace",
+          "city24-Central Market",
+          "city25-Monkey Wall Street"
+        ],
+        [
+          "city31-White Hot Spikes",
+          "city32-Long Reach",
+          "city33-Spiked Balls",
+          "city34-Spike Storm",
+          "city35-Carpet of Spikes"
+        ]
+      ],
+      "set": 8,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "city11-Increased Production": "Farmland",
+        "city11-Increased Production Description": "+ 1 banana farm.",
+        "city12-Oversize Nails": "Another engineer",
+        "city12-Oversize Nails Description": "+ 1 engineer.",
+        "city13-Banana Plantation": "Village green",
+        "city13-Banana Plantation Description": "+ 1 banana farm, 1 spike factory.",
+        "city14-Sprockets": "Workshop",
+        "city14-Sprockets Description": "+ 1 engineer.",
+        "city15-Banana Central": "Banana republic",
+        "city15-Banana Central Description": "+ 1 banana farm, 1 engineer.",
+        "city21-Sentry Gun": "Sentries",
+        "city21-Sentry Gun Description": "Engineers build sentry guns, bananas are easier to collect.",
+        "city22-Greater Production": "Good harvest",
+        "city22-Greater Production Description": "More bananas, bigger spikes and nails.",
+        "city23-Marketplace": "Markets",
+        "city23-Marketplace Description": "Farms pay by themselves, engineers work faster.",
+        "city24-Central Market": "Officers",
+        "city24-Central Market Description": "+ 1 Central Market, 1 Sentry Expert.",
+        "city25-Monkey Wall Street": "Leaders",
+        "city25-Monkey Wall Street Description": "+ 1 Monkey Wall Street, 1 Sentry Champion.",
+        "city31-White Hot Spikes": "City guard",
+        "city31-White Hot Spikes Description": "+ 1 spike factory with white hot spikes.",
+        "city32-Long Reach": "Longer reach",
+        "city32-Long Reach Description": "It covers more road.",
+        "city33-Spiked Balls": "City walls",
+        "city33-Spiked Balls Description": "+ 1 spike factory, both with spiked balls.",
+        "city34-Spike Storm": "Spike storm",
+        "city34-Spike Storm Description": "One of them learns an ability: spikes all over the road.",
+        "city35-Carpet of Spikes": "Carpet of spikes",
+        "city35-Carpet of Spikes Description": "The storm comes by itself, again and again.",
+        "army-war-city": "City",
+        "army-war-city Description": "Banana farms, engineers and spike factories: the town the war is about. It pays, and it holds its own."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-lucky-dip",
+      "base": "NinjaMonkey",
+      "radius": 48,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "SuperMonkey",
+          "count": [
+            0,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "030",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "030",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "030",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "030",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "NinjaMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "030",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "SniperMonkey",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Alchemist",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "220",
+            "320",
+            "320",
+            "320"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "TackShooter",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "IceMonkey",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            4,
+            4
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            2,
+            2,
+            3,
+            3,
+            4,
+            4
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "NinjaMonkey",
+          "count": [
+            2,
+            3,
+            3,
+            4,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            2,
+            3,
+            3,
+            4,
+            4,
+            5
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "022",
+            "023",
+            "023",
+            "023"
+          ],
+          "count_by": 0,
+          "tiers_by": 1,
+          "reach": 1.5
+        }
+      ],
+      "upgrades": [
+        [
+          "luckydip11-Sharp Shots",
+          "luckydip12-Razor Sharp Shots",
+          "luckydip13-Spike-o-pult",
+          "luckydip14-Juggernaut",
+          "luckydip15-Ultra-Juggernaut"
+        ],
+        [
+          "luckydip21-Enhanced Eyesight",
+          "luckydip22-Very Quick Shots",
+          "luckydip23-Crossbow",
+          "luckydip24-Sharp Shooter",
+          "luckydip25-Crossbow Master"
+        ],
+        [
+          "luckydip31-Laser Blasts",
+          "luckydip32-Plasma Blasts",
+          "luckydip33-Ultravision",
+          "luckydip34-Super Monkey Fan Club",
+          "luckydip35-Plasma Monkey Fan Club"
+        ]
+      ],
+      "set": 4,
+      "crosspath": [
+        3,
+        2,
+        2,
+        4
+      ],
+      "dip": true,
+      "top": {
+        "$setting": "top_price"
+      },
+      "sight": 62
+    },
+    {
+      "op": "text",
+      "entries": {
+        "luckydip11-Sharp Shots": "Another handful",
+        "luckydip11-Sharp Shots Description": "+ 2 random monkeys.",
+        "luckydip12-Razor Sharp Shots": "Two handfuls",
+        "luckydip12-Razor Sharp Shots Description": "+ 2 random monkeys.",
+        "luckydip13-Spike-o-pult": "A sackful",
+        "luckydip13-Spike-o-pult Description": "+ 2 random monkeys.",
+        "luckydip14-Juggernaut": "A cartload",
+        "luckydip14-Juggernaut Description": "+ 2 random monkeys.",
+        "luckydip15-Ultra-Juggernaut": "Whoever was near",
+        "luckydip15-Ultra-Juggernaut Description": "+ 2 random monkeys.",
+        "luckydip21-Enhanced Eyesight": "Trained",
+        "luckydip21-Enhanced Eyesight Description": "Everyone gets the first two upgrades of a side path.",
+        "luckydip22-Very Quick Shots": "Drilled",
+        "luckydip22-Very Quick Shots Description": "Everyone gets two upgrades of another path.",
+        "luckydip23-Crossbow": "Veterans",
+        "luckydip23-Crossbow Description": "Everyone is at tier 3.",
+        "luckydip24-Sharp Shooter": "Officers",
+        "luckydip24-Sharp Shooter Description": "+ 3 random tier 4 monkeys.",
+        "luckydip25-Crossbow Master": "Leaders",
+        "luckydip25-Crossbow Master Description": "+ 2 random tier 5 monkeys.",
+        "luckydip31-Laser Blasts": "A big one",
+        "luckydip31-Laser Blasts Description": "+ 1 random strong monkey.",
+        "luckydip32-Plasma Blasts": "Two big ones",
+        "luckydip32-Plasma Blasts Description": "+ 1 random strong monkey.",
+        "luckydip33-Ultravision": "Three big ones",
+        "luckydip33-Ultravision Description": "+ 1 random strong monkey.",
+        "luckydip34-Super Monkey Fan Club": "Four big ones",
+        "luckydip34-Super Monkey Fan Club Description": "+ 1 random strong monkey, and all of them get better.",
+        "luckydip35-Plasma Monkey Fan Club": "Five big ones",
+        "luckydip35-Plasma Monkey Fan Club Description": "+ 1 random strong monkey.",
+        "army-war-lucky-dip": "Lucky Dip",
+        "army-war-lucky-dip Description": "Fourteen monkeys picked at random, different every time."
+      }
+    },
+    {
+      "op": "shop_only",
+      "towers": [
+        "army-war-infantry",
+        "army-war-artillery",
+        "army-war-air-force",
+        "army-war-navy",
+        "army-war-mages",
+        "army-war-city",
+        "army-war-lucky-dip"
+      ],
+      "heroes": true,
+      "hero_share": {
+        "$setting": "crowd"
+      },
+      "hero_price": {
+        "$setting": "squad_price"
+      },
+      "singles": {
+        "$setting": "single_price"
+      }
+    },
+    {
+      "op": "crowd",
+      "count": {
+        "$setting": "crowd"
+      },
+      "gap": 0.03,
+      "moab_gap": 0.6,
+      "moab_count": {
+        "$setting": "blimps"
+      },
+      "speed": 2.0,
+      "health": {
+        "$setting": "toughness"
+      },
+      "cash": {
+        "$setting": "money"
+      },
+      "boss_size": 2.2,
+      "endless": true,
+      "push": {
+        "platoons": 4,
+        "size": 30,
+        "from": 8,
+        "ahead": 10,
+        "bosses": [
+          {
+            "round": 20,
+            "bloon": "Bloonarius1",
+            "health": 0.2,
+            "speed": 0.25
+          },
+          {
+            "round": 40,
+            "bloon": "Lych1",
+            "health": 1.5,
+            "speed": 0.25
+          },
+          {
+            "round": 60,
+            "bloon": "Vortex2",
+            "health": 1.5,
+            "speed": 0.25
+          },
+          {
+            "round": 80,
+            "bloon": "Blastapopoulos3",
+            "health": 1.0,
+            "speed": 0.25
+          },
+          {
+            "round": 100,
+            "bloon": "Phayze4",
+            "health": 1.0,
+            "speed": 0.25
+          },
+          {
+            "round": 120,
+            "bloon": "Bloonarius5",
+            "health": 1.0,
+            "speed": 0.25
+          }
+        ]
+      }
+    },
+    {
+      "op": "world",
+      "scale": {
+        "$setting": "map_size"
+      },
+      "lanes": 7,
+      "gap": 6,
+      "strays": 7,
+      "weave": 11
+    }
+  ],
+  "settings": {
+    "crowd": {
+      "min": 1,
+      "max": 40,
+      "step": 1,
+      "default": 10,
+      "label": "Bloons for each one",
+      "description": "A squad's price goes with it: at 5 there are half as many bloons and squads cost twice as much."
+    },
+    "map_size": {
+      "min": 1,
+      "max": 5,
+      "step": 1,
+      "default": 4,
+      "label": "Map size",
+      "description": "How many times larger the map is than the monkeys on it."
+    },
+    "squad_price": {
+      "min": 25,
+      "max": 400,
+      "step": 25,
+      "default": 200,
+      "label": "Squad prices (%)",
+      "description": "100: what its monkeys would cost one by one, shared out over the crowd. Higher is harder."
+    },
+    "top_price": {
+      "min": 100,
+      "max": 1000,
+      "step": 50,
+      "default": 150,
+      "label": "Tier 4 and 5 prices (%)",
+      "description": "On top of the squad prices: at 100 a squad has its officers and leaders for next to nothing."
+    },
+    "single_price": {
+      "min": 25,
+      "max": 400,
+      "step": 25,
+      "default": 100,
+      "label": "Single tower prices (%)",
+      "description": "The game's own towers stand below the squads in the shop. 100: what they cost in the normal game."
+    },
+    "money": {
+      "min": 50,
+      "max": 1000,
+      "step": 50,
+      "default": 300,
+      "label": "Money (%)",
+      "description": "Wars cost money: what pops, rounds and the start pay, of the normal game's."
+    },
+    "toughness": {
+      "min": 50,
+      "max": 2000,
+      "step": 50,
+      "default": 200,
+      "label": "Bloon toughness (%)",
+      "description": "The health of ceramics and blimps, of the normal game's. Bosses have their own."
+    },
+    "blimps": {
+      "min": 1,
+      "max": 40,
+      "step": 1,
+      "default": 3,
+      "label": "Blimps for each one",
+      "description": "Each MOAB-class bloon comes as this many. Fewer are easier to see."
+    }
+  },
+  "conflicts": [
+    "fusion",
+    "monkey-squad"
+  ]
+}

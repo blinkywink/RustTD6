@@ -10,6 +10,10 @@ pub mod content;
 pub mod rules;
 #[path="mod_tiers.rs"]
 pub mod tiers;
+#[path="mod_squads.rs"]
+pub mod squads;
+#[path="mod_world.rs"]
+pub mod world;
 
 /// The newest mod API; every one from 1 loads.
 pub const API_VERSION:u32=2;
@@ -124,11 +128,74 @@ pub fn art_path_ok(path:&str)->bool{
 pub fn mod_png(dir:&Path,rel:&str,max_bytes:u64,max_side:u32)->Option<PathBuf>{
     if !art_path_ok(rel){return None;}
     let dir=dir.canonicalize().ok()?;
-    let path=dir.join(rel).canonicalize().ok()?;if !path.starts_with(&dir){return None;}
+    let path=dir.join(rel).canonicalize().ok()?;if !path.starts_with(&dir)||!path.is_file(){return None;}
     use std::io::Read;
     let mut file=std::fs::File::open(&path).ok()?;if file.metadata().ok()?.len()>max_bytes{return None;}
     let mut header=[0u8;24];file.read_exact(&mut header).ok()?;
     png_size(&header).filter(|&(w,h)|w<=max_side&&h<=max_side).map(|_|path)
+}
+/// A file of a mod, at most `max` bytes. None if it is bigger, isn't a plain file (reading a pipe or
+/// a device never ends) or is a link that leads out of the mod's folder.
+pub fn read_own(dir:&Path,rel:&str,max:u64)->Option<Vec<u8>>{
+    use std::io::Read;
+    let dir=dir.canonicalize().ok()?;let path=dir.join(rel).canonicalize().ok()?;
+    if !path.starts_with(&dir)||!path.is_file(){return None;}
+    let mut bytes=Vec::new();std::fs::File::open(path).ok()?.take(max+1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64<=max).then_some(bytes)
+}
+/// mod.json and everything under assets/ (what the game reads, and sends to a co-op room) must be the
+/// mod's own plain files and folders: no link that leads out of its folder, no pipe or device.
+fn own_files(folder:&Path)->Result<(),String>{
+    fn check(base:&Path,path:&Path,name:&str,depth:u32)->Result<(),String>{
+        let Ok(kind)=std::fs::symlink_metadata(path) else{return Ok(())};
+        if kind.is_dir(){
+            if depth>=8{return Ok(());}
+            for e in std::fs::read_dir(path).into_iter().flatten().flatten(){
+                check(base,&e.path(),&format!("{name}/{}",e.file_name().to_string_lossy()),depth+1)?;
+            }
+        }else if !kind.is_file(){
+            let inside=path.canonicalize().is_ok_and(|p|p.starts_with(base)&&(p.is_file()||p.is_dir()));
+            if !inside{return Err(format!("{name} is a link out of the mod's folder, or not a plain file"));}
+        }
+        Ok(())
+    }
+    let base=folder.canonicalize().map_err(|e|format!("Cannot read the mod's folder: {}",e.kind()))?;
+    check(&base,&base.join("mod.json"),"mod.json",0)?;
+    check(&base,&base.join("assets"),"assets",0)
+}
+/// The file names a model's .json gives (its pictures and shaders) stay in the model's folder. (On Windows
+/// a name like \\server\x.png would also make the player's computer sign in to that server.)
+pub fn art_names_ok(json:&[u8])->bool{
+    fn walk(v:&serde_json::Value)->bool{match v{
+        serde_json::Value::Array(a)=>a.iter().all(walk),
+        serde_json::Value::Object(o)=>o.iter().all(|(k,v)|match v.as_str(){
+            Some(s) if matches!(k.as_str(),"texture"|"file"|"shader_file")=>!s.contains(['\\',':'])
+                &&Path::new(s).components().all(|c|matches!(c,std::path::Component::Normal(_)|std::path::Component::CurDir)),
+            _=>walk(v),
+        }),
+        _=>true,
+    }}
+    serde_json::from_slice(json).map_or(true,|v|walk(&v))
+}
+/// `art_names_ok` of a model file as the game reads it: a packed one (`.json.zst`, as the game's own
+/// models have) is unpacked first, and refused when it can't be or is over 64 MiB.
+pub fn art_file_ok(name:&str,bytes:&[u8])->bool{
+    if !name.ends_with(".zst"){return art_names_ok(bytes);}
+    use std::io::Read;
+    const MOST:u64=64<<20;
+    let mut out=Vec::new();
+    zstd::stream::read::Decoder::new(bytes).and_then(|d|d.take(MOST+1).read_to_end(&mut out)).is_ok()&&out.len() as u64<=MOST&&art_names_ok(&out)
+}
+/// `art_file_ok` for each model of a mod (assets/<asset>/*.json and *.json.zst).
+fn own_art_names(folder:&Path)->Result<(),String>{
+    for asset in std::fs::read_dir(folder.join("assets")).into_iter().flatten().flatten(){
+        for file in std::fs::read_dir(asset.path()).into_iter().flatten().flatten().filter(|f|{let n=f.file_name();n.to_string_lossy().contains(".json")}){
+            if std::fs::read(file.path()).is_ok_and(|b|!art_file_ok(&file.file_name().to_string_lossy(),&b)){
+                return Err(format!("assets/{}/{} names a file outside its folder",asset.file_name().to_string_lossy(),file.file_name().to_string_lossy()));
+            }
+        }
+    }
+    Ok(())
 }
 /// A PNG header's width and height (both above 0), else None.
 pub fn png_size(header:&[u8])->Option<(u32,u32)>{
@@ -363,13 +430,14 @@ impl Catalog {
         let overflow=folders.len()>MAX_MODS;
         let mut entries:Vec<_>=folders.into_iter().take(MAX_MODS).map(|folder|{
             let path=folder.join("mod.json");
-            let manifest=std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|m|{
+            let manifest=own_files(&folder).and_then(|()|std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind()))).and_then(|m|{
                 let m_len=m.len();
                 if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
                     .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
                     .and_then(|m|crate::mod_shaders::check_files(&folder,&m.id,m.shaders.as_ref()).map(|_|m))
                     .and_then(|m|if mod_bytes(&folder,&m,m_len)>=MAX_MOD_BYTES{Err(MOD_TOO_BIG.into())}else{Ok(m)})
+                    .and_then(|m|own_art_names(&folder).map(|_|m))
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
         }).collect();
@@ -484,7 +552,11 @@ pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Opt
     if !local{return Ok(None);}
     let ids=enabled(root);if ids.is_empty(){return Ok(None);}
     let catalog=Catalog::scan(&directory(root));
-    if ids.iter().any(|id|!catalog.entries.iter().any(|e|e.manifest.as_ref().is_ok_and(|m|m.id==*id))){return Err("An enabled mod is missing or invalid".into());}
+    if let Some(id)=ids.iter().filter(|id|!catalog.entries.iter().any(|e|e.manifest.as_ref().is_ok_and(|m|m.id==**id))).min(){
+        // (A broken mod.json has no id to go by: its folder's name, as downloads and co-op name it.)
+        let why=catalog.entries.iter().find(|e|e.folder==*id).and_then(|e|e.manifest.as_ref().err()).map_or("it isn't in the Mods folder",String::as_str);
+        return Err(format!("{id}: {why}. Fix it or switch it off in the Mod Manager."));
+    }
     let mods = dependency_order(&load_order(root, &catalog, &ids))?;
     if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
     // Each mod's own settings, as the player set them in the Mods screen.
@@ -646,7 +718,7 @@ pub fn room_packages_with(root:&Path,ids:&[String],overrides:&Overrides)->Result
             if packages[i].images.len()>=rrbtd6_coop::mods::MAX_IMAGES{break;}
             if count+1>rrbtd6_coop::mods::MAX_ASSET_FILES||bytes+file.size>rrbtd6_coop::mods::MAX_ASSET_BYTES{break 'rooms;}
             packages[i].images.push(file.clone());
-            if serde_json::to_vec(&packages).map_or(true,|v|v.len()>rrbtd6_coop::mods::MAX_ENCODED){packages[i].images.pop();break 'rooms;}
+            if rrbtd6_coop::mods::wire_size(&packages)>rrbtd6_coop::mods::MAX_ENCODED{packages[i].images.pop();break 'rooms;}
             count+=1;bytes+=file.size;
             store.insert(file.digest,std::sync::Arc::new(data));
         }
