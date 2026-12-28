@@ -21,7 +21,7 @@ What each upgrade does:
   the game data, format 1's the build's version too, and updates change both); format 3's holds the
   Monkey Knowledge only. Restoring still refuses towers or bloons the data doesn't have. A save
   from a newer format is refused with a message, never read half-way.
-- Profile: trophies become Monkey Money at 7.5 each (once); the starting gift is given once;
+- Profile: trophies become Monkey Money at 7.5 each (once); new players start with 0 (up to 0.876: 5,000);
   rank, veteran rank and knowledge points are set from the XP once, when rank data is present.
   Keys a newer version wrote are kept when this one saves the profile.
 - Presets: missing `map` (leave the map) and `mods` (none) default; a preset that doesn't read

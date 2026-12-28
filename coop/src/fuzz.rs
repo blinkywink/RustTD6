@@ -9,14 +9,21 @@ pub fn wire(bytes:&[u8]){
     if let Ok(message)=transport::decode(bytes){
         // A message that decodes encodes again (under MAX_FRAME, or refused) and decodes to the same.
         if let Ok(frame)=transport::encode(&message){
-            let again=transport::decode(&frame[4..]).expect("a message encoded here decodes again");
-            assert_eq!(serde_json::to_value(&again).ok(),serde_json::to_value(&message).ok());
+            match transport::decode(&frame[4..]){
+                Ok(again)=>assert_eq!(serde_json::to_value(&again).ok(),serde_json::to_value(&message).ok()),
+                // (A coordinate too big for its field reads as infinity, which JSON can't write: only in an
+                // action both sides refuse.)
+                Err(e)=>assert!(match &message{Wire::Input{action,..}=>!action.valid(),Wire::Frame(f)=>f.actions.iter().any(|i|!i.action.valid()),_=>false},"a message encoded here decodes again: {e}"),
+            }
         }
     }
 }
 
 /// A match frame and an input from a peer: decoded, then checked as the host and guests check them.
+/// A list of messages, each with the slot that says it (null: the host): a whole match of them, in any
+/// order, repeated or late (transport::play_out).
 pub fn frame(bytes:&[u8]){
+    if let Ok(messages)=serde_json::from_slice(bytes){transport::play_out(messages);}
     if let Ok(frame)=serde_json::from_slice::<Frame>(bytes){
         for input in &frame.actions{let _=input.action.valid();}
     }
@@ -67,7 +74,9 @@ mod tests{
     #[test]fn the_entry_points_take_odd_inputs(){
         let deep=format!("{}{}","[".repeat(5000),"]".repeat(5000));
         for input in [&b""[..],b"{}",b"null",b"\xff\xfe",deep.as_bytes(),br#"{"Frame":{"number":18446744073709551615,"actions":[]}}"#,
-            b"RR1-x-y",b"ABCD-EFGH",br#"{"invite":"RR1-","slot":255,"key":"","secret":"zz"}"#,br#"[{"id":"a","version":"1","digest":"","manifest":"{}"}]"#]{
+            br#"{"Input":{"sequence":2,"action":{"Place":{"kind":"DartMonkey","at":[1e47,20.5]}}}}"#,
+            b"RR1-x-y",b"ABCD-EFGH",br#"[[1,{"Input":{"sequence":1,"action":"StartRound"}}],[1,{"Input":{"sequence":1,"action":"StartRound"}}],[9,{"Ack":{"frame":0,"digest":[0]}}],[null,"Bye"]]"#,
+            br#"{"invite":"RR1-","slot":255,"key":"","secret":"zz"}"#,br#"[{"id":"a","version":"1","digest":"","manifest":"{}"}]"#]{
             wire(input);frame(input);invite(input);mods(input);challenge(input);
         }
     }

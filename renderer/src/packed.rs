@@ -9,6 +9,10 @@ fn zst(p: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The most bytes a packed file may unpack to: far over any of the game's own, so that a mod's few KiB
+/// can't fill the computer's memory.
+pub const MAX_UNPACKED: u64 = 1 << 30;
+
 /// The file or its packed copy exists.
 pub fn exists(p: &Path) -> bool {
     p.exists() || zst(p).exists()
@@ -24,7 +28,8 @@ pub fn read(p: &Path) -> io::Result<Vec<u8>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let f = std::fs::File::open(zst(p)).map_err(|_| e)?;
             let mut out = Vec::new();
-            zstd::stream::read::Decoder::new(f)?.read_to_end(&mut out)?;
+            zstd::stream::read::Decoder::new(f)?.take(MAX_UNPACKED + 1).read_to_end(&mut out)?;
+            if out.len() as u64 > MAX_UNPACKED { return Err(io::Error::new(io::ErrorKind::InvalidData, "unpacks to over 1 GiB")); }
             Ok(out)
         }
         r => r,

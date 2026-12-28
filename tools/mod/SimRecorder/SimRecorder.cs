@@ -473,7 +473,7 @@ public class Scenario
     public string menu { get; set; } = "";
     public List<double> menu_shots { get; set; } = new() { 1, 2, 4 };
     /// Objects to press one second after the menu opens, by GameObject name (its Button's
-    /// onClick, else its Toggle switched on), in order, half a second apart.
+    /// onClick, else its Toggle switched on), in order, half a second apart ("boss:<n>": a boss of the boss screen's list).
     public List<string> menu_clicks { get; set; } = new();
     /// Performance run: once `perf_after` frames are recorded (towers placed, upgrades and the
     /// paragon investment done), every patch of this mod comes off (each patched call crosses into
@@ -2996,6 +2996,14 @@ public class Recorder : MelonMod
             if (clicked < Sc.menu_clicks.Count && t >= 1 + 0.5 * clicked)
             {
                 var name = Sc.menu_clicks[clicked++];
+                // "boss:<BossType>": that boss chosen in the boss screen's list (BossSelectPanel; its OKButton takes it).
+                if (name.StartsWith("boss:"))
+                {
+                    var pick = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.DailyChallenge.BossSelectPanel>();
+                    if (pick != null) pick.SelectBoss((Il2CppAssets.Scripts.Data.Boss.BossType)int.Parse(name.Substring(5)));
+                    LoggerInstance.Msg($"menu click {name}: {(pick != null ? "chosen" : "no list")}");
+                    continue;
+                }
                 var go = GameObject.Find(name);
                 if (go == null)
                     foreach (var tr in UnityEngine.Object.FindObjectsOfType<Transform>())

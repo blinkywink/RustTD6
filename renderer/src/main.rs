@@ -139,6 +139,8 @@ mod determinism_tests;
 #[cfg(test)]
 mod fuzz_inputs;
 #[cfg(test)]
+mod mod_hostile_tests;
+#[cfg(test)]
 mod mod_json_examples_tests;
 #[cfg(test)]
 mod save_compat_tests;
@@ -188,6 +190,7 @@ mod continue_popup;
 mod coop_defeat;
 mod tower_xp;
 mod perf_overlay;
+mod wide_view;
 
 use game::{FPS, Game};
 use hud::Hud;
@@ -927,10 +930,10 @@ type SoloChallenge = (String, rrbtd6_coop::Challenge, Vec<String>);
 /// Monkey Knowledge, and its own mods replace the player's (`forced`: none of the player's either).
 fn solo_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str, challenge: Option<&SoloChallenge>, forced: bool) -> data::GameData {
     let mods = match challenge.filter(|s| !s.2.is_empty()) {
-        Some(s) => modding::match_packages(root, &s.2, &s.1.mod_settings).unwrap_or_else(|e| { eprintln!("Challenge mods not applied: {e}"); Vec::new() }),
+        Some(s) => modding::match_packages(root, &s.2, &s.1.mod_settings).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); Vec::new() }),
         None => Vec::new(),
     };
-    let shared = modding::room_json(json, &mods).unwrap_or_else(|e| { eprintln!("Challenge mods invalid: {e}"); None });
+    let shared = modding::room_json(json, &mods).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); None });
     game_data_for(root, shared.as_deref().unwrap_or(json), hero, map, true, mods.is_empty() && !forced, challenge.map(|s| (s.0.as_str(), s.1.disable_mk)))
 }
 /// A solo match's disablePowers rule.
@@ -953,7 +956,7 @@ fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &s
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
     let effects = trophy_cosmetics::tower_effects(root);
     let models = modding::local_models(root, json, own_mods, effects.is_some()).unwrap_or_else(|error| {
-        eprintln!("Content mods not applied: {error}");
+        shader_guard::toast(format!("Mods not applied: {error}"));
         None
     });
     let mut d = match models {
@@ -975,6 +978,7 @@ fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &s
         }
     }
     mod_runtime::load_modules(&modding::directory(root), &mut d.mod_scripts);
+    boss_event::dress_wave_bosses(root, &mut d);
     // (Mod shaders, presentation only: a shader-only mod doesn't go through the content compile, so the
     // game data stays exactly as it was. A compiled content mod already carries them.)
     if local_mods && d.mod_shaders.is_empty() { d.mod_shaders = modding::shader_decls(root); }
@@ -2495,6 +2499,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut mod_capture=mod_input::Capture::default();
     // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
     let mut mod_view=mod_camera::View::default();
+    let mut wide=wide_view::WideView::new();
     // SPIKE: the mod presentation layer (`mod_present`).
     let mut mod_present=mod_present::Layer::default();
     let mut present_from: Option<u32> = None;
@@ -2959,7 +2964,7 @@ const VINE_END_FRAMES: i32 = 23;
             let root_buf = beside.filter(|d| d.join("game/bosses.json").is_file()).unwrap_or(built);
             let root = root_buf.as_path();
             game.boss_game = Some(crate::game::BossGame {
-                family, elite, spawn_rounds, current: None,
+                family, elite, spawn_rounds, current: None, challenge: true,
                 tiers: std::sync::Arc::new(boss_logic::load(root)),
                 curves: std::sync::Arc::new(boss_logic::load_curves(root)),
                 minions: std::sync::Arc::new(boss_logic::load_minions(root)),
@@ -3229,7 +3234,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let no_knowledge=mk.is_err();let mk=mk.unwrap_or_default();
                 let plain=if mk.is_none(){game_text(&worker_root)}else{String::new()};
                 let base=mk.as_deref().map(|s|s.as_str()).unwrap_or(&plain);
-                let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
+                let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{shader_guard::toast(format!("Room mods not applied: {error}"));None}};
                 // (Co-op: the data without the player's own hero, the same on every player's
                 // machine; the hero goes into the shop after (Game::coop_local_hero).)
                 let mut loaded=if worker_local{solo_data(&worker_root,base,worker_hero.as_deref(),&worker_map,worker_solo.as_ref(),worker_forced)}
@@ -3269,7 +3274,7 @@ const VINE_END_FRAMES: i32 = 23;
                         "place"=>for (i,entry) in v.split(',').enumerate() {
                             let (name,at)=entry.split_once('@').map_or((entry,None),|(n,p)|(n,p.split_once(':').and_then(|(x,y)|Some([x.parse::<f32>().ok()?,y.parse::<f32>().ok()?]))));
                             let (name,level)=name.split_once('^').map_or((name,0u8),|(n,l)|(n,l.parse().unwrap_or(0)));
-                            let (name,code)=name.split_once('-').unwrap_or((name,""));
+                            let (name,code)=name.rsplit_once('-').filter(|(_,c)|c.len()==3&&c.bytes().all(|b|b.is_ascii_digit())).unwrap_or((name,""));
                             let Some(def)=game.tower_defs.iter().position(|(x,_)|x==name.trim()) else{continue};
                             if let Some(at)=at {
                                 if !game.place(def,at){eprintln!("autotest: {name} not placed at {at:?}");continue;}
@@ -3298,6 +3303,9 @@ const VINE_END_FRAMES: i32 = 23;
                                 game.towers[0].paragon=Some((d.clamp(1,100),std::sync::Arc::new(game.paragon_tier(&base,d.clamp(1,100)))));
                             }
                             eprintln!("autotest: front game paragon {bought} degree {d}");
+                        },
+                        "spawn"=>for name in v.split(',') {
+                            if !game.debug_spawn(name.trim(),1,0.0){eprintln!("autotest: {name} not spawned");}
                         },
                         "paths"=>for t in 0..game.towers.len() {
                             for path in v.bytes().filter_map(|b|b.checked_sub(b'0').map(usize::from)).filter(|&p|p<3) {
@@ -4224,7 +4232,14 @@ const VINE_END_FRAMES: i32 = 23;
             let (a, b) = v.split_once(',')?;
             Some([a.parse().ok()?, b.parse().ok()?])
         });
-        let cam = render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh);
+        if game::world::scale() != 1.0 {
+            // A larger world (a mod's `world` edit): the wheel and the middle button move over it.
+            let (mx, my) = mouse_position();
+            let spot = mod_spot(hud.as_ref(), &view, &wide.camera(vw, vh), view3d, vw, vh, mx, my);
+            wide.update(spot.over_map.then_some(spot.at), hud::wheel_notches());
+        }
+        let stock_cam = || if game::world::scale() != 1.0 { wide.camera(vw, vh) } else { render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh) };
+        let cam = stock_cam();
         // A mod camera (`mod_camera`): this player's, as last frame showed it (the input below
         // picks what was seen); re-posed after the steps for drawing. Without one, the stock
         // camera as before.
@@ -4476,7 +4491,7 @@ const VINE_END_FRAMES: i32 = 23;
             // The Pause hotkey (HotkeysData.Default: BackQuote); Escape stays the back key above.
             open_menu = Some(menus::Menu::Pause);
         }
-        if is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) {
+        if is_key_pressed(KeyCode::Escape) || wide.right_click() {
             placing = None;
         }
         let preview=late_tower.filter(|(_,frame)|late_preview&&frames>=frame.saturating_sub(8)&&frames<*frame);
@@ -4522,27 +4537,27 @@ const VINE_END_FRAMES: i32 = 23;
         }
         picking = picking.filter(|&t| t < game.towers.len() && placing.is_none());
         // SECTION: click with something picked: Geraldo's items, powers, removables
-        if picking.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right)) {
+        if picking.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click()) {
             picking = None;
         }
-        if ability_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
+        if ability_pick.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click() || placing.is_some()) {
             ability_pick = None;
         }
         pet_pick = pet_pick.filter(|&(id, slot)| placing.is_none() && game.towers.iter().position(|t| t.id == id).is_some_and(|t| game.pet_move_state(t, slot).is_some()));
-        if pet_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right)) {
+        if pet_pick.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click()) {
             pet_pick = None;
         }
         merge_pick = merge_pick.filter(|(id, _, _)| placing.is_none() && game.towers.iter().any(|t| t.id == *id));
-        if merge_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right)) {
+        if merge_pick.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click()) {
             merge_pick = None;
         }
-        if item_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
+        if item_pick.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click() || placing.is_some()) {
             item_pick = None;
         }
-        if power_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
+        if power_pick.is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click() || placing.is_some()) {
             power_pick = None;
         }
-        if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
+        if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && (is_key_pressed(KeyCode::Escape) || wide.right_click() || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
             game.mod_cancel_pick(game.mod_view_slot());
         }
         if let Some(req) = game.mod_runtime.pick_for(game.mod_view_slot()).cloned().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
@@ -4750,8 +4765,8 @@ const VINE_END_FRAMES: i32 = 23;
                 0 if !on_place_btn && mouse_world[0] < 1e8 => place_at = cursor,
                 1 => {
                     // Constants.worldXMin/Max, worldZMin/Max.
-                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-150.0, 150.0);
-                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
+                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-game::world::x(), game::world::x());
+                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-game::world::z(), game::world::z());
                 }
                 _ => {}
             }
@@ -5170,7 +5185,7 @@ const VINE_END_FRAMES: i32 = 23;
                         game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
                     if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
         } else { None };
-        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
+        let cam = match mod_pose { Some(p) => p.camera(&stock_cam()), None => cam };
         if mod_cams || mod_pose.is_some() {
             fx::set_camera(&cam);
             fx::set_now(Some(shader_time_0.map_or(map_motion_clock, |t| (t + game.sim_elapsed as f64 / 60.0) as f32)));
@@ -5234,7 +5249,7 @@ const VINE_END_FRAMES: i32 = 23;
                         extra_models.insert(name.clone(), prefetch.load(&extra_dir));
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     for m in [&s.spec.base, &s.spec.model].into_iter().flatten() {
                         if !sub_models.contains_key(m) {
                             sub_models.insert(m.clone(), prefetch.load(&root.join("models").join("subtowers").join(m)));
@@ -5278,10 +5293,17 @@ const VINE_END_FRAMES: i32 = 23;
             // Tier/skin art above is the real display. Load base fallback art only
             // when that display is unavailable, preserving the original fallback.
             for i in 0..game.towers.len(){
-                let t=&game.towers[i];if t.sub.is_some(){continue;}
+                let t=&game.towers[i];if t.sub.as_ref().is_some_and(|s|!s.spec.squad){continue;}
                 let ready=tier_index[t.def].get(&model_keys(&game,t,&tier_index[t.def]).0)
                     .and_then(|dir|tier_anims.get(&(t.def,dir.clone()))).is_some_and(|m|m.is_some());
                 if keep_fallback_models||!ready{ensure_tower!(game.towers[i].def);}
+            }
+            if let Some(d)=placing.filter(|&d|game.tower_tiers[d].as_ref().is_some_and(|t|t.squad.is_some())){
+                for (o,tiers,_) in game.in_hand(d,[0.0;2]){
+                    if let Some(dir)=tier_index[o].get(&tiers)&&!tier_anims.contains_key(&(o,dir.clone())){
+                        tier_anims.insert((o,dir.clone()),prefetch.load(&mod_assets::tier(&root,game.tower_model(o),dir)));
+                    }
+                }
             }
             if let Some(d)=placing{
                 let ready=in_hand(&game,&tier_index[d],d,placing_insta)
@@ -5429,7 +5451,13 @@ const VINE_END_FRAMES: i32 = 23;
             // The grass and the ground first, the towers' shadows over them whatever their height, then the rest of the map.
             let map_split = map_model.as_ref().is_some_and(|m| m.has_below());
             if let Some(m) = &map_model {
+                // (A larger world: the map's model, made at the game's size, through a camera as much
+                // smaller.)
+                let big = game::world::scale();
+                let through = |by: f32| wide_view::shrunk(&cam, by, view_rt.as_ref().filter(|_| scaled).map(|r| r.0.clone()), world_viewport);
+                if big != 1.0 { set_camera(&through(big)); }
                 m.draw_map(world_viewport, map_split.then_some(true));
+                if big != 1.0 { set_camera(&through(1.0)); }
             }
             if let Some(p) = custom_props.as_mut() {
                 p.draw(&shaders, outline_scale);
@@ -5438,7 +5466,7 @@ const VINE_END_FRAMES: i32 = 23;
             frame_parts::tag("towers");
             // Big / Small Monkeys (Extras) and our Monkey Size: Tower.SetGlobalScale (VERIFIED-DECOMP
             // @0x180d13be0) scales each tower's display by GameModel.globalTowerScale. Display only.
-            anim::set_display_scale(adv.tower_scale);
+            anim::set_display_scale(adv.tower_scale * game::world::monkey_size());
             let mod_visuals = mod_visual::active(&game);
             // ParagonTower.SetTowerActive (Steam build @0xd53930): a Paragon not yet active (its
             // purchase playing) has its display scaled to zero, shadow and attack displays with it
@@ -5460,7 +5488,7 @@ const VINE_END_FRAMES: i32 = 23;
                     });
                 }
             }
-            let hidden = |t: &game::Tower| (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
+            let hidden = |t: &game::Tower| game.tower_tiers[t.def].as_ref().is_some_and(|tt| tt.squad.is_some()) || (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
             // (Only the tower and attack displays wait: the shadow is its own display.)
             let revealing = |t: &game::Tower| reveal_left.get(&(t.id, t.def)).is_some_and(|&left| left > 0.0);
             // Tower ground shadows, under the range circles.
@@ -5614,7 +5642,12 @@ const VINE_END_FRAMES: i32 = 23;
                 let g = if n > 0 { p.spec.pierce_sprites.get((p.pierce.ceil() as usize).clamp(1, n) - 1) } else { p.spec.display.as_ref() };
                 g.and_then(|g| proj_index.get(g)).is_some_and(|n| matches!(proj_displays.get(n), Some(ProjDisplay::Mesh(m)) if m.solid()) && sorting.get(n).is_some_and(|s| s.layer == 0))
             };
-            let mut shots: Vec<(u8, i32, &game::Projectile)> = game.projectiles.iter().filter(|p| proj_tints.is_empty() || !proj_tints.contains_key(&p.uid)).filter(|p| first(p) == $first).map(|p| {
+            // (A mod's larger map: whole squads strew so many caltrops and spikes that the road turns grey, so only one
+            // in three is drawn. Display only.)
+            let crowd_litter = |p: &game::Projectile| {
+                game::world::scale() != 1.0 && p.uid % 3 != 0 && p.spec.display.as_deref().is_some_and(|d| d == "8ab0e3fbb093a554d84a85e18fe2acac" || d == "a586129ee1639984fba17d9f8716afff")
+            };
+            let mut shots: Vec<(u8, i32, &game::Projectile)> = game.projectiles.iter().filter(|p| proj_tints.is_empty() || !proj_tints.contains_key(&p.uid)).filter(|p| first(p) == $first).filter(|p| !crowd_litter(p)).map(|p| {
                 if old_order {
                     return (5, 0, p);
                 }
@@ -5845,7 +5878,7 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw_shadow([pos[0], 0.0, pos[1]], std::f32::consts::PI - heading.to_radians());
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     if let Some(m) = s.spec.base.as_ref().and_then(|b| sub_models.get(b)).and_then(|m| m.as_ref()) {
                         m.draw_shadow([t.pos[0], 0.0, t.pos[1]], std::f32::consts::PI);
                     }
@@ -5881,11 +5914,14 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let model=in_hand(&game,&tier_index[def],def,placing_insta).and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
+            let in_hand_now = placing.filter(|_| in_map || place_mode != 0).map(|def| game.in_hand(def, place_at)).unwrap_or_default();
+            let snap_one = snap_ghost.filter(|_| in_hand_now.len() == 1);
+            for (def, tiers, place_at) in in_hand_now.iter().cloned() {
+                let in_hand=if in_hand_now.len()==1 { in_hand(&game,&tier_index[def],def,placing_insta) } else { tier_index[def].get(&tiers).or(tier_index[def].get("100")) };
+                let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
                 if let Some(m) = model.or(tower_anims[def].as_ref()) {
                     m.draw_shadow([place_at[0], 0.0, place_at[1]], std::f32::consts::PI);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_shadow([g[0], 0.0, g[1]], std::f32::consts::PI);
                     }
                 }
@@ -5893,7 +5929,11 @@ const VINE_END_FRAMES: i32 = 23;
             render3d::set_shadows_over(false);
             if let (Some(m), true) = (&map_model, map_split) {
                 frame_parts::tag("map");
+                let big = game::world::scale();
+                let through = |by: f32| wide_view::shrunk(&cam, by, view_rt.as_ref().filter(|_| scaled).map(|r| r.0.clone()), world_viewport);
+                if big != 1.0 { set_camera(&through(big)); }
                 m.draw_map(world_viewport, Some(false));
+                if big != 1.0 { set_camera(&through(1.0)); }
                 frame_parts::tag("towers");
             }
             // Co-op: while a tower is being placed, the division's placement areas lie on the
@@ -6160,7 +6200,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 // SECTION: each tower drawn: sentries and other sub-towers
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     // The stand keeps its placement facing; the turret turns to aim.
                     // (A circling sub-tower, the Wizard Lord Phoenix: its rotation is its flight
                     // direction, game.rs circle_subs; the display follows the tower's rotation.)
@@ -7284,7 +7324,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // (game y; the clone's y is flipped).
                     if let Some((name, life)) = &fx.degree_text {
                         fx_tag += 1;
-                        let at = [s.at[0].clamp(-150.0 + 20.0, 150.0 - 20.0), s.at[1].min(116.0 - 50.0)];
+                        let at = [s.at[0].clamp(20.0 - game::world::x(), game::world::x() - 20.0), s.at[1].min(game::world::z() - 50.0)];
                         // (Scene.PresentText: a sprite display too.)
                         if particles.spawn_display(name, [at[0], 0.0, at[1]], 1.0, 0.0, true, Some(fx_tag)) {
                             particles.set_text(fx_tag, &s.degree.to_string());
@@ -7308,7 +7348,8 @@ const VINE_END_FRAMES: i32 = 23;
                     alive.insert(t.id);
                     let key = model_keys(&game, t, &tier_index[t.def]).0;
                     let mut want: Vec<String> = Vec::new();
-                    if t.sub.is_none() && t.paragon.is_none() {
+                    // (Of a squad's members only the officers and leaders: a hundred glowing darts is too much.)
+                    if t.sub.as_ref().is_none_or(|s| s.spec.squad && t.tiers.iter().any(|&n| n >= 4)) && t.paragon.is_none() {
                         // (A model exported with its joints' matrices carries its effects below.)
                         let dirs = tier_index[t.def].get(&key).into_iter().chain(attack_displays(&attack_index[t.def], &key).map(|(d, _, _)| d));
                         let attached = |d: &String| tier_anims.get(&(t.def, d.clone())).and_then(|m| m.as_ref()).is_some_and(|m| m.has_attach());
@@ -7665,7 +7706,7 @@ const VINE_END_FRAMES: i32 = 23;
             if menu.is_none() || live_menu {
                 particles.effects_scale = adv.effects_scale;
                 // (An autotest advances a fixed 1/60 s a frame, so its shots line up with 60 fps recordings.)
-                let clock_dt = if autotest.is_some() && !bench_play && !coop_play::on() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
+                let clock_dt = if autotest.is_some() && !bench_play && !coop_play::on() && std::env::var_os("RRBTD6_REAL_FX").is_none() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
                 particles.sim_step = game.sim_elapsed;
                 for p in &game.projectiles {
                     particles.note(|| {
@@ -8047,7 +8088,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // (VERIFIED-DECOMP @0x1812f2300) takes GameModel.globalBossBloonScale for an isBoss or
                 // Miniboss-tagged bloon, else globalBloonScale (MOAB-class included). Display only.
                 let size = if d.is_boss || d.tags.iter().any(|t| t == "Miniboss") { adv.boss_scale } else { adv.bloon_scale };
-                let size = if b.boss_off { size * game.flight_scale(b.id) } else { size };
+                let size = if b.boss_off { size * game.flight_scale(b.id) } else { size } * d.drawn.unwrap_or(1.0);
                 anim::set_display_scale(size);
                 // Consecutive MOAB-class bloons draw as GPU instances (instanced.rs); anything
                 // else drawn here ends the run first, keeping the painter's order. One with an
@@ -8585,21 +8626,22 @@ const VINE_END_FRAMES: i32 = 23;
                     eprintln!("autotest: tech link on tower {i}");
                 }
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let dir = in_hand(&game, &tier_index[def], def, placing_insta).cloned();
+            let squad_in_hand = in_hand_now.len() > 1;
+            for (def, tiers, place_at) in in_hand_now {
+                let dir = if squad_in_hand { tier_index[def].get(&tiers).or(tier_index[def].get("100")).cloned() } else { in_hand(&game, &tier_index[def], def, placing_insta).cloned() };
                 if let Some(m) = dir.and_then(|dir| tier_anims.get_mut(&(def, dir))).and_then(|m| m.as_mut()).or(tower_anims[def].as_mut()) {
                     let idle = m.idle_clip();
                     // InputManager.CreateTowerGraphicsAsync scales the tower in hand by the same
                     // Big / Small Monkeys factor (ProfileModel reads there too).
-                    anim::set_display_scale(adv.tower_scale);
+                    anim::set_display_scale(adv.tower_scale * game::world::monkey_size());
                     m.draw(&shaders, idle, get_time() as f32, [place_at[0], 0.0, place_at[1]], std::f32::consts::PI, outline_scale, false, None);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw(&shaders, idle, get_time() as f32, [g[0], 0.0, g[1]], std::f32::consts::PI, outline_scale, false, None);
                     }
                     anim::set_display_scale(1.0);
                 } else if let Some(m) = &tower_models[def] {
                     m.draw_at([place_at[0], 0.0, place_at[1]], std::f32::consts::PI, &mut scratch);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_at([g[0], 0.0, g[1]], std::f32::consts::PI, &mut scratch);
                     }
                 }
@@ -8607,7 +8649,7 @@ const VINE_END_FRAMES: i32 = 23;
             // SECTION: clocks move on; Glaive Lord's glaives
             // (The clock the models drawn this frame go by moves on after them.)
             if menu.is_none() || live_menu {
-                let clock_dt = if autotest.is_some() && !bench_play && !coop_play::on() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
+                let clock_dt = if autotest.is_some() && !bench_play && !coop_play::on() && std::env::var_os("RRBTD6_REAL_FX").is_none() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
                 map_motion_clock += clock_dt * speed as f32;
                 anim::set_spin_clock(map_motion_clock);
                 anim::ROUND_RUNS.store(game.round_active, std::sync::atomic::Ordering::Relaxed);

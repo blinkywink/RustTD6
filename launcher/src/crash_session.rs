@@ -110,7 +110,6 @@ pub fn synthesize(install: &Path, why: &str) -> String {
     });
     text = text.replacen(crash_report::FIRST_LINE, "RustTD6 crash report (made by the launcher: the game left none). It stays on this computer unless you send it.", 1);
     text.replace("log (setup.log couldn't be read)", "log: none")
-        .replace("last ", "last ")
         .replace("log lines (setup.log):", "game log lines:")
 }
 

@@ -33,7 +33,7 @@ fn killed_while_saving_every_file_is_still_whole() {
             .env("RRBTD6_TEST_KILLED_SAVES", &root)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
         let first = std::time::Instant::now();
-        // (Its second time round: the profile's backup is made then.)
+        // (The profile's backup is the last of the files to appear: the second time around.)
         while !root.join("local-profile.backup.json").exists() && first.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -43,7 +43,7 @@ fn killed_while_saving_every_file_is_still_whole() {
         child.wait().unwrap();
         assert!(saved_games::open(&root, "map").unwrap().unwrap().round > 0);
         for file in ["settings.json", "local-profile.json", "local-profile.backup.json", "community_favourites.json"] {
-            let bytes = std::fs::read(root.join(file)).unwrap_or_else(|e| panic!("{file} after kill {run}: {e}"));
+            let bytes = std::fs::read(root.join(file)).unwrap();
             serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|e| panic!("{file} after kill {run}: {e}"));
         }
     }
@@ -156,5 +156,36 @@ fn a_newer_versions_profile_keeps_what_this_version_does_not_know() {
     crate::local_profile::write(&root, &profile).unwrap();
     let saved: Value = serde_json::from_slice(&std::fs::read(root.join("local-profile.json")).unwrap()).unwrap();
     assert_eq!((&saved["wins"], &saved["future_level"], &saved["future_medals"]), (&json!(6), &json!(12), &json!({"Logs": [1, 2]})));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Not run by itself: a player's own files (a copy of them) in RRBTD6_CHECK_ROOT. Every save opens,
+/// writes and reads back the same, and the profile keeps every value it had.
+#[test]
+#[ignore]
+fn a_players_own_saves_and_profile_are_kept() {
+    let from = std::path::PathBuf::from(std::env::var("RRBTD6_CHECK_ROOT").unwrap());
+    let root = folder("own");
+    let mut saves = 0;
+    for entry in std::fs::read_dir(saved_games::dir(&from)).unwrap().flatten() {
+        let Some(key) = entry.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_owned) else { continue };
+        if key.ends_with(".damaged") { continue; }
+        let save = match saved_games::open(&from, &key) {
+            Ok(Some(s)) => s,
+            other => panic!("{key}: {:?}", other.map(|_| ())),
+        };
+        let began = std::time::Instant::now();
+        saved_games::write_as(&root, &key, &save).unwrap();
+        println!("SAVE {key} {} KiB written in {:?}", entry.metadata().unwrap().len() / 1024, began.elapsed());
+        assert!(saved_games::open(&root, &key).unwrap().unwrap() == save, "{key} reads back the same");
+        saves += 1;
+    }
+    let before: Value = serde_json::from_slice(&std::fs::read(from.join("local-profile.json")).unwrap()).unwrap();
+    let profile: crate::local_profile::Profile = serde_json::from_value(before.clone()).unwrap();
+    crate::local_profile::write(&root, &profile).unwrap();
+    let after: Value = serde_json::from_slice(&std::fs::read(root.join("local-profile.json")).unwrap()).unwrap();
+    let lost: Vec<_> = before.as_object().unwrap().iter().filter(|(k, v)| after.get(k.as_str()) != Some(v)).map(|(k, _)| k.clone()).collect();
+    println!("SAVES {saves}; profile values changed or lost: {lost:?}");
+    assert!(lost.is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }
