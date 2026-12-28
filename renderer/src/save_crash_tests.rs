@@ -33,7 +33,8 @@ fn killed_while_saving_every_file_is_still_whole() {
             .env("RRBTD6_TEST_KILLED_SAVES", &root)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
         let first = std::time::Instant::now();
-        while !root.join("community_favourites.json").exists() && first.elapsed().as_secs() < 20 {
+        // (Its second time round: the profile's backup is made then.)
+        while !root.join("local-profile.backup.json").exists() && first.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         std::thread::sleep(std::time::Duration::from_micros(20_000 + run * 1_733));
@@ -42,7 +43,7 @@ fn killed_while_saving_every_file_is_still_whole() {
         child.wait().unwrap();
         assert!(saved_games::open(&root, "map").unwrap().unwrap().round > 0);
         for file in ["settings.json", "local-profile.json", "local-profile.backup.json", "community_favourites.json"] {
-            let bytes = std::fs::read(root.join(file)).unwrap();
+            let bytes = std::fs::read(root.join(file)).unwrap_or_else(|e| panic!("{file} after kill {run}: {e}"));
             serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|e| panic!("{file} after kill {run}: {e}"));
         }
     }
