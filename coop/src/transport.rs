@@ -678,6 +678,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // (A bad one is ignored, not the end of the room; a differing digest marks it.)
                             flow.rejoining(slot);
                             for (frame,digest) in acks{let _=flow.ack(slot,frame,digest);}
+                            // (Who is away, itself included until it has caught up: if this host goes now, it isn't the next one.)
+                            let _=tx.try_send(Wire::Away((0..MAX_PLAYERS as u8).filter(|&s|s!=me&&(flow.is_away(s)||flow.catching_up(s))).collect()));
                             peers.push(Peer{slot,generation,tx,cursor:Some(next_frame.max(1)),heard:Instant::now(),wanted:None,state:None});
                             Ok((slot,generation,state.room.clone(),key))
                         },_=>Err("Invalid join request".into()),
@@ -972,6 +974,10 @@ async fn join_host(found:Found,me:u8,key:String,secret:String,flow:&match_flow::
 /// Seconds the host may be unreachable before the next player takes the match over, and the
 /// takeover's wait for the others to come back before frames go on.
 const TAKEOVER_AFTER:Duration=Duration::from_secs(3);
+/// How long the players after it wait for the next host to take the match over before it is the turn of the one
+/// after it: two players can go at the same moment (one house's network), or the new host right after the old.
+/// (A host that crashed is noticed after HOST_SILENT, checked and taken over from within this.)
+const SUCCESSOR_TIME:Duration=Duration::from_secs(10);
 /// What a fresh connection finds when the host stopped answering.
 #[derive(Debug,PartialEq,Eq)]
 enum HostCheck{
@@ -1318,10 +1324,11 @@ impl GuestState{
         self.acks.push_back((frame,digest));while self.acks.len()>4*IN_FLIGHT{self.acks.pop_front();}
         true
     }
-    /// Who hosts once the host is gone: the lowest player still in the match and connected.
+    /// Who hosts once the host is gone: the lowest player still in the match and connected. Not this one while
+    /// it is still getting the frames it missed: the match would go back to where it is. With nobody else, it is.
     fn successor(&self)->Option<u8>{
         let start=self.start.as_ref()?;
-        start.room.players.iter().map(|p|p.slot).filter(|&s|s!=self.host&&!self.left[s as usize]&&(s==self.slot||!self.away.contains(&s))).min()
+        start.room.players.iter().map(|p|p.slot).filter(|&s|s!=self.host&&!self.left[s as usize]&&!self.away.contains(&s)).min().or(Some(self.slot))
     }
     /// Whom to ask for the match, the `nth` time (from 1): the player expected to host, and every second time another
     /// one, in turn (every third came too late for the RECONNECT_ATTEMPTS when a first try failed at once). Who was away when the host went isn't the same for everyone: a player who had just come back
@@ -1529,7 +1536,9 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                 // (Up later than `online` waits for it counts too.)
                 if iroh::Watcher::get(&mut endpoint.home_relay_status()).iter().any(|r|r.is_connected()){relayed.store(true,Ordering::Relaxed);}
                 let mut check:Option<HostCheckTask>=None;let mut gone=false;let mut asked=0;
-                while dropped.elapsed()<Duration::from_secs(RECONNECT_ATTEMPTS as u64+10){
+                // The player expected to host, and since when; and how many of them never did.
+                let mut expected:Option<(u8,Instant)>=None;let mut passed_over=0;
+                while dropped.elapsed()<Duration::from_secs(RECONNECT_ATTEMPTS as u64+10)+SUCCESSOR_TIME*passed_over{
                     attempt+=1;emit(events,Event::Reconnecting(attempt));
                     // Drain any already-queued game inputs/acks before building the rejoin message.
                     while let Ok(command)=commands.try_recv(){
@@ -1543,8 +1552,14 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                     // (LAN, relays blocked) can't tell, and hosts as before: two matches that went
                     // on apart come back together (find_host, rebase).
                     let host_gone=st.host_left||dropped.elapsed()>=TAKEOVER_AFTER;
+                    // (It went too, at the same time or just after: the next one's turn.)
+                    if let Some((s,since))=expected&&host_gone&&s!=st.slot&&since.elapsed()>=SUCCESSOR_TIME&&!st.away.contains(&s){
+                        debug!("slot {s} doesn't host either");st.away.push(s);passed_over+=1;
+                    }
                     let successor=st.successor();let mine=successor==Some(st.slot);
-                    let sure=st.host_left||gone||!relayed.load(Ordering::Relaxed);
+                    if host_gone&&expected.map(|e|e.0)!=successor{expected=successor.map(|s|(s,Instant::now()));}
+                    // (Nobody answers: whose network is it? As when the host just stopped.)
+                    let sure=(st.host_left&&passed_over==0)||gone||!relayed.load(Ordering::Relaxed);
                     if host_gone&&mine&&sure{return take_over(endpoint,st,invite.token.clone(),commands,events);}
                     if mine&&!sure&&check.is_none(){check=Some(HostCheckTask::start(endpoint,options.force_relay,invite.endpoint).await);}
                     let next=successor.filter(|&s|s!=st.slot&&host_gone&&(st.host_left||attempt%2==0)).map(|s|{asked+=1;st.host_to_ask(s,asked)}).and_then(|s|st.invite_of(s,&invite.token).map(|i|(i,s)));
@@ -2531,6 +2546,54 @@ mod tests{
         assert!(!seats[0].hosting);
         assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
         same_frames(&mut seats);
+    }
+
+    /// The first two players go one way or the other, the second at once or once it hosts: the rest play on together.
+    fn the_first_two_go(players:usize,leave:bool,once_it_hosts:bool){
+        let mut seats=table(players);
+        play(&mut seats,players,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        let go=|s:&mut Seat|if leave{s.client=None}else{s.client_gone()};
+        go(&mut seats[0]);
+        if once_it_hosts{play(&mut seats[1..],players,40,"the first takeover",|s|s[0].hosting);}
+        go(&mut seats[1]);
+        let rest=&mut seats[2..];let at=rest.iter().map(|s|s.frames).max().unwrap();
+        play(rest,players,60,"the rest playing on",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=at+20));
+        assert!(rest.iter().all(|s|s.ended.is_none()),"{:?}",rest.iter().map(|s|&s.ended).collect::<Vec<_>>());
+        assert_eq!(rest.iter().filter(|s|s.hosting).count(),1);
+        same_frames(rest);
+    }
+    /// The host leaves and the player who would host next leaves with it: the others asked only that one to host,
+    /// and were out of the match after 30 s.
+    #[test]
+    fn two_players_leaving_at_once_leave_the_others_their_match(){
+        std::thread::scope(|s|for players in [3,4]{for leave in [true,false]{s.spawn(move||the_first_two_go(players,leave,false));}});
+    }
+    /// The new host leaves as soon as it hosts, before the others have come over to it.
+    #[test]
+    fn a_new_host_that_leaves_too_leaves_the_others_their_match(){
+        std::thread::scope(|s|for players in [3,4]{for leave in [true,false]{s.spawn(move||the_first_two_go(players,leave,true));}});
+    }
+    /// A player back in the match whose game still has frames to play doesn't host when the host leaves: with a
+    /// lower number than the others it did, from where it was, and the match went back there for everyone.
+    #[test]
+    fn a_player_still_catching_up_does_not_take_the_match_over(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        let ticket=seats[1].ticket.clone().unwrap();seats[1].client_gone();
+        play(&mut seats,3,30,"playing on without it",|s|s[0].away.last().is_some_and(|a|a==&[1])&&s[2].frames>=200);
+        // Back, and its game stands still at the first frames.
+        seats[1]=Seat::rejoin(ticket,"Guest 1");
+        play(&mut seats,3,30,"coming back",|s|s[1].running);
+        let mut back=std::mem::replace(&mut seats[1],Seat::new_empty());
+        seats[0].client=None;
+        let at=seats[2].frames;
+        play(&mut seats[2..],3,40,"the takeover",|s|s[0].hosting&&s[0].frames>=at+20);
+        assert_eq!(seats[2].ended,None);assert!(seats[2].resyncs.is_empty(),"the match didn't go back");
+        back.step(3);assert!(!back.took_over);
+        seats[1]=back;
+        play(&mut seats[1..],3,40,"both playing on",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=at+60));
+        assert!(seats[1..].iter().all(|s|s.ended.is_none()));
+        same_frames(&mut seats[1..]);
     }
 
     /// The host's game crashes and is back before the guest has taken over (2026-12-28, the night

@@ -313,6 +313,9 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   the match order from the frames it has, its own unsent inputs go in, and it hosts with the same
   invite token from its own address (`Event::Host`: the game advances the frames from then on). The
   others go there with their rejoin keys, checked against the room's hashes.
+- That player may be gone too (both left at once, or it left right after taking over). One that never
+  answers within 10 seconds (`SUCCESSOR_TIME`) is passed over and the next slot takes over. A player
+  still catching up counts as away for this: it gets the away list (`Wire::Away`) with its `Resume`.
 - A frame the old host sent that the new one never got: a rejoining player sends its last
   `IN_FLIGHT` frames (`Rejoin::ahead`) and the new host adopts the ones it lacks (`Flow::adopt`), only
   in the first 10 seconds while it holds the frames for the others to come back (so nobody can add
