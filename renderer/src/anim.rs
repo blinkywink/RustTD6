@@ -1540,7 +1540,8 @@ impl AnimModel {
                 frames: (a["frames"].as_u64().unwrap_or(1) as usize).max(1),
                 fps: a["fps"].as_f64().unwrap_or(60.0) as f32,
                 looping: a["loop"].as_bool().unwrap_or(false),
-                offset: a["offset"].as_u64().unwrap_or(0) as usize,
+                // (A clip of no frames at the very end shows the last one there is.)
+                offset: (a["offset"].as_u64().unwrap_or(0) as usize).min((frame_count as usize).saturating_sub(1)),
                 duration: a["duration"].as_f64().unwrap_or(1.0) as f32,
                 place: a["role"] == "place",
                 role: a["role"].as_str().unwrap_or("").to_string(),
@@ -1552,9 +1553,9 @@ impl AnimModel {
             eprintln!("model {}: no clips", dir.display());
             return None;
         }
-        // (A clip of no frames plays one, which may be past the last.)
-        if clips.iter().any(|c| (c.offset + c.frames) as u64 > frame_count) {
-            eprintln!("model {}: a clip has no frames", dir.display());
+        // (No frame at all: a clip plays at least one.)
+        if frame_count == 0 {
+            eprintln!("model {}: no frames", dir.display());
             return None;
         }
         // ("shadow": the first alone, exports before "shadows".)

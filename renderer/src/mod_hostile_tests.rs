@@ -223,6 +223,13 @@ fn a_models_files_cannot_ask_for_all_the_memory() {
     std::fs::write(model.join("anim_q.bin"), b"").unwrap();
     std::fs::write(model.join("meta.json"), meta(3, 0)).unwrap();
     assert!(!staged("no frames"));
+    // One at the end of an animation that has some doesn't stop the model loading.
+    std::fs::write(model.join("anim_q.bin"), [0u8; 3 * 10 * 2]).unwrap();
+    let mut m: Value = serde_json::from_str(&meta(3, 2)).unwrap();
+    m["anims"].as_array_mut().unwrap().push(json!({"name": "empty", "offset": 2, "frames": 0, "fps": 30, "loop": false, "duration": 0}));
+    std::fs::write(model.join("verts.bin"), [0u8; 3 * 8]).unwrap();
+    std::fs::write(model.join("meta.json"), m.to_string()).unwrap();
+    assert!(staged("an empty clip at the end"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -244,8 +251,6 @@ fn absurd_numbers_never_freeze_a_match() {
     for path in paths {
         for value in [json!(0), json!(-1), json!(1e-30), json!(4_000_000_000u32), json!(1e30)] {
             let what = format!("{path} = {value}");
-            if let Ok(only) = std::env::var("RRBTD6_ONLY") && !what.contains(&only) { continue; }
-            if std::env::var_os("RRBTD6_ONLY").is_some() { eprintln!("{what}"); }
             // (Whole numbers past i32 wrap, as the game's own do: only a debug build stops there.)
             if value.as_f64() > Some(1e9) && (path.ends_with("projectile/damage") || path.ends_with("projectile/speed")) { continue; }
             let edit = json!([{"op": "set", "path": path, "value": value}]);
@@ -262,7 +267,7 @@ fn impossible_counts_are_refused_and_the_mod_is_named() {
     let weapon = "/tower_tiers/Dart/tiers/000/attacks/0/weapons/0";
     for edit in [json!({"op": "set", "path": "/rounds/0/0/count", "value": 4_000_000_000u32}),
         json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Arc", "angle": 360, "count": 4_000_000_000u32}}),
-json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Single", "count": 90_000}})] {
+        json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Single", "count": 90_000}})] {
         let parse = |id: &str, content: Value| Manifest::parse(&mod_json(id, json!({"name": format!("Mod {id}"), "content": content}))).unwrap();
         let mods = [parse("a", json!([{"op": "set", "path": "/start/cash", "value": 100}])), parse("b", json!([edit])), parse("c", json!([]))];
         let e = in_time("counts", move || content::compile(&stand_in_json().to_string(), &mods.iter().collect::<Vec<_>>())).unwrap_err();
