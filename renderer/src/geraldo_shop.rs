@@ -81,6 +81,10 @@ impl GeraldoShop {
     }
 
     /// Shows / hides the shop (ShowSecondarySelectionMenu / HideSecondarySelectionMenu).
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn set_open(&mut self, open: bool) {
         if open != self.open {
             self.open = open;
@@ -102,6 +106,7 @@ impl Hud {
         self.geraldo.node.as_ref().is_some_and(|n| n.active && n.rect(ROOT).is_some_and(|r| r.contains(p)))
     }
 
+    /// Geraldo's shop panel; clicks go to `out`.
     pub(crate) fn draw_geraldo(&mut self, game: &Game, selected: Option<usize>, canvas_h: f32, s: f32, out: &mut Vec<Action>) {
         // (Only while the theme's Shop button has it shown, for the selected Geraldo: VERIFIED-DECOMP
         // TSMThemeGeraldo.OnButtonPress @0x180b91720; another selection starts with it hidden.)
@@ -178,10 +183,8 @@ impl Hud {
             let c = format!("{GRID}/Item{i}/Available");
             let (stock, ready, supported) = (game.item_stock(i), game.item_ready(i), game.item_supported(i));
             let cost = game.item_cost(i);
-            // The upgraded look ("...Plus") once the item's last level description applies.
-            let plus = format!("{}Plus", it.name);
-            let upgraded = level_desc(loc, &it.loc, level).1 > 0 && self.sprites.get(&plus).is_some();
-            n.set_sprite(&format!("{c}/StoreIcon"), Some(if upgraded { &plus } else { &it.name }));
+            let icon = item_icon(loc, it, level, |s| self.sprites.get(s).is_some());
+            n.set_sprite(&format!("{c}/StoreIcon"), Some(&icon));
             n.set_text(&format!("{c}/Quantity"), &format!("{stock}/{}", it.max));
             if let Some(img) = n.find_mut(&format!("{c}/Fillbar/Fill")).and_then(|f| f.img.as_mut()) {
                 img.fill_method = 0;
@@ -219,7 +222,10 @@ impl Hud {
         }
         // Info: the selected item's name and the description for Geraldo's level.
         let sel = self.geraldo.selected.filter(|i| shown.contains(i));
-        n.set_active(INFO, sel.is_some());
+        // (The description panel stays under the items, blank until one is selected: real 58.2.)
+        n.set_active(INFO, true);
+        n.set_text(&format!("{INFO}/ShopItemName"), "");
+        n.set_text(&format!("{INFO}/ShopItemDescription"), "");
         if let Some(i) = sel {
             let it = &items[i];
             n.set_text(&format!("{INFO}/ShopItemName"), &text(&format!("{} name", it.loc)).unwrap_or_else(|| crate::spaced(&it.name)));
@@ -233,12 +239,10 @@ impl Hud {
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
         draw_tree(n, parent, &mut ctx);
         // The item in hand follows the cursor: GeraldoShopMenuUi.StartPlacement (VERIFIED-DECOMP
-        // @0x180b7c960) hands InGameObjects.IconStart the card's StoreIcon sprite (the "...Plus"
+        // @0x180b7c960) hands InGameObjects.IconStart the card's StoreIcon sprite (the upgraded
         // one once upgraded).
         if let Some(i) = self.geraldo.armed {
-            let plus = format!("{}Plus", items[i].name);
-            let upgraded = level_desc(&self.menus.loc, &items[i].loc, level).1 > 0 && self.sprites.get(&plus).is_some();
-            let name = if upgraded { plus } else { items[i].name.clone() };
+            let name = item_icon(&self.menus.loc, &items[i], level, |s| self.sprites.get(s).is_some());
             if let Some(sp) = self.sprites.get(&name) {
                 let (mx, my) = mouse_position();
                 // (InGameObjects.prefab PowerIcon: a 200 x 200 Image, not aspect-preserved.)
@@ -251,6 +255,18 @@ impl Hud {
             }
         }
     }
+}
+
+/// The item's icon at Geraldo's level: each level that brings the item new text upgrades it, and
+/// the icon follows as far as the game has art for it ("...Plus", then "...Plus2": the old nails
+/// turn into the spiked ball at level 16).
+fn item_icon(loc: &std::collections::HashMap<String, String>, it: &crate::data::GeraldoItem, level: u32, mut has: impl FnMut(&str) -> bool) -> String {
+    let upgrades = (1..=level).filter(|l| loc.contains_key(&format!("{} description level {l}", it.loc))).count();
+    (1..=upgrades)
+        .rev()
+        .map(|k| if k == 1 { format!("{}Plus", it.name) } else { format!("{}Plus{k}", it.name) })
+        .find(|s| has(s))
+        .unwrap_or_else(|| it.name.clone())
 }
 
 /// "<loc> description level N" for the highest N reached (else "<loc> description"), and N.

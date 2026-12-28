@@ -16,6 +16,7 @@ py pz nx ny nz). Unity prefab space.
 """
 import glob
 import json
+import math
 import os
 import sys
 import zlib
@@ -39,9 +40,10 @@ _prefabs = PrefabIndex()
 _clips = ClipCopies()
 
 # Effect materials drawn with the game's own shader translated to GLSL (fx.rs), as maps do:
-# export_model.TRANSLATED plus the tower ones (Apex Plasma Master's APMLightning: a 2x2 atlas
+# export_model.TRANSLATED plus the tower ones (Desperado x5x / xx5's phantom fire: Molotov; Apex Plasma Master's APMLightning: a 2x2 atlas
 # flipbook). Their GLSL goes to local_extracted/shaders.
-ANIM_TRANSLATED = em.TRANSLATED | {"Lightning"}
+# (Cloud02: the fog Bloonarius comes out of.)
+ANIM_TRANSLATED = em.TRANSLATED | {"Lightning", "Shader Graphs/Molotov", "NinjaKiwi/BTD6/Cloud02"}
 _le = os.path.abspath(OUT)
 while os.path.basename(_le) != "local_extracted" and os.path.dirname(_le) != _le:
     _le = os.path.dirname(_le)
@@ -139,7 +141,7 @@ class StaticClip:
     """One-frame bind pose for prefabs without an animation controller."""
 
     def __init__(self, name):
-        self.name, self.start, self.stop, self.loop, self.events, self.bindings = name, 0.0, 0.0, True, [], []
+        self.name, self.start, self.stop, self.loop, self.events, self.bindings, self.generic_layout = name, 0.0, 0.0, True, [], [], []
 
     def pose(self, t):
         return {}
@@ -171,6 +173,10 @@ def container_clip(bundle_name, path):
 
 # RRBTD6_ANIM_INNER=1: only the clip players inside the prefab (inner.json, inner_anchor.bin, inner<k>/) and the nodes scripts turn (turns.json, turns_anchor.bin), beside a model exported before.
 INNER_ONLY = os.environ.get("RRBTD6_ANIM_INNER") == "1"
+
+# RRBTD6_ANIM_RIG=1 (bosses, export_boss_rig.py): the node tree, every clip's own curves and the whole Animator controller beside the model
+# (rig.json, rig.bin.zst): its layers are mixed when drawn. Parts that start switched off come too, where a clip or an event switches them on.
+RIG = os.environ.get("RRBTD6_ANIM_RIG") == "1"
 
 
 def frame_count(c):
@@ -206,10 +212,19 @@ def write_turns(turning, clips, remaps, world, T, top):
                 m = np.array(W[T[t["tid"]]["parent"]] if T[t["tid"]]["parent"] is not None else top)
                 m[:3, 3] = W[t["tid"]][:3, 3]
                 rows.append(m[:3, :4])
+                if "rps" in t["turn"]:
+                    up = T[t["tid"]]["parent"]
+                    g = W[T[up]["parent"]] if up is not None and T[up]["parent"] is not None else np.eye(4)
+                    t["turn"].setdefault("grand", []).append(round(math.degrees(math.atan2(g[0][2], g[2][2])), 4))
     np.stack(rows).astype("<f4").tofile(os.path.join(OUT, "turns_anchor.bin"))
     with open(os.path.join(OUT, "turns.json"), "w") as f:
         json.dump({"body_frames": len(rows) // len(out), "turns": [
             {"parts": mine, "name": T[t["tid"]]["name"], "rest": [float(x) for x in T[t["tid"]]["q"]], **t["turn"]} for t, mine in out]}, f)
+
+
+# Clip players whose object never moves in the real game although their clock runs: Permanent Brew's pot stands exactly in its rest pose in
+# all of real vb_Alchemist_500's pictures (0.04 at rest, up to 1.7 with the clip). Why is open.
+STILL = {("PermanentBrew", "StimulantGrp")}
 
 
 def write_inner(inner, clips, remaps, parts, world, T, order):
@@ -219,24 +234,33 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
     import skin_anims
     out = []
     for p in inner:
-        mine = []
+        mine, some = [], []
         for k, (r, used) in enumerate(remaps):
-            tids = [r["tid"]] if r["skin"] is None else [r["skin"][0][i] for i in np.unique(r["skin"][3][used][r["skin"][2][used] > 0])]
-            if tids and all(t in p["tids"] for t in tids):
-                mine.append(k)
-        if mine:
-            out.append((p, mine))
+            if r["skin"] is None:
+                own = np.full(len(used), r["tid"] in p["tids"])
+            else:
+                bones, _, w, bi = r["skin"]
+                there = np.array([b in p["tids"] for b in bones], dtype=bool)
+                own = (there[bi[used]] | (w[used] <= 0)).all(axis=1) & (w[used] > 0).any(axis=1)
+            if len(own) and own.all():
+                mine.append((k, used))
+            elif own.any():
+                # (One mesh with the body: the Phoenix wings of Wizard 050, the vertices that hang wholly from their rig.)
+                some.append((k, used[own], np.flatnonzero(own)))
+        if mine or some:
+            out.append((p, mine, some))
     if not out:
         return
     players, base = [], None
-    for j, (p, mine) in enumerate(out):
+    for j, (p, whole, some) in enumerate(out):
+        mine = whole + [(k, used) for k, used, _ in some]
         c, up = p["clip"], T[p["tid"]]["parent"]
         hash_of = {v: k for k, v in p["by_hash"].items()}
         dur, n = frame_count(c)
         slots, rows = [], []
-        K = max([remaps[k][0]["skin"][2].shape[1] for k in mine if remaps[k][0]["skin"] is not None] or [1])
-        for k in mine:
-            r, used = remaps[k]
+        K = max([remaps[k][0]["skin"][2].shape[1] for k, _ in mine if remaps[k][0]["skin"] is not None] or [1])
+        for k, used in mine:
+            r = remaps[k][0]
             b0 = len(slots)
             idx, wts = np.zeros((len(used), K), dtype=np.uint16), np.zeros((len(used), K), dtype=np.float32)
             if r["skin"] is None:
@@ -266,7 +290,8 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
         skin_anims.write(folder, v, nrm, idx, wts, mats.astype(np.float32))
         with open(os.path.join(folder, "meta.json"), "w") as f:
             json.dump({"vertex_count": len(v), "frames": n, "quant": {"min": lo.tolist(), "max": hi.tolist()}}, f)
-        players.append({"parts": mine, "path": T[p["tid"]]["name"], "clip": c.name, "frames": n, "fps": FPS, "loop": bool(c.loop), "duration": dur, "speed": p["speed"],
+        runs = lambda at: [[int(g[0]), len(g)] for g in np.split(at, np.flatnonzero(np.diff(at) != 1) + 1)]
+        players.append({"parts": [k for k, _ in whole], "some": [{"part": k, "verts": runs(at)} for k, _, at in some], "path": T[p["tid"]]["name"], "clip": c.name, "frames": n, "fps": FPS, "loop": bool(c.loop), "duration": dur, "speed": p["speed"],
                         "random_start": p["random_start"], "random_speed": p["random_speed"], "worst": round(float(worst), 2)})
     # (The body's frames, in the bake's order.)
     rows = []
@@ -274,7 +299,7 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
         for k in range(frame_count(c)[1]):
             t = c.start + k / FPS
             W = world(c.pose(t), t)
-            rows.append(np.stack([W[T[p["tid"]]["parent"]][:3, :4] for p, _ in out]))
+            rows.append(np.stack([W[T[p["tid"]]["parent"]][:3, :4] for p, _, _ in out]))
     np.stack(rows).astype("<f4").tofile(os.path.join(OUT, "inner_anchor.bin"))
     with open(os.path.join(OUT, "inner.json"), "w") as f:
         json.dump({"body_frames": len(rows), "players": players}, f)
@@ -716,23 +741,43 @@ def main():
             below[tid] = tid == a_tid or below.get(up, False)
             if tid == a_tid or not below[tid] or any(tid in p["tids"] for p in inner):
                 continue
+            simple = False
             for ref in T[tid]["go"]["m_Component"]:
                 mb = af.objects.get(ref["component"]["m_PathID"])
                 if mb is None or mb.type.name != "MonoBehaviour":
                     continue
                 f = mb.read_typetree()
+                simple |= isinstance(f.get("animationClip"), dict) and "playbackSpeed" in f
                 if not isinstance(f.get("animationClip"), dict) or "playbackSpeed" not in f or f.get("dontPlayOnInit") or not f.get("m_Enabled", 1):
                     continue
                 o = em.resolve(af, f["animationClip"])
                 if o is None:
                     continue
+                if not _clips.get(o, Clip).bindings:  # (an empty clip: Super Storm's, above its cape's own Animator)
+                    continue
+                # (The Animator it plays on may be another object's: the Village flags' player sits on a child of their rig.)
+                rig, mover = tid, af.objects.get((f.get("animator") or {}).get("m_PathID"))
+                if mover is not None and mover.type.name == "Animator":
+                    of = comp(af.objects[mover.read_typetree()["m_GameObject"]["m_PathID"]].read_typetree(), "Transform").path_id
+                    rig = of if of != a_tid and below.get(of) else tid
+                own = {rig}
+                for k in order:
+                    if T[k]["parent"] in own:
+                        own.add(k)
+                inner.append({"tid": rig, "tids": own, "clip": _clips.get(o, Clip), "by_hash": hashes_from(rig), "speed": float(f["playbackSpeed"]),
+                              "random_start": bool(f.get("randomStartTime")),
+                              "random_speed": [(f.get("randomSpeedRange") or {}).get(k, 1.0) for k in ("min", "max")] if f.get("randomizeSpeed") else None})
+            # A second Animator with a controller of its own, which nothing drives: its default state's clip, from the display's start (every
+            # Druid's cape, the Arctic Wind scarf; real vb_Druid_500's `VA`: 0.35 s into it at step 22).
+            chain = None if simple or comp(T[tid]["go"], "Animator") is None else em.state_chain(af, T[tid]["go"])
+            if chain and len(chain) == 1 and _clips.get(chain[0]["clip"], Clip).bindings:
                 own = {tid}
                 for k in order:
                     if T[k]["parent"] in own:
                         own.add(k)
-                inner.append({"tid": tid, "tids": own, "clip": _clips.get(o, Clip), "by_hash": hashes_from(tid), "speed": float(f["playbackSpeed"]),
-                              "random_start": bool(f.get("randomStartTime")),
-                              "random_speed": [(f.get("randomSpeedRange") or {}).get(k, 1.0) for k in ("min", "max")] if f.get("randomizeSpeed") else None})
+                inner.append({"tid": tid, "tids": own, "clip": _clips.get(chain[0]["clip"], Clip), "obj": chain[0]["clip"], "by_hash": hashes_from(tid),
+                              "speed": float(chain[0]["speed"]), "random_start": False, "random_speed": None})
+    inner = [p for p in inner if (os.path.basename(os.path.normpath(OUT)), T[p["tid"]]["name"]) not in STILL]
     # Nodes a script turns by itself (`write_turns`), parents first. One whose rotation the clips key is the Animator's: it writes last.
     turning, keyed = [], {tid for h, tid in by_hash.items() for c in clips if any(k in (2, 4) for k in c.pose(c.start).get(h, {}))}
     for tid in order if INNER_ONLY else []:
@@ -742,6 +787,16 @@ def main():
                 continue
             f = mb.read_typetree()
             simple = "rotationAxis" in f and "minStartingOffset" in f
+            # RotateDisplayModel (@0x1804ee020, a helicopter's rotors): local Euler angles (0, startingRotation + seconds x rotationsPerSecond
+            # x 360 - its grandparent's world yaw, 0), the clips' own sway of the mount included (`grand`, per frame, in write_turns).
+            if "rotationsPerSecond" in f and "startingRotation" in f and f.get("m_Enabled", 1) and tid not in keyed:
+                own = {tid}
+                for k in order:
+                    if T[k]["parent"] in own:
+                        own.add(k)
+                turning.append({"tid": tid, "tids": own, "turn": {"axis": [0.0, 1.0, 0.0], "offset": 0.0, "keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "turns": 0.0,
+                                "duration": 1.0, "speed": 1.0, "loop": True, "rps": float(f["rotationsPerSecond"]), "start": float(f["startingRotation"])}})
+                continue
             if not (simple or "rotationsPerDuration" in f) or not f.get("m_Enabled", 1) or not f.get("isEnabled" if simple else "isPlaying", 1):
                 continue
             target = em.resolve(af, f["target"]) if isinstance(f.get("target"), dict) else None
@@ -769,11 +824,22 @@ def main():
                 if T[k]["parent"] in own:
                     own.add(k)
             turning.append({"tid": node, "tids": own, "turn": turn})
+    if not inner and os.path.exists(os.path.join(OUT, "inner.json")):  # (an earlier export's)
+        os.remove(os.path.join(OUT, "inner.json"))
     if INNER_ONLY and not inner and not turning:
         return
 
     # Renderers (active subtree), mesh data, parts.
     renderers = []
+    if RIG:
+        import export_boss_rig
+        groups = set(export_boss_rig.overlays(T, af).values())
+        switched = export_boss_rig.switched(T, by_hash, clips) | groups
+        # (The overlay groups' own Animators and turning nodes are the rig's: they start as a group is switched on.)
+        # (So is one whose clip moves a material, wherever it is: Bloonarius' FogLayer, _CloudBrightness; it starts as its own node comes on.)
+        rig_inner = [p for p in inner if "obj" in p and (export_boss_rig.under(T, p["tid"], groups) or any(x[2] in (23, 137) and not x[3] for x in p["clip"].generic_layout))]
+        inner = [p for p in inner if not any(p is x for x in rig_inner)]
+        turning = [t for t in turning if not export_boss_rig.under(T, t["tid"], groups)]
     for tid in order:
         n = T[tid]
         t = tid
@@ -788,6 +854,8 @@ def main():
         only = os.environ.get("RRBTD6_ANIM_ONLY")
         if only:
             active = n["name"] == only
+        if RIG and not active:
+            active = export_boss_rig.can_show(T, tid, switched)
         if not active:
             continue
         for kind in ("SkinnedMeshRenderer", "MeshRenderer"):
@@ -801,7 +869,7 @@ def main():
                 mesh_obj = em.resolve(af, r["m_Mesh"])
             else:
                 mf = comp(n["go"], "MeshFilter")
-                mesh_obj = em.resolve(af, mf.read_typetree()["m_Mesh"]) if mf else None
+                mesh_obj = em.mesh_object(af, mf.read_typetree()["m_Mesh"]) if mf else None
             if mesh_obj is None:
                 continue
             mesh = mesh_obj.read()
@@ -837,6 +905,7 @@ def main():
             # Materials past the submesh count draw the last submesh again (Unity): the MOAB-class
             # bloons' <name>_stencil and <name>_outline passes.
             extra = r["m_Materials"][len(tris):]
+            r_mats = []
             for si, (sub, mref) in enumerate(zip(tris, r["m_Materials"])):
                 mat_obj = em.resolve(af, mref)
                 if mat_obj is None or mat_obj.type.name != "Material":
@@ -886,10 +955,11 @@ def main():
                         baked = False
                 subs.append((np.array(sub, dtype=np.uint32).reshape(-1), em.export_texture(mat_obj), mt["m_Name"],
                              floats.get("_Outline", 0.0), [oc["r"], oc["g"], oc["b"], oc["a"]], baked, {**translated(mat_obj, mt), **em.shader_cull(mat_obj, mt)}))
+                r_mats.append((tid, si, mat_obj))
             # The renderer's object space (unity_ObjectToWorld): a skinned mesh's root bone, else its own.
             root_bone = (r.get("m_RootBone") or {}).get("m_PathID", 0) if kind == "SkinnedMeshRenderer" else 0
             renderers.append({"tid": tid, "name": n["name"], "v": v, "n": nrm, "uv": uv, "skin": skin, "subs": subs,
-                              "col": col, "object": root_bone if root_bone in T else tid})
+                              "col": col, "object": root_bone if root_bone in T else tid, "mats": r_mats})
 
     for r in renderers:
         r["vh"] = np.c_[r["v"], np.ones(len(r["v"]))]
@@ -916,10 +986,12 @@ def main():
 
     # Parts: one per (renderer, submesh), vertices remapped to the used set.
     parts, verts, idxs, remaps, vout = [], [], [], [], []
+    rig_parts = []  # (RIG) per part: its renderer's node, submesh, material object
     W0 = world_mats_fast(None)
     voff = ioff = 0
     for r in renderers:
         pos, _ = pose_vertices(W0, r)
+        rig_parts += r["mats"]
         for ind, tex, mname, outline, ocol, baked, fx in r["subs"]:
             used = np.unique(ind)
             rm = np.zeros(len(r["v"]), dtype=np.uint32)
@@ -948,12 +1020,14 @@ def main():
                 vout.append(np.c_[c[:, :3], c[:, 3] * BAKED_OUTLINE].astype(np.float32))
             else:
                 vout.append(np.tile(np.array([ocol[0], ocol[1], ocol[2], outline], dtype=np.float32), (len(used), 1)))
-            idxs.append(rm[ind])
+            idxs.append(rm[em.wound(ind, W0[r["tid"]] if r["skin"] is None else None)])
             remaps.append((r, used))
             parts.append({"name": r["name"], "material": mname, "texture": tex, "tint": [[1, 1, 1, 1]],
                           "outline": outline, "outline_color": ocol, **fx,
                           "vcount": int(len(used)), "icount": int(len(ind)), "voff": voff, "ioff": ioff,
-                          "skinned": r["skin"] is not None})
+                          "skinned": r["skin"] is not None, **({"node": order.index(r["tid"])} if RIG else {}),
+                          # (The node its shader's "object space" is: a skinned mesh's root bone.)
+                          **({"object": order.index(r["object"])} if RIG and r["object"] != r["tid"] and r["object"] in order else {})})
             voff += len(used)
             ioff += len(ind)
 
@@ -994,6 +1068,9 @@ def main():
     attach = [tid for tid in order if comp(T[tid]["go"], "ParticleSystem") is not None]
     af_attach = open(os.path.join(OUT, "attach.bin"), "wb") if attach else None
 
+    if RIG:
+        rig_clips = clips
+        clips = [c for c in clips if c.name.endswith("Idle")][:1] or clips[:1]
     anims = []
     # Skinning slots: each skinned renderer's bones, one transform per rigid renderer.
     # A prefab without meshes keeps the empty anim.bin the runtime already reads.
@@ -1055,6 +1132,15 @@ def main():
             off += nframes
             print(f"  clip {c.name}: {nframes} frames, loop={c.loop}, events={c.events}")
 
+    if RIG and animator:  # (Dreadbloon's rocks and Lych's tombstones have none)
+        slots = []
+        for r, _ in remaps:
+            if slot_base[id(r)] == len(slots):
+                slots += [(r["tid"], np.eye(4))] if r["skin"] is None else [(b, r["skin"][1][i] if i < len(r["skin"][1]) else np.eye(4)) for i, b in enumerate(r["skin"][0])]
+        def describe(m):
+            mt = m.read_typetree()
+            return {"texture": em.export_texture(m), "material": mt["m_Name"], **translated(m, mt)}
+        export_boss_rig.write(OUT, af, T, order, a_tid, by_hash, rig_clips, animator[1], slots, parts, describe, rig_parts, rig_inner)
     if af_attach:
         af_attach.close()
     write_inner(inner, clips_baked if INNER_ONLY else clips, remaps, parts, world_mats_fast, T, order)
@@ -1109,7 +1195,7 @@ def main():
             # outline.bin follows the outline pass (only SimpleUnlitOutline's; its vertex colour
             # rule), not _Outline (export_trophy_changes.export_pets re-exports pets made before).
             "vertex_outline": True,
-            "at_origin": True,
+            "at_origin": 2,  # 2: with Unity's built-in meshes (export_model.mesh_object)
             # attach.bin: per frame (the clips' frame order), per path, a 3 x 4 row-major f32 matrix.
             "attach": [path_of(tid) for tid in attach]}
     if quant is not None:

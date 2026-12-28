@@ -49,6 +49,14 @@ impl Hud {
         self.temple.open.is_some()
     }
 
+    /// The tower the open popup asks about (its place in the list).
+    pub fn temple_tower(&self) -> Option<usize> { self.temple.open.map(|o| o.0) }
+
+    /// That tower's place now, after a partner sold another; its tower gone, the popup closes.
+    pub fn temple_moved(&mut self, to: Option<usize>) {
+        self.temple.open = self.temple.open.and_then(|(_, path, two)| to.map(|t| (t, path, two)));
+    }
+
     /// Draws the open popup over everything; OK gives `Action::TempleUpgrade`. Other HUD
     /// actions this frame are dropped (the popup is modal).
     pub fn draw_temple(&mut self, full: R, canvas_h: f32, s: f32, out: &mut Vec<Action>) {

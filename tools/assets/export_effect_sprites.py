@@ -9,6 +9,7 @@ import json
 import os
 import sys
 
+from PIL import Image
 import UnityPy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -60,9 +61,18 @@ def main():
             im = cache[tid]
             r = d.textureRect
             img = im.crop((round(r.x), round(im.height - r.y - r.height), round(r.x + r.width), round(im.height - r.y)))
+            off = d.textureRectOffset
+        else:
+            off = sp.m_RD.textureRectOffset
+        # The whole rect, the trimmed part at its offset: drawn alone about its own middle, Pop stood up to 2 texels off (real
+        # vb_MonkeyBuccaneer_500).
+        w, h = round(sp.m_Rect.width), round(sp.m_Rect.height)
+        if img.size != (w, h):
+            full = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            full.paste(img, (round(off.x), round(h - off.y - img.height)))
+            img = full
         name = f"{i}.png"
         img.save(os.path.join(out, name))
-        # Tight (cropped) pixel size at the sprite's pixels-per-unit.
         info["frames"].append({"png": name, "w": img.width / sp.m_PixelsToUnits,
                                "h": img.height / sp.m_PixelsToUnits})
     json.dump(info, open(os.path.join(out, "effect.json"), "w"), indent=1)

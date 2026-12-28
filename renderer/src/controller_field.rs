@@ -18,6 +18,8 @@ pub struct Field<'a> {
     pub selected: Option<usize>,
     /// The tower in hand (tower_defs index).
     pub placing: Option<usize>,
+    /// That tower is an Insta Monkey at these tiers.
+    pub placing_insta: Option<[u8; 3]>,
     /// The next click on the map aims an ability, a point, a Power, an item.
     pub aiming: bool,
     /// An obstacle's or a map machine's button is up.
@@ -139,7 +141,7 @@ impl Ask for Field<'_> {
 
     fn fits(&self, at: Vec2) -> bool {
         match (self.placing, self.to_map(at)) {
-            (Some(def), Some(p)) => !self.over_hud(at) && crate::placement_valid(self.game, self.coop, def, p),
+            (Some(def), Some(p)) => !self.over_hud(at) && crate::placement_valid(self.game, self.coop, def, self.placing_insta, p),
             _ => false,
         }
     }
@@ -173,7 +175,7 @@ mod tests {
             Self { game, view: crate::View { s, ox: map.x, oy: map.y, zmax: 0.0, xmin: 0.0 }, selected: None, placing: None, commands: vec![], states: vec![] }
         }
         fn field(&self) -> Field<'_> {
-            Field { game: &self.game, hud: None, coop: None, cam: None, flat: &self.view, size: SIZE, selected: self.selected, placing: self.placing, aiming: false, popup: false }
+            Field { game: &self.game, hud: None, coop: None, cam: None, flat: &self.view, size: SIZE, selected: self.selected, placing: self.placing, placing_insta: None, aiming: false, popup: false }
         }
 
         /// What main.rs does with a frame of input, then one step of the simulation.

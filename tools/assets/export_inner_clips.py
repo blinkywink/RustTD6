@@ -100,7 +100,8 @@ for i, (d, prefab) in enumerate(todo):
         meta = json.load(open(d + "/meta.json", encoding="utf-8"))
         frames, parts = sum(a["frames"] for a in meta.get("anims", [])), meta["parts"]
         counts = [json.load(open(f"{work}/inner{k}/meta.json"))["vertex_count"] for k in range(len(j["players"]))]
-        fits = all(max(p["parts"]) < len(parts) and sum(parts[x]["vcount"] for x in p["parts"]) == n for p, n in zip(j["players"], counts))
+        fits = all(max(p["parts"] + [s["part"] for s in p["some"]]) < len(parts)
+                   and sum(parts[x]["vcount"] for x in p["parts"]) + sum(c for s in p["some"] for _, c in s["verts"]) == n for p, n in zip(j["players"], counts))
         if frames != j["body_frames"] or not fits:
             other.append(d)
             print(f"another export: {d} ({frames} frames, the prefab {j['body_frames']}; parts {'fit' if fits else 'differ'})", flush=True)

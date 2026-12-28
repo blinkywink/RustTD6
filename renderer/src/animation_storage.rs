@@ -170,6 +170,25 @@ impl Skin {
     pub fn pose(&self,row:u32,put:impl FnMut([u16;3],[i8;3])) {
         match self.k {1=>self.pose_k::<1>(row,put),2=>self.pose_k::<2>(row,put),4=>self.pose_k::<4>(row,put),_=>self.pose_k::<0>(row,put)}
     }
+    /// The vertices under other matrices (`stride` values: a boss's rig, boss_look.rs): position and normal, not quantized.
+    pub fn posed_by(&self,matrix:&[f32])->Option<Vec<[f32;6]>> {
+        if matrix.len()!=self.stride{return None;}
+        Some(self.rest.iter().zip(self.links.chunks_exact(self.k)).map(|(rest,links)|{
+            let (v,m)=([rest[0],rest[1],rest[2]],[rest[3],rest[4],rest[5]]);
+            let mut o=[0f32;6];
+            for &(at,weight) in links.iter().filter(|l|l.1!=0.0) {
+                let r=&matrix[at as usize..][..12];
+                for axis in 0..3 {
+                    let r=&r[axis*4..axis*4+4];
+                    o[axis]+=weight*(r[0]*v[0]+r[1]*v[1]+r[2]*v[2]+r[3]);
+                    o[axis+3]+=weight*(r[0]*m[0]+r[1]*m[1]+r[2]*m[2]);
+                }
+            }
+            let l=(o[3]*o[3]+o[4]*o[4]+o[5]*o[5]).sqrt().max(1e-9);
+            for x in &mut o[3..]{*x/=l;}
+            o
+        }).collect())
+    }
     /// `K`: the weights per vertex where known, 0 where not.
     fn pose_k<const K:usize>(&self,row:u32,mut put:impl FnMut([u16;3],[i8;3])) {
         let matrix=&self.matrices[row as usize*self.stride..][..self.stride];

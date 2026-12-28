@@ -314,6 +314,11 @@ pub struct Save {
     /// The boss game's state (P-BOSSSAVE); none: no boss game, or a save from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss: Option<crate::game::BossSave>,
+    /// Simulation.cashSpent and the tiers used (0: a save from before).
+    #[serde(default)]
+    pub cash_spent: f64,
+    #[serde(default)]
+    pub tiers_used: u32,
 }
 
 /// What a single-player match's saves carry besides the game (main.rs builds it as the match
@@ -602,6 +607,8 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         perma_brews: if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() { g.perma_brews_save() } else { Vec::new() },
         time: g.sim_elapsed,
         round_time: g.round_clock,
+        cash_spent: g.stats.cash_spent,
+        tiers_used: g.stats.tiers_used,
         boss: g.boss_save(&g.bloons.iter().filter(|b| g.bloon_name(b.kind).is_some()).map(|b| b.id).collect::<Vec<_>>()).filter(|_| std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none()),
         subs: g
             .towers
@@ -665,10 +672,17 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
 /// The largest object id a save may hold. Real ids count up from 1 per tower and projectile, so
 /// a save past this is damaged; refusing it keeps id arithmetic (`id + 1`) from overflowing.
 const MAX_SAVED_ID: u64 = 1 << 53;
+/// The longest match time a save may hold, in simulation frames: over 500 years. A longer one is a damaged save.
+const MAX_SAVED_TIME: u64 = 1 << 40;
 
+/// LoadMapSaveData: puts a saved match into the new Game; an error leaves it unusable.
 pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     if s.next_id > MAX_SAVED_ID || s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).any(|id| id > MAX_SAVED_ID) {
         return Err("an object id is out of range".into());
+    }
+    // (A damaged time would overflow the clock on the next step: fuzz_inputs input 280, 2026-12-27.)
+    if s.time > MAX_SAVED_TIME || s.round_time.unsigned_abs() > MAX_SAVED_TIME {
+        return Err("the saved time is out of range".into());
     }
     // LoadMapSaveData's first act: Simulation.time and roundTime. RRBTD6_NO_SAVECLOCK: the new match's (0).
     // (First: the towers and what they have running keep their ends on this clock.)
@@ -922,6 +936,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             None => g.boss_relink(),
         }
     }
+    (g.stats.cash_spent, g.stats.tiers_used) = (s.cash_spent, s.tiers_used);
     // Spawner.SetRound, SetHealth, SetShieldIgnoreMax, SetCash, loans.
     g.round = s.round;
     g.lives = s.health;
@@ -1148,6 +1163,31 @@ mod tests {
             c.step();
         }
         assert!(c.popped > popped && (c.round > round || c.round_active));
+    }
+
+    /// A placed Insta Monkey is saved as it stands: its tiers, worth nothing, a temple's sacrifices with it.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn insta_monkeys_are_saved() {
+        let mut g = fresh();
+        let def = |g: &Game, id: &str| g.tower_defs.iter().position(|(n, _)| n == id).unwrap();
+        for (id, tiers, d) in [("SuperMonkey", [5, 0, 0], 180.0), ("DartMonkey", [0, 2, 4], 330.0)] {
+            let (d0, c) = (def(&g, id), g.track.pos(d));
+            let at = (0..96).map(|k| {
+                let (a, r) = ((k % 24) as f32 / 24.0 * std::f32::consts::TAU, 24.0 + 14.0 * (k / 24) as f32);
+                [c[0] + r * a.cos(), c[1] + r * a.sin()]
+            }).find(|&p| g.can_place_insta(d0, tiers, p)).unwrap();
+            assert!(g.place_insta(d0, tiers, at));
+        }
+        let s = snapshot(&g, "test", "Medium", None, "fp");
+        let s: Save = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let mut c = fresh();
+        restore(&mut c, &s).unwrap();
+        assert_eq!(snapshot(&c, "test", "Medium", None, "fp"), s);
+        let made = |g: &Game| g.towers.iter().filter(|t| t.sub.is_none()).map(|t| (t.def, t.tiers, t.invested, t.temple.is_some())).collect::<Vec<_>>();
+        assert_eq!(made(&c), made(&g));
+        assert!(made(&c).len() == 2 && made(&c)[0].3);
+        assert_eq!(c.stats.tiers_used, g.stats.tiers_used);
     }
 
     /// A Paragon saved mid-ability: its degree, the graveyard and the Metamorphosis / Rebirth under way with the Dark

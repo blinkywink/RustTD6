@@ -179,6 +179,8 @@ KEEP = {
     "CanvasScaler": ["m_UiScaleMode", "m_ReferenceResolution", "m_ScreenMatchMode", "m_MatchWidthOrHeight", "m_ReferencePixelsPerUnit"],
     "CanvasGroup": ["m_Alpha"],
     "Mask": ["m_ShowMaskGraphic"],
+    # (Left, bottom, right, top; below 0 the clip is larger than the rect.)
+    "RectMask2D": ["m_Padding"],
 }
 
 
@@ -211,6 +213,8 @@ def component(owner, t, cls):
     for k in KEEP.get(cls, KEEP["ScrollRect"] if "m_ScrollSensitivity" in t else []):
         if k in t:
             out[k] = t[k]
+    if not t.get("m_Maskable", 1):
+        out["m_Maskable"] = 0
     if "m_Color" in t:
         out["color"] = color(t["m_Color"])
     if "m_fontColor" in t:

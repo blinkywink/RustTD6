@@ -398,7 +398,7 @@ impl Problem {
         let disk_full_code = if cfg!(windows) { "os error 112" } else { "os error 28" };
         if has(&["not enough free disk space", "no space left on device", "not enough space on the disk", "errno 28", "winerror 112", "disk quota exceeded", disk_full_code]) {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
-                body: "Setup needs about 15 GB free the first time (the game data is about 7 GB). Free up some space, then press Try again." };
+                body: "Setup needs about 16 GB free the first time and 13 GB to read BTD6 again (about 3 GB stay in use). Free up some space, then press Try again." };
         }
         // A drive that refuses every write (a read-only mount, a disk image, a write-protected USB stick).
         // The plain "permission denied" of one locked file is the access case further down.
@@ -1718,11 +1718,12 @@ fn bundled_python(root: &Path, requirements: &str) -> Result<bool> {
     result.map(|_| true)
 }
 
-/// Space the extraction needs on the install drive: the data (~7 GB) and, the first time, its
-/// working copy of the game's bundles (~5 GB) and Python.
+/// Space the extraction needs free on the install drive, in GB. Measured 2026-12-27: a first setup peaks at
+/// 14.5 GB of data (6 GB of it the temporary unpacked bundles, removed at the end; 3 GB stay). An update or a
+/// re-read after a BTD6 update starts with those 3 GB there and unpacks the bundles again.
 fn check_space(dir: &Path) -> Result<()> {
     let first = !dir.join("local_extracted/game/game.json").is_file();
-    let need: u64 = if first { 15 } else { 7 } << 30;
+    let need: u64 = if first { 16 } else { 13 } << 30;
     if let Some(free) = system::free_bytes(dir)
         && free < need
     {

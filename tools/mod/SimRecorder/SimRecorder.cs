@@ -434,6 +434,8 @@ public class Scenario
     public bool cgprobe { get; set; } = false;
     // PathManager.targets each frame: "PMT key bloonId distanceTraveled PercThroughMap".
     public bool pmprobe { get; set; } = false;
+    /// Read-only: "TM tower id:priority ..." whenever a tower's mutator list (Mutable.mutators' order) differs from its last line.
+    public bool towermuts { get; set; } = false;
     /// DroneIdle each frame (after it ran), in the detail window: "DI tower framesSinceValidTarget
     /// framesOutsideOfRange framesSinceIdleReposition currentIdleRepositionFrames inactiveFrames
     /// ignoreTargetingFrames mainAttack.HasValidTarget targetBloonId" (DroneIdle.Process @0x180d1dfd0).
@@ -539,6 +541,8 @@ public class Scenario
 public class Recorder : MelonMod
 {
     /// TargetSelectedPoint(OrDefault).SetTargetPosition on every point supplier of the tower.
+    /// Each tower's last "TM" line (Sc.towermuts).
+    public static readonly System.Collections.Generic.Dictionary<string, string> TowerMuts = new();
     public static void SetPoint(Tower tw, TowerSpec spec, int k)
     {
         if (spec.point.Count != 2) return;
@@ -767,6 +771,27 @@ public class Recorder : MelonMod
     static readonly HashSet<int> spawnDone = new();
     static readonly HashSet<string> uiDone = new();
     internal static readonly HashSet<string> weaponNamed = new();
+    /// Objects numbered as they are first seen (TM / TW / TZ lines), and each line's last text.
+    internal static readonly Dictionary<IntPtr, int> ptrNos = new();
+    /// TC lines: a tower's abilities.
+    internal static List<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.Ability> TowerAbilities(Simulation sim, int id)
+    {
+        var r = new List<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.Ability>();
+        var all = InGame.instance.bridge.GetAllAbilities(InGame.instance.bridge.GetInputId(), true);
+        for (int q = 0; all != null && q < all.Count; q++)
+            if (all[q]?.ability?.tower != null && all[q].ability.tower.Id.Id == id) r.Add(all[q].ability);
+        return r;
+    }
+    /// TC lines: each ability's cooldown at the frame before.
+    internal static readonly Dictionary<IntPtr, float> cdLast = new();
+    internal static readonly Dictionary<string, string> lastText = new();
+    internal static int PtrNo(IntPtr p) => p == IntPtr.Zero ? -1 : ptrNos.TryGetValue(p, out var n) ? n : ptrNos[p] = ptrNos.Count;
+    internal static bool Changed(string key, string text)
+    {
+        if (lastText.TryGetValue(key, out var o) && o == text) return false;
+        lastText[key] = text;
+        return true;
+    }
     internal static int Recorded;
     static int phase, wait;
     /// Scenario.save_exit / defeat_action progress (phases 10-12).
@@ -969,7 +994,7 @@ public class Recorder : MelonMod
         CosmeticNote = "";
         UpgradeChecks.Clear(); UpgradeAnswers.Clear();
         uiDone.Clear();
-        weaponNamed.Clear();
+        weaponNamed.Clear(); ptrNos.Clear(); lastText.Clear(); cdLast.Clear();
         stageFailed.Clear();
         stageStarted.Clear();
         probe = true;
@@ -1533,6 +1558,7 @@ public class Recorder : MelonMod
                     + (Sc.btd6_mods == null || Sc.btd6_mods.Count == 0 ? "" : " btd6_mods=" + string.Join(",", Sc.btd6_mods.Select(c => c.Trim()))));
                 // GameModel.randomSeed seeds Simulation.syncedRandom / unsyncedRandom
                 // (Simulation.Initialise: two BufferedRandom(seed)).
+                TowerMuts.Clear();
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
                 if (sim.model.goldenBloonActive) Out.WriteLine("# golden");
                 // "# double_cash <0|1> allowed <0|1>" (Simulation.WasDoubleCashUsed: DistributeCash doubled
@@ -4589,6 +4615,28 @@ static class SimulatePatch
                 if (m.Count > 0) w.WriteLine("BM" + line.Substring(1));
             }
         });
+        if (Recorder.Sc.towermuts) Part("towermuts", () =>
+        {
+            var ts = sim.factory.GetFactory<Tower>().up.list;
+            for (int k = 0; k < ts.Count; k++)
+            {
+                var t = ts[k];
+                if (t == null || t.IsDestroyed || t.mutators == null) continue;
+                var m = t.mutators;
+                var id = t.Id.Id.ToString();
+                var sb = new StringBuilder("TM ").Append(id);
+                for (int j = 0; j < m.Count; j++)
+                {
+                    var tm = m._items[j];
+                    if (tm == null || tm.mutator == null) continue;
+                    sb.Append(' ').Append((tm.mutator.id ?? "?").Replace(' ', '_')).Append(':').Append(tm.mutator.priority);
+                }
+                var line = sb.ToString();
+                if (Recorder.TowerMuts.TryGetValue(id, out var last) && last == line) continue;
+                Recorder.TowerMuts[id] = line;
+                w.WriteLine(line);
+            }
+        });
         if (Recorder.Sc.pmprobe && Recorder.InDetail) Part("pmtargets", () =>
         {
             foreach (var kv in sim.map.pathManager.targets)
@@ -4824,6 +4872,48 @@ static class SimulatePatch
                     w.WriteLine($"FM {t.Id.Id}{Recorder.F(fm.transformPosition.x)} {Recorder.F(fm.transformPosition.y)} {Recorder.F(fm.rotation.x)} {Recorder.F(fm.rotation.y)} {Recorder.F(fm.targetPosition.x)} {Recorder.F(fm.targetPosition.y)} {fm.timer} {(fm.flyoverEngaged ? 1 : 0)}");
                 // "TD tower damageDealt cashEarned": what ParagonTower.GetTowerInvestment reads.
                 try { w.WriteLine($"TD {t.Id.Id} {t.damageDealt} {Recorder.F((float)t.cashEarned)}"); } catch (Exception) { }
+                // "TC tower ability left": an ability's cooldown whenever it isn't one less than the frame before.
+                try
+                {
+                    foreach (var cq in Recorder.TowerAbilities(sim, t.Id.Id))
+                    {
+                        if (cq == null) continue;
+                        float left = cq.CooldownRemaining;
+                        if (!Recorder.cdLast.TryGetValue(cq.Pointer, out var was) || (left != was - 1f && !(left <= 0f && was <= 1f)))
+                            w.WriteLine($"TC {t.Id.Id} {(cq.abilityModel?.name ?? "?").Replace(' ', '_')} {left.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}");
+                        Recorder.cdLast[cq.Pointer] = left;
+                    }
+                }
+                catch (Exception) { }
+                // The tower's own mutators, whenever the list changes, in Mutable.mutators order: "TM tower rootModel tag:list
+                // id;priority;mutator object;removeAt ..." and the order they went onto the model in, "TW tower id;object ...".
+                // Its damage zones, whenever one's model changes: "TZ tower index zone;zone model;burn model;tower id written into it;range".
+                // Objects are numbered in the order they are first seen.
+                try
+                {
+                    var tm = new StringBuilder($"TM {t.Id.Id} {Recorder.PtrNo(t.rootModel?.Pointer ?? IntPtr.Zero)}");
+                    var ml = t.mutators;
+                    for (int mj = 0; ml != null && mj < ml.Count; mj++)
+                    {
+                        var tx = ml._items[mj];
+                        if (tx?.mutator != null) tm.Append($" {(tx.mutator.id ?? "?").Replace(' ', '_')};{tx.mutator.priority};{Recorder.PtrNo(tx.mutator.Pointer)};{tx.removeAt}");
+                    }
+                    if (Recorder.Changed($"TM{t.Id.Id}", tm.ToString())) w.WriteLine(tm.ToString());
+                    var mw = new StringBuilder($"TW {t.Id.Id}");
+                    var wl = t.mutatedWith;
+                    for (int mj = 0; wl != null && mj < wl.Count; mj++)
+                        if (wl[mj] != null) mw.Append($" {(wl[mj].id ?? "?").Replace(' ', '_')};{Recorder.PtrNo(wl[mj].Pointer)}");
+                    if (Recorder.Changed($"TW{t.Id.Id}", mw.ToString())) w.WriteLine(mw.ToString());
+                    for (int k = 0; ftb != null && k < ftb.Count; k++)
+                    {
+                        var dz = ftb[k]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.DamageOverTimeZone>();
+                        var zm = dz?.damageOverTimeZoneModel;
+                        if (zm == null) continue;
+                        string z = $"TZ {t.Id.Id} {k} {Recorder.PtrNo(dz.zone?.Pointer ?? IntPtr.Zero)};{Recorder.PtrNo(zm.Pointer)};{Recorder.PtrNo(zm.behaviorModel?.Pointer ?? IntPtr.Zero)};{zm.behaviorModel?.tower.Id ?? -9};{Recorder.F(zm.range)}";
+                        if (Recorder.Changed($"TZ{t.Id.Id}:{k}", z)) w.WriteLine(z);
+                    }
+                }
+                catch (Exception) { }
                 int i = 0;
                 var l = t.attackBehaviorsInDependants.list;
                 for (int k = 0; k < l.Count; k++)

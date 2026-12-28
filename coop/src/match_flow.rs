@@ -78,6 +78,12 @@ pub enum Action{
     Spell{tower:u64,spell:u8},
     /// The Ace Paragon's Carpet Bomb: the player's own tower's ability `index` along a line.
     AbilityLine{tower:u64,index:u16,from:[f32;2],to:[f32;2]},
+    /// Places one of the player's own Insta Monkeys: `kind` made at `tiers`, for no cash (the room's
+    /// Powers row must allow them).
+    Insta{kind:String,tiers:[u8;3],at:[f32;2]},
+    /// After a win everyone here has pressed Freeplay: it doesn't wait for player `slot`, who is disconnected.
+    /// (The host sees who is: one that names a player still here goes in the frame naming its sender, which does nothing.)
+    FreeplayWithout{slot:u8},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -124,7 +130,7 @@ impl Action{
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
                 &&ModMessage::batch_valid(messages),
-            Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
+            Self::Remove{slot}|Self::FreeplayWithout{slot}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
@@ -352,6 +358,7 @@ impl Flow{
             // (they came back meanwhile) still goes in the frame, where the simulation ignores it:
             // dropping it would leave a gap in this player's sequence, stopping all their inputs.
             let removed=match action{Action::Remove{slot:t} if t!=slot&&self.is_away(t)&&!self.slots_left(t)=>Some(t),_=>None};
+            let action=match action{Action::FreeplayWithout{slot:t} if !self.is_away(t)=>Action::FreeplayWithout{slot},a=>a};
             self.sequences[s]=sequence;self.pending.push(Input{slot,sequence,action});
             if let Some(t)=removed{self.drop_player(t)?;}
         }
@@ -748,6 +755,15 @@ name"));
         assert!(g.set_away(1).is_err(),"the new host can't be away");
         g.drop_player(0).unwrap();
         assert_eq!(g.advance().unwrap().unwrap().actions,vec![Input{slot:0,sequence:2,action:Action::Leave}]);
+    }
+    #[test]fn freeplay_goes_without_a_disconnected_player_only(){
+        let mut f=running();
+        f.input(0,1,Action::FreeplayWithout{slot:1}).unwrap();
+        f.set_away(1).unwrap();
+        f.input(0,2,Action::FreeplayWithout{slot:1}).unwrap();
+        let sent:Vec<Action>=f.advance().unwrap().unwrap().actions.into_iter().map(|i|i.action).collect();
+        assert_eq!(sent,vec![Action::FreeplayWithout{slot:0},Action::FreeplayWithout{slot:1}]);
+        assert!(!f.slots_left(1),"they can still rejoin");
     }
     #[test]fn a_disconnected_player_can_be_removed_and_their_leave_goes_in_the_same_frame(){
         let mut f=running();

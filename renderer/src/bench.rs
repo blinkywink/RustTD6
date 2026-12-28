@@ -314,8 +314,9 @@ impl Run {
             }
         }
         if self.spec.ability_auto {
-            // (As the harness's `# ability_auto`: every ability whenever it is ready.)
-            for name in game.ability_groups().into_iter().map(|a| a.name).collect::<Vec<_>>() {
+            // (Every ability of the player's own bar whenever it is ready. Not the passive ones: Jungle's Bounty has no cooldown,
+            // and paid some 55 times a frame here, with as many cash texts alive as the rest of the scene drew.)
+            for name in game.ability_menu().into_iter().map(|a| a.name).collect::<Vec<_>>() {
                 for _ in 0..game.towers.len() {
                     if !game.activate_ability(&name) {
                         break;

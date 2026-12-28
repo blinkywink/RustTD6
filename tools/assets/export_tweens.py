@@ -1,4 +1,4 @@
-"""Projectile tweens (CustomRotationAnimator / CustomScaleAnimator) for exported mesh projectiles.
+"""Projectile tweens (CustomRotationAnimator / CustomScaleAnimator / CustomRotationSimple) for exported mesh projectiles.
 
     python tools/assets/export_tweens.py [--game <install>]
 
@@ -17,7 +17,11 @@ For every models/projectiles/<name> folder whose prefab has them, writes tweens.
   space (export_model.py: the prefab root's own transform left out), "base": [rotation x, y, z, w,
   scale x, y, z] (its own local rotation and scale),
   "rot": {"keys": [[time, value, in, out], ...], "duration", "speed", "loop", "turns", "offset",
-          "axis": [x, y, z], "random_angle" (Awake @0x180522480: offset = Random.Range(0, 360))} or null, "scale": {... no turns / offset / axis} or null}, ...]}
+          "axis": [x, y, z], "random_angle" (Awake @0x180522480: offset = Random.Range(0, 360))} or null, "scale": {... no turns / offset / axis} or null}, ...],
+ "root": [degrees a second, first angle] (a CustomRotationSimple on the prefab root itself: that angle about the vertical stands in for
+          the shot's heading; real vb_MonkeyVillage_500, Shuriken: 72, 96, 120 .. at ages 3, 4, 5)}
+CustomRotationSimple (Start @0x18051ca00, Update @0x18051cab0) turns its own transform: AngleAxis(speed x 360 x seconds + Random.Range(
+minStartingOffset, maxStartingOffset), rotationAxis): a looping turn of 1 / speed seconds.
 """
 import json
 import os
@@ -72,6 +76,19 @@ def anim(tt, kind):
     return a
 
 
+def simple(tt):
+    """A CustomRotationSimple as a looping rotation tween (None: stands still or switched off)."""
+    if not tt["isEnabled"] or not tt.get("m_Enabled", 1) or not tt["speed"]:
+        return None
+    lo, hi = sorted([float(tt["minStartingOffset"]), float(tt["maxStartingOffset"])])
+    assert lo == hi or (lo, hi) == (0.0, 360.0), (lo, hi)
+    a = [float(tt["rotationAxis"][k]) for k in "xyz"]
+    n = sum(x * x for x in a) ** 0.5
+    return {"keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "duration": 1.0 / abs(tt["speed"]), "speed": 1.0, "loop": True, "playing": True,
+            "turns": 1.0 if tt["speed"] > 0 else -1.0, "offset": lo, "axis": [x / n for x in a], "local": bool(tt["useLocalCoordinates"]),
+            "random_angle": lo != hi}
+
+
 def main():
     global AA
     args = sys.argv[1:]
@@ -124,6 +141,10 @@ def main():
                             tt = ptr.read_typetree()
                             target = tt.get("target", {}).get("m_PathID") or pid(go)
                             tweens[target]["rot" if name == "CustomRotationAnimator" else "scale"] = anim(tt, "rot" if name == "CustomRotationAnimator" else "scale")
+                        elif name == "CustomRotationSimple":
+                            a = simple(ptr.read_typetree())
+                            if a:
+                                tweens[pid(go)]["rot"] = a
                 for ch in go.m_Transform.read().m_Children:
                     walk(ch.read().m_GameObject.read(), here)
 
@@ -143,7 +164,7 @@ def main():
             if index is None:
                 print(f.name, "parts don't follow the prefab's renderers; skipped")
                 continue
-            targets = []
+            targets, turn = [], None
             for go_id, an in tweens.items():
                 if not any(a.get("playing", True) for a in an.values()):
                     continue
@@ -157,6 +178,11 @@ def main():
                     continue
                 tr = go.m_Transform.read()
                 if pid(tr) == pid(root_tr):
+                    a = an.get("rot")
+                    if a and a["loop"] and abs(a["axis"][1]) > 0.999 and not a["random_angle"] and "scale" not in an:
+                        turn = [360.0 * a["turns"] * a["axis"][1] * a["speed"] / a["duration"], a["offset"]]
+                    else:
+                        print(f.name, "a tween on the prefab root left out:", an)
                     continue
                 parent = tr.m_Father.read() if tr.m_Father and tr.m_Father.path_id else None
                 p = (chain(parent, root_tr) if parent else np.eye(4)) @ np.array([[1, 0, 0, tr.m_LocalPosition.x], [0, 1, 0, tr.m_LocalPosition.y], [0, 0, 1, tr.m_LocalPosition.z], [0, 0, 0, 1.0]])
@@ -168,10 +194,10 @@ def main():
                 depth = next(renderers[r][1].index(go_id) for r in index if go_id in renderers[r][1])
                 targets.append({"parts": under, "depth": depth, "p": p.flatten().tolist(),
                                 "base": [q.x, q.y, q.z, q.w, s.x, s.y, s.z], "rot": an.get("rot"), "scale": an.get("scale")})
-            if targets:
+            if targets or turn:
                 # Deepest first (a parent's tween moves its children's already-tweened vertices).
                 targets.sort(key=lambda t: -t["depth"])
-                (f / "tweens.json").write_text(json.dumps({"targets": targets}), encoding="utf-8")
+                (f / "tweens.json").write_text(json.dumps({"targets": targets, **({"root": turn} if turn else {})}), encoding="utf-8")
                 written += 1
                 print(f.name, [(len(t["parts"]), "rot" if t["rot"] else "", "scale" if t["scale"] else "") for t in targets])
     print(f"tweens.json written for {written} projectile models")

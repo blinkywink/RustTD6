@@ -1,9 +1,11 @@
 //! The in-game Powers menu: the game's PowersMenu prefab (RightMenu.Powers.PowersMenu /
-//! BasePowersMenu / StandardPowerButton), opened by the shop's PowersButton. Using a Power
-//! (BasePowersMenu.StartPowerPlacement) isn't built yet: a press on one does nothing.
-//! Insta Monkeys don't exist in the clone, so their parts of the menu stay off.
+//! BasePowersMenu / StandardPowerButton), opened by the shop's PowersButton; and its Insta Monkeys: a
+//! button for each tower the player has any of, after the Powers (InstaTowerGroupMenu), and the list of
+//! that tower's tiers beside the menu (InstaTowersMenu). They aren't used up (DEVIATIONS.md), so there is
+//! no count on them.
 
 use crate::hud::Hud;
+use crate::insta_collection::{sort_by_tier, usable};
 use crate::uitree::{draw_tree, Ctx, Node, R};
 use macroquad::prelude::*;
 use serde_json::Value;
@@ -13,6 +15,23 @@ const UI: &str = "UIPowers";
 const SORTER: &str = "UIPowers/Mask/Sorter";
 /// StandardPowerButton.lockedColor (the prefab's value): the icon of a Power that can't be used.
 const LOCKED: Color = Color::new(0.6886792, 0.6886792, 0.6886792, 0.47058824);
+/// StandardInstaTowerGroupButton.lockedColor and StandardInstaTowerButton.lockedTextColor.
+const GROUP_LOCKED: Color = Color::new(0.74117649, 0.8235294, 0.8784314, 0.47058824);
+const TIERS_LOCKED: Color = Color::new(0.34509805, 0.34509805, 0.34509805, 1.0);
+const INSTAS: &str = "UIPowers/InstaTowersMenu";
+const INSTA_LIST: &str = "UIPowers/InstaTowersMenu/Scroll/Viewport/Content";
+const SHOW_INSTAS: &str = "UIPowers/ShowInstaMonkeysButton";
+const INSTAS_ONLY: &str = "UIPowers/Toggles/InstasOnlyToggle";
+/// The slide of InstaTowersMenu's animator (SelectedInstaTowerMenu), in seconds.
+const INSTA_SLIDE: f64 = 0.18333333730697632;
+
+/// A tower with Insta Monkeys (InstaTowerGroupMenu.CreateInstaTowerGroups 58.2 @0x180e4f150: the model's tower order).
+struct Group {
+    def: usize,
+    id: String,
+    /// TowerModel.instaIcon by tiers ("205").
+    icons: std::collections::HashMap<String, String>,
+}
 
 struct Item {
     id: String,
@@ -44,8 +63,21 @@ pub struct PowersMenu {
     wide: bool,
     /// Sorter scroll (canvas units).
     scroll: f32,
-    /// Filter toggle state: 0 all, 1 standard Powers only, 2 Pro Powers only.
+    /// Filter toggle state: 0 all, 1 standard Powers only, 2 Pro Powers only, 3 Insta Monkeys only.
     filter: u8,
+    groups: Vec<Group>,
+    /// InstaTowerButton, the list's template.
+    insta_button: Option<Node>,
+    /// The tower whose list shows (an index into `groups`), and when the list last came or went.
+    group: Option<usize>,
+    group_at: Option<f64>,
+    /// What the list was built for, its tiers in order, and its scroll.
+    listed: (usize, Vec<[u8; 3]>),
+    list_scroll: f32,
+    /// Where the Insta Monkeys button scrolls to (verticalNormalizedPosition).
+    scroll_to: Option<f32>,
+    /// The Insta Monkey in hand (main.rs), shown selected.
+    pub armed_insta: Option<(usize, [u8; 3])>,
     /// The Power in hand (main.rs), shown selected.
     pub armed: Option<String>,
     /// Whether it can be used under the cursor (main.rs: Game::power_ok).
@@ -72,7 +104,7 @@ impl PowersMenu {
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut items = Vec::new();
         let node = Node::load(&prefabs.join("PowersMenu.json")).map(|mut n| {
-            for p in ["InstaTowerGroupsMenu", "UIPowers/InstaTowersMenu", "UIPowers/ShowInstaMonkeysButton", "UIPowers/Toggles/InstasOnlyToggle", "UIPowers/UnusedPowers", "UIPowers/GetMoreButton",
+            for p in ["InstaTowerGroupsMenu", SHOW_INSTAS, INSTAS_ONLY, "UIPowers/Toggles/InstasOnlyToggle/On", "UIPowers/UnusedPowers",
                       "UIPowers/Toggles/PowersOnlyToggle/On", "UIPowers/Toggles/ProOnlyToggle/On"] {
                 n.set_active(p, false);
             }
@@ -119,11 +151,184 @@ impl PowersMenu {
             }
             n
         });
-        let mut menu = Self { node, tray:None, tray_area:None, using_tray:false, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false };
+        let mut menu = Self { node, tray:None, tray_area:None, using_tray:false, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false,
+            groups: Vec::new(), insta_button: None, group: None, group_at: None, listed: (usize::MAX, Vec::new()), list_scroll: 0.0, scroll_to: None, armed_insta: None };
         if let Some(n) = &mut menu.node {
             crate::frontend::apply_animation(n, &menu.runtime, "PowersSlideOut", "PowersSlideOutIdle", None);
+            crate::frontend::apply_animation(n, &menu.runtime, "SelectedInstaTowerMenu", "SlideInIdle", None);
         }
         menu
+    }
+
+    /// The towers' buttons for their Insta Monkeys, after the Powers.
+    pub fn with_instas(mut self, game: &crate::game::Game) -> Self {
+        let Some(n) = &mut self.node else { return self };
+        let Some(template) = n.find("InstaTowerGroupsMenu/InstaTowerGroupButton").cloned() else { return self };
+        self.insta_button = n.find(&format!("{INSTA_LIST}/InstaTowerButton")).cloned();
+        if let Some(list) = n.find_mut(INSTA_LIST) {
+            list.children.clear();
+        }
+        // (The list is placed by its scroll, as ScrollRect moves it.)
+        if let Some(viewport) = n.find_mut(&format!("{INSTAS}/Scroll/Viewport")) {
+            viewport.layout = None;
+        }
+        for s in game.shop.iter().filter(|s| !s.hero && !s.modded) {
+            let Some(def) = game.tower_defs.iter().position(|(id, _)| *id == s.id) else { continue };
+            let Some(tt) = game.tower_tiers[def].as_ref() else { continue };
+            let icons: std::collections::HashMap<String, String> = tt.tiers.iter().filter(|(_, t)| !t.insta_icon.is_empty())
+                .map(|(k, t)| (k.clone(), t.insta_icon.clone())).collect();
+            let Some(icon) = icons.get("000") else { continue };
+            let mut b = template.clone();
+            b.name = format!("Insta{}", self.groups.len());
+            b.active = false;
+            b.set_active("SelectedImage", false);
+            b.set_active("Button/PowerCountIcon", false);
+            b.set_sprite("Button/Icon", Some(icon));
+            if let Some(sorter) = n.find_mut(SORTER) {
+                sorter.children.push(b);
+            }
+            self.groups.push(Group { def, id: s.id.clone(), icons });
+        }
+        self
+    }
+
+    /// The tower's Insta Monkeys the player has, as InstaTowersMenu.RebuildPowers lists them (58.2 @0x180e50b30,
+    /// TowerComp @0x180e512e0).
+    fn held(held: &std::collections::BTreeMap<String, Vec<crate::local_profile::InstaTower>>, group: &Group) -> Vec<[u8; 3]> {
+        let mut tiers: Vec<[u8; 3]> = held.get(&group.id).into_iter().flatten().filter(|e| usable(e)).map(|e| e.tiers)
+            .filter(|t| group.icons.contains_key(&format!("{}{}{}", t[0], t[1], t[2]))).collect();
+        tiers.sort_by(sort_by_tier);
+        tiers.dedup();
+        tiers
+    }
+
+    fn show_group(&mut self, group: Option<usize>) {
+        // (Another tower while the list is out only changes what it lists: InstaTowersMenu.Show @0x180e51230.)
+        if self.group.is_some() != group.is_some() {
+            self.group_at = Some(get_time());
+        }
+        if group.is_some() && group != self.group {
+            self.list_scroll = 0.0;
+        }
+        self.group = group;
+    }
+
+    /// The Insta Monkeys' part of the menu, before it is drawn: the towers' buttons, the button that goes to them,
+    /// and the open tower's list. `powers`: how many Powers show.
+    fn draw_instas(&mut self, game: &crate::game::Game, s: f32, powers: usize, out: &mut Vec<crate::hud::Action>) {
+        let allowed = game.instas_allowed();
+        let held = if allowed { crate::insta_collection::held(&self.root) } else { Default::default() };
+        if !self.open || !allowed || matches!(self.filter, 1 | 2) {
+            self.show_group(None);
+        }
+        let m: Vec2 = mouse_position().into();
+        let Some(n) = &mut self.node else { return };
+        n.set_active(INSTAS_ONLY, allowed);
+        n.set_active(&format!("{INSTAS_ONLY}/On"), self.filter == 3);
+        let over_button = n.rect(SHOW_INSTAS).is_some_and(|r| r.contains(m));
+        let in_mask = n.in_view(&format!("{UI}/Mask"), m) && !over_button;
+        let (mut shown, mut pressed) = (0, None);
+        for (i, group) in self.groups.iter().enumerate() {
+            let b = format!("{SORTER}/Insta{i}");
+            let show = matches!(self.filter, 0 | 3) && !Self::held(&held, group).is_empty();
+            n.set_active(&b, show);
+            if !show {
+                continue;
+            }
+            shown += 1;
+            let ok = game.insta_group_ok(group.def);
+            n.set_img_color(&format!("{b}/Button/Icon"), if ok { WHITE } else { GROUP_LOCKED });
+            n.set_active(&format!("{b}/SelectedImage"), self.group == Some(i));
+            if ok && self.open && in_mask && n.clicked(&format!("{b}/Button")) {
+                pressed = Some(i);
+            }
+        }
+        // PowersMenu.UpdateShowInstaMonkeysButton (58.2 @0x180e54800): while the menu is scrolled above them.
+        let max = match (n.find(&format!("{UI}/Mask")), n.find(SORTER)) {
+            (Some(mask), Some(sorter)) => ((sorter.unclipped_screen.h - mask.screen.h) / s).max(0.0),
+            _ => 0.0,
+        };
+        let half = powers as f32 / 2.0;
+        let target = 1.0 - half / ((shown as f32 * 0.5).ceil() + half).max(1.0);
+        let at = if max > 0.0 { 1.0 - self.scroll / max } else { 0.0 };
+        let button = shown > 0 && self.filter != 3 && max > 0.0 && at >= target + 0.04;
+        n.set_active(SHOW_INSTAS, button);
+        if button && self.open && n.clicked(&format!("{SHOW_INSTAS}/InstaButton")) {
+            self.scroll_to = Some(target);
+        }
+        if let Some(to) = self.scroll_to {
+            // (A quarter of the way each frame at 60 a second.)
+            let k = 1.0 - 0.75f32.powf(get_frame_time().min(0.1) * 60.0);
+            let next = at + (to - at) * k;
+            self.scroll = (1.0 - next) * max;
+            if (to - next).abs() < 0.02 {
+                self.scroll_to = None;
+            }
+        }
+        if let Some(i) = pressed {
+            // (A ToggleGroup: a second press puts it out again.)
+            self.show_group((self.group != Some(i)).then_some(i));
+        }
+        self.draw_insta_list(game, s, &held, out);
+    }
+
+    /// InstaTowersMenu: the open tower's Insta Monkeys, three in a row.
+    fn draw_insta_list(&mut self, game: &crate::game::Game, s: f32, held: &std::collections::BTreeMap<String, Vec<crate::local_profile::InstaTower>>, out: &mut Vec<crate::hud::Action>) {
+        let Some(n) = &mut self.node else { return };
+        let elapsed = self.group_at.map(|t| get_time() - t).filter(|&t| t < INSTA_SLIDE);
+        if elapsed.is_none() {
+            self.group_at = None;
+        }
+        let (clip, at) = match (self.group.is_some(), elapsed) {
+            (true, t) => ("SlideInFromRight", t),
+            // (Going, the same slide backwards.)
+            (false, Some(t)) => ("SlideInFromRight", Some(INSTA_SLIDE - t)),
+            (false, None) => ("SlideInIdle", None),
+        };
+        crate::frontend::apply_animation(n, &self.runtime, "SelectedInstaTowerMenu", clip, at.map(|t| t as f32));
+        let Some(g) = self.group else { return };
+        let group = &self.groups[g];
+        let tiers = Self::held(held, group);
+        if self.listed.0 != g || self.listed.1 != tiers {
+            let Some(template) = &self.insta_button else { return };
+            let buttons: Vec<Node> = tiers.iter().enumerate().map(|(k, t)| {
+                let mut b = template.clone();
+                b.name = format!("Tier{k}");
+                b.set_active("Button/TowerCountIcon", false);
+                b.set_sprite("Button/Icon", group.icons.get(&format!("{}{}{}", t[0], t[1], t[2])).map(String::as_str));
+                b.set_text("Button/TierText", &format!("{}-{}-{}", t[0], t[1], t[2]));
+                b
+            }).collect();
+            if let Some(list) = n.find_mut(INSTA_LIST) {
+                // InstaTowersMenu.UpdateGridLayout: the list as tall as its rows (cells 280, 26 apart, 80 above and 300 below).
+                let rows = buttons.len().div_ceil(3) as f32;
+                list.rt.size.y = 80.0 + rows * 280.0 + (rows - 1.0).max(0.0) * 26.0 + 300.0;
+                list.children = buttons;
+            }
+            self.listed = (g, tiers);
+        }
+        let m: Vec2 = mouse_position().into();
+        let view = format!("{INSTAS}/Scroll/Viewport");
+        let inside = n.rect(&view).is_some_and(|r| r.contains(m));
+        for (k, &t) in self.listed.1.iter().enumerate() {
+            let b = format!("{INSTA_LIST}/Tier{k}/Button");
+            let ok = game.insta_ok(group.def, t);
+            // UpdatePowerDisplay (58.2 @0x180e59a10): the tiers go grey. (Its icon colour then is (189, 210, 224, 120),
+            // meant as bytes: more than white is white, so the icon stays as it is.)
+            n.set_text_color(&format!("{b}/TierText"), if ok { WHITE } else { TIERS_LOCKED });
+            n.set_active(&format!("{b}/Selected"), self.armed_insta == Some((group.def, t)));
+            if ok && self.open && inside && n.clicked(&b) {
+                out.push(crate::hud::Action::Insta(group.def, t));
+            }
+        }
+        let height = n.rect(&view).map_or(0.0, |r| r.h / s);
+        if let Some(list) = n.find_mut(INSTA_LIST) {
+            if inside {
+                self.list_scroll -= crate::hud::wheel_notches() * crate::hud::WHEEL_STEP;
+            }
+            self.list_scroll = self.list_scroll.clamp(0.0, (list.rt.size.y - height).max(0.0));
+            list.rt.pos.y = self.list_scroll;
+        }
     }
 
     /// Every Power's behaviours by id (co-op: the replica uses them for every player's Powers).
@@ -139,7 +344,8 @@ impl PowersMenu {
     /// The point is on the open menu (its panel), so the shop and map under it don't take it.
     pub fn covers(&self, p: Vec2) -> bool {
         (self.open || self.changed.is_some())
-            && (if self.using_tray {&self.tray} else {&self.node}).as_ref().and_then(|n| n.find(UI)).is_some_and(|u| u.active && u.screen.contains(p))
+            && (if self.using_tray {&self.tray} else {&self.node}).as_ref()
+                .is_some_and(|n| n.rect(UI).is_some_and(|r| r.contains(p)) || n.rect(&format!("{INSTAS}/Scroll")).is_some_and(|r| r.contains(p)))
     }
 }
 
@@ -216,6 +422,9 @@ impl Hud {
             }
             return;
         }
+        // The "Powers" header is the store button: here the store's popup over the pause menu
+        // (DEVIATIONS.md, Store and purchases).
+        let store = menu.open && n.clicked(&format!("{UI}/GetMoreButton"));
         if menu.open {
             if n.clicked(&format!("{UI}/Toggles/PowersOnlyToggle")) {
                 menu.filter = if menu.filter == 1 { 0 } else { 1 };
@@ -223,6 +432,11 @@ impl Hud {
             } else if n.clicked(&format!("{UI}/Toggles/ProOnlyToggle")) {
                 menu.filter = if menu.filter == 2 { 0 } else { 2 };
                 menu.scroll = 0.0;
+            } else if n.clicked(INSTAS_ONLY) {
+                // PowersMenu.ToggleFilterInstas (58.2 @0x180e54150).
+                menu.filter = if menu.filter == 3 { 0 } else { 3 };
+                menu.scroll = 0.0;
+                menu.scroll_to = None;
             }
         }
         n.set_active(&format!("{UI}/Toggles/PowersOnlyToggle/On"), menu.filter == 1);
@@ -234,17 +448,20 @@ impl Hud {
         let mode_off = game.chimps();
         // A co-op match: every Power the room allows, infinite (apart from the profile).
         let infinite = game.sandbox || game.coop_wallets.is_some();
-        let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into());
+        let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into())
+            && !n.rect(SHOW_INSTAS).is_some_and(|r| r.contains(mouse_position().into()));
+        let mut powers = 0;
         for (i, item) in menu.items.iter().enumerate() {
             let b = format!("{SORTER}/Power{i}");
             // SkuSettings.CanShowPower, as the Powers screen (menu_pages.rs bind_powers).
             let count = if infinite && !game.sandbox { u64::MAX } else { held.get(&item.id).copied().unwrap_or(0) };
-            let matches_filter = match menu.filter { 1 => !item.pro, 2 => item.pro, _ => true };
+            let matches_filter = match menu.filter { 1 => !item.pro, 2 => item.pro, 3 => false, _ => true };
             let show = (item.cost > 0 || !item.store || count > 0) && matches_filter;
             n.set_active(&b, show);
             if !show {
                 continue;
             }
+            powers += 1;
             // StandardPowerButton.UpdatePowerDisplay (@0x180ae7280): the count badge when there
             // is one ("∞" in sandbox); the icon white when it can be used, else lockedColor.
             // HYPOTHESIS P-SANDBOXCOUNT: the sandbox count is the profile's too.
@@ -260,12 +477,18 @@ impl Hud {
                 out.push(crate::hud::Action::Power(item.id.clone()));
             }
         }
+        menu.draw_instas(game, s, powers, out);
+        let Some(n) = &mut menu.node else { return };
         // ScrollRectWithDragCancel: the wheel scrolls the grid inside its Mask.
         let m: Vec2 = mouse_position().into();
         if let (Some(mask), Some(sorter)) = (n.find(&format!("{UI}/Mask")), n.find(SORTER)) {
-            let max = (sorter.rt.size.y - mask.screen.h / s).max(0.0);
+            let max = ((sorter.unclipped_screen.h - mask.screen.h) / s).max(0.0);
             if mask.screen.contains(m) {
-                menu.scroll -= crate::hud::wheel_notches() * crate::hud::WHEEL_STEP;
+                let notches = crate::hud::wheel_notches();
+                if notches != 0.0 {
+                    menu.scroll_to = None;
+                }
+                menu.scroll -= notches * crate::hud::WHEEL_STEP;
             }
             menu.scroll = menu.scroll.clamp(0.0, max);
         }
@@ -285,6 +508,10 @@ impl Hud {
             let tint = if menu.armed_ok { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) };
             draw_texture_ex(&sp.tex, mx - size / 2.0, my - size / 2.0, tint,
                 DrawTextureParams { dest_size: Some(vec2(size, size)), ..Default::default() });
+        }
+        if store {
+            self.open_support();
+            out.push(crate::hud::Action::Pause);
         }
     }
 }

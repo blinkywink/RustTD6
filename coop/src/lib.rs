@@ -42,7 +42,8 @@ use serde::{Deserialize,Serialize};
 /// 39: a player catching up asks for the match's state (Wire::WantState, Wire::State) instead of
 /// replaying every frame; an older build can't decode them.
 /// 40: those old frames go compressed (Wire::Frames is a text).
-pub const VERSION:u32=40;
+/// 41: Action::Insta (an Insta Monkey), the Powers row's POWERS_INSTAS; an older build knows neither.
+pub const VERSION:u32=41;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -51,8 +52,9 @@ pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
 pub struct Settings {
     #[serde(default)]pub custom_mode:Option<String>,
     pub map:String,pub difficulty:u8,pub mode:u8,pub division:u8,pub closed:[bool;MAX_PLAYERS],
-    /// The host's Powers rule (not in BTD6; DEVIATIONS.md): POWERS_ON, POWERS_OFF or
-    /// POWERS_UTILITY (only Banana Farmer and Tech Bot). CHIMPS has none either way.
+    /// The host's Powers rule (not in BTD6; DEVIATIONS.md): POWERS_UTILITY (only Banana Farmer, Tech
+    /// Bot and their Pro versions; a new room's), POWERS_ON (every Power), POWERS_INSTAS (Insta
+    /// Monkeys too) or POWERS_OFF. CHIMPS has none either way. (A room from before the row: POWERS_ON.)
     #[serde(default)]pub powers:u8,
     /// The host's Monkey Knowledge rule (not in BTD6): KNOWLEDGE_ALL (every item, for everyone:
     /// a match is apart from the profiles) or KNOWLEDGE_OFF.
@@ -77,6 +79,8 @@ pub struct Challenge{
     pub bloon_speed:u32,pub moab_speed:u32,pub bloon_health:u32,pub moab_health:u32,pub regrow_rate:u32,
     pub ability_cooldown:u32,pub removable_cost:u32,
     pub all_camo:bool,pub all_regen:bool,
+    /// (disableInstas: no Insta Monkeys, the Powers still there; only community challenges have it apart.)
+    pub disable_instas:bool,
     pub disable_mk:bool,pub disable_selling:bool,pub disable_powers:bool,pub no_continues:bool,
     /// DailyChallengeModel.disableDoubleCash (+0x74) / disableFastTrack (+0x75).
     pub disable_double_cash:bool,pub disable_fast_track:bool,
@@ -99,11 +103,20 @@ pub struct Challenge{
 }
 /// A match's boss: its family (BossType name: "Bloonarius"...), Normal or Elite, and the rounds
 /// (0-based, BossGameData.spawnRounds) each tier comes on.
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
+#[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
 pub struct ChallengeBoss{
     pub family:String,
     pub elite:bool,
     pub rounds:Vec<i32>,
+    /// A Boss Challenge as the boss screen makes it (InGameData.subGameType BossChallenge): it counts
+    /// for the players' boss records.
+    #[serde(default)]
+    pub challenge:bool,
+    /// Its Battle Mode (isRanked) and what it is played for (scoringType: 0 time, 1 least tiers, 2 least cash).
+    #[serde(default)]
+    pub ranked:bool,
+    #[serde(default)]
+    pub scoring:u8,
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq, rrbtd6_snap::Snap)]
 pub struct ChallengeTower{
@@ -118,7 +131,7 @@ pub struct ChallengeTower{
 pub const REMOVABLE_DISABLED:u32=1200;
 impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
-    all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
+    all_camo:false,all_regen:false,disable_instas:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
     cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new(),
     mod_settings:std::collections::BTreeMap::new(),boss:None}}}
 impl Challenge{
@@ -163,12 +176,13 @@ pub const KNOWLEDGE_OFF:u8=1;
 pub const POWERS_ON:u8=0;
 pub const POWERS_OFF:u8=1;
 pub const POWERS_UTILITY:u8=2;
-impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4],powers:POWERS_ON,knowledge:KNOWLEDGE_ALL,challenge:None}}}
+pub const POWERS_INSTAS:u8=3;
+impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4],powers:POWERS_UTILITY,knowledge:KNOWLEDGE_ALL,challenge:None}}}
 impl Settings{
     pub fn valid(&self)->bool{
         self.custom_mode.as_ref().is_none_or(|id|!id.is_empty()&&id.len()<=96&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))&&
         !self.map.is_empty()&&self.map.len()<=80&&self.map.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'))&&
-        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<3&&self.knowledge<2&&self.challenge.as_ref().is_none_or(Challenge::valid)
+        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<=POWERS_INSTAS&&self.knowledge<2&&self.challenge.as_ref().is_none_or(Challenge::valid)
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -469,7 +483,7 @@ impl State{
 #[cfg(test)] mod tests{
     use super::*;
     #[test]fn a_match_boss_reaches_every_peer_the_same_and_bad_ones_are_refused(){
-        let boss=ChallengeBoss{family:"Lych".into(),elite:true,rounds:vec![39,59,79,99,119]};
+        let boss=ChallengeBoss{family:"Lych".into(),elite:true,rounds:vec![39,59,79,99,119],..Default::default()};
         let c=Challenge{boss:Some(boss.clone()),..Default::default()};
         assert!(c.valid());
         let back:Challenge=serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();

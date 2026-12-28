@@ -1232,6 +1232,7 @@ impl FixAction {
             }
         }
     }
+    /// Does one fix of a crosspath rule on a tier's data.
     fn apply(&self, state: &mut Value, ctx: &FixCtx) {
         match self {
             FixAction::Set { path: p, value } => visit_mut(state, &path(p), creates(p), &mut |v| *v = value.clone()),
@@ -1731,6 +1732,7 @@ pub(crate) mod tests {
         assert_eq!(merged["attacks"][0]["weapons"], json!([{"name":"A","rate":0.5},{"name":"B","rate":2.0}]));
     }
 
+    /// Ultimate Crosspathing on the real extracted data: every tier it makes can be read.
     #[test]
     #[ignore = "requires local_extracted/game/game.json"]
     fn extracted_crosspath_states() {

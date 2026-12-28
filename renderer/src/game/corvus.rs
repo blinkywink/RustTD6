@@ -128,10 +128,17 @@ impl SpellDict {
 struct AttuneModels {
     /// The supports Corvus himself was in the zone of (P-CORVUSLEAVES).
     his: Vec<String>,
+    /// P-SPIRITLISTS: the supports of the zones the Spirit itself is in (`his`: those Corvus hands on), and where Corvus stood.
+    own: Vec<String>,
+    at: Option<[f32; 2]>,
+    /// All of Corvus's own supports, those that leave sub-towers out too.
+    all: Vec<String>,
     level: u8,
     base: i32,
     live: (u32, i32),
     weapon: (u32, i32),
+    /// P-MANAZERO: AddMana was called since the last look at the models, whether or not the mana changed.
+    wrote: bool,
     made: u32,
     mana: i32,
     buff: Option<Box<Buff>>,
@@ -140,6 +147,8 @@ struct AttuneModels {
     cache: Vec<(Vec<String>, i32)>,
     /// The buff each list of supports gave when first seen (another one on top of it makes another model).
     seen: Vec<(Vec<String>, Box<Buff>)>,
+    /// P-HEATMODEL: whose Heat It Up pierce mutator is the oldest and whose the newest on the Spirit.
+    heat: Option<(String, String)>,
 }
 
 impl AttuneModels {
@@ -149,10 +158,29 @@ impl AttuneModels {
             self.cache.push((Vec::new(), 0));
         }
         let mut key = ids.to_vec();
+        // VERIFIED-DECOMP P-CACHERANGE: each mutator keeps the models it made (BehaviorMutator.MutateFromCache 58.2 @0x1812703c0), so the
+        // same supports give the same model; the sums ours takes a range from (their order, their bases) are no part of it. Recording
+        // rt_0020 rt 88: a Skywarden's range alone, then a Village's too, then alone again: the Spirit keeps his body. RRBTD6_NO_CACHERANGE.
+        let mut full = full.clone();
+        if !env_flag!("RRBTD6_NO_CACHERANGE") {
+            full.range_ops = None;
+            full.range_ms.clear();
+            full.life_ms.clear();
+            (full.range_m, full.range_base, full.range_own_first, full.range_village, full.range_add_first) = Default::default();
+        }
         match self.seen.iter().find(|x| x.0 == key) {
-            Some((_, b)) if **b != *full => key.push(format!("{full:?}")),
+            _ if self.heat.is_some() => key.push(format!("{full:?} {:?}", self.heat)),
+            Some((_, b)) if **b != full => {
+                #[cfg(test)]
+                if env_flag!("DBGREBODY") {
+                    let (o, n) = (format!("{b:?}"), format!("{full:?}"));
+                    let diff: Vec<String> = o.split(", ").zip(n.split(", ")).filter(|(a, b)| a != b).map(|(a, b)| format!("{a} -> {b}")).collect();
+                    eprintln!("DBGCACHE {ids:?}: {}", diff.join("; "));
+                }
+                key.push(format!("{full:?}"))
+            }
             Some(_) => {}
-            None => self.seen.push((key.clone(), Box::new(full.clone()))),
+            None => self.seen.push((key.clone(), Box::new(full))),
         }
         let mut at = 0;
         for n in 1..=key.len() {
@@ -166,6 +194,27 @@ impl AttuneModels {
             };
         }
         (at as u32, self.cache[at].1)
+    }
+
+    /// VERIFIED-DECOMP P-MODELEACH: Mutable.AddMutator (58.2 @0x181275420) and RemoveMutator (@0x181277250) each end in ApplyMutation, so
+    /// of several supports that come or go in one frame every list in between makes its model too, with the damage the base one has
+    /// then. Recording _toplevel/rt_0020 rt 88: a Village's range goes before its rate, the model of the rate alone is made without
+    /// mana; back at 2473 (the rate first) the Spirit hits for 4 by it, not 5. RRBTD6_NO_MODELEACH.
+    fn made_between(&mut self) {
+        if self.cache.is_empty() {
+            return;
+        }
+        let mut key: Vec<String> = Vec::with_capacity(self.order.len());
+        for x in &self.order {
+            if key.contains(x) {
+                continue;
+            }
+            let d = self.cache.iter().find(|c| c.0 == key).map_or(0, |c| c.1);
+            key.push(x.clone());
+            if !self.cache.iter().any(|c| c.0 == key) {
+                self.cache.push((key.clone(), d));
+            }
+        }
     }
 
     fn write(&mut self, mana: i32) {
@@ -226,6 +275,10 @@ pub struct CorvusMgr {
     /// The supports only Corvus is in the zone of, as of the last turn (P-LEAVEZONE).
     spirit_lone: Vec<String>,
     body_gone: u64,
+    /// P-HEATMODEL: the step a pulse older than the Spirit's body reached him.
+    pulse_step: u64,
+    /// The Spirit's body (its uid) and the step it was first there after the towers' turns (P-REBODYZONE).
+    body_seen: (u64, u64),
 }
 
 impl Default for CorvusMgr {
@@ -256,6 +309,8 @@ impl Default for CorvusMgr {
             spirit_out: false,
             spirit_lone: Vec::new(),
             body_gone: u64::MAX,
+            pulse_step: u64::MAX,
+            body_seen: (0, 0),
         }
     }
 }
@@ -355,6 +410,10 @@ impl Game {
             return None;
         }
         let a = &self.corvus_of(id)?.att;
+        // (P-MANAZERO: this frame's first hit has already written it.)
+        if a.wrote && a.weapon.0 == a.live.0 {
+            return None;
+        }
         (self.corvus_spirit(self.corvus_id(id)).is_some_and(|s| self.towers[s].id == by) && a.weapon.1 != a.mana).then_some(a.weapon.1)
     }
 
@@ -374,6 +433,10 @@ impl Game {
         let Some(cs) = self.tier(t).and_then(|tr| tr.corvus.clone()) else { return };
         let id = self.towers[t].id;
         let on = self.round_active && !self.pending.is_empty();
+        // VERIFIED-DECOMP P-WILLSTUN: SpiritualWill.Process (58.2 @0x181301710) does nothing while CorvusManager.IsStunned: Corvus or the
+        // Spirit. Recording cov_bosses/cov_boss_vortex_t5 rt 2292: the Vortex's skull stuns them, 589 mana until 4060 (ours 591 at 2341),
+        // and the 11 frames already counted go on then (4109). RRBTD6_NO_WILLSTUN.
+        let stunned = !env_flag!("RRBTD6_NO_WILLSTUN") && (self.corvus_stunned(t) || self.corvus_spirit(id).is_some_and(|s| self.corvus_stunned(s)));
         let c = self.corvus_mut(id);
         if let Some(a) = cs.attune {
             c.attune = Some(a);
@@ -381,7 +444,7 @@ impl Game {
         if let Some(b) = cs.balance {
             c.balance = Some(b);
         }
-        if cs.will > 0 {
+        if cs.will > 0 && !stunned {
             if on {
                 c.will += 1;
             }
@@ -813,7 +876,16 @@ impl Game {
         // buff staying on. Recordings update58/hr_corvus_l15_team1 rt 350, l20_team1 349, l20_team2 350 (outside since 329 / 343 /
         // 341, the body goes with the first mana), l15_team2 356 (as he leaves); never at levels 5 and 10 (l10_team1 333,
         // l10_team2 372, l5_team2 344). RRBTD6_NO_SPIRITOWNZONE.
-        let out = !env_flag!("RRBTD6_NO_SPIRITOWNZONE") && (models || self.corvus_mut(id).mana > 0 && self.corvus_attuned(id).is_some()) && self.towers.iter().position(|o| o.id == id).is_some_and(|c| {
+        // VERIFIED-DECOMP P-SPIRITLISTS (Support.AddMutator 58.2 @0x1810cf5d0 and RemoveMutator @0x1810d0120 go to the tower and each child, Tower.RemoveMutatorIncludeSubTowers @0x180d12f60, one support at a time; the four rules named here made one): the Spirit's list has each support once for its own zones and
+        // once more by way of Corvus (Tower.AddMutatorIncludeSubTowers 58.2 @0x180d08150), but for those that leave sub-towers out (Skywarden's
+        // range). Whichever of the two leaves a zone takes the first one of that id off (Mutable.RemoveMutator @0x181277250), and the model is
+        // made from the first of each id. TM lines (Mutable.mutators): x_hero_corvus rt 1 to 525, hr_corvus_l15_team1 and _team2 328 / 372,
+        // cov_pair_184 rt 2 to 214, rt_0020 rt 54 (a Skywarden's goes though Corvus keeps it). And the Spirit has another root model once
+        // Spirit Walk has moved Corvus (cov_late_r188 rt 413, 13 -> 14, its body going with the mana of 420): a copy of the one it
+        // had, so the models made from that are made anew. HYPOTHESIS: only where the walk changes Corvus's own supports too (cov_late_r188 takes him into
+        // a Skywarden's range; alone on the map, bad/corvus_l20_bad rt 413, the body stays). RRBTD6_NO_SPIRITLISTS: P-SPIRITOWNZONE, P-SPIRITPLAINZONE, P-LEAVEEACH, P-CORVUSLEAVES.
+        let lists = models && !env_flag!("RRBTD6_NO_MODELCACHE") && !env_flag!("RRBTD6_NO_SPIRITLISTS");
+        let out = !lists && !env_flag!("RRBTD6_NO_SPIRITOWNZONE") && (models || self.corvus_mut(id).mana > 0 && self.corvus_attuned(id).is_some()) && self.towers.iter().position(|o| o.id == id).is_some_and(|c| {
             let ids = |g: &Self, t: usize| g.supports_at_ex(g.towers[t].def, g.towers[t].pos, Some(t), false).into_iter().map(|x| x.0.id).collect::<Vec<_>>();
             let (his, own) = (ids(self, c), ids(self, s));
             his.iter().any(|x| !own.contains(x))
@@ -821,10 +893,18 @@ impl Game {
         let mut left = out && !std::mem::replace(&mut self.corvus_mut(id).spirit_out, out);
         let cached = models && !env_flag!("RRBTD6_NO_MODELCACHE");
         let (mut on, mut lone, mut his) = (Vec::new(), Vec::new(), Vec::new());
-        // P-SPIRITPLAINZONE (VERIFIED-RECORDING): a support only Corvus is in the zone of counts too while nothing is on the Spirit.
+        // P-SPIRITPLAINZONE (VERIFIED-DECOMP, as P-SPIRITLISTS): a support only Corvus is in the zone of counts too while nothing is on the Spirit.
         // Recording cov_late/cov_late_r188: Spirit Walk takes Corvus into a Skywarden's range at rt 413, the Spirit, outside, loses
         // its body with the next mana at 420; 600 to 951 then follow from the same models. RRBTD6_NO_SPIRITPLAINZONE.
-        if cached && (!plain || out && !env_flag!("RRBTD6_NO_SPIRITPLAINZONE")) {
+        let (mut own_now, mut all) = (Vec::new(), Vec::new());
+        if let Some(c) = self.towers.iter().position(|o| o.id == id).filter(|_| lists) {
+            own_now = self.supports_at_ex(self.towers[s].def, self.towers[s].pos, Some(s), false).into_iter().map(|x| x.0.id).collect::<Vec<_>>();
+            let of_his = self.supports_at_for(self.towers[c].def, self.towers[c].pos, Some(c), false, Some(s));
+            all = of_his.iter().map(|x| x.0.id.to_string()).collect::<Vec<String>>();
+            his = of_his.into_iter().filter(|x| !x.0.not_subs).map(|x| x.0.id).collect();
+            own_now.dedup();
+            his.dedup();
+        } else if cached && (!plain || out && !env_flag!("RRBTD6_NO_SPIRITPLAINZONE")) {
             if let Some(c) = self.towers.iter().position(|o| o.id == id) {
                 let ids = |g: &Self, t: usize| g.supports_at_ex(g.towers[t].def, g.towers[t].pos, Some(t), false).into_iter().map(|x| x.0.id.to_string()).collect::<Vec<_>>();
                 on = ids(self, s);
@@ -835,25 +915,63 @@ impl Game {
                 on.dedup();
             }
         }
-        // VERIFIED-RECORDING P-LEAVEZONE: he leaves each zone for itself, whatever else only Corvus has. Recording rt_0698 rt 60: Silas's
+        // VERIFIED-DECOMP P-LEAVEZONE (as P-SPIRITLISTS): he leaves each zone for itself, whatever else only Corvus has. Recording rt_0698 rt 60: Silas's
         // freeze support is Corvus's alone from the start, the Spirit flies out of a Village's zone, its body goes with the first
         // mana. RRBTD6_NO_LEAVEZONE.
         let mut left_ones = lone.clone();
         let before = std::mem::replace(&mut self.corvus_mut(id).spirit_lone, lone.clone());
+        let entered: Vec<String> = before.iter().filter(|x| cached && !lone.contains(x) && his.contains(x) && env_flag!("RRBTD6_ENTERZONE")).cloned().collect();
         if cached && !env_flag!("RRBTD6_NO_LEAVEZONE") {
             left_ones.retain(|x| !before.contains(x));
             left = !left_ones.is_empty();
         }
-        // VERIFIED-RECORDING P-CTAMODELEND: Call to Arms goes from the model list with its buff (P-CTAEND), not a frame before. Recording
+        // VERIFIED-DECOMP P-CTAMODELEND (CallToArms.Process 58.2 @0x18114d720 ends it once, the model follows the one mutator list): Call to Arms goes from the model list with its buff (P-CTAEND), not a frame before. Recording
         // rt_0130 rt 2092: used at 891, the Spirit's body 9337 goes at 2092 as its pierce falls from 12 to 6. RRBTD6_NO_CTAMODELEND.
         if cached && full.cta_x != 1.0 && !env_flag!("RRBTD6_NO_CTAMODELEND") {
             let had = &self.corvus[&id].att.order;
             for (sp, f, _) in self.towers.iter().flat_map(|o| &o.temp_supports) {
                 if sp.kind == "cta" && *f > -2.0 && had.iter().any(|x| **x == *sp.id) && !on.iter().any(|x| **x == *sp.id) {
                     on.push(sp.id.to_string());
+                    // (P-SPIRITLISTS: in both lists it was in.)
+                    let a = &self.corvus[&id].att;
+                    if lists && a.his.contains(&sp.id) && !his.contains(&sp.id) {
+                        his.push(sp.id.clone());
+                    }
+                    if lists && a.own.contains(&sp.id) && !own_now.contains(&sp.id) {
+                        own_now.push(sp.id.clone());
+                    }
                 }
             }
         }
+        // VERIFIED-DECOMP P-SPIRITCOPYLIST (CreateTower 58.2 @0x180e1f3d0, as P-SUBCOPYRANGE): the new Spirit is given Corvus's mutators of then, one after
+        // the other in his list's order, each by the list's own Add. TM lines: cov_pair_184 rt 1 (Corvus [Rate, Range], the Spirit
+        // [Range, Rate]), rt_0698 rt 1 ([DamageType, Visibility, silasFreezeDuration, Range, Ddt, Rate] of [Rate, DamageType,
+        // silasFreezeDuration, Ddt, Visibility, Range]). VERIFIED-RECORDING: Silas's freeze support comes after that (its place in both
+        // lists). Only the supports of towers older than Corvus are on him by then. RRBTD6_NO_SPIRITCOPYLIST.
+        let mut copied: Vec<String> = Vec::new();
+        if lists && !his.is_empty() && !env_flag!("RRBTD6_NO_SPIRITCOPYLIST") && self.towers[s].placed_step + 4 > self.steps as u64 && self.corvus[&id].att.order.is_empty() {
+            let c = self.towers.iter().position(|o| o.id == id).unwrap_or(0);
+            let there = |x: &String| !x.contains("FreezeDuration") && (0..c).any(|t| self.tier(t).is_some_and(|tr| tr.supports.iter().any(|sp| *sp.id == **x)));
+            let mut list: Vec<String> = Vec::new();
+            for x in his.iter().filter(|x| there(x)) {
+                list.insert(support_slot(&list, x), x.clone());
+            }
+            for x in list {
+                copied.insert(support_slot(&copied, &x), x);
+            }
+        }
+        // VERIFIED-DECOMP P-HEATMODEL: Heat It Up's mutator is its projectile model's own object (PierceUpTowersModel.get_Mutator 58.2 @0x181542d50,
+        // HeatItUpDamageBuffModel.get_Mutator @0x181536b40), each with its own models (BehaviorMutator.MutateFromCache @0x1812703c0), and the
+        // list's Add (@0x1825c0700) puts a new pierce one ahead of those there. So a pulse on a Spirit who still has Fire Storm's makes another
+        // model, without the mana written since: his body goes (DestroyProjectileIfModelChanged.Process @0x180fdde40), a body newer than
+        // the pulse in that very frame. Recording _toplevel/rt_0232 rt 4963 (pulse 37732, body 37754); its repeat with TM lines rt 4987
+        // (pulse 37498, body 36902, a frame later). RRBTD6_NO_HEATMODEL.
+        // (Only while the buff itself is on: `waves` keeps an ended one a frame longer. Recording _toplevel/rt_0408 rt 1671: Fire Storm ends, the
+        // body of 1672 is made from the plain model and stays at the mana of 1694.)
+        let heat = if env_flag!("RRBTD6_NO_HEATMODEL") || !self.towers[s].timed_muts.iter().any(|m| m.1 == "pierce") { None } else {
+            let mut w = self.towers[s].waves.iter().filter(|w| w.0 == "HeatItUp:Pierce").map(|w| &w.1);
+            w.next().map(|a| (a.clone(), w.last().unwrap_or(a).clone()))
+        };
         let old = self.corvus_mut(id).spirit_buff.replace(Box::new(now.clone()));
         #[cfg(test)]
         if env_flag!("DBGREBODY") && old.as_ref().is_some_and(|o| **o != now) {
@@ -869,17 +987,48 @@ impl Game {
             let weapon = old.as_ref().is_some_and(|o| **o != now);
             #[cfg(test)]
             let now_rc = self.round_clock;
+            let corvus_pos = self.towers.iter().find(|o| o.id == id).map_or([0.0; 2], |o| o.pos);
             let a = &mut self.corvus_mut(id).att;
             let changed = a.buff.replace(Box::new(full.clone())).is_none_or(|o| *o != full) || left;
+            let changed = a.heat != heat || changed;
+            a.heat = heat;
             let mut gone = false;
             let had = a.order.clone();
+            let spot = corvus_pos;
+            let other = std::mem::replace(&mut a.all, all.clone()) != all;
+            let moved = lists && a.at.replace(spot).is_some_and(|p| p != spot) && other && !early && a.level == level;
+            if lists {
+                let each = !env_flag!("RRBTD6_NO_MODELEACH");
+                if a.order.is_empty() && !copied.is_empty() {
+                    a.his = copied.clone();
+                    a.order = std::mem::take(&mut copied);
+                }
+                let came: Vec<String> = his.iter().filter(|x| !a.his.contains(x)).chain(own_now.iter().filter(|x| !a.own.contains(x))).cloned().collect();
+                for x in came {
+                    a.order.insert(support_slot(&a.order, &x), x);
+                    if each {
+                        a.made_between();
+                    }
+                }
+                let went: Vec<String> = a.his.iter().filter(|x| !his.contains(x)).chain(a.own.iter().filter(|x| !own_now.contains(x))).cloned().collect();
+                for x in went {
+                    if let Some(k) = a.order.iter().position(|y| *y == x) {
+                        a.order.remove(k);
+                        if each {
+                            a.made_between();
+                        }
+                    }
+                }
+                a.own = own_now.clone();
+                on = a.order.clone();
+            }
             a.order.retain(|x| on.contains(x));
             // P-MODELORDER (VERIFIED-DECOMP): Mutable.mutators is a SortedListLite, whose Add (58.2 @0x1825c0700, `mutator_slot`) puts
             // one of equal priority at len / 2, and the models are made in that order. Recording cov_pairs/cov_pair_011 rt 215: a
             // Village's buffs go ahead of the Skywarden's range, so the model starts from the base one again and the body goes.
             // RRBTD6_NO_MODELORDER: at the end.
             let mid = !env_flag!("RRBTD6_NO_MODELORDER");
-            // P-LEAVEEACH (VERIFIED-RECORDING): each support of the zone he leaves goes and comes back from Corvus on its own, so several
+            // P-LEAVEEACH (VERIFIED-DECOMP, as P-SPIRITLISTS: Mutable.RemoveMutator 58.2 @0x181277250 applies the rest anew each time): each support of the zone he leaves goes and comes back from Corvus on its own, so several
             // of them end in another order, another model. Recordings update58/hr_corvus_l15_team2 rt 356 (a Sun Temple's six: the
             // body goes as he leaves) and hr_corvus_l20_team1 rt 350 (with the first mana). RRBTD6_NO_LEAVEEACH: all at once.
             if mid && left && env_flag!("RRBTD6_NO_LEAVEEACH") {
@@ -893,11 +1042,22 @@ impl Game {
                     }
                 }
             }
-            // P-CORVUSLEAVES (VERIFIED-RECORDING, as P-LEAVEEACH the other way round): the supports Corvus leaves the zone of come off
+            // P-CORVUSLEAVES (VERIFIED-DECOMP, as P-LEAVEEACH the other way round): the supports Corvus leaves the zone of come off
             // the Spirit too and back on from the zone it is still in. Recording x_hero_corvus rt 413: Spirit Walk takes him from
             // a 5-0-0 Super Monkey, the Spirit stays inside, its body goes at once. RRBTD6_NO_CORVUSLEAVES.
-            if mid && !env_flag!("RRBTD6_NO_CORVUSLEAVES") {
+            if mid && !lists && !env_flag!("RRBTD6_NO_CORVUSLEAVES") {
                 for x in a.his.iter().filter(|x| !his.contains(x) && on.contains(x)) {
+                    if let Some(k) = a.order.iter().position(|y| y == x) {
+                        a.order.remove(k);
+                        let at = a.order.len() / 2;
+                        a.order.insert(at, x.clone());
+                    }
+                }
+            }
+            // VERIFIED-RECORDING P-ENTERZONE: and the other way round, a zone he flies into puts its supports on him anew. Recording
+            // rt_0698 rt 102: 47.2 from the Village (range 48) he left before, his body goes. Not found in the code, so OFF by default; on with RRBTD6_ENTERZONE=1.
+            if mid {
+                for x in entered.iter().filter(|x| on.contains(x)) {
                     if let Some(k) = a.order.iter().position(|y| y == x) {
                         a.order.remove(k);
                         let at = a.order.len() / 2;
@@ -916,10 +1076,23 @@ impl Game {
                 let (stay, went): (Vec<String>, Vec<String>) = std::mem::take(&mut a.order).into_iter().partition(|x| !lone.contains(x));
                 a.order = stay.into_iter().chain(went).collect();
             }
-            let order = a.order.clone();
+            let mut order = a.order.clone();
+            if lists {
+                let mut k = 0;
+                while k < order.len() {
+                    if order[..k].contains(&order[k]) { order.remove(k); } else { k += 1; }
+                }
+            }
+            if moved && !a.cache.is_empty() {
+                // (The old model the Weapon was made from stays, by no list of supports.)
+                a.cache = vec![(Vec::new(), a.cache[0].1), (vec!["(before the walk)".into()], a.weapon.1)];
+                a.seen.clear();
+                a.weapon.0 = 1;
+            }
+            let changed = changed || moved;
             if cached {
                 if early || a.level != level {
-                    *a = AttuneModels { level, buff: a.buff.take(), order: a.order.clone(), his: his.clone(), ..Default::default() };
+                    *a = AttuneModels { level, buff: a.buff.take(), order: a.order.clone(), his: his.clone(), own: own_now.clone(), at: a.at, all, heat: a.heat.take(), ..Default::default() };
                     a.live = a.cached(&order, &full);
                     a.weapon = a.live;
                 } else {
@@ -927,10 +1100,20 @@ impl Game {
                         a.live = a.cached(&order, &full);
                         gone = weapon || (attuned && a.live.1 != a.weapon.1);
                     }
-                    if attuned && !gone && body.is_some() && a.mana != mana {
-                        let w = a.weapon.0 as usize;
-                        a.cache[w].1 = mana;
-                        a.weapon.1 = mana;
+                    if attuned && !gone && body.is_some() && (a.mana != mana || a.wrote) {
+                        // VERIFIED-RECORDING P-ATTUNELIVE: the mana goes into the model the Spirit has now, not the body's older one. Recording
+                        // rt_0698: out of the Village's zone since 18, his body goes with the mana at 59; back in the zone at 102 the
+                        // model of before (no mana in it) takes the body at once, as does the way out at 138; at 120 and 180 it
+                        // stays. (With the lists of P-SPIRITCOPYLIST all six fit.) Off by default: UpdateAttunmentRates writes into the
+                        // active projectile's own model, and rt_0020 rt 88 (the last zone left, the body stays) is wrong with it. RRBTD6_ATTUNELIVE=1.
+                        if !env_flag!("RRBTD6_ATTUNELIVE") {
+                            let w = a.weapon.0 as usize;
+                            a.cache[w].1 = mana;
+                        } else {
+                            let l = a.live.0 as usize;
+                            a.cache[l].1 = mana;
+                        }
+                        a.weapon.1 = a.cache[a.weapon.0 as usize].1;
                         a.live.1 = a.cache[a.live.0 as usize].1;
                         gone = a.live.1 != a.weapon.1;
                     }
@@ -961,6 +1144,7 @@ impl Game {
                 eprintln!("DBGATT rt {} level {} base {} live {:?} weapon {:?} mana {} -> {mana} changed {changed} left {left} weapon {weapon} early {early} body {body:?} gone {gone}", now_rc, a.level, a.base, a.live, a.weapon, a.mana);
             }
             a.mana = mana;
+            a.wrote = false;
             if let Some(u) = body.filter(|_| gone) {
                 self.projectiles.retain(End::Removed, |p| p.uid != u);
                 self.corvus_mut(id).body_gone = self.steps as u64;
@@ -975,6 +1159,22 @@ impl Game {
         if let Some(u) = self.corvus_body(self.towers[s].id) {
             self.projectiles.retain(End::Removed, |p| p.uid != u);
             self.corvus_mut(id).body_gone = self.steps as u64;
+        }
+    }
+
+    /// P-HEATMODEL: the pulse `uid` reaches `tower`.
+    pub(super) fn corvus_pulse(&mut self, tower: u64, uid: u64) {
+        let id = self.corvus_id(tower);
+        if id != tower && self.corvus.contains_key(&id) && self.corvus_body(tower).is_some_and(|b| b > uid) && !env_flag!("RRBTD6_NO_HEATMODEL") {
+            self.corvus_mut(id).pulse_step = self.steps as u64;
+        }
+    }
+
+    /// (And once it is on him.)
+    pub(super) fn corvus_pulsed(&mut self) {
+        let step = self.steps as u64;
+        for id in self.corvus.iter().filter(|c| c.1.pulse_step == step).map(|c| *c.0).collect::<Vec<_>>() {
+            self.corvus_rebody(id);
         }
     }
 
@@ -995,6 +1195,44 @@ impl Game {
         for id in self.corvus.keys().copied().collect::<Vec<_>>() {
             if self.towers.iter().any(|t| t.id == id) {
                 self.corvus_rebody(id);
+            }
+        }
+    }
+
+    /// VERIFIED-DECOMP P-REBODYZONE: an ability's zone is an object of its own, made at the cast (ActivateTowerSupportZone.Activate
+    /// 58.2 @0x181145400; Deactivate @0x181145c30 destroys it), so newer than the Spirit: it sees him cross its edge in that very step,
+    /// a tower's own zone, older than he is, in the next. A body made after the zone looks at its model after it
+    /// (DestroyProjectileIfModelChanged.Process @0x180fdde40) and goes in that step; an older body a step later. Recordings
+    /// _toplevel/rt_0332: Thunder Charge of 2393 (the hits' immunities), the bodies made at 2453 to 2738 go at 2557, 2598, 2631,
+    /// 2704 and 2745, his range a frame after each; that of 2393 with the range, at 2440. update58/rt_0044 rt 897. RRBTD6_NO_REBODYZONE.
+    pub(super) fn corvus_rebody_zone(&mut self) {
+        if self.corvus.is_empty() || env_flag!("RRBTD6_NO_REBODYZONE") {
+            return;
+        }
+        let step = self.steps as u64;
+        let bypass = |x: &(crate::data::Support, f32, u64)| x.0.kind == "immune" && !x.0.instant && x.0.id.starts_with("ThunderAbilityDamage");
+        let cast = self.towers.iter().flat_map(|w| w.temp_supports.iter()).filter(|x| bypass(x) && x.1 > 0.0).map(|x| x.2).max();
+        for id in self.corvus.keys().copied().collect::<Vec<_>>() {
+            let Some(s) = self.corvus_spirit(id) else { continue };
+            let tower = self.towers[s].id;
+            let Some(uid) = self.corvus_body(tower) else { continue };
+            let c = self.corvus_mut(id);
+            if c.body_seen.0 != uid {
+                c.body_seen = (uid, step);
+            }
+            let made = c.body_seen.1;
+            // P-REBODYZONEEND: as it runs out the Skywarden's own turn, before the Spirit's and any body's, takes the zone's mutators
+            // off (ActivateTowerSupportZone.Process @0x181145d80, Deactivate). Recording update58/rt_0044 rt 1106: cast at 564, 540
+            // frames, the body of 1100 goes a frame before ours. RRBTD6_NO_REBODYZONEEND.
+            let over = cast.is_none() && !env_flag!("RRBTD6_NO_REBODYZONEEND");
+            if made == step || !over && cast.is_none_or(|at| made <= at) {
+                continue;
+            }
+            let had = self.buffs.get(s).is_some_and(|b| b.bypass != 0);
+            let has = self.supports_at_ex(self.towers[s].def, self.towers[s].pos, Some(s), false).iter().any(|x| x.0.id.starts_with("ThunderAbilityDamage"));
+            if had != has {
+                self.projectiles.retain(End::Removed, |p| p.uid != uid);
+                self.corvus_mut(id).body_gone = step;
             }
         }
     }
@@ -1471,6 +1709,11 @@ impl CorvusMgr {
             None => n,
         };
         if self.mana < CORVUS_MANA_MAX {
+            // VERIFIED-DECOMP P-MANAZERO: CorvusManager.AddMana (58.2 @0x1812d2540; AddCorvusMana.Collide @0x180fa8dd0, each hit) calls
+            // UpdateAttunmentRates below 800 for no mana as well, so a hit that takes nothing off writes Attunement's damage into the
+            // Spirit's new model. Recording rt_0698 rt 1668: 132 mana since 1560, a body of 1573 from a model without it, 17 to a MOAB,
+            // not 15. RRBTD6_NO_MANAZERO.
+            self.att.wrote |= !env_flag!("RRBTD6_NO_MANAZERO");
             self.mana = (self.mana + n).dmin(CORVUS_MANA_MAX);
         }
     }

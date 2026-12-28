@@ -288,6 +288,7 @@ fn text_node(name: &str, size: f32) -> Node {
 }
 
 impl ModEditor {
+    /// Loads the mod editor's prefabs and texts.
     pub fn load(root: &Path, loc: HashMap<String, String>) -> Self {
         let prefab = |name: &str| Node::load(&root.join(format!("ui/prefabs/{name}.json")));
         let mut node = None;
@@ -882,6 +883,7 @@ impl ModEditor {
         Some(h)
     }
 
+    /// Writes the open entity (tower, bloon, ...) into the editor: left panel, sections, values.
     fn bind_entity(&mut self, n: &mut Node) {
         let Some((target, fields)) = self.entity_fields() else { return };
         // The left panel: portrait, name, tier; a tower's tiers (base, paragon, paths / levels).
@@ -2242,6 +2244,7 @@ impl ModEditor {
         self.click_at(n, vec2(mx, my))
     }
 
+    /// A click in the mod editor; Some when it closes the editor.
     fn click_at(&mut self, n: &mut Node, at: Vec2) -> Option<Closed> {
         let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let was_focus = self.focus.take();
@@ -2505,6 +2508,7 @@ impl ModEditor {
         }
     }
 
+    /// A click in the open entity's view: tiers, sections, values.
     fn entity_click(&mut self, n: &Node, at: Vec2) {
         let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let in_mask = |p: &str| n.rect(p).filter(|r| r.w > 0.0 && r.h > 0.0).is_none_or(|r| r.contains(at));

@@ -13,9 +13,14 @@
 # default profile (thin LTO, 1 codegen unit) runs Windows out of commit memory when other big
 # apps are open ("memory allocation ... failed" / STATUS_STACK_BUFFER_OVERRUN).
 set -u
+# (One block, so bash reads all of it before it starts: on the Mac another branch's build puts its own compare.sh here in the
+# middle of a run, and bash went on reading the new file at the old place, 2026-12-26.)
+{
 cd "$(dirname "$0")/../../renderer"
 # A shared program (RRBTD6_TEST_EXE) reads this folder's data, not that of the folder it was built in.
 [ -n "${RRBTD6_TEST_EXE:-}" ] && export RRBTD6_REC_DATA="${RRBTD6_REC_DATA:-$(cd .. && pwd)/local_extracted}"
+# (Mod Editor mods for the btd6mod_* and save_mod_* recordings: <data>/../btd6_mods, a folder made by official_mods.py import.)
+[ -z "${RRBTD6_BTD6_MODS:-}" ] && [ -n "${RRBTD6_REC_DATA:-}" ] && [ -d "$(dirname "$RRBTD6_REC_DATA")/btd6_mods" ] && export RRBTD6_BTD6_MODS="$(dirname "$RRBTD6_REC_DATA")/btd6_mods"
 REC="$(cd .. && pwd)/research/dumps/recordings"
 REC_W="$(cygpath -m "$REC" 2>/dev/null || echo "$REC")"
 # Compiler threads (RRBTD6_BUILD_JOBS): one build runs at a time per machine (mac_slot / pc_slot).
@@ -159,6 +164,16 @@ fi
 # "# <word>" recorder lines the replay doesn't know (REC_DIAGNOSTICS in game.rs lists the harmless ones).
 [ -s "$OUTD/unread.txt" ] && { echo "recorder lines the replay ignores, in $(wc -l < "$OUTD/unread.txt" | tr -d ' ') recordings:"; head -5 "$OUTD/unread.txt" | cut -c1-200; }
 [ -s "$OUTD/noresult.txt" ] && { echo "no result from:"; head -20 "$OUTD/noresult.txt"; }
+# The catalogue's "last result" (tools/rec/catalogue.py; on the Mac, where the recordings are).
+if [ "$(uname)" = Darwin ] && [ -z "${RRBTD6_NO_RECORD:-}" ]; then
+  bid=$([ -n "${RRBTD6_TEST_EXE:-}" ] && basename "$RRBTD6_TEST_EXE" || git -C .. rev-parse --short=9 HEAD 2>/dev/null)
+  data=${RRBTD6_REC_DATA:-../local_extracted}; data=$(basename "$(cd "$data" 2>/dev/null && pwd -P)")
+  for x in ${list[@]+"${list[@]}"} ${big[@]+"${big[@]}"}; do
+    rel=${x#*|}; o="$OUTD/${x%%|*}/${rel##*/}.out"
+    [ -s "$o" ] && IFS= read -r line < "$o" && case "$line" in MATCH*|DIFF*)
+      line=${line//$'\t'/ }; printf '%s\t%s\t%s\t%s\t%s\n' "$rel" "${bid:-?}" "${data:-?}" "${line:0:200}" "$(date +%s)";; esac
+  done >> "${RRBTD6_RESULTS:-$HOME/rrbtd6-recording-results.tsv}"
+fi
 for name in "$@"; do
   m=0; n=0
   for o in "$OUTD/$name"/*.out; do
@@ -205,3 +220,5 @@ if [ -z "${RRBTD6_TEST_EXE:-}" ] && [ -n "$summary" ] && [ -d "$(dirname "$SITE"
   { printf '%s' "$summary"; grep -v -F -f "$SITE.keys" "$SITE" || true; } | sort > "$SITE.tmp" && mv "$SITE.tmp" "$SITE"
   rm -f "$SITE.keys"
 fi
+exit $?
+}

@@ -112,6 +112,7 @@ impl Game {
         }
     }
 
+    /// Changes a bloon's fields for a mod (health, place on the track, speed, ...).
     pub(crate) fn mod_patch_bloon(&mut self, id: u64, layer: Option<u64>, f: &crate::mod_entities::Fields) {
         let Some(i) = self.bloons.iter().position(|b| b.id == id && layer.is_none_or(|l| l == b.layer)) else { return };
         if let Some(hp) = f.hp {

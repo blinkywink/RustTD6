@@ -130,6 +130,7 @@ impl Hud {
         self.spellbook.node.as_ref().is_some_and(|n| n.active && n.rect(ROOT).is_some_and(|r| r.contains(p)))
     }
 
+    /// Corvus's spellbook panel; clicks go to `out`.
     pub(crate) fn draw_spellbook(&mut self, game: &Game, selected: Option<usize>, canvas_h: f32, s: f32, out: &mut Vec<Action>) {
         // (Only for the selected Corvus, while his Spells button has it shown; another selection
         // starts with it hidden.)

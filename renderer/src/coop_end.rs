@@ -137,6 +137,7 @@ fn n0(v: f64) -> String {
 }
 
 impl Hud {
+    /// Co-op's victory screen with each player's callouts; returns what was clicked.
     pub(crate) fn draw_coop_victory(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
         let mut out = Vec::new();
         let Some(view) = self.coop_end_view.clone() else { return out };
@@ -180,6 +181,7 @@ impl Hud {
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
             n.set_sprite(&format!("{screen}/Container/BossIcon"), portrait);
             n.set_text(&format!("{screen}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+            crate::menus::show_boss_scores(n, &format!("{screen}/Container/FreeplayBackground/LeaderboardsGroup"), self.menus.boss_shown.as_ref().filter(|_| bg.ranked));
         }
         let stats_page = matches!(clip, "CoopStatsIn" | "CoopStatsOut");
         let callout_of = |slot: u8| sc.picks.iter().find(|p| p.0 == slot + 1).map(|p| (p.1, p.2)).unwrap_or((PARTICIPANT_AWARD, 0.0));

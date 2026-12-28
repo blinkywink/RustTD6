@@ -1,4 +1,5 @@
-# Installed into the extraction interpreter's site-packages by tools/extract_all.py.
+# Installed into the extraction interpreter's site-packages by tools/extract_all.py (as rrbtd6_hook,
+# with a .pth file that imports it).
 # Loads tools/unitypy_lowmem.py into every tools process while an extraction runs.
 import os as _os
 import sys as _sys

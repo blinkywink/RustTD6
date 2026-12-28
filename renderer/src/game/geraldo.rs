@@ -113,9 +113,8 @@ impl Game {
         if target[0].abs() > 150.0 || target[1].abs() > 116.0 {
             return None;
         }
-        // P-RABBITHOME (VERIFIED-RECORDING): FindTargetPosition (58.2 @0x180e2b710) starts from the tower itself where the area under the
-        // pet isn't the one of the tower's areaPlacedOn (+0x1e8), and an item's rabbit never has a match (INFERRED: the item's
-        // CreateTower gives it no area). Recording cov_shop/cov_geraldo_3: all 8 tries and 6 walks of the rabbit fit, none past the
+        // P-RABBITHOME (VERIFIED-DECOMP): FindTargetPosition (58.2 @0x180e2b710) starts from the tower itself where the area under the
+        // pet isn't the one of the tower's areaPlacedOn (+0x1e8), and an item's rabbit never has a match (PetRabbitBehavior.Activate 58.2 @0x1812e4570 gives CreateTower ObjectId.Invalid as its area). Recording cov_shop/cov_geraldo_3: all 8 tries and 6 walks of the rabbit fit, none past the
         // first with its own spot. RRBTD6_NO_RABBITHOME.
         let by_home = !env_flag!("RRBTD6_NO_RABBITHOME");
         let mut start = w.pos;
@@ -423,6 +422,14 @@ impl Game {
         }
     }
 
+    /// CreateEffectOnGeraldoItem.Activate (VERIFIED-DECOMP 58.2 @0x1812df6b0): its effect where the item is used, whatever its other
+    /// behaviours made of it (display only).
+    fn item_use_fx(&mut self, i: usize, p: [f32; 2]) {
+        for fx in self.geraldo_items[i].use_fx.clone() {
+            self.place_fx.push((p, fx, 1.0));
+        }
+    }
+
     pub fn use_item(&mut self, i: usize, p: [f32; 2]) -> bool {
         if !self.item_ready(i) {
             return false;
@@ -437,6 +444,7 @@ impl Game {
         if ok {
             self.pay_item(i);
             self.item_sound(i);
+            self.item_use_fx(i, p);
         }
         ok
     }
@@ -460,6 +468,7 @@ impl Game {
         if self.geraldo_items[i].kind != "tower" {
             self.item_effect(i, p);
         }
+        self.item_use_fx(i, p);
         true
     }
 
@@ -552,7 +561,7 @@ impl Game {
             // PetRabbitBehavior.CheckLocation (@0x180fa5330): within Geraldo's range (his
             // towerModel.range, squared distance) as well as Map.CanPlace.
             "rabbit" => match self.for_level(&it.towers) {
-                // P-RABBITANYWHERE (VERIFIED-RECORDING): that is the shop's check (`item_spot_ok`); Activate itself places it
+                // P-RABBITANYWHERE (VERIFIED-DECOMP PetRabbitBehavior.Activate 58.2 @0x1812e4570: only CheckLocation @0x1812e4720 asks the distance): that is the shop's check (`item_spot_ok`); Activate itself places it
                 // anywhere. Recordings cov_shop/cov_geraldo_4 and _5 rt 520: 82 and 65 from him. RRBTD6_NO_RABBITANYWHERE.
                 Some(spec) if !env_flag!("RRBTD6_NO_RABBITANYWHERE") || (self.land_clear(p, 0.0) || self.track_within(p, 10.0)) && {
                     let (gp, r) = (self.towers[g].pos, self.tier(g).map_or(0.0, |t| t.range));
@@ -578,7 +587,12 @@ impl Game {
                 _ => false,
             },
             "rejuv" => {
+                let before = self.lives;
                 self.add_lives(self.param(i, "lives") as f64);
+                // (RejuvPotionBehavior.Activate 58.2 @0x1812e6e20: the lives gained, 0 too, at the map's centre.)
+                if let Some(fx) = it.params.get("text_fx").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    self.text_fx.push(([0.0, 0.0], fx.into(), format!("+{}", (self.lives - before) as i64), self.param(i, "text_life"), 0.0));
+                }
                 true
             }
             // GeraldoChangeTowerBehavior.Activate (VERIFIED-DECOMP @0x180fa23b0) takes whatever

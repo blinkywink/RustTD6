@@ -355,10 +355,20 @@ pub mod gpu_mem {
     pub fn trace(kind: &str, w: u32, h: u32, bytes: usize) {
         if let Some(f) = OUTSIDE.get() { eprintln!("gltrace {kind} {w} {h} {bytes} {}", f() >> 10); }
     }
-    pub struct Grown(&'static str, usize, Option<usize>);
-    pub fn watch(kind: &'static str) -> Option<Grown> { WATCH.load(Relaxed).then(|| Grown(kind, committed(), OUTSIDE.get().filter(|_| !matches!(kind, "draws" | "buffer updates" | "buffers replaced" | "pass start" | "pass end")).map(|f| f()))) }
+    /// RRBTD6_TIMING with the frame parts: the seconds each kind of call took since `times` was last read, in place of the memory.
+    pub static TIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TIMES: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, f64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    pub fn times() -> std::collections::BTreeMap<&'static str, (usize, f64)> { std::mem::take(&mut TIMES.lock().unwrap()) }
+    pub struct Grown(&'static str, usize, Option<usize>, Option<std::time::Instant>);
+    pub fn watch(kind: &'static str) -> Option<Grown> { if TIMED.load(Relaxed) { return Some(Grown(kind, 0, None, Some(std::time::Instant::now()))); } WATCH.load(Relaxed).then(|| Grown(kind, committed(), OUTSIDE.get().filter(|_| !matches!(kind, "draws" | "buffer updates" | "buffers replaced" | "pass start" | "pass end")).map(|f| f()), None)) }
     impl Drop for Grown {
         fn drop(&mut self) {
+            if let Some(t) = self.3 {
+                let mut m = TIMES.lock().unwrap();
+                let e = m.entry(self.0).or_default();
+                *e = (e.0 + 1, e.1 + t.elapsed().as_secs_f64());
+                return;
+            }
             if let (Some(b), Some(f)) = (self.2, OUTSIDE.get()) { eprintln!("glcall {} {} {}", b >> 10, f() >> 10, self.0); }
             let by = committed() as isize - self.1 as isize;
             let mut g = GROWN.lock().unwrap();

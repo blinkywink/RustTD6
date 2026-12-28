@@ -275,6 +275,7 @@ fn text(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<String> {
 }
 
 impl Script {
+    /// Loads a wasm mod and links the functions of its API version.
     pub fn new(wasm: &[u8], api: u32) -> Result<Self, String> {
         // (Rust / Wasm mods start at api_version 2; api 1 is Rhai's.)
         if api < 2 { return Err("Wasm scripts need api_version 2".into()); }

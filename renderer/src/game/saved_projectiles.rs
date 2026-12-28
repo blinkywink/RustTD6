@@ -350,7 +350,14 @@ mod tests {
         for _ in 0..30 {
             back.step();
         }
-        assert_eq!(back.projectiles_save().iter().map(|p| (p.position, p.pierce)).collect::<Vec<_>>(), before.iter().map(|p| (p.position, p.pierce)).collect::<Vec<_>>());
+        // (The factory goes on throwing: the saved piles are all still there, and what is new is its own.)
+        let after = back.projectiles_save();
+        for b in &before {
+            assert!(after.iter().any(|a| (&a.model, a.position, a.pierce) == (&b.model, b.position, b.pierce)), "{} gone or changed", b.model);
+        }
+        for a in after.iter().filter(|a| before.iter().all(|b| b.position != a.position)) {
+            assert_eq!((a.model.as_str(), a.owner), ("Perma-Spike", perma_id), "an unexpected new pile");
+        }
         // The factory sold: its piles are still the same ones.
         let mut s = s;
         s.towers.retain(|t| t.id != perma_id);

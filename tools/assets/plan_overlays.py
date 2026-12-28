@@ -32,6 +32,11 @@ def main():
                 walk(x)
 
     walk(game)
+    # Those of the states the game simulates apart from its effects list (main.rs state_overlay, game.rs stage_overlays).
+    overlays |= {"Galvanised", "Galvanised2", "Galvanised3", "Chilled", "Chilled2", "Chilled3", "Windlash", "Windlash2", "Windlash3", "PsiBase",
+                 "SniperStun", "BenjaminTrojan", "BenjaminSyphon", "CamoBlock", "MonkeySubRadiation", "RimeOverlay",
+                 # A boss's bloons: bosses.rs mark_always_rec, boss_buff_spawned.
+                 "BloonariusChildren", "LychChildren", "VortexBloonSpeedBuff"} & set(game.get("overlays") or {})
     # GameData.bloonOverlayData (export_overlays.py): each type's prefab per class; a type not in
     # it: "<class><type>" (MiniLych's prefabs are named LychMini...).
     table = game.get("overlays") or {}

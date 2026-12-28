@@ -59,7 +59,6 @@ Replays: see the last section; a rule turned on here that lost a recording is of
 | RODLASTFRAME | proven, now on | LightningRodEmit.Collide @0x180fede90 is in the collision pass, before every Process; IsRodAlive @0x1810616d0 only asks for destroyed |
 | ZONELATEMOAB, OVERTIMETURN (`RRBTD6_NO_OVERTIMETURN2`) | proven, now on | each behaviour's own place in the process list |
 | SHAREDTHROWCACHE | proven, now on | Tower.UpdateThrowCache @0x180d17790 |
-| ZONESTAMP | off: the mechanism is proven, the Paragon's list of mutators isn't known | open-issues.md, "Druid Paragon: its damage zones made again" |
 | REFRESHRATEEND2, CARRIER_FIRST, WIND57, STANCE57, HERMITE_BASIS, CURVE_FMA, POINTRAISE, BUFFS_AGAIN, TRAIN_EARLY, PLAT_LATE | not rules: switches back to an older or a tried version | can be deleted |
 
 **Decompile trap.** A Ghidra file that says "Changing call to branch" and "Removing unreachable block" has lost what comes after that call.

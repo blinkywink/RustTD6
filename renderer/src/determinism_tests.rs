@@ -461,10 +461,7 @@ fn the_simulation_uses_no_platform_libm() {
         ("game/powers.rs", include_str!("game/powers.rs")),
         ("game/projectile_list.rs", include_str!("game/projectile_list.rs")),
     ];
-    // Display only: muzzle / grab effect rotations (Game::muzzle_fx is not simulation state).
-    const ALLOWED: &[&str] = &[
-        "Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }",
-    ];
+    const ALLOWED: &[&str] = &[];
     const CALLS: &[&str] = &[
         ".sin(", ".cos(", ".tan(", ".sin_cos(", ".asin(", ".acos(", ".atan(", ".atan2(", ".sinh(", ".cosh(", ".tanh(",
         ".exp(", ".exp2(", ".exp_m1(", ".ln(", ".ln_1p(", ".log(", ".log2(", ".log10(", ".powf(", ".hypot(", ".cbrt(",
@@ -510,10 +507,7 @@ fn the_simulation_uses_no_platform_libm() {
 /// with recordings, since on macOS and Linux its result can change.
 #[test]
 fn simulation_maths_goes_through_detmath() {
-    const KNOWN: [(&str, &str); 1] = [
-        // The eject effect's rotation for a shot turned by a grid rotation: drawn only.
-        ("game.rs", "Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }"),
-    ];
+    const KNOWN: [(&str, &str); 0] = [];
     const CALLS: [&str; 18] = [".sin(", ".cos(", ".tan(", ".atan2(", ".atan(", ".asin(", ".acos(", ".powf(", ".exp(", ".exp2(", ".ln(", ".log10(", ".log2(", ".hypot(", ".cbrt(", ".sin_cos(", ".tanh(", ".sinh("];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![src.join("game.rs")];

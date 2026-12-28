@@ -87,6 +87,8 @@ pub struct CarpetState {
     pub closest: i32,
     /// frameSpawnBomberStraffingRunSequence / frameSpawnBombProjectileSequence (-1: none).
     pub strafe_at: i64,
+    /// The last step it had its Process in (P-CARPETTURN).
+    pub ran: i64,
     pub bombs_at: i64,
     /// droppingBombers, waitForBomberToReachDropLocation, spawnDamagingBombProjectiles,
     /// waitingForPlanesToExitScreen.
@@ -599,7 +601,7 @@ impl Game {
         }
     }
 
-    /// SniperParagonAbilityWeaponBehavior.CanFire (@0x180fb6760), which Weapon.Process (@0x180f52080) asks before its
+    /// SniperParagonAbilityWeaponBehavior.CanFire (@0x180fb6760), which Weapon.Process (@0x180f41f80) asks before its
     /// cooldown and Attack.FindTarget: the first call starts the charge at baseShootingDamage and takes the Target; once
     /// the charge is over (`single_out_process`) a call puts the damage on the shot (SingleOutProjectileMutator
     /// @0x180fb64a0), and from the next one it fires while the Target is valid, at the Strong bloon found then.
@@ -725,7 +727,7 @@ impl Game {
     fn sentry_place(&mut self, t: usize, model: &crate::data::SentryPlace) {
         let (to, at, z) = (self.towers[t].pab.sentry_at.unwrap_or([0.0; 2]), self.towers[t].pos, self.stand_z(self.towers[t].pos));
         let from = [at[0], aim_origin_y(at[1], z, DISPLAY_TOWER_HEIGHT)];
-        let rot = RAD2DEG * crt_atan2(to[0] - from[0], -(to[1] - from[1]));
+        let rot = RAD2DEG * crt_atan2(to[0] - from[0], up_from(to[1], from[1]));
         let throw_rt = self.round_clock;
         let tw = &mut self.towers[t];
         tw.game_rot = Some(rot);
@@ -801,7 +803,7 @@ impl Game {
         (if has("Zomg") { g.zomg } else if has("Bad") || has("Miniboss") { g.bad } else { 1 }) as usize
     }
 
-    /// Weapon.Process (58.2 @0x180f52080): nothing while blockEmissionUntil is ahead.
+    /// Weapon.Process (58.2 @0x180f41f80): nothing while blockEmissionUntil is ahead.
     pub(super) fn hook_blocked(&self, t: usize, attack: &crate::data::Attack) -> bool {
         self.grapple_weapon(t, attack).is_some_and(|(k, _)| self.towers[t].pab.hooks.get(k).is_some_and(|&x| x > self.sim_elapsed as i64))
     }
@@ -1213,7 +1215,7 @@ impl Game {
     /// attack's range 50 -> 67.5 at once, 10000 cash gone at 661, 722, 783...)
     fn primordial_toggle(&mut self, t: usize, model: std::sync::Arc<crate::data::Primordial>) {
         let on = self.towers[t].pab.primordial.is_none();
-        // VERIFIED-RECORDING P-WRATHZONE: MutatorCashGen comes from a Zone (InitializeZone 58.2 @0x181183a10), whose first
+        // VERIFIED-DECOMP P-WRATHZONE (P-PROCESSORDER): MutatorCashGen comes from a Zone (InitializeZone 58.2 @0x181183a10), whose first
         // turn is after the abilities': the Jungle's Bounty used right behind the Wrath still pays. Recordings
         // cov_boss_dreadbloon_t5, bloonarius_elite_t5 rt 327 (+ 260, + 1 life). RRBTD6_NO_WRATHZONE.
         let cashless = env_flag!("RRBTD6_NO_WRATHZONE") || self.towers.iter().any(|w| w.pab.primordial.is_some());
@@ -1230,6 +1232,7 @@ impl Game {
             self.place_fx.push((p, fx.clone(), 1.0));
         }
         self.primordial_models(cashless);
+        self.zone_wrath(t, on);
     }
 
     /// Every tower's model with the mutators the Primordial Wraths on now, and a Druid Paragon's ObynBuff, have on it.
@@ -1411,7 +1414,7 @@ impl Game {
         }
         self.towers[t].pab.carpet = Some(Box::new(CarpetState {
             model, start: a, center: [d[0] * 0.5, d[1] * 0.5], dir, spots, since: 0, planes: 0, bombs: 0, closest: i32::MAX,
-            strafe_at: -1, bombs_at: -1, dropping: true, coming: false, bombing: false, leaving: false, bombers: Vec::new(), dropped: Vec::new(),
+            strafe_at: -1, bombs_at: -1, ran: -1, dropping: true, coming: false, bombing: false, leaving: false, bombers: Vec::new(), dropped: Vec::new(),
         }));
         self.carpet_drop(t);
     }
@@ -1436,8 +1439,21 @@ impl Game {
     /// VERIFIED-DECOMP 58.2 CarpetBombAbility.Process (@0x18114e600), the ability's, after the tower's attacks.
     pub(super) fn carpet_step(&mut self) {
         for t in 0..self.towers.len() {
+            self.carpet_turn(t);
+        }
+    }
+
+    /// Whether tower `t`'s Carpet Bomb is on (P-CARPETPLACE).
+    pub(super) fn carpet_on(&self, t: usize) -> bool {
+        self.towers[t].pab.carpet.is_some()
+    }
+
+    /// One tower's, once a frame.
+    pub(super) fn carpet_turn(&mut self, t: usize) {
+        {
             let now = self.sim_elapsed as i64;
-            let Some(st) = self.towers[t].pab.carpet.as_mut() else { continue };
+            let Some(st) = self.towers[t].pab.carpet.as_mut().filter(|st| st.ran != now) else { return };
+            st.ran = now;
             // AnimateBombers (@0x18114db80): bombingRunDirection x 5 a frame.
             for b in &mut st.bombers {
                 b[0] += st.dir[0] * 5.0;
@@ -1452,7 +1468,7 @@ impl Game {
                     }
                 }
             }
-            let Some(st) = self.towers[t].pab.carpet.as_mut() else { continue };
+            let Some(st) = self.towers[t].pab.carpet.as_mut() else { return };
             if st.strafe_at == now {
                 // SpawnStraffingRun (@0x18114f0e0): the bombers start where the line, run back past its start,
                 // meets the circle of 350 round the map's centre.
@@ -1495,7 +1511,7 @@ impl Game {
             }
             // WaitForPlanesToLeaveScreen (@0x18114ffa0): over once the first bomber is more than 350 from
             // bombingCenterPosition.
-            let Some(st) = self.towers[t].pab.carpet.as_ref() else { continue };
+            let Some(st) = self.towers[t].pab.carpet.as_ref() else { return };
             let b = st.bombers.first().copied().unwrap_or([0.0; 3]);
             if st.leaving && length3([b[0] - st.center[0], b[1] - st.center[1], b[2]]) > 350.0 {
                 self.towers[t].pab.carpet = None;
@@ -1683,7 +1699,7 @@ impl Game {
             due += 1;
             st.last = st.dist;
         }
-        // VERIFIED-DECOMP P-ALONGTURN: Simulation.Simulate (58.2 @0x180c0c130) runs the roots in creation order, so what it draws for its next spot
+        // VERIFIED-DECOMP P-ALONGTURN: Simulation.Simulate (58.2 @0x180bf99d0) runs the roots in creation order, so what it draws for its next spot
         // comes after the turns of the towers and the boss older than the shot. Recording cov_bosses/cov_boss_bloonarius_elite_t3 rt
         // 2688, 2690: the seven segments after the Skywarden's three, the 33 after Bloonarius's own (its Ceramic lands at 217.3, not
         // 171.2). RRBTD6_NO_ALONGTURN.
@@ -1706,7 +1722,7 @@ impl Game {
             return;
         }
         let (mut now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.along_late).into_iter().partition(|l| l.0 < stamp);
-        // VERIFIED-DECOMP P-ALONGORDER: several carpet shots draw in the order they were made (Simulation.Simulate 58.2 @0x180c0c130, the
+        // VERIFIED-DECOMP P-ALONGORDER: several carpet shots draw in the order they were made (Simulation.Simulate 58.2 @0x180bf99d0, the
         // roots in creation order), not in our list's. Recording cov_bosses/cov_boss_bloonarius_elite_t3 rt 2728: shuffles of 40, 5,
         // 8 and 40 segments, not 40, 8, 5, 40. RRBTD6_NO_ALONGORDER.
         if now.len() > 1 && !env_flag!("RRBTD6_NO_ALONGORDER") {

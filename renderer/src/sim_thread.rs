@@ -51,6 +51,7 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
         let t_step = std::time::Instant::now();
         let completed_before = game.round;
         let over_before = game.game_over || game.won;
+        let was_active = game.round_active;
         game.step();
         if let Some(meta) = &job.save {
             crate::saved_games::after_step(&job.root, meta, game, completed_before, over_before);
@@ -61,8 +62,8 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
         stats.1 += 1;
         stats.2 = stats.2.max(dt_step);
         // Like the BTD6 setting: the first round is started by hand.
-        if job.auto_start && !game.sandbox && game.round > game.start_round && !game.block_auto {
-            game.start_round();
+        if job.auto_start && !game.sandbox {
+            game.auto_start_round(was_active);
         }
         acc -= 1.0 / FPS;
     }

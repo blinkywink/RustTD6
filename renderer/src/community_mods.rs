@@ -332,7 +332,7 @@ pub fn imported_manifest(mods: &Path, code: &str) -> Result<crate::modding::Mani
     let want = format!("{code}.json");
     for e in std::fs::read_dir(mods).map_err(|e| format!("{}: {e}", mods.display()))?.flatten() {
         let Some(m) = std::fs::read(e.path().join(".btd6_official.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
-        if Path::new(m["source"].as_str().unwrap_or_default()).file_name().is_some_and(|n| n.to_string_lossy() == want) {
+        if m["source"].as_str().unwrap_or_default().rsplit(['/', '\\']).next() == Some(want.as_str()) {
             let path = e.path().join("mod.json");
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             return crate::modding::Manifest::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()));

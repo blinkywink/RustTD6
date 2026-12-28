@@ -245,6 +245,7 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 }
         }
     }
+    /// Dragging and wheel in a page's lists, and typing in its fields.
     pub(super) fn update_scroll(&mut self, input: ScrollInput) {
         if !crate::uitree::input_blocked()
             && let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
@@ -1066,6 +1067,7 @@ impl MenuPage {
     pub(super) fn background_key(self)->&'static str {
         if self==Self::Powers {"InstaPowersCollectionUI"}else{self.spec().0}
     }
+    /// Loads this page's scene with its data and opening animation.
     pub(super) fn load(self, dir: &Path, root: &Path) -> Option<Page> {
         let (file, controller, clip) = self.spec();
         let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{file}.json"))).ok()?).ok()?;

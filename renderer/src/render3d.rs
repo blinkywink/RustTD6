@@ -310,7 +310,7 @@ pub struct Model {
     pub parts: Vec<Mesh>,
     /// A projectile's outline (hull.bin): the part it goes round and its mesh, coloured, the normal's w its width in world
     /// units. Drawn before the parts by the `draw_at` family, which only shows the silhouette.
-    hulls: Vec<(usize, Mesh)>,
+    pub(crate) hulls: Vec<(usize, Mesh)>,
     pub names: Vec<String>,
     paths: Vec<String>,
     hidden: Vec<bool>,
@@ -344,6 +344,9 @@ pub struct Model {
     /// The prefab's CustomRotationAnimator / CustomScaleAnimator tweens (tweens.json,
     /// tools/assets/export_tweens.py), deepest first, with the meshes they move.
     pub tweens: Vec<Tween>,
+    /// A CustomRotationSimple on the prefab root itself (tweens.json "root": degrees a second, first angle): its angle about the
+    /// vertical replaces the display's own (the Village's Shuriken).
+    pub root_turn: Option<[f32; 2]>,
 }
 
 /// UnityEngine.AnimationCurve: keys (time, value, inSlope, outSlope), Hermite between them, held
@@ -388,6 +391,8 @@ pub struct TweenAnim {
     axis: Vec3,
     /// CustomRotationAnimator.Awake (@0x180522480): the offset is a whole random angle, Range(0, 360).
     random_angle: bool,
+    /// Without `useLocalCoordinateSustem` it sets the world rotation: a Juggernaut rolls about the map's x axis wherever it flies.
+    world: bool,
 }
 
 impl TweenAnim {
@@ -414,7 +419,7 @@ impl TweenAnim {
         }).collect();
         let f = |n: &str, d: f64| v[n].as_f64().unwrap_or(d) as f32;
         let axis = v["axis"].as_array().map_or(Vec3::Y, |a| { let c = |i: usize, d: f64| a.get(i).and_then(|x| x.as_f64()).unwrap_or(d) as f32; vec3(c(0, 0.0), c(1, 1.0), c(2, 0.0)) });
-        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis, random_angle: v["random_angle"].as_bool().unwrap_or(false) })
+        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis, random_angle: v["random_angle"].as_bool().unwrap_or(false), world: v["local"].as_bool() == Some(false) })
     }
 }
 
@@ -436,12 +441,19 @@ pub struct Tween {
 
 impl Tween {
     /// The move from the exported pose to this one, `seconds` after the projectile was made. `chance`: its own random number,
-    /// 0 to 1 (the display's, never the simulation's), for an animator that starts at a random angle.
-    fn matrix(&self, seconds: f32, chance: f32) -> Mat4 {
+    /// 0 to 1 (the display's, never the simulation's), for an animator that starts at a random angle. `yaw`: the display's.
+    fn matrix(&self, seconds: f32, chance: f32, yaw: f32) -> Mat4 {
         let r = self.rot.as_ref().map_or(self.base_rot, |a| if a.random_angle { a.turn_from(seconds, (chance * 360.0).floor()) } else { a.turn(seconds) });
+        let r = if self.rot.as_ref().is_some_and(|a| a.world) { (Quat::from_rotation_y(yaw) * self.p.to_scale_rotation_translation().1).inverse() * r } else { r };
         let s = self.scale.as_ref().map_or(self.base_scale, |a| self.base_scale * a.value(seconds));
         self.p * Mat4::from_scale_rotation_translation(s, r, Vec3::ZERO) * self.base_inv * self.p_inv
     }
+}
+
+/// tweens.json's "root", for `Model::root_turn`.
+fn load_root_turn(dir: &Path) -> Option<[f32; 2]> {
+    let v = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(dir.join("tweens.json")).ok()?).ok()?;
+    Some([v["root"][0].as_f64()? as f32, v["root"][1].as_f64()? as f32])
 }
 
 /// tweens.json for a model whose meshes came from meta.json parts `mesh_part` (by mesh).
@@ -698,6 +710,7 @@ fn draw_grad(mesh: &Mesh, g: &Grad) {
 }
 
 impl Model {
+    /// Loads a model folder: meshes, bones, animations, pictures.
     pub async fn load(dir: &Path) -> Option<Model> {
         let worker_dir=dir.to_owned();
         let (meta,vb,ib,cb,nb,hb)=crate::load_work::spawn(move||{
@@ -861,7 +874,7 @@ impl Model {
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
         let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
-        let mut model=Model { parts, hulls, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), tweens };
+        let mut model=Model { parts, hulls, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), tweens, root_turn: load_root_turn(dir) };
         model.sync_decorations();
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){
             model.gpu_map=crate::static_map::Geometry::build(&model,&mut budget).await;
@@ -870,6 +883,9 @@ impl Model {
         Some(model)
     }
 
+    /// The shown parts by scene path (developer notes).
+    pub fn shown_note(&self) -> String { (0..self.parts.len()).filter(|&i| !self.hidden[i]).map(|i| self.paths[i].as_str()).collect::<Vec<_>>().join("\n  ") }
+    pub fn starts_hidden(&self, part: usize) -> bool { self.base_hidden.get(part) == Some(&true) }
     /// A map's removeable bought or back again (Game::logic hide_parts).
     pub fn set_part_hidden(&mut self, part: usize, hidden: bool) {
         let off = self.decoration_off(part);
@@ -1055,6 +1071,16 @@ impl Model {
         self.draw_at_with(pos, yaw, scratch, instance);
     }
 
+    /// Every part is drawn solid (no blended or effect material).
+    pub fn solid(&self) -> bool {
+        self.transparent_order.is_empty() && self.blend.iter().all(|b| *b == 0) && self.fx.iter().all(Option::is_none)
+    }
+
+    /// The heading of a display `seconds` old whose root turns by itself (`root_turn`).
+    pub fn root_heading(&self, seconds: f32) -> Option<f32> {
+        self.root_turn.map(|[rate, from]| std::f32::consts::FRAC_PI_2 - (rate * seconds + from).to_radians())
+    }
+
     /// `draw_at` for a projectile `seconds` old: a model with tweens is posed on the CPU (each
     /// tweened mesh moved by its tweens, deepest first), else as `draw_at`.
     pub fn draw_at_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>) {
@@ -1070,7 +1096,7 @@ impl Model {
     pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
         let mut moves: Vec<Option<Mat4>> = vec![None; self.parts.len()];
         for t in &self.tweens {
-            let m = t.matrix(seconds, chance);
+            let m = t.matrix(seconds, chance, yaw);
             for &i in &t.meshes {
                 moves[i] = Some(m * moves[i].unwrap_or(Mat4::IDENTITY));
             }
@@ -1103,6 +1129,17 @@ impl Model {
     }
 
     /// The outline's meshes placed as `draw_posed` places the parts (`moves` by its tweens).
+    /// The shown parts' outlines as they stand (a boss screen's scene: boss_world.rs), seen along
+    /// `forward`.
+    pub fn draw_scene_hulls(&self, mat: &Material, forward: Vec3) {
+        gl_use_material(mat);
+        mat.set_uniform("Forward", forward);
+        for (i, m) in &self.hulls {
+            if !self.hidden[*i] { draw_geometry(&m.vertices, &m.indices, None); }
+        }
+        gl_use_default_material();
+    }
+
     fn draw_hulls(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, moves: &[Option<Mat4>]) {
         if self.hulls.is_empty() {
             return;
@@ -1300,7 +1337,7 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
     let tip = v.iter().map(|x| x.position - c).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let verts = v.iter().map(|x| Vertex { position: x.position - c, ..*x }).collect();
     let part = Mesh { vertices: verts, indices: p.indices.clone(), texture: p.texture.clone() };
-    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new() }, tip.normalize_or_zero()))
+    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new(), root_turn: None }, tip.normalize_or_zero()))
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).
@@ -1872,6 +1909,37 @@ void main() {
     gl_FragColor = vec4(texture2D(Texture, uv).rgb, 1.0);
 }"#;
 
+/// The game's "Night" full-screen pass (material NightTime, its shader's code read from the game: saturation 0.3 of 1, times the tint, mixed
+/// in by the intensity). Drawn over the world and under the HUD, as its pass event 550 is.
+const NIGHT_FS: &str = r#"#version 100
+precision highp float;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+uniform vec4 Night;
+void main() {
+    vec3 c = texture2D(Texture, uv).rgb;
+    float l = dot(c, vec3(0.212672904, 0.715152204, 0.0721750036));
+    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a), 1.0);
+}"#;
+
+/// `draw_scaled` through the Night pass.
+pub fn draw_night(tex: &Texture2D, w: f32, h: f32, (amount, tint): (f32, [f32; 3])) {
+    thread_local! {
+        static MAT: Material = load_material(
+            ShaderSource::Glsl { vertex: sprite_vs(), fragment: NIGHT_FS },
+            MaterialParams { uniforms: vec![UniformDesc::new("Night", UniformType::Float4)], ..Default::default() },
+        )
+        .expect("night shader");
+    }
+    MAT.with(|m| {
+        m.set_uniform("Night", vec4(tint[0], tint[1], tint[2], amount));
+        gl_use_material(m);
+        draw_texture_ex(tex, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
+        gl_use_default_material();
+    });
+}
+
 /// Draws an offscreen 3D view (render target texture) into the screen rect, optionally sharpened.
 pub fn draw_scaled(tex: &Texture2D, w: f32, h: f32, sharpen: bool) {
     let params = DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() };
@@ -2391,14 +2459,14 @@ mod tween_tests {
         }
         let tw = load_tweens(&dir, &[0]);
         assert_eq!(tw.len(), 2, "container and pineapple");
-        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0, 0.0) * acc);
+        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0, 0.0, 0.0) * acc);
         let lin = Mat3::from_mat4(m);
         let k = lin.determinant().cbrt();
         assert!((k - 0.593).abs() < 0.002, "scale {k}");
         let off = (lin - Mat3::from_diagonal(Vec3::splat(k))).to_cols_array().iter().map(|x| x.abs()).fold(0.0f32, f32::max);
         assert!(off < 1e-3, "no net rotation: {lin:?}");
         // Halfway through, it is turning (not the end pose).
-        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35, 0.0) * acc);
+        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35, 0.0, 0.0) * acc);
         assert!((Mat3::from_mat4(h) - Mat3::from_mat4(m)).to_cols_array().iter().any(|x| x.abs() > 0.05));
     }
 

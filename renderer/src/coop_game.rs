@@ -102,11 +102,14 @@ impl Replica{
         Ok(())
     }
     pub fn ability(&self,g:&Game,slot:u8,name:&str)->Option<Action>{
-        g.towers.iter().enumerate().filter(|(_,t)|self.owns(slot,t.id)).find_map(|(i,t)|{
-            let tier=g.tier(i)?;let (index,_)=tier.abilities.iter().enumerate().find(|(_,a)|a.name==name)?;
-            if t.ability_cd.get(name).copied().unwrap_or(0.0)>0.0{return None;}
-            Some(Action::Ability{tower:t.id,index:index as u16,at:None,target:None})
-        })
+        (0..g.towers.len()).find_map(|i|self.tower_ability(g,slot,i,name))
+    }
+    /// The same for tower `i`'s own button.
+    pub fn tower_ability(&self,g:&Game,slot:u8,i:usize,name:&str)->Option<Action>{
+        let t=&g.towers[i];if !self.owns(slot,t.id){return None;}
+        let index=g.tier(i)?.abilities.iter().position(|a|a.name==name)?;
+        if t.ability_cd.get(name).copied().unwrap_or(0.0)>0.0{return None;}
+        Some(Action::Ability{tower:t.id,index:index as u16,at:None,target:None})
     }
     fn tower(&self,g:&Game,slot:u8,id:u64)->Option<usize>{
         if !self.owns(slot,id){return None;}
@@ -197,13 +200,21 @@ impl Replica{
             let mut stats=g.coop_stats.get(i).copied().unwrap_or_default();
             for t in g.towers.iter().filter(|t|towers.contains(&t.id)){stats.pops+=t.pops;stats.damage+=t.damage;}
             let paragon_degree=g.towers.iter().filter(|t|towers.contains(&t.id)).filter_map(|t|t.paragon.as_ref().map(|p|p.0)).max().unwrap_or(0);
-            let session=crate::callouts::CoopSession{stats,powers:self.powers_count[i],instas:0,
+            let session=crate::callouts::CoopSession{stats,powers:self.powers_count[i],instas:stats.instas,
                 generous:self.gifted[i]-self.received[i],paragon_degree,boss_damage:stats.boss_damage as f64};
             crate::coop_end::CoopEndPlayer{slot:p.slot,name:p.name.clone(),level:p.profile.level,medal:p.profile.medal,medals:p.profile.medals,
                 hero_icon:(!p.profile.hero.is_empty()).then(||hero_icon(p.slot,&p.profile.hero)).flatten(),
                 banner:Some(crate::custom_picture::shown(&p.profile.banner,p.slot==me,crate::custom_picture::Kind::Banner).to_owned()).filter(|b|!b.is_empty()),session,towers,away:away.contains(&p.slot),confirmed:self.freeplay_confirmed[i]}
         }).collect();
         crate::coop_end::CoopEndView{me,players,reward}
+    }
+    /// A disconnected player is all that Freeplay waits for: whom player `me` tells the others not to wait for (the
+    /// first player here speaks for everyone).
+    pub fn freeplay_without(&self,g:&Game,me:u8,away:&[u8])->Option<u8>{
+        if !g.won||g.freeplay{return None;}
+        let mut here=self.slots.iter().filter(|s|!away.contains(s));
+        if self.slots.iter().filter(|s|!away.contains(s)).min()!=Some(&me)||!here.all(|&s|self.freeplay_confirmed[s as usize]){return None;}
+        self.slots.iter().copied().find(|&s|!self.freeplay_confirmed[s as usize])
     }
     /// Everyone still in the match pressed Freeplay: it starts (for all, at once).
     fn freeplay_if_all(&mut self,g:&mut Game){
@@ -227,6 +238,7 @@ impl Replica{
             st.towers_placed+=after.towers_placed.saturating_sub(before.towers_placed);
             for k in 0..5{st.sets[k]+=after.sets[k].saturating_sub(before.sets[k]);}
             st.cash_spent+=(after.cash_spent-before.cash_spent).max(0.0);
+            st.instas+=after.instas.saturating_sub(before.instas);
             match action{
                 Action::Ability{..}|Action::AbilityLine{..}=>st.abilities+=1,
                 Action::Donate{to,amount}=>{self.gifted[slot as usize]+=amount;if let Some(r)=self.received.get_mut(*to as usize){*r+=amount;}},
@@ -235,6 +247,7 @@ impl Replica{
         }
         accepted
     }
+    /// Does one player's co-op action in the game; false when it isn't allowed.
     fn apply_action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{
         match action{
             Action::Donate{to,amount}=>{
@@ -258,6 +271,14 @@ impl Replica{
                 }else if !g.shop.iter().any(|s|s.id==*kind){return false;}
                 let before=g.towers.len();
                 if !g.place(def,*at){return false;}
+                self.claim(g,before,slot);
+                true
+            },
+            // (Whether it is in the sender's collection is their own game's to say, as with Powers.)
+            Action::Insta{kind,tiers,at}=>{
+                let Some(def)=g.tower_defs.iter().position(|(id,_)|id==kind)else{return false;};
+                let before=g.towers.len();
+                if !g.place_insta(def,*tiers,*at){return false;}
                 self.claim(g,before,slot);
                 true
             },
@@ -385,6 +406,13 @@ impl Replica{
                 self.freeplay_confirmed[slot as usize]=true;
                 self.freeplay_if_all(g);true
             },
+            // (The host lets it name another player only while they are disconnected.)
+            Action::FreeplayWithout{slot:gone}=>{
+                eprintln!("co-op: Freeplay without player {} (from player {}): won {}, freeplay {}, pressed {:?}, here {:?}",gone+1,slot+1,g.won,g.freeplay,self.freeplay_confirmed,self.slots);
+                if *gone==slot||!g.won||g.freeplay||!self.freeplay_confirmed[slot as usize]||!self.slots.contains(gone){return false;}
+                self.freeplay_confirmed[*gone as usize]=true;
+                self.freeplay_if_all(g);true
+            },
             Action::Special{tower}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};g.toggle_stance(t);g.collect_bank(t);true
             },
@@ -456,8 +484,11 @@ impl Replica{
         let mut results=Vec::new();
         for input in &frame.actions{
             let accepted=self.action(g,input.slot,&input.action);
-            if accepted&&matches!(input.action,Action::Place{..})
+            if accepted&&matches!(input.action,Action::Place{..}|Action::Insta{..})
                 && let Some(t)=g.towers.iter().rev().find(|t|t.sub.is_none()&&self.owns(input.slot,t.id)){self.placed.push((input.slot,t.id));}
+            if crate::coop_play::on()&&let Action::Insta{kind,tiers,..}=&input.action{
+                eprintln!("co-op play: insta {} {kind} {tiers:?}, slot {}, frame {}",if accepted{"placed"}else{"refused"},input.slot,frame.number);
+            }
             results.push(accepted);
         }
         self.inherit(g);self.remaining=STEPS_PER_FRAME;Ok(results)
@@ -465,7 +496,7 @@ impl Replica{
     pub fn step(&mut self,g:&mut Game)->bool{
         if !self.active(){return false;}
         g.coop_restore_cash();
-        g.step();if self.auto_start&&g.round>g.start_round&&!g.block_auto{g.start_round();}
+        let was_active=g.round_active;g.step();if self.auto_start{g.auto_start_round(was_active);}
         // (A queued Power's tower: its player, from the wallet's owners.)
         if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id)&& let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}
         self.remaining-=1;
@@ -490,7 +521,9 @@ impl Replica{
 
 /// UI-only optimistic record of a locally queued `Action::Place` until its frame executes.
 #[derive(Clone,Debug)]
-pub struct PendingPlace{pub seq:u64,pub def:usize,pub kind:String,pub at:[f32;2],pub cost:f64,pub is_hero:bool,pub free_used:bool}
+pub struct PendingPlace{pub seq:u64,pub def:usize,pub kind:String,pub at:[f32;2],pub cost:f64,pub is_hero:bool,pub free_used:bool,
+    /// An Insta Monkey's tiers.
+    pub insta:Option<[u8;3]>}
 
 /// The match's state on its way between two games (saved_state.rs): a player with many frames to catch up
 /// on asks for the host's, and replays until it comes; whatever goes wrong, the replay gets there.
@@ -587,12 +620,12 @@ const CATCH_UP_BUDGET:std::time::Duration=std::time::Duration::from_millis(40);
 impl Runtime{
     pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,states:States::default(),acc:0.0,host_acc:0.0,catching_up:false,pending_places:Vec::new(),rejected_places:Vec::new(),resynced:false})}
     /// Queues a local `Action::Place` ghost and cash/hero reservation until its frame arrives.
-    pub fn queue_place(&mut self,g:&Game,seq:u64,def:usize,at:[f32;2]){
+    pub fn queue_place(&mut self,g:&Game,seq:u64,def:usize,at:[f32;2],insta:Option<[u8;3]>){
         let Some((kind,_))=g.tower_defs.get(def) else{return};
         let used=self.pending_free(kind);
-        let free_used=g.free_tower_count(def)>used;
-        let cost=g.place_cost_after(def,at,used);
-        self.pending_places.push(PendingPlace{seq,def,kind:kind.clone(),at,cost,is_hero:g.hero_def(def).is_some(),free_used});
+        let free_used=insta.is_none()&&g.free_tower_count(def)>used;
+        let cost=if insta.is_some(){0.0}else{g.place_cost_after(def,at,used)};
+        self.pending_places.push(PendingPlace{seq,def,kind:kind.clone(),at,cost,is_hero:g.hero_def(def).is_some(),free_used,insta});
     }
     pub fn pending_cash(&self)->f64{self.pending_places.iter().map(|p|p.cost).sum()}
     pub fn pending_free(&self,kind:&str)->i32{self.pending_places.iter().filter(|p|p.free_used&&p.kind==kind).count() as i32}
@@ -609,14 +642,20 @@ impl Runtime{
         })
     }
     /// Placement validity in co-op including local pending cash, free charges, hero slot, and ghosts.
-    pub fn place_ok(&self,g:&Game,def:usize,p:[f32;2])->bool{
+    pub fn place_ok(&self,g:&Game,def:usize,p:[f32;2],insta:Option<[u8;3]>)->bool{
         let Some((kind,_))=g.tower_defs.get(def) else{return false};
+        if let Some(tiers)=insta{
+            // (A second tier 5 of the path waits for the first to land.)
+            let five=|x:[u8;3]|(0..3).filter(move|&k|x[k]>=5);
+            let queued=self.pending_places.iter().any(|q|q.def==def&&q.insta.is_some_and(|x|five(x).any(|k|tiers[k]>=5)));
+            return !queued&&g.can_place_insta(def,tiers,p)&&!self.pending_overlaps(g,def,p);
+        }
         g.can_place_now(def,p,self.pending_cash(),self.pending_free(kind),self.pending_hero())&&!self.pending_overlaps(g,def,p)
     }
     fn begin_frame(&mut self,g:&mut Game,frame:&Frame,me:u8)->Result<(),String>{
         let results=self.replica.begin(g,frame)?;
         for (input,accepted) in frame.actions.iter().zip(results){
-            if input.slot==me&&!accepted&& let Action::Place{kind,at}=&input.action{
+            if input.slot==me&&!accepted&& let Action::Place{kind,at}|Action::Insta{kind,at,..}=&input.action{
                 self.rejected_places.push((kind.clone(),*at));
             }
         }
@@ -763,6 +802,17 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
         assert!(g.freeplay,"the last press starts it for everyone");
     }
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn freeplay_does_not_wait_for_a_disconnected_player(){
+        let mut g=tests_support::game();let mut r=Replica::new(vec![0,1,2]).unwrap();g.won=true;
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
+        assert_eq!(r.freeplay_without(&g,1,&[0]),None,"player 2 hasn't pressed it");
+        assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(2,1,Action::Freeplay)]}).unwrap(),vec![true]);
+        assert_eq!((r.freeplay_without(&g,1,&[]),r.freeplay_without(&g,2,&[0]),r.freeplay_without(&g,1,&[0])),(None,None,Some(0)));
+        let without=|slot|Action::FreeplayWithout{slot};
+        assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,2,without(1))]}).unwrap(),vec![false],"nobody disconnected was named");
+        assert_eq!(r.apply(&mut g,&Frame{number:4,actions:vec![input(1,3,without(0))]}).unwrap(),vec![true]);
+        assert!(g.freeplay);
+    }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_power_tower_acts_at_the_next_step_and_belongs_to_its_user(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         assert!(g.power_usable("BananaFarmer",&serde_json::Value::Null));
@@ -773,6 +823,26 @@ impl Runtime{
         while r.active(){r.step(&mut g);}
         let t=g.towers.iter().find(|t|t.sub.is_none()).expect("the farmer");
         assert!(r.owns(1,t.id));assert_eq!(g.coop_wallets.as_ref().unwrap().owners.get(&t.id),Some(&1));
+    }
+    /// An Insta Monkey stands for its player only where the room has them: every client refuses it under Simple, All
+    /// Powers and None, and in CHIMPS.
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn insta_monkeys_need_the_rooms_rule(){
+        use rrbtd6_coop::{POWERS_INSTAS,POWERS_OFF,POWERS_ON,POWERS_UTILITY};
+        let [a,b]=spots();
+        let insta=|tiers,at|Action::Insta{kind:"DartMonkey".into(),tiers,at};
+        for (rule,ok) in [(POWERS_UTILITY,false),(POWERS_ON,false),(POWERS_OFF,false),(POWERS_INSTAS,true)]{
+            let mut g=tests_support::game();g.cash=2000.0;g.powers_rule=rule;
+            let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+            let before=g.coop_wallets.as_ref().unwrap().balances;
+            assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,insta([0,2,4],a)),input(0,1,insta([3,3,0],b))]}).unwrap(),vec![ok,false],"rule {rule}");
+            assert_eq!(g.towers.len(),ok as usize);
+            if ok{
+                assert_eq!(g.towers[0].tiers,[0,2,4]);
+                assert!(r.owns(1,g.towers[0].id)&&!r.owns(0,g.towers[0].id));
+                assert_eq!(g.coop_wallets.as_ref().unwrap().balances,before,"it cost nobody anything");
+                assert_eq!((g.coop_stats[0].instas,g.coop_stats[1].instas),(0,1));
+            }
+        }
     }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn free_towers_belong_to_their_player(){
         let mut g=tests_support::game();g.cash=2000.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
@@ -1243,17 +1313,17 @@ impl Runtime{
         let mut rt=Runtime::new(vec![0,1],&mut g).unwrap();
         g.coop_project_cash(0);
         let spots=stand_in_spots(&g);assert!(spots.len()>=3);
-        assert!(rt.place_ok(&g,0,spots[0]));
+        assert!(rt.place_ok(&g,0,spots[0],None));
         // First queued Dart uses the free charge (cost 0) and blocks its footprint + free count.
-        rt.queue_place(&g,1,0,spots[0]);
+        rt.queue_place(&g,1,0,spots[0],None);
         assert_eq!(rt.pending_cash(),0.0);
         assert_eq!(rt.pending_free("Dart"),1);
-        assert!(!rt.place_ok(&g,0,spots[0]),"same spot overlaps pending ghost");
-        assert!(rt.place_ok(&g,0,spots[1]),"250 cash covers a second non-free 200 Dart");
+        assert!(!rt.place_ok(&g,0,spots[0],None),"same spot overlaps pending ghost");
+        assert!(rt.place_ok(&g,0,spots[1],None),"250 cash covers a second non-free 200 Dart");
         // Second queued Dart consumes 200 of the 250 cash, leaving 50 (< 200 for a third).
-        rt.queue_place(&g,2,0,spots[1]);
+        rt.queue_place(&g,2,0,spots[1],None);
         assert_eq!(rt.pending_cash(),200.0);
-        assert!(!rt.place_ok(&g,0,spots[2]),"not enough cash left for a third 200 Dart");
+        assert!(!rt.place_ok(&g,0,spots[2],None),"not enough cash left for a third 200 Dart");
         // Frame 1 executes slot 0's seq 1 & 2, plus a doomed seq 3 placed on top of spots[0].
         let frame=Frame{number:1,actions:vec![
             input(0,1,Action::Place{kind:"Dart".into(),at:spots[0]}),

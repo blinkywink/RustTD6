@@ -36,11 +36,23 @@ NAMES = ("effect.json", "motion.json", "skin.bin", "verts.bin", "idx.bin", "outl
 
 
 def wanted(rel):
-    """rel: the path under the install root, '/'-separated, without any .zst."""
+    """rel: the path under the install root, '/'-separated. Never a packed file: decoded/ takes every
+    name, so a second pack over a packed tree made X.zst.zst."""
+    if rel.endswith(".zst"):
+        return False
     parts = rel.split("/")
     name = parts[-1]
     return (name.endswith(".bct") or name in NAMES or parts[0] == "decoded"   # decoded: setup's analysis data
             or rel == "game/game_mk.json")
+
+
+def is_packed(rel):
+    """A file this packed: X.zst, or X.zst.zst from a second pack before wanted() refused it."""
+    if not rel.endswith(".zst"):
+        return False
+    while rel.endswith(".zst"):
+        rel = rel[:-4]
+    return wanted(rel)
 
 
 def walk(root, base, pred):
@@ -208,7 +220,7 @@ def main():
     if args.unpack:
         total = count = 0
         for _ in range(3):      # until no packed file is left (a scan can miss a file written meanwhile)
-            gs = groups(p for b in bases for p in walk(root, b, lambda r: r.endswith(".zst") and wanted(r[:-4])))
+            gs = groups(p for b in bases for p in walk(root, b, is_packed))
             if not gs:
                 break
             with ThreadPoolExecutor(args.threads) as ex:

@@ -164,6 +164,20 @@ fn autotest_sample() -> std::collections::BTreeMap<String, Vec<InstaTower>> {
     m
 }
 
+fn sampling() -> bool {
+    std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_INSTA_SAMPLE").is_some()
+}
+
+/// The player's Insta Monkeys, for a match's menu (powers_menu.rs).
+pub fn held(root: &Path) -> std::collections::BTreeMap<String, Vec<InstaTower>> {
+    if sampling() { autotest_sample() } else { crate::local_profile::get(root).insta_towers }
+}
+
+/// One of these can be placed: collected once is enough, for none is ever used up (DEVIATIONS.md).
+pub fn usable(e: &InstaTower) -> bool {
+    e.quantity > 0 || e.has_collection
+}
+
 /// InstaTowerTypeDisplay.hasCollectionOrInventory: any entry, or any held.
 fn has_any(list: &[InstaTower]) -> bool {
     !list.is_empty() || list.iter().any(|e| e.quantity > 0)
@@ -253,7 +267,7 @@ impl Collection {
         let profile = crate::local_profile::get(root);
         // RRBTD6_AUTOTEST + RRBTD6_INSTA_SAMPLE: a fixed collection for screenshots (the
         // profile on disk is left alone).
-        let sample = (std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_INSTA_SAMPLE").is_some()).then(autotest_sample);
+        let sample = sampling().then(autotest_sample);
         let insta = sample.as_ref().unwrap_or(&profile.insta_towers);
         let hit = |n: &Node, p: &str| pointer.is_some_and(|pt| n.rect(p).is_some_and(|r| r.contains(pt)));
         // The tabs (a ToggleGroup): Powers or Insta Monkeys (only shown on the top level, when
@@ -551,6 +565,7 @@ mod tests {
         assert_eq!(highest([1, 0, 1]), (1, 0, 1, 2));
     }
 
+    /// The insta screen's layout, and no click on a tile that isn't collected.
     #[test]
     fn insta_screen_keeps_border_positions_subtitle_and_blocks_uncollected_tiles() {
         let v: serde_json::Value = serde_json::from_str(r#"{

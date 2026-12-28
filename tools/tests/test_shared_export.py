@@ -46,4 +46,6 @@ with tempfile.TemporaryDirectory() as d:
     assert (d / "linked.json").read_text() == "old", "a hard link's other name was written through"
     x.restore(next((d / "backups").iterdir()))
     assert tree(shared) == before, tree(shared)
+assert x.without(["models/bosses/"], ["models/bosses/a", "game/b"], ["models/bosses/c"]) == (["game/b"], [], 2)
+assert x.without([], ["a"]) == (["a"], 0)
 print("test_shared_export: ok")

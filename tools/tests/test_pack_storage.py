@@ -56,6 +56,16 @@ class PackStorage(unittest.TestCase):
             self.assertTrue((root / "models/m/other.json").exists())    # not a packed name
             if linked:
                 self.assertEqual((root / "models/m/t.bct.zst").stat().st_ino, (root / "effects/a/t.bct.zst").stat().st_ino)
+            # A second pack (build_mk packs decoded/ again after its build) leaves packed files alone.
+            run(str(root), "--sub", "decoded", "--sub", "game", "--threads", "2")
+            run(str(root), "--threads", "2")
+            self.assertFalse(list(root.rglob("*.zst.zst")))
+            # An install already packed twice unpacks to the original.
+            once = root / "decoded/named/objects.jsonl.zst"
+            twice = ps.zstandard.ZstdCompressor().compress(once.read_bytes())
+            once.with_name(once.name + ".zst").write_bytes(twice)
+            once.unlink()
+            self.assertTrue(ps.is_packed("decoded/named/objects.jsonl.zst.zst"))
             run("--unpack", str(root))
             self.assertFalse((root / ps.MARKER).exists())
             self.assertEqual((root / "models/m/t.bct").read_bytes(), big)

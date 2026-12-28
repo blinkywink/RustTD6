@@ -78,6 +78,7 @@ impl Hud{
         if (slot as usize)<4&&!text.is_empty(){self.coop.board=Some((slot,text.to_owned(),get_time()));}
     }
     pub fn coop_blocks(&self,p:Vec2)->bool{!self.mode_popup.is_open()&&!self.powers.covers(p)&&self.coop.blocks(p)}
+    /// Co-op's part of the HUD: players, donations, cash requests, who is away.
     pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,placing:bool,out:&mut Vec<Action>){
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
         let Some(n)=&mut self.coop.tree else{return;};

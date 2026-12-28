@@ -14,6 +14,7 @@ case "$GAME" in
   *) URI='com.epicgames.launcher://apps/6a8dfa6e441e4f2f9048a98776c6077d%3A49c4bf5c6fd24259b87d0bcc96b6009f%3A7786b355a13b47a6b3915335117cd0b2?action=launch&silent=true' ;;
 esac
 mkdir -p "$UD" "$OUT"
+STARTED=$(mktemp)    # (what is newer than this is this run's: copied to the Mac at the end)
 # Every argument must be a scenario file (a bare name means tools/mod/scenarios/<name>.json), checked
 # before anything launches: record_one runs under `||`, where set -e is off, so a failed cp would
 # otherwise start the game with no scenario.json and leave it idle on the title screen.
@@ -107,6 +108,7 @@ record_one() {
   for i in $(seq 1 60); do
     lock_failed || true
     if grep -q "scenario $name:" "$GAME/MelonLoader/Latest.log" 2>/dev/null; then started=1; break; fi
+    grep -q "SimRecorder done: error" "$GAME/MelonLoader/Latest.log" 2>/dev/null && { echo "the recorder failed before its scenario: $(grep "SimRecorder done: error" "$GAME/MelonLoader/Latest.log" | tail -1 | cut -c1-200)"; break; }   # (not five minutes on the home menu, 2026-12-27)
     sleep 3
   done
   ok=""; last=-1; still=0
@@ -210,6 +212,7 @@ record_batch() {
     for i in $(seq 1 60); do
       lock_failed || true
       if grep -q "SimRecorder\] scenario " "$GAME/MelonLoader/Latest.log" 2>/dev/null; then started=1; break; fi
+      grep -q "SimRecorder done: error" "$GAME/MelonLoader/Latest.log" 2>/dev/null && { echo "the recorder failed before its scenario: $(grep "SimRecorder done: error" "$GAME/MelonLoader/Latest.log" | tail -1 | cut -c1-200)"; break; }   # (not five minutes on the home menu, 2026-12-27)
       sleep 3
     done
     # (A launch that never reached a scenario isn't the scenario's fault: it doesn't count against it. Its log is
@@ -278,3 +281,8 @@ kill_game
 # (After the game has gone: it saves its monitor as it quits.)
 for i in $(seq 1 20); do running || break; sleep 1; done
 restore_monitor
+# New recordings go to the Mac and into the catalogue by themselves (docs/dev/RECORDINGS.md); RECORD_NO_SYNC=1: not.
+if [ -z "${RECORD_NO_SYNC:-}" ] && [ "$OUT" = "$(cd "$(dirname "$0")/../.." && pwd)/research/dumps/recordings" ]; then
+  SINCE="$STARTED" bash "$(dirname "$0")/../rec/sync_mac.sh" || echo "not copied to the Mac: run bash tools/rec/sync_mac.sh"
+fi
+rm -f "$STARTED"

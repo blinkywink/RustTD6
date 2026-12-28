@@ -1,6 +1,6 @@
 # cov_bosses: first difference and suspected owner per recording
 
-State of 2026-12-25, build d60c80529 (667d42c7d), data 161b: 22 of 53 match (blastapopoulos_elite_t1, blastapopoulos_elite_t3, bloonarius_elite_t2, bloonarius_elite_t1, bloonarius_t2, bloonarius_elite_t3, dreadbloon_elite_t1, dreadbloon_elite_t2, dreadbloon_t2, dreadbloon_t3, dreadbloon_elite_t3, lych_elite_t1, lych_elite_t2, lych_elite_t3, lych_t2, lych_elite_t4, phayze_elite_t2, phayze_elite_t5, phayze_t4, vortex_elite_t2, vortex_t3, vortex_elite_t4).
+State of 2026-12-27, build 6a62b6efc (same as 0a8751d58), data 173: 37 of 53 match (blastapopoulos_elite_t1, blastapopoulos_elite_t3, bloonarius_elite_t2, bloonarius_elite_t1, bloonarius_t2, bloonarius_elite_t3, bloonarius_t3, dreadbloon_elite_t1, bloonarius_t4, dreadbloon_elite_t2, dreadbloon_t2, dreadbloon_elite_t5, dreadbloon_t3, dreadbloon_t4, dreadbloon_elite_t3, bloonarius_t5, dreadbloon_t5, lych_elite_t1, lych_elite_t2, lych_elite_t3, lych_t2, lych_t3, lych_elite_t4, lych_t4, phayze_elite_t1, phayze_elite_t2, phayze_elite_t3, phayze_elite_t5, phayze_t2, phayze_elite_t4, phayze_t4, vortex_elite_t2, phayze_t5, vortex_t3, vortex_elite_t5, vortex_t2, vortex_elite_t4).
 Numbers are round times. `pos` = projectiles, planes and bloons drawn; `state` = cash, lives, health, pierce; `bloon` = the bloon list.
 A `-` means it never differs. "Shot of" lists the towers that threw when the differing shot was made, so with several names the cause is only
 narrowed down. **Suspected** means exactly that: only rows marked TRACED were followed to a cause.
@@ -11,37 +11,22 @@ Sub, Buccaneer; bosses = bosses, Spike Factory, Farm.
 
 | Recording | pos | state | bloon | What is known | Suspected owner |
 |---|---|---|---|---|---|
-| blastapopoulos_elite_t2 | 1904 | 1907 | 2082 | parked in open-issues.md | parked |
-| blastapopoulos_t2 | 2358 | 2395 | 2395 | Etienne's drones after the boss's stun | heroes |
-| blastapopoulos_t3 | 3556 | - | - | Druid's Ball Lightning: a bolt starts elsewhere | knowledge |
-| blastapopoulos_elite_t5 | 4331 | 4331 | 4484 | 4331 the Bloonscrapper facing as a stun ends, parked in open-issues.md | bosses (parked) |
-| blastapopoulos_t4 | 125 | 1104 | 1104 | parked in open-issues.md | modes |
-| blastapopoulos_elite_t4 | 1220 | 1784 | 2166 | the Ace 834's waypoint | types |
-| blastapopoulos_t5 | 1144 | 485 | 1144 | 485 the Druid's zones (P-ZONESTAMP), parked | bosses (parked) |
-| bloonarius_t3 | 1691 | 2117 | 2123 | parked in open-issues.md | parked |
-| bloonarius_elite_t4 | 472 | 759 | 948 | the Ice Paragon's delayed ShardSpawnerSpawner on Geared | knowledge |
-| bloonarius_t4 | 567 | 571 | 567 | 567 the Sniper Paragon, as dreadbloon_t4 and _elite_t5; 362 parked | types |
-| bloonarius_elite_t5 | 1165 | 1230 | 1230 | the Ace's SpectreDart aim, as lych_t2 | types |
-| dreadbloon_elite_t4 | 2697 | 2697 | 2697 | Controlled Burst's zone, parked | bosses (parked) |
-| dreadbloon_elite_t5 | 1310 | 1310 | 1310 | the Sniper Paragon | types |
-| dreadbloon_t4 | 1310 | 1560 | 3475 | 1310 the Sniper Paragon; the cash at 1560 parked | types |
-| bloonarius_t5 | 1475 | 2200 | 2266 | Ball Lightning's bolt start again | knowledge |
-| dreadbloon_t5 | 1920 | 1918 | 1920 | 1918 the Druid's vines tick a frame apart | knowledge |
-| lych_t3 | 226 | 226 | 226 | the Druid's zones (P-ZONESTAMP), parked | bosses (parked) |
-| lych_elite_t5 | 1602 | 976 | 1762 | 976 Sauda's Sword Charge | heroes |
-| lych_t4 | 536 | 602 | 772 | Wizard 0-0-5 | combo2 |
-| phayze_elite_t1 | 909 | 1265 | 1100 | the Mermonkey 5-1-0's throw | knowledge |
-| phayze_elite_t3 | 4417 | 4446 | 4448 | parked in open-issues.md | parked |
-| phayze_t2 | 961 | 1395 | 1396 | a plane | types |
-| phayze_elite_t4 | 1546 | 3690 | 4784 | 1546 Sniper Paragon shards that lose a dead Target, parked in open-issues.md | parked |
-| vortex_elite_t1 | 1081 | 328 | 1246 | Obyn | heroes |
-| vortex_elite_t3 | 3607 | 3680 | 3949 | 3607 the Dark Phoenix (Wizard 0-5-0) throws its eight Flaming Balls only in the game | combo2 |
-| lych_t5 | 1752 | 3700 | 3700 | 1752 one last digit of a sentry's muzzle; 3699 the Desperado 0-5-2's shot lands two projectiles in the game (the second hits a frame later), one here | types |
-| phayze_t5 | 4336 | 4339 | 4339 | Druid 2-5-0 shots at (-71.99, -9.87) only in the game | knowledge |
-| vortex_t2 | 1095 | 1170 | 2013 | parked in open-issues.md | parked |
-| vortex_elite_t5 | 1996 | 1997 | 1997 | 1996 the Ice Monkey's Snowstorm a frame early, P-CDREFRACHEAT (written after this build) | bosses |
-| vortex_t4 | 1682 | 4575 | 4575 | Silas | knowledge |
-| vortex_t5 | 2091 | 2093 | 2414 | Corvus's Spirit | heroes |
+| blastapopoulos_elite_t2 | 1904 | 1907 | 2082 | 1904 the game's Overheat comes 1 to 3 frames before ours; tried and parked, open-issues.md (3083) | bosses (parked) |
+| blastapopoulos_t2 | 3698 | 4407 | 4407 | Etienne's drones after the boss's stun (earlier note); not followed further | heroes |
+| blastapopoulos_t3 | 4931 | - | - | 4931 one float step in a shot's place (6.082751 / 6.0827513), 110 frames; looks like lych_t5's kind, shooter not checked | bosses |
+| blastapopoulos_t4 | 125 | 1104 | 1104 | 125 parked in open-issues.md | modes (parked) |
+| blastapopoulos_elite_t5 | 4331 | 4331 | - | 4331 a shot the Ace's Carpet Bomb ends or leaves (projectile pool order), parked in open-issues.md; the cash at 1888 is P-SYPHON (off) | bosses (parked) |
+| blastapopoulos_elite_t4 | 1787 | 1784 | 2166 | 1784 the Ace 834's waypoint (earlier note); not followed further | types |
+| blastapopoulos_t5 | 5377 | - | - | 5377 the Druid Paragon's Spawner skips one spot. Tried: a blocking tower come or gone since rt 131 (none). Parked in open-issues.md | bosses (parked) |
+| bloonarius_elite_t4 | 509 | 759 | 948 | 509 the Ice Paragon's delayed ShardSpawnerSpawner on Geared: one gear turn past its parent, two in ours; parked in open-issues.md (rt 471) | knowledge (parked) |
+| bloonarius_elite_t5 | 1594 | 1592 | 1594 | 1592 Ddt 72648, blown back by a Wind in the Druid 0-5-0's Far zone, loses 160 more in the game; open-issues.md | knowledge |
+| dreadbloon_elite_t4 | 2697 | 2697 | 2697 | 2697 a new Purple popped by Carpet of Spikes in the frame it is made; one sample, parked in open-issues.md | bosses (parked) |
+| lych_elite_t5 | 3901 | 3621 | 3901 | 3621 state, 3901 the rest; not followed (the earlier note, Sauda's Sword Charge at 976, is solved or no longer first) | open |
+| vortex_elite_t1 | 2813 | 2961 | 2961 | 2813 Obyn; suspected: his late level lists at the end of the attack pass. Not tested | heroes |
+| vortex_elite_t3 | 4900 | - | - | 4900, the only frame: a Super Monkey 2-0-5's shot lives 37 frames, ours 36: the Skywarden's + 3 range must stand before Thunder Charge's speed in the mutator list. Tried: Biohack, Tower.OnPlace, the supporter's suspension. Next: the real list (TM lines, recording queued 2026-12-27); open-issues.md | bosses |
+| lych_t5 | 1752 | - | - | 1752 one float step in a Sentry's shot angle, by Sentry (r, or tower + (r - tower)). Tried: P-ATAN2F, quarter and whole turns, the last throw's angle; open-issues.md | bosses |
+| vortex_t4 | 3718 | 4575 | 4575 | 3718 Silas. Tried: his Ice Wall list at 4175 (parked, next DBGSIGPARTS 4174 / 4175); open-issues.md | knowledge (parked) |
+| vortex_t5 | 2772 | 2773 | 2777 | 2772 a Sentry's pulse; P-SENTRYPULSE is off by default | bosses |
 
 ## bloonarius_elite_t1, as far as it was followed
 

@@ -52,6 +52,7 @@ fn toggle_mk_runtime(root: &Path) -> &'static serde_json::Value {
     })
 }
 
+/// Fills a menu screen with the previewed account's data (its knowledge, trophies, statistics).
 pub fn bind(root: &Path, node: &mut Node) {
     let Ok(mut state) = preview_state(root).try_lock() else { return };
     if state.data.is_none(){return;}

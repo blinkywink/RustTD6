@@ -58,6 +58,9 @@ pub struct Minion {
     /// The display prefab (a models/extra folder), display only.
     #[serde(default)]
     pub model: Option<String>,
+    /// damageDisplayStates: the display from this share of its health down, display only.
+    #[serde(default)]
+    pub damage_models: Vec<crate::data::DamageModel>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]

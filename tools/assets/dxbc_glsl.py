@@ -299,6 +299,18 @@ def translate_program(asm, stage, tex_dims):
             indent -= 1
             body.append("    " * indent + "}")
             continue
+        if op == "loop":
+            body.append(ind + "while (true) {")
+            indent += 1
+            continue
+        if op == "endloop":
+            indent -= 1
+            body.append("    " * indent + "}")
+            continue
+        if op in ("break", "breakc_nz", "breakc_z"):
+            cmp = "!=" if op == "breakc_nz" else "=="
+            body.append(ind + ("break;" if op == "break" else f"if ({Operand(args[0], stage).uvec4()}.x {cmp} 0u) break;"))
+            continue
         if op in ("discard_nz", "discard_z"):
             a = Operand(args[0], stage)
             cmp = "!=" if op == "discard_nz" else "=="
@@ -478,6 +490,9 @@ def build(vs_asm, fs_asm):
     out = ["#version 330", "in vec3 position;", "in vec2 texcoord;", "in vec4 color0;", "in vec4 normal;"]
     for slot, n in sorted(vs["cbs"].items()):
         out.append(f"uniform vec4 vs_cb{slot}[{n}];")
+    # (A vertex texture: LiliyPad's sway reads a noise picture; `translate` gives it a slot of its own.)
+    for t in vs["samplers"]:
+        out.append(f"uniform sampler2D t{t};")
     vary = {}
     for reg in vs["outputs"]:
         sem = vs["sig"]["out"].get(reg)
@@ -593,8 +608,18 @@ def translate(shader_obj, keywords=()):
         vs_asm, fs_asm = disassemble(vcode), disassemble(fcode)
         vs_src, fs_src, vcb, fcb, samplers, attrs = build(vs_asm, fs_asm)
         names = {v: k for k, v in p["m_NameIndices"]}
-        vlay, _, _ = cb_layout(p, "progVertex", names)
+        vlay, vtex, _ = cb_layout(p, "progVertex", names)
         flay, tex, _ = cb_layout(p, "progFragment", names)
+        vsamplers = {int(x) for x in re.findall(r"^uniform sampler2D t(\d+);", vs_src, re.M)}
+        tex = [x for x in tex if x[1] in samplers]
+        # (The vertex program numbers its textures apart from the fragment program's: they follow them.)
+        for name, slot in (x for x in vtex if x[1] in vsamplers):
+            to = next((y[1] for y in tex if y[0] == name), None)
+            if to is None:
+                to = 16 + slot
+                tex.append([name, to])
+            vs_src = re.sub(rf"\bt{slot}\b", f"t_{to}", vs_src)
+        vs_src = re.sub(r"\bt_(\d+)\b", r"t\1", vs_src)
         sub_tags = dict(ss["m_Tags"]["tags"]) if ss.get("m_Tags") else {}
         q = sub_tags.get("QUEUE") or sub_tags.get("Queue") or "Geometry"
         rb = st["rtBlend0"]
@@ -604,7 +629,10 @@ def translate(shader_obj, keywords=()):
             "fs": fs_src,
             "vs_cbuffers": [dict(c, regs=vcb.get(c["slot"], 0)) for c in vlay if c["slot"] in vcb],
             "fs_cbuffers": [dict(c, regs=fcb.get(c["slot"], 0)) for c in flay if c["slot"] in fcb],
-            "textures": [x for x in tex if x[1] in samplers],
+            "textures": tex,
+            # (What an unset one shows: the property's own default, "white", "black", "gray"...)
+            "texture_defaults": {x["m_Name"]: x["m_DefTexture"]["m_DefaultName"] for x in pf["m_PropInfo"]["m_Props"]
+                                 if x["m_Type"] == 4 and any(x["m_Name"] == y[0] for y in tex)},
             "attributes": attrs,
             "state": {"zwrite": st["zWrite"]["val"], "ztest": st["zTest"]["val"], "cull": st["culling"]["val"],
                       "src": rb["srcBlend"]["val"], "dst": rb["destBlend"]["val"], "queue": q,

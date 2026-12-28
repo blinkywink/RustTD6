@@ -59,6 +59,7 @@ fn every_action()->Vec<Action>{
             messages:vec![ModMessage{to:"mod:script".into(),bytes:vec![1,2,3]}]},
         Action::Leave,Action::Emote{id:"Wave".into()},Action::MonkeyName{key:"DartMonkey1".into(),name:"Pops".into()},
         Action::Remove{slot:2},Action::Continue,Action::Restart,Action::MapClick{index:1},Action::Gizmo{index:1},Action::ThemeUpgrade{tower:1},Action::Spell{tower:1,spell:2},Action::AbilityLine{tower:1,index:0,from:[1.0,1.0],to:[2.0,2.0]},
+        Action::Insta{kind:"DartMonkey".into(),tiers:[2,0,5],at:[1.0,2.0]},Action::FreeplayWithout{slot:2},
     ];
     let kind=|a:&Action|match a{
         Action::Place{..}=>0,Action::Upgrade{..}=>1,Action::Sell{..}=>2,Action::Target{..}=>3,Action::Point{..}=>4,Action::Ability{..}=>5,
@@ -66,10 +67,10 @@ fn every_action()->Vec<Action>{
         Action::Special{..}=>12,Action::Donate{..}=>13,Action::RequestCash=>14,Action::Tower{..}=>15,Action::CollectBanks=>16,Action::Removeable{..}=>17,
         Action::Paragon{..}=>18,Action::Item{..}=>19,Action::Power{..}=>20,Action::ModEvent{..}=>21,Action::ModTowerEvent{..}=>22,Action::ModPick{..}=>23,
         Action::ModInput{..}=>24,Action::Leave=>25,Action::Emote{..}=>26,Action::MonkeyName{..}=>27,Action::Remove{..}=>28,Action::Continue=>29,
-        Action::Restart=>30,Action::MapClick{..}=>31,Action::Gizmo{..}=>32,Action::ThemeUpgrade{..}=>33,Action::Spell{..}=>34,Action::AbilityLine{..}=>35,
+        Action::Restart=>30,Action::MapClick{..}=>31,Action::Gizmo{..}=>32,Action::ThemeUpgrade{..}=>33,Action::Spell{..}=>34,Action::AbilityLine{..}=>35,Action::Insta{..}=>36,Action::FreeplayWithout{..}=>37,
     };
     let kinds:std::collections::BTreeSet<usize>=all.iter().map(kind).collect();
-    assert_eq!(kinds.len(),36,"every kind of action is sampled");
+    assert_eq!(kinds.len(),38,"every kind of action is sampled");
     all
 }
 /// One of every wire message (the match fails to compile when a new kind is added, until it is

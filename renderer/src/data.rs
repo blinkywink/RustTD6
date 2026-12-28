@@ -336,7 +336,7 @@ pub struct DamageDisplay {
     pub display: DisplayLayer,
 }
 
-#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+#[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
 pub struct DamageModel {
     pub model: String,
     pub health: f32,
@@ -554,6 +554,9 @@ pub struct GeraldoItem {
     /// IncreaseTowerWorthOverRoundsModel): bracket1/2/3PercentPerRound, bracket2Round, bracket3Round.
     #[serde(default)]
     pub worth: Option<(f32, f32, f32, i32, i32)>,
+    /// CreateEffectOnGeraldoItemModel: the effects where it is used.
+    #[serde(default)]
+    pub use_fx: Vec<String>,
 }
 
 /// FreeplayBloonGroupModel: a bloon group, the rounds it may appear in (inclusive bounds) and
@@ -793,7 +796,7 @@ pub struct Area {
     #[serde(default, rename = "isBlocker")]
     pub is_blocker: bool,
     /// AreaModel.isInputBlocking (+0x72): Map.GetTerrainHeight(.., true, ..) skips it (VERIFIED-DECOMP
-    /// Map.GetAreaAtPoint 58.2 @0x18129cc90; Covered Garden's windows).
+    /// Map.GetAreaAtPoint 58.2 @0x181297940; Covered Garden's windows).
     #[serde(default, rename = "isInputBlocking")]
     pub is_input_blocking: bool,
     /// AreaModel.buffs (the AreaBuff scripts on the Area's object; export_map_mechanics.py).
@@ -915,6 +918,10 @@ pub struct TowerTiers {
     #[serde(skip)]
     #[snap(skip = "tiers again, built on first use: a game that has played would count as another one's")]
     pub packed: std::sync::OnceLock<PackedTiers>,
+    /// `support_level`: a hero's support ids with the level that brings each.
+    #[serde(skip)]
+    #[snap(skip = "from tiers, built on first use, as packed")]
+    pub support_from: std::sync::OnceLock<Vec<(String, u8)>>,
     pub upgrades: Vec<Upgrade>,
     /// Heroes: XP leveling (tiers are [level, 0, 0]).
     #[serde(default)]
@@ -962,6 +969,22 @@ impl TowerTiers {
         }
         self.upgrades.iter().filter(|u| u.path == path && (5..=8).contains(&u.tier))
             .map(|u| u.tier as u8 + 1).max().unwrap_or(5)
+    }
+
+    /// The first level of a hero whose model has the support `id` (P-LEVELSUPORDER).
+    pub fn support_level(&self, id: &str) -> Option<u8> {
+        let v = self.support_from.get_or_init(|| {
+            let mut v: Vec<(String, u8)> = Vec::new();
+            for l in 1..=20u8 {
+                for x in self.by_tiers([l, 0, 0]).iter().flat_map(|t| t.supports.iter()) {
+                    if !v.iter().any(|e| *e.0 == *x.id) {
+                        v.push((x.id.to_string(), l));
+                    }
+                }
+            }
+            v
+        });
+        v.iter().find(|e| *e.0 == *id).map(|e| e.1)
     }
 
     /// `tiers[key]` for the key a tower on `t` is filed under (each path's tier in decimal, run
@@ -1113,6 +1136,9 @@ pub struct Tier {
     /// and mergeSound (+0xa8): what Contribute shows and plays.
     #[serde(default)]
     pub merged_fx: Option<String>,
+    /// buffedTextDisplayPrefab: over a beast whose merged power grows.
+    #[serde(default)]
+    pub buffed_fx: Option<String>,
     #[serde(default)]
     pub power_fx: Option<String>,
     #[serde(default)]
@@ -1299,6 +1325,9 @@ pub struct Tier {
     /// PerRoundCashBonusTowerModel.cashPerRound: paid at each round end.
     #[serde(default)]
     pub round_cash: f64,
+    /// Of it, what the temple's mutators add, each with its own text (display only).
+    #[serde(default)]
+    pub round_cash_texts: Vec<(f64, String)>,
     /// SkimBloonsModel.skimAmount: cash for each bloon the Spawner makes (Benjamin).
     #[serde(default)]
     pub skim: f32,
@@ -1380,6 +1409,12 @@ pub struct Tier {
     /// BonusLivesPerRoundModel: (livesRestored, maxLivesAboveStartingLives).
     #[serde(default)]
     pub bonus_lives: Option<(f64, f64)>,
+    /// The "+n" each kind of round-end lives shows (BonusLivesPerRound, LifeRegen): its effect and how long.
+    #[serde(default)]
+    pub lives_fx: Option<(String, f32)>,
+    /// PerRoundCashBonusTowerModel.assetId where it isn't CashUp (Benjamin's).
+    #[serde(default)]
+    pub round_cash_fx: Option<String>,
 
     #[serde(default)]
     pub bank: Option<Bank>,
@@ -2662,6 +2697,15 @@ pub struct FinalStrike {
     pub launch_fx: Option<(String, f32)>,
     #[serde(default)]
     pub eject_fx: Option<(String, f32)>,
+    /// textEffectDisplay: the seconds left, over the tower; the sound of each, and the launch's with launch_sound_at seconds left.
+    #[serde(default)]
+    pub text_fx: Option<String>,
+    #[serde(default)]
+    pub tick_sounds: Vec<String>,
+    #[serde(default)]
+    pub launch_sounds: Vec<String>,
+    #[serde(default)]
+    pub launch_sound_at: i64,
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -2988,6 +3032,9 @@ pub struct ParentDamage {
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Bolts {
     pub displays: Vec<String>,
+    /// displayLengths: the length each of them is drawn for (stretched to the jump's).
+    #[serde(default)]
+    pub lengths: Vec<f32>,
     pub life: f32,
 }
 
@@ -3919,6 +3966,16 @@ pub struct Eat {
     pub fx: Option<(String, f32)>,
 }
 
+/// AbilityTriggerEclipseModel: seconds of fading in, darkness and fading out, how dark, the darkness' colour.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Night {
+    pub fade_in: f32,
+    pub dark: f32,
+    pub amount: f32,
+    pub fade_out: f32,
+    pub tint: [f32; 3],
+}
+
 /// A temporary tower spawned by a projectile (Sentry): its own tier, gone after `lifespan` seconds.
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -3942,6 +3999,9 @@ pub struct Ability {
     /// (P-ARTILLERYCMD).
     #[serde(default)]
     pub artillery_buff: i32,
+    /// VineRuptureModel (Monkey Knowledge's Druid 0-5-0 ability, P-VINERUPTURE).
+    #[serde(default)]
+    pub vine_rupture: Option<std::sync::Arc<VineRupture>>,
     /// SyphonManaFromGraveyardsModel.percent (Corvus's Dark Ritual, P-SYPHONMANA).
     #[serde(default)]
     pub syphon_mana: f32,
@@ -4104,6 +4164,9 @@ pub struct Ability {
     /// EruptionModel.display: on the tower meanwhile (display only).
     #[serde(default)]
     pub eruption_fx: Option<String>,
+    /// AbilityTriggerEclipseModel (Eclipse of Fimbulwinter): the map goes dark (display only).
+    #[serde(default)]
+    pub night: Option<Night>,
     /// BrickellFreezeMinesAbilityBuffModel (Blast Chain): [multiplier (freeze duration),
     /// projectileSpeedMultiplier (SeaMineSeeking), lifespan].
     #[serde(default)]
@@ -4448,6 +4511,18 @@ pub struct AmmoSwap {
 }
 
 /// ActivateAttackModel: `attacks` run for `lifespan` seconds (one volley when `one_shot`).
+/// VineRuptureModel: `interval` s from one ring of vines to the next, projs [projectileModel, projectileModelHardThorns].
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct VineRupture {
+    pub interval: f32,
+    pub projs: Vec<Proj>,
+    pub emission: Emission,
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub sounds: Vec<String>,
+}
+
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ActivateAttack {
     pub lifespan: f32,
@@ -4827,6 +4902,10 @@ pub struct AirSpec {
     /// distanceOfFlyover (Aircraft Carrier planes).
     #[serde(default)]
     pub fighter: Option<[f32; 4]>,
+    /// Its look: bankAngleMax, bankSmoothness, rollTotalTime, rollRunUpDistance, rollTimeBeforeNext,
+    /// rollChancePerSecondPassed.
+    #[serde(default = "fighter_look")]
+    pub fighter_look: [f32; 6],
     /// HeliMovementModel (a Heli); None for the other air units.
     #[serde(default)]
     pub heli: Option<HeliSpec>,
@@ -4887,6 +4966,13 @@ pub struct RosaliaSpec {
     pub noTargetSlowdownDistance: f32,
     pub noTargetVelocityScale: f32,
 }
+
+fn fighter_look() -> [f32; 6] {
+    FIGHTER_LOOK
+}
+
+/// Every carrier plane's in 58.2.
+pub const FIGHTER_LOOK: [f32; 6] = [70.0, 0.025, 2.3, 100.0, 12.0, 0.02];
 
 fn full_turn() -> f32 {
     360.0
@@ -5337,6 +5423,9 @@ pub struct Temple {
     pub fx: Option<String>,
     #[serde(default)]
     pub tower_fx: Option<String>,
+    /// (TowerModel.radius, heroOverlapYAdjustment): a hero nearer than that is raised so much.
+    #[serde(default)]
+    pub hero_lift: Option<(f32, f32)>,
 }
 
 /// TempleTowerMutatorGroupModel: applies when the towers of `set` sacrificed are worth at
@@ -5380,6 +5469,9 @@ pub struct TempleMut {
     pub supports: Vec<Support>,
     #[serde(default)]
     pub round_cash: f32,
+    /// PerRoundCashBonusTowerModel.assetId's prefab: the text it shows (display only).
+    #[serde(default)]
+    pub round_cash_fx: Option<String>,
     /// AddBehaviorToTowerMutator's BonusCashZoneModels: (multiplier, stackName).
     #[serde(default)]
     pub cash_zones: Vec<(f32, String)>,
@@ -6337,6 +6429,9 @@ pub struct TierExtra {
     /// DisplayModel.positionOffset (x, y; game units): Arctic Wind's snow, one up.
     #[serde(default)]
     pub offset: [f32; 2],
+    /// DisplayModel.ignoreRotation: it never turns with the tower.
+    #[serde(default)]
+    pub still: bool,
 }
 
 /// CycleAnimationModel (minAnimationState, maxAnimationState, loopMode "Loop" / "Clamp", randomize).

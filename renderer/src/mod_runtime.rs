@@ -1035,6 +1035,7 @@ impl Runtime {
         self.notify=crate::mod_events::EVENTS.iter().filter(|(name,_)|v2.iter().any(|s|s.events.contains(*name)&&!s.muted.contains(*name)))
             .fold(0,|m,(_,bit)|m|bit);
     }
+    /// Sends an event to every script that listens to it (`owner`: only that mod's).
     pub fn dispatch(&mut self,g:&mut Game,event:&str,owner:Option<&str>,data:EventData){
         #[cfg(test)] check_event(g,event,&data);
         let null=Value::Null;

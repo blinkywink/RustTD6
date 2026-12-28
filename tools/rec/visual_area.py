@@ -129,4 +129,5 @@ if __name__ == "__main__":
         z = [share(r[3]) for r in v if r[3] and r[4] == 0]
         m8 = lambda q: np.mean([100 * x[2] / x[0] for x in q])
         print(s, len(v), "| %.2f @%s %.2f %.1f" % (share(w[2]), w[1], np.mean([share(r[2]) for r in v]), m8([r[2] for r in v])),
-              "| %.2f %.2f %.1f" % (max(map(share, rr)), np.mean(list(map(share, rr))), m8(rr)) if rr else "| -", "| %.2f" % max(z) if z else "| -", "|", int(np.mean([r[2][0] for r in v])), file=out)
+              "| %.2f %.2f %.1f" % (max(map(share, rr)), np.mean(list(map(share, rr))), m8(rr)) if rr else "| -", "| %.2f" % max(z) if z else "| -", "|", int(np.mean([r[2][0] for r in v])),
+              "| median %.2f:" % np.median([share(r[2]) for r in v]), " ".join("%s=%.1f" % (r[1], share(r[2])) for r in sorted(v, key=lambda r: int(r[1]))), file=out)

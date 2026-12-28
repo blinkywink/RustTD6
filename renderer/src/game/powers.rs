@@ -573,7 +573,7 @@ impl Game {
         id
     }
 
-    /// The Powers a co-op room's "utility only" rule keeps (DEVIATIONS.md): they make cash or
+    /// The Powers a co-op room's "Simple" rule keeps (DEVIATIONS.md): they make cash or
     /// collect it, nothing that pops.
     pub const UTILITY_POWERS: [&'static str; 4] = ["BananaFarmer", "BananaFarmerPro", "TechBot", "TechBotPrime"];
 
@@ -632,6 +632,7 @@ impl Game {
         }
         let slot = self.coop_wallets.as_ref().and_then(|w| w.actor);
         self.queued_powers.push((id.to_string(), behaviors.clone(), at, slot));
+        self.stats.powers += 1;
         true
     }
 
@@ -760,7 +761,7 @@ impl Game {
     /// rateScale. Towers placed later don't get it. Timed like Vigilante's TimedMutator
     /// (`round_clock` - start < durationFrames). HYPOTHESIS P-BOOSTREPLACE: a second boost
     /// replaces the first (one mutator id). Not on Paragons nor their sub-towers:
-    /// Tower.AddMutatorIncludeSubTowers / AddMutator (VERIFIED-DECOMP @0x180c0a1c0 / @0x180c0a530)
+    /// Tower.AddMutatorIncludeSubTowers / AddMutator (VERIFIED-DECOMP @0x180d08150 / @0x180c0a530)
     /// return for a tower IsParentTowerAParagonRecursive unless the mutator isArtifactMutator.
     fn monkey_boost(&mut self, scale: f32, frames: i64) {
         let at = self.round_clock;
@@ -1547,6 +1548,7 @@ impl Game {
             self.proj_objs - 1
         });
         self.proj_obj.insert(sp.uid, obj);
+        self.log_place(sp.uid, obj);
         for (fx, k) in &sp.spec.emit_fx {
             self.place_fx.push((sp.pos, fx.clone(), *k));
         }
@@ -2324,7 +2326,15 @@ mod tests {
         assert!(g.ability_targets_tower("Link") && g.ability_targets_tower("Unlink") && g.ability_targets_point("Ambush Tech"));
         assert!(!g.ability_target_valid("Link", tb) && !g.ability_target_valid("Link", plain) && g.ability_target_valid("Link", d));
         assert!(!g.ability_target_valid("Unlink", d));
-        assert!(g.activate_ability_on("Link", d));
+        // The buttons: Ambush Tech has none anywhere, Unlink only beside its tower and once something is linked.
+        let bar = |g: &Game| g.ability_menu().into_iter().map(|a| a.name).filter(|n| n != fan).collect::<Vec<_>>();
+        let own = |g: &Game| g.tower_ability_menu(tb).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        assert_eq!((bar(&g), own(&g)), (vec!["Link".to_string()], vec!["Link".to_string()]));
+        assert!(!g.own_ability_on(d, "Link", d), "only the tower whose button it was");
+        assert!(g.own_ability_on(tb, "Link", d));
+        let more = g.tier(tb).unwrap().abilities.iter().find_map(|a| a.tech_link.as_ref()).unwrap().max > 1;
+        assert_eq!(bar(&g).len(), more as usize, "Link while one is left");
+        assert!(own(&g).contains(&"Unlink".to_string()) && !own(&g).contains(&"Ambush Tech".to_string()));
         assert!(!g.ability_target_valid("Link", d) && g.ability_target_valid("Unlink", d));
         g.towers[d].ability_cd.insert(fan.to_string(), 5.0);
         g.tech_bot_turn(tb);
@@ -2566,7 +2576,7 @@ mod tests {
                 assert_eq!(g.towers[t].anim_state, 1, "BFPro_Scoop");
                 let b = at.unwrap();
                 let tp = g.towers[t].pos;
-                let want = (RAD2DEG * crt_atan2(b[0] - tp[0], -(b[1] - tp[1])) - 90.0) * DEG2RAD;
+                let want = (RAD2DEG * crt_atan2(b[0] - tp[0], up_from(b[1], tp[1])) - 90.0) * DEG2RAD;
                 assert!((g.towers[t].angle - want).abs() < 0.5 || g.towers[t].angle != angle0, "turned toward the banana");
                 return;
             }

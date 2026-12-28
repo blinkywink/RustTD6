@@ -309,8 +309,13 @@ pub struct Node {
     pub native_button_animation:bool,
     /// What clicking it plays (ui_sound.rs: a TSMButton's sounds, a Popup's Confirm / Cancel).
     pub click: Option<crate::ui_sound::Click>,
-    /// RectMask2D: children are clipped to this rect.
+    /// RectMask2D: children are clipped to this rect, less its m_Padding (left, bottom, right, top).
     pub clip: bool,
+    pub clip_pad: [f32; 4],
+    /// A picture or text masks leave alone (m_Maskable 0): the boss bar's ceramic icon, which hangs under the armour's RectMask2D.
+    pub unmasked: bool,
+    /// Its children turn with it too, whatever its angle (their hit boxes don't): BlackBars' top and bottom.
+    pub turns_children: bool,
     /// ContentSizeFitter per axis: 0 unconstrained, 1 min size, 2 preferred size.
     pub fit: [i64; 2],
     /// AspectRatioFitter (aspectMode, aspectRatio): 1 width controls height, 2 height controls
@@ -349,6 +354,7 @@ impl Node {
         self.toggle = false;
     }
 
+    /// A UI node with its children from an extracted prefab's JSON.
     pub fn from_json(v: &Value) -> Node {
         let mut n = Node {
             name: v["name"].as_str().unwrap_or("").to_string(),
@@ -368,6 +374,9 @@ impl Node {
             native_button_animation:false,
             click: None,
             clip: false,
+            unmasked: false,
+            turns_children: false,
+            clip_pad: [0.0; 4],
             fit: [0, 0],
             aspect: None,
             cell_fit: None,
@@ -388,6 +397,7 @@ impl Node {
         }
         for c in v["comps"].as_array().into_iter().flatten() {
             let enabled = c["enabled"].as_bool().unwrap_or(true);
+            n.unmasked |= c["m_Maskable"].as_i64() == Some(0);
             match c["type"].as_str().unwrap_or("") {
                 "CommonPanel" if enabled => {
                     n.common = Some(Box::new(CommonPanel {
@@ -504,7 +514,11 @@ impl Node {
                     n.click = Some(crate::ui_sound::Click::Tsm(c["buttonId"].as_str().unwrap_or("").to_owned())),
                 "Popup" if enabled => n.click = Some(crate::ui_sound::Click::Popup),
                 // Mask (image stencil) clipped to its rect: STAND-IN, rounded corners are lost.
-                "RectMask2D" | "Mask" if enabled => n.clip = true,
+                "RectMask2D" | "Mask" if enabled => {
+                    n.clip = true;
+                    let p = &c["m_Padding"];
+                    n.clip_pad = ["x", "y", "z", "w"].map(|k| p[k].as_f64().unwrap_or(0.0) as f32);
+                }
                 "ContentSizeFitter" if enabled => {
                     n.fit = [c["m_HorizontalFit"].as_i64().unwrap_or(0), c["m_VerticalFit"].as_i64().unwrap_or(0)]
                 }
@@ -1132,6 +1146,7 @@ pub fn draw_tree(n: &mut Node, parent: R, ctx: &mut Ctx) {
     draw_node(n, r, T { o: Vec2::ZERO, k: Vec2::ONE }, 1.0, ctx);
 }
 
+/// Draws a node and its children: place, scale, picture, text, clipping.
 fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     if !n.active {
         return;
@@ -1159,6 +1174,11 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     });
     let bounds = spin.map_or(screen, |(a, p)| rotated_bounds(screen, a, p));
     n.unclipped_screen = bounds;
+    let masks = ctx.clip;
+    if n.unmasked && masks.is_some() {
+        ctx.clip = None;
+        set_scissor(None);
+    }
     n.screen = ctx.clip.map_or(bounds, |c| intersect(bounds, c));
 
     if let Some(selectable)=n.selectable.as_mut().filter(|s|s.transition==1) {
@@ -1217,12 +1237,26 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
             }
         }
     }
+    if n.unmasked && masks.is_some() {
+        ctx.clip = masks;
+        set_scissor(masks);
+    }
     let driven = ctx.run_group(n, r);
     let outer_clip = ctx.clip;
     if n.clip {
+        // (A Mask is its picture's shape: a horizontally filled one shows its children up to the fill, the boss bar's armour.)
+        let mut screen = screen;
+        if let Some(i) = n.img.as_ref().filter(|i| i.kind == 3 && i.fill_method == 0) {
+            screen.w *= i.fill_amount.clamp(0.0, 1.0);
+        }
+        if n.clip_pad != [0.0; 4] && r.size.min_element() > 0.0 {
+            let (k, p) = ([screen.w / r.size.x, screen.h / r.size.y], n.clip_pad);
+            screen = Rect { x: screen.x + p[0] * k[0], y: screen.y + p[3] * k[1], w: screen.w - (p[0] + p[2]) * k[0], h: screen.h - (p[1] + p[3]) * k[1] };
+        }
         ctx.clip = Some(outer_clip.map_or(screen, |c| intersect(screen, c)));
         set_scissor(ctx.clip);
     }
+    let _turned = spin.filter(|_| n.turns_children).map(|(a, p)| turn_about(a, p));
     for i in 0..n.children.len() {
         let cr = match driven.iter().find(|(j, _)| *j == i) {
             Some((_, cr)) => *cr,
@@ -1321,6 +1355,13 @@ fn draw_image(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], spin: 
 
 /// Pops the model matrix `draw_image_inner` pushed for a rotated multi-quad image.
 struct PopModel;
+/// What is drawn while the result lives is turned by `a` about the screen point `p`.
+fn turn_about(a: f32, p: Vec2) -> PopModel {
+    let at = vec3(p.x, p.y, 0.0);
+    let m = Mat4::from_translation(at) * Mat4::from_rotation_z(a) * Mat4::from_translation(-at);
+    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+    PopModel
+}
 impl Drop for PopModel {
     fn drop(&mut self) {
         unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
@@ -1350,12 +1391,7 @@ fn draw_image_inner(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], 
     // Sliced / tiled / filled images are drawn from several quads: a rotated one (the shop's
     // PowersButton Strikethrough, 44.54 degrees) turns them all about its pivot, as Simple's
     // draw_texture_ex rotation does.
-    let _turned = spin.filter(|_| img.kind != 0).map(|(a, p)| {
-        let at = vec3(p.x, p.y, 0.0);
-        let m = Mat4::from_translation(at) * Mat4::from_rotation_z(a) * Mat4::from_translation(-at);
-        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-        PopModel
-    });
+    let _turned = spin.filter(|_| img.kind != 0).map(|(a, p)| turn_about(a, p));
     match img.kind {
         1 | 2 => {
             // Border in canvas units = pixels * referencePPU / (spritePPU * multiplier).

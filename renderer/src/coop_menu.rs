@@ -26,8 +26,9 @@ fn match_label(rules:Option<&rrbtd6_coop::Challenge>,mods:usize)->String{
 }
 /// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
 const KNOWLEDGE:[&str;2]=["All Knowledge","No Knowledge"];
-/// The Powers dropdown (not in BTD6; DEVIATIONS.md): rrbtd6_coop::POWERS_* order.
-const POWERS:[&str;3]=["All Powers","No Powers","Farmer & Tech Bot only"];
+/// The Powers dropdown (not in BTD6; DEVIATIONS.md): each choice's rule and text, a new room's first.
+const POWERS:[(u8,&str);4]=[(rrbtd6_coop::POWERS_UTILITY,"Simple"),(rrbtd6_coop::POWERS_ON,"All Powers"),
+    (rrbtd6_coop::POWERS_INSTAS,"Powers + Insta Monkeys"),(rrbtd6_coop::POWERS_OFF,"None")];
 /// The four settings rows (not BTD6's two, 166 apart from -286.75; DEVIATIONS.md): the first
 /// row's y below the panel top and the step, so all four fit above the code / rewards strip.
 const ROW_TOP:f32=-262.0;
@@ -110,7 +111,10 @@ impl Lobby{
         // RRBTD6_COOP_MODS=id,id with those mods; RRBTD6_CHALLENGE_EDITOR=1 opens the rules editor
         // (screenshots).
         if let Some(rules)=autotest_challenge(){lobby.challenge=Some(rules);}
+        if let Some((d,m))=autotest_mode(){(lobby.difficulty,lobby.mode)=(d as usize,m as usize);}
         if let Some(ids)=autotest_env("RRBTD6_COOP_MODS"){lobby.mods=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}
+        // RRBTD6_COOP_POWERS=n: the Powers row's nth choice.
+        if let Some(p)=autotest_powers(){lobby.powers=p;}
         if autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.edit_request=Some(false);}
         lobby.refresh(node);lobby
     }
@@ -159,7 +163,7 @@ impl Lobby{
     }
     fn choices(&self,which:usize)->Vec<String>{
         if which==0{DIFFICULTIES.iter().map(|s|s.to_string()).collect()}
-        else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
+        else if which==2{POWERS.iter().map(|p|p.1.to_string()).collect()}
         else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
         // (A Custom match takes no mod game mode: those are Standard's.)
         else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().filter(|&_|self.challenge.is_none()).cloned()).collect()}
@@ -242,7 +246,7 @@ impl Lobby{
     pub fn settings(&self,map:String)->rrbtd6_coop::Settings{
         let custom_mode=self.mode.checked_sub(MODES[self.difficulty].len()).and_then(|i|self.custom_modes.get(i)).cloned();
         rrbtd6_coop::Settings{map,difficulty:self.difficulty as u8,mode:if custom_mode.is_some(){0}else{self.mode as u8},custom_mode,division:self.division as u8,closed:self.closed,
-            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{self.powers as u8},knowledge:self.knowledge as u8,
+            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{POWERS[self.powers].0},knowledge:self.knowledge as u8,
             challenge:self.challenge.clone()}
     }
     /// CHIMPS picked (Hard's last built-in mode).
@@ -267,7 +271,7 @@ impl Lobby{
         if self.net_revision!=session.revision{
             self.net_revision=session.revision;self.editable=!session.active()||session.host;
             self.network_room=session.room.clone();if !self.editable{self.open=None;}
-            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();self.mods=room.mods.iter().map(|m|m.id.clone()).collect();}
+            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=POWERS.iter().position(|p|p.0==room.settings.powers).unwrap_or(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();self.mods=room.mods.iter().map(|m|m.id.clone()).collect();}
             self.refresh(node);
         }
         // (Also while the room moves to a new host: Reconnecting... on the wheel.)
@@ -416,9 +420,11 @@ mod tests{
     fn powers_rule_is_the_hosts_choice_and_off_in_chimps(){
         let mut node=Node::from_json(&json!({"name":"Scene","active":true}));
         let mut lobby=Lobby::new(&mut node);
-        assert_eq!(lobby.settings("Logs".into()).powers,rrbtd6_coop::POWERS_ON);
-        lobby.powers=2;
-        assert_eq!(lobby.settings("Logs".into()).powers,rrbtd6_coop::POWERS_UTILITY);
+        assert_eq!(lobby.choices(2),["Simple","All Powers","Powers + Insta Monkeys","None"]);
+        let rules:Vec<u8>=(0..4).map(|i|{lobby.powers=i;lobby.settings("Logs".into()).powers}).collect();
+        assert_eq!(rules,[rrbtd6_coop::POWERS_UTILITY,rrbtd6_coop::POWERS_ON,rrbtd6_coop::POWERS_INSTAS,rrbtd6_coop::POWERS_OFF]);
+        lobby.powers=0;
+        assert_eq!(rrbtd6_coop::Settings::default().powers,rrbtd6_coop::POWERS_UTILITY,"a new room's");
         lobby.difficulty=2;lobby.mode=MODES[2].len()-1;
         assert_eq!(lobby.settings("Logs".into()).powers,rrbtd6_coop::POWERS_OFF);
         assert!(lobby.settings("Logs".into()).valid());
@@ -452,7 +458,7 @@ mod tests{
         assert_eq!(match_label(lobby.challenge.as_ref(),lobby.mods.len()),"Custom Rules + 2 Mods");
         assert_eq!(match_label(lobby.challenge.as_ref(),0),"Custom Rules");
         // A boss room says its boss.
-        let boss=|elite|rrbtd6_coop::Challenge{boss:Some(rrbtd6_coop::ChallengeBoss{family:"Vortex".into(),elite,rounds:vec![40]}),..Default::default()};
+        let boss=|elite|rrbtd6_coop::Challenge{boss:Some(rrbtd6_coop::ChallengeBoss{family:"Vortex".into(),elite,rounds:vec![40],..Default::default()}),..Default::default()};
         assert_eq!([match_label(Some(&boss(false)),0),match_label(Some(&boss(true)),1)],["Vortex","Vortex - Elite + 1 Mod"]);
     }
     /// The host's room, as a guest's lobby receives it: every rule comes through (Custom rules,
@@ -485,9 +491,9 @@ mod tests{
         assert!(lobby.challenge.is_none(),"Standard again: the Custom rules are gone");
         assert_eq!(lobby.settings("Logs".into()),modded);
         // Nothing is read again until the room changes.
-        lobby.powers=0;
+        lobby.powers=2;
         lobby.bind_session(&mut node,&session);
-        assert_eq!(lobby.powers,rrbtd6_coop::POWERS_ON as usize);
+        assert_eq!(lobby.powers,2);
         // A newer host's rule this build doesn't know is read as the nearest one it does.
         let newer=rrbtd6_coop::Settings{powers:9,knowledge:9,..modded};
         session.room=Some(room(newer,5));session.revision=5;
@@ -519,6 +525,11 @@ mod tests{
     }
 }
 
+fn autotest_powers()->Option<usize>{autotest_env("RRBTD6_COOP_POWERS").and_then(|v|v.parse().ok()).filter(|&p|p<POWERS.len())}
+/// Autotest: a new room's Powers rule, RRBTD6_COOP_POWERS' or the default.
+pub fn autotest_powers_rule()->u8{POWERS[autotest_powers().unwrap_or(0)].0}
+/// Autotest: RRBTD6_COOP_MODE=<game.json's mode name, as "Hard HalfCash">: the room's difficulty and mode.
+pub fn autotest_mode()->Option<(u8,u8)>{mode_index(&autotest_env("RRBTD6_COOP_MODE")?)}
 /// Autotest: RRBTD6_COOP_CUSTOM's rules. 1: Custom rules with 100 starting cash;
 /// round=<n>[:cash=<n>][:lives=<n>]: from that round.
 /// boss:<family>[:elite][:lives=<n>][:cash=<n>]: that boss on its usual rounds (40, 60...), from
@@ -551,6 +562,6 @@ pub fn autotest_challenge()->Option<rrbtd6_coop::Challenge>{
             _=>{},
         }
     }
-    rules.boss=Some(rrbtd6_coop::ChallengeBoss{family,elite,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec()});
+    rules.boss=Some(rrbtd6_coop::ChallengeBoss{family,elite,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec(),..Default::default()});
     Some(rules)
 }

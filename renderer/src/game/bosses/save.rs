@@ -17,6 +17,9 @@ pub struct BossSave {
     /// RustTD6's own: the tiers beaten this game (`BossGame::defeated`).
     #[serde(default)]
     pub defeated: u8,
+    /// penaltyTime, in frames.
+    #[serde(default)]
+    pub penalty: u32,
     /// currentBoss.
     #[serde(default)]
     pub boss: Option<BossState>,
@@ -138,7 +141,7 @@ impl Game {
             .collect();
         let mut immune: Vec<(usize, u32)> = bg.set_immune.iter().filter_map(|(&id, &v)| Some((place(id)?, v))).collect();
         immune.sort_unstable();
-        Some(BossSave { times: bg.times, defeated: bg.defeated, boss, tombs, immune })
+        Some(BossSave { times: bg.times, defeated: bg.defeated, penalty: bg.penalty, boss, tombs, immune })
     }
 
     /// `ids`: the bloons just made from the save, in its order. The clocks and towers are back already
@@ -148,6 +151,7 @@ impl Game {
         let Some(bg) = self.boss_game.as_mut() else { return Ok(()) };
         bg.times = s.times;
         bg.defeated = s.defeated;
+        bg.penalty = s.penalty;
         let id_of = |n: usize| ids.get(n).copied().ok_or_else(|| "a boss bloon is missing".to_string());
         for &(n, v) in &s.immune {
             let id = id_of(n)?;
@@ -188,6 +192,7 @@ impl Game {
         }
     }
 
+    /// Puts a saved boss's state back on bloon `id`.
     fn boss_restore_current(&mut self, s: &BossState, id: u64) -> Result<(), String> {
         let missing = || "a boss bloon is missing".to_string();
         let j = bloon_idx(&self.bloons, &self.bidx, id).ok_or_else(missing)?;

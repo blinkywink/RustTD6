@@ -319,6 +319,7 @@ impl Session{
     }
     /// The frame this player went out of sync at, once: the game is rebuilt before frames go on.
     pub fn take_resync(&mut self)->Option<u64>{self.resync.take()}
+    /// Takes the co-op client's new messages and the finished mod transfers and acts on them.
     pub fn poll(&mut self){
         if let Some(result)=self.mod_job.as_ref().and_then(|rx|match rx.try_recv(){Ok(v)=>Some(v),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Mod validation worker stopped".into())),Err(_)=>None}) {
             self.mod_job=None;

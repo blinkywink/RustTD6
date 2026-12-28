@@ -7,6 +7,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # The website's progress section first: recording counts and the last regression results
 # (website/count_progress.py, progress_history.py, build_progress.py), committed on their own when they changed.
+# A speed chart with stand-in numbers on the front page: nothing is published.
+if grep -qs 'class="sample"' website/public/index.html; then
+  echo "publish: REFUSED, the front page still shows sample numbers (website/perf_sample.json)"; exit 1
+fi
 if [ -f website/count_progress.py ] && command -v python >/dev/null 2>&1; then
   # The latest result of every recording, from the Mac (the recordings live there only).
   mac() { ssh -o ConnectTimeout=10 -i "$HOME/.ssh/verity_mac" evan@10.1.10.221 "$@"; }
@@ -16,7 +20,7 @@ if [ -f website/count_progress.py ] && command -v python >/dev/null 2>&1; then
     done
   fi
   rm -f website/site_counts.new
-  python -I website/count_progress.py >/dev/null && python -I website/progress_history.py >/dev/null && python -I website/build_progress.py >/dev/null || echo "publish: website progress not updated"
+  python -I website/count_progress.py >/dev/null && python -I website/progress_history.py >/dev/null && python -I website/build_progress.py >/dev/null && python -I website/build_showcase.py >/dev/null || echo "publish: website progress not updated"
   progress_files="website/progress.json website/progress_history.json website/public/index.html website/public/progress/index.html website/public/progress/sets/index.html website/regression_last.txt website/regression_matched.txt"
   # shellcheck disable=SC2086 # (a list of paths without spaces)
   if ! git diff --quiet -- $progress_files 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard -- $progress_files)" ]; then

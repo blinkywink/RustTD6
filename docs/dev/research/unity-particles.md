@@ -19,6 +19,8 @@ Purpose: our particles drawn exactly as the real game's for the same seed and th
 - Rate (0x180f057a0): each step draws ONE random for the rate, count = floor(rate*dt + kept fraction); births are spread over the step:
   particle i is born at share `(i + kept fraction before) / (rate*dt)` of it and moves for the rest of the step at once (0x180f72ec0). Bursts (0x180f05450, 0x180f051b0):
   a draw only when probability < 1, then the count (constant: none).
+- Lifetime, size, rotation and colour curves over the system's cycle are read at the step's END; the start speed alone (0x180f735d0) at each
+  particle's own birth time, `end - share x step` clamped to 0..1 (a burst at 0: the curve's first value). 55 effects have a start speed curve that changes within a step (MolotovExplosion 50 -> 33.4, Ground Zero, Tsar Bomba, Carpet Bomb, Rosalia's guns).
 - New particle (0x180f35de0), draws in this order per block of 4: particle seed (the raw 32 bits), lifetime, size (x; y, z when 3D), rotation (z; then x, y when 3D), colour.
 - Shapes (draws in this order; `th` thickness, angle A, all before the shape's own transform):
   cone 4: arc, u -> r = sqrt(1 - u + (1-th)^2 u), direction (c r sinA, s r sinA, cosA); cone volume 8: + the length along that direction; circle 10:
@@ -28,17 +30,27 @@ Purpose: our particles drawn exactly as the real game's for the same seed and th
   Then the module's transform: **m_Scale applies to every shape type** (388 effects scale a shape that isn't a box), rotation, position.
 - Age is a percent in single precision: `pct = min(100 * dt * (1 / life) + pct, 100.0000076)`; it dies when over 100.
 - The system's clock: looping subtracts the duration; not looping it stops at the duration, and the step that reaches it emits nothing. A step is split only above about 0.2 s.
-- Prewarm (0x180f6ae80, 0x180f6be90, 0x180f6ba90): the longest lifetime L is run beforehand, ending at time 0 of a cycle; steps L / ceil(L / 0.2) under `Simulate`
-  (checked). Under `Play`: fixed steps of Time.fixedDeltaTime (0.05 in this game) while more than one is left; that first update applies no step of its own, and
-  what remains (one whole step for L = 1) goes onto the next update. Checked on the Wall of Fire's flames: 0.95000017 = 19 x 0.05 in single precision and
-  no particle in the first picture, 0.0333334 (speed 2) in the second. Any prewarmed looping system does this, also when the effect's others don't
-  prewarm (ours warmed only effects that prewarm as a whole: the wall burned without flames for half a second). Its births draw the lifetime before the
-  seed (0x180f38550).
+- Prewarm (0x180f6ae80, 0x180f6be90, 0x180f6ba90): the longest lifetime L is run beforehand, ending at time 0 of a cycle. How depends on "supports
+  procedural" (the test at 0x180f6ac10). Procedural: births are laid out in fixed 0.05 s steps, each drawing its lifetime before its seed
+  (0x180f38550). Not procedural: ordinary updates of L / ceil(L / 0.2). A step is chunked at 0x180f75b50; one as long as the cycle emits the whole
+  cycle. Checked on the Wall of Fire's flames: 0.95000017 = 19 x 0.05 in single precision and no particle in the first picture. Any prewarmed looping
+  system does this, also when the effect's others don't prewarm.
+- The fixed steps are added up in single precision while they fit: 1 s takes 19, 5 s 99 (0.05 s left over), 0.3 s 6, 2 s 40 (nothing left). What is
+  left goes onto the first update. INFERRED, cause not found in the code: systems with both size and rotation over lifetime only get their
+  clock moved by it (7 systems do, in vb_Druid_500 and vb_Mermonkey_500; RadiusSparks, Dark, WallOfFire's flames, Suction's Glow and
+  SuctionBase, without one of the two, carry it). The same for a cycle no longer than a fixed step (RayofDoomVfx' SunBeamCore, 0.05 s: 2 to 3 particles,
+  births and deaths of 9 captured steps fit only 9 fixed steps with nothing carried).
 - ForceModule with "randomize per frame" (0x180f05e60, 0x180f0b870): its own four-lane generator, seeded with the system's seed; each step x, y, z
   drawn for every block of four living particles (and again for the block just born); value lo + (hi - lo) * u, x dt onto the velocity.
 - A dead particle's place goes to the last one (seen in the engine's own lists): that is the draw order of systems without a sort mode.
 - **A world-space force on a Local system is divided by the system's own scale** (RingOfFireBurst's ExplosionOp2, scale 0.5: its flames rise half as far as ours
-  did). Seen in captured positions; the same for gravity and world-space velocity is inferred, not measured.
+  did). Seen in captured positions; the same for world-space velocity is inferred, not measured.
+- **Gravity isn't scaled**: a local-space system's own gravity is -9.81 x modifier divided by its scale (Hierarchy: the whole one, Local: its own), so the
+  world always sees the plain value. Exact in captured velocities: Dreadbloon's ExplosionRocks (Hierarchy 3.5, 490.5 / 3.5), Blastapopoulos' Splash01
+  (Local 0.142857, 88.29 / 0.142857 = 618.03).
+- **Limit velocity's dampen is per 1/30 s**: each step takes 1 - (1 - dampen)^(30 dt) of what is over the limit, after gravity. 58 rocks over 15 steps: no error.
+- **Trails with sizeAffectsWidth take the particle's size now** (size over lifetime included), not its starting size.
+- Particle systems step after the animators of the frame: what a clip switches on is one step old in the first picture it is in (bosses: `update_posed`).
 - Not modelled: noise's exact field, trails, collision.
 
 ## Checked against the engine
@@ -55,3 +67,4 @@ Embers 0.025 off after 10 steps), 4 without data. With the two exported (particl
   RRBTD6_VISUAL_START=<sim step of that frame>` with RRBTD6_PLAY_REC.
 
 Tools: `SimRecorder` `visual_seed`, `lab_*` (tools/mod/README.md) write the engine's own particles per step to check against.
+- A mesh particle's pivot counts in shares of the mesh's extent: a Quad's z does nothing (Sniper's muzzle flash stood 2 px off).

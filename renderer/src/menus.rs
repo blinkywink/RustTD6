@@ -472,6 +472,8 @@ pub struct Menus {
     boss_defeat_runtime: serde_json::Value,
     /// ui/runtime/boss_ui.json: BossData's sprites by BossType (the defeat portraits).
     pub(crate) boss_sprites: serde_json::Value,
+    /// The last Battle Mode win's score (BossVictoryScreen's leaderboardScoresGroup).
+    pub(crate) boss_shown: Option<crate::boss_records::Shown>,
     defeat: Option<Node>,
     /// VictoryUI / DefeatUI Animators (ui/runtime; controllers "Victory" / "Defeat", states with
     /// Write Defaults), each tree as loaded (those defaults), and the state playing: its clip,
@@ -595,6 +597,7 @@ impl Menus {
         if let Some(p)=&mut self.pause{p.set_active("Canvas/PauseMenuPanel/Bg/Buttons/Restart",!enabled);}
         if let Some(p)=&mut self.defeat{p.set_active("Canvas/DefeatPanel/Container/Buttons/RetryButton",!enabled);}
     }
+    /// Loads the match's menus (pause, victory, defeat, settings) and their texts.
     pub fn load(root: &Path) -> Menus {
         let dir = root.join("ui").join("prefabs");
         let loc = load_loc(&root.join("text").join("English.xml"));
@@ -749,6 +752,7 @@ impl Menus {
             boss_victory,
             boss_victory_runtime: std::fs::read_to_string(root.join("ui/runtime/BossVictoryUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            boss_shown: None,
             boss_sprites: std::fs::read_to_string(root.join("ui/runtime/boss_ui.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             end_state: ("", 0.0, None),
@@ -900,6 +904,33 @@ fn set_toggle(n: &mut Node, knobs: &[&str], on: bool) {
             knob.rt.pos.x = if on { 80.0 } else { -80.0 };
             if let Some(i) = knob.img.as_mut() {i.color=WHITE;}
         }
+    }
+}
+
+/// BossLeaderboardScoresGroup.ShowScores / BossLeaderboardScorePanel.SetScore (VERIFIED-DECOMP 58.2
+/// @0x180ce77c0 / @0x180ce71b0): a Battle Mode win's score against the player's record: a new best alone,
+/// else the best and this game's.
+pub(crate) fn show_boss_scores(n: &mut Node, group: &str, shown: Option<&crate::boss_records::Shown>) {
+    n.set_active(group, shown.is_some());
+    let Some(s) = shown else { return };
+    let new = s.new_best();
+    let best = format!("{group}/BestLeaderboardScore");
+    let current = format!("{group}/BossLeaderboardScore");
+    n.set_active(&best, true);
+    n.set_active(&current, !new);
+    n.set_active(&format!("{best}/NewBestScoreBackground"), new);
+    n.set_active(&format!("{best}/BestScoreBackground"), !new);
+    for (path, r) in [(&best, if new { s.run } else { s.old.unwrap_or_default() }), (&current, s.run)] {
+        let time = crate::hud::completion_time(r.time as f64 / 1000.0);
+        n.set_text(&format!("{path}/BossTierScoreTxt"), &r.boss_tier.to_string());
+        n.set_active(&format!("{path}/TimeScoreTxt"), s.scoring == 0);
+        n.set_text(&format!("{path}/TimeScoreTxt"), &time);
+        n.set_active(&format!("{path}/ScoreGroup"), s.scoring != 0);
+        n.set_active(&format!("{path}/ScoreGroup/LeastTiersIcon"), s.scoring == 1);
+        n.set_active(&format!("{path}/ScoreGroup/LeastCashIcon"), s.scoring == 2);
+        n.set_text(&format!("{path}/ScoreGroup/ScoreTxt"), &crate::tower_xp::format_n0(if s.scoring == 1 { r.tiers } else { r.cash } as f64));
+        n.set_active(&format!("{path}/TimeTieBreak"), s.scoring != 0);
+        n.set_text(&format!("{path}/TimeTieBreak/TimeTieBreakTxt"), &time);
     }
 }
 
@@ -1096,6 +1127,7 @@ impl Hud {
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
             n.set_sprite(&format!("{vroot}/Container/BossIcon"), portrait);
             n.set_text(&format!("{vroot}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+            show_boss_scores(n, &format!("{vroot}/Container/FreeplayBackground/LeaderboardsGroup"), self.menus.boss_shown.as_ref().filter(|_| bg.ranked));
         }
         if won && !boss {
             // The win's Monkey Money in VictoryScreen's rewards (LootPanel).
@@ -1121,11 +1153,10 @@ impl Hud {
             // Monkey Star (the player's tower with the most pops: portrait, tiers, pops) and no
             // featured-tower callout.
             let count = |v: u64| money(v as f64).trim_start_matches('$').to_string();
-            // Powers and Insta Monkeys don't exist in the clone: always 0.
             let st = game.stats;
             for (row, v) in [("GameObject/TowersPlacedValue", st.towers_placed as u64), ("GameObject (7)/PopsValue", st.pops),
                 ("GameObject (1)/DamageValue", st.damage), ("GameObject (2)/EcoValue", st.eco.floor() as u64), ("GameObject (3)/MoabsValue", st.moabs()),
-                ("GameObject (4)/PowersValue", 0), ("GameObject (5)/InstasValue", 0), ("GameObject (6)/AbilitiesValue", st.abilities as u64),
+                ("GameObject (4)/PowersValue", st.powers as u64), ("GameObject (5)/InstasValue", st.instas as u64), ("GameObject (6)/AbilitiesValue", st.abilities as u64),
                 ("GameObject (8)/Value", st.cash_spent.floor() as u64)] {
                 n.set_text(&format!("{player}/StatsDetail/Layout/{row}"), &count(v));
             }
@@ -1329,6 +1360,7 @@ impl Hud {
         }
     }
 
+    /// The pause menu and its popups; returns what was clicked.
     fn draw_pause(&mut self, game: &Game, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {
         let mut out = Vec::new();
         // (The screen under the Restart popup takes nothing meanwhile.)
@@ -1398,6 +1430,10 @@ impl Hud {
         }
         for (k, sname) in SLIDERS.iter().enumerate() {
             p.set_text(&format!("{PAUSE}/Bg/{sname}/PercentText"), &format!("{}%", (vols[k] * 100.0).round()));
+            // MusicVolumeControl / FXVolumeControl (PauseScreen: mutedImage, unMutedImage): the
+            // slider's icon is struck through at nothing.
+            let icon = if (vols[k] * 100.0).round() == 0.0 { ["SoundOffIcon", "VolumeOffIcon", "HeroVolumeOffIcon"][k] } else { ["SoundIcon", "VolumeIcon", "HeroVolumeOnIcon"][k] };
+            p.set_sprite(&format!("{PAUSE}/Bg/{sname}/Icon/Image"), Some(icon));
         }
         // Jukebox (MiniJukeBoxPlayer): track name, progress bar, previous / next, loop and shuffle toggles.
         let jb = format!("{PAUSE}/Bg/Jukebox");
@@ -1492,6 +1528,7 @@ impl Hud {
         if get_time() - since >= len { vec![MenuAction::Close] } else { Vec::new() }
     }
 
+    /// The upgrades screen of a tower (UpgradeScreen); returns what was clicked.
     fn draw_upgrades_screen(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
         let mut out = Vec::new();
         // CommonBackgroundScreen draws MenuBackgrounds.TowerUpgradesUI (PowersPatternGreyBg,

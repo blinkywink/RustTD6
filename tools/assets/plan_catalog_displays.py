@@ -13,8 +13,7 @@ import json
 import os
 import re
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-L = os.path.join(ROOT, "local_extracted")
+L = os.path.abspath("local_extracted")  # (As every exporter: the folder it is run in.)
 GUID = re.compile(r"[0-9a-f]{32}")
 OUT = os.path.join(L, "display_plans", "_catalog.json")
 

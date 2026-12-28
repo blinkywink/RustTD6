@@ -102,7 +102,7 @@ def sprite_layers(root, out):
     size from the whole parent chain,
     tint, and the prefab's animators (each acts on its `target`): CustomRotationSimple (spin, degrees / s about z, from a
     random angle in `spin_from`), CustomRotationAnimator (turns: curve x rotationsPerDuration), CustomScaleAnimator (58.2
-    @0x180522a60: localScale = curve, in place of the node's own), CustomColorAnimator (its targetSprite) and
+    @0x180522a60: localScale = curve, in place of the node's own; `rest_scale`: the node's own, until its first update), CustomColorAnimator (its targetSprite) and
     CustomSpriteFrameAnimator (frames). Curve keys: [time, value, in slope, out slope]. Sun Temple / Plasma blasts are a
     stack of these (core, spinning sprite, pulsing glow)."""
     import math
@@ -145,7 +145,7 @@ def sprite_layers(root, out):
                 continue
             target = (mb.get("target") or {}).get("m_PathID") or gid
             if "rotationAxis" in mb and "speed" in mb and mb.get("isEnabled", 1):
-                spin_of[target] = (mb["speed"] * (mb["rotationAxis"].get("z", 0.0) or 1.0),
+                spin_of[target] = (mb["speed"] * 360.0 * (mb["rotationAxis"].get("z", 0.0) or 1.0),
                                    sorted([mb.get("minStartingOffset", 0.0), mb.get("maxStartingOffset", 0.0)]))
             elif "frames" in mb and "fps" in mb:
                 frames_of[(mb.get("spriteRenderer") or {}).get("m_PathID") or gid] = mb
@@ -165,7 +165,7 @@ def sprite_layers(root, out):
     layers = []
     # (transform id, parent frame: position, rotation, scale x / y / z, all relative to the root)
     # Each entry also carries what scales and turns its ancestors (Blade's BladeAnimationContainer turns its sprite).
-    stack = [(root_tr, None, True, ([], [], []))]
+    stack = [(root_tr, None, True, ([], [], [], 1.0))]
     while stack:
         tid, parent, is_root, inherited = stack.pop()
         t = af.objects[tid].read_typetree()
@@ -174,6 +174,8 @@ def sprite_layers(root, out):
             continue
         lp, lq, ls = t["m_LocalPosition"], t["m_LocalRotation"], t["m_LocalScale"]
         gid = t["m_GameObject"]["m_PathID"]
+        # (The root's own is the display's: UnityDisplayNode.set_Scale.)
+        own_scale = ls["x"] if gid in scale_of and not is_root else 1.0
         if gid in scale_of:
             ls = {"x": 1.0, "y": 1.0, "z": 1.0}
         if gid in turn_of or gid in spin_of:
@@ -201,7 +203,8 @@ def sprite_layers(root, out):
         comps = [af.objects.get(c["component"]["m_PathID"]) for c in go["m_Component"]]
         sr = next((o for o in comps if o is not None and o.type.name == "SpriteRenderer"), None)
         # What turns or scales this node acts on everything under it.
-        scales, turns, spins = inherited
+        scales, turns, spins, rest = inherited
+        rest *= own_scale
         sign = -1.0 if mirrored else 1.0
         scales = scales + [scale_of[gid]] if gid in scale_of else scales
         turns = turns + [{**turn_of[gid], "degrees": sign * turn_of[gid]["degrees"]}] if gid in turn_of else turns
@@ -221,7 +224,7 @@ def sprite_layers(root, out):
                                    "h": sp.m_Rect.height / ppu * wsc[1], "pivot": [sp.m_Pivot.x, sp.m_Pivot.y],
                                    "offset": [offset[0], offset[1]], "angle": math.degrees(angle), "color": color,
                                    "order": r.get("m_SortingOrder", 0), "spin": sum(x[0] for x in spins),
-                                   "spin_from": [sum(x[1][i] for x in spins) for i in (0, 1)], "scale_anims": scales, "turns": turns,
+                                   "spin_from": [sum(x[1][i] for x in spins) for i in (0, 1)], "scale_anims": scales, "rest_scale": rest, "turns": turns,
                                    "color_anim": color_of.get(sr.path_id) or color_of.get(gid),
                                    "flip": [bool(r.get("m_FlipX", 0)), bool(r.get("m_FlipY", 0)) != mirrored]})
                     fr = frames_of.get(sr.path_id) or frames_of.get(gid)
@@ -233,7 +236,7 @@ def sprite_layers(root, out):
                         layers[-1]["frames"] = {"pngs": names, "fps": fr["fps"], "loop": bool(fr["loop"]), "end": fr.get("endLoopBehaviour", 0),
                                                 "random": bool(fr["randomizeFrames"]), "random_start": bool(fr["randomStartFrame"])}
         for ch in reversed(t["m_Children"]):
-            stack.append((ch["m_PathID"], frame, False, (scales, turns, spins)))
+            stack.append((ch["m_PathID"], frame, False, (scales, turns, spins, rest)))
     if layers:
         json.dump({"layers": layers}, open(os.path.join(out, "layers.json"), "w"), indent=1)
     return len(layers)
@@ -322,7 +325,7 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
     if name in done:
         continue
     out = os.path.join(ROOT, name)
-    signature = json.dumps([3, index.get(prefab), prefab])
+    signature = json.dumps([4, index.get(prefab), prefab])
     existing = os.path.isdir(out) and bool(os.listdir(out))
     on_disk = export_checkpoint.complete(out, signature)
     if ONLY and name not in ONLY:

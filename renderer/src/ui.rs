@@ -521,6 +521,7 @@ impl Fonts {
         out
     }
 
+    /// Draws a text as TextMesh Pro does: outline, shadow, wrapping, alignment.
     pub fn draw(&self, font: &str, b: &TextBox) {
         let Some(f) = self.get(font) else { return };
         // Text drawn straight (HUD, popups): in the active language when it is a game text

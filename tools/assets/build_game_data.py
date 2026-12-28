@@ -1342,6 +1342,7 @@ def main():
             # CreateLightningEffectModel (Druid lightning): a bolt (one of displayPaths, display GUIDs)
             # drawn along each jump for lifeSpan seconds (visual only).
             "bolts": next(({"displays": [d for d in (deref(x["f"].get("displayPaths")) or []) if isinstance(d, str)],
+                            "lengths": [float(d) for d in deref(x["f"].get("displayLengths")) or []],
                             "life": x["f"].get("lifeSpan", 0.3)}
                            for x in items(f["behaviors"]) if x and x["type"] == "CreateLightningEffectModel"), None),
             # InstantModel.destroyIfInvalid / dontFollowTarget.
@@ -3167,6 +3168,14 @@ def main():
                    # 58.2 @0x181148fe0 adds its damage mutator), else 0 (P-ARTILLERYCMD).
                    "artillery_buff": next((int(x["f"].get("buffFrames", 0)) if x["f"].get("givesBuff") else 0
                                            for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "ArtilleryCommandModel"), 0),
+                   # VineRuptureModel (Monkey Knowledge's Druid 0-5-0 ability, P-VINERUPTURE): a blast at each vine of
+                   # SpiritOfTheForest, ring by ring, every `interval` s; projs [any, with Hard Thorns].
+                   "vine_rupture": next(({"interval": x["f"].get("interval", 0.0),
+                                          "projs": [projectile(deref(x["f"][k])) for k in ("projectileModel", "projectileModelHardThorns")],
+                                          "emission": emission(deref(x["f"].get("emission"))),
+                                          "fx": blazing_one(x["f"].get("effectModel")),
+                                          "sounds": sounds(x, ["sound1", "sound2", "sound3", "sound4"])}
+                                         for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "VineRuptureModel"), None),
                    # SyphonManaFromGraveyardsModel (Corvus's Dark Ritual, P-SYPHONMANA).
                    "syphon_mana": next((x["f"].get("percent", 0.0) or 0.0 for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "SyphonManaFromGraveyardsModel"), 0.0),
                    # DetectCamoOnAbilityModel (Monkey Knowledge's GrantCamoDetectForAbility):
@@ -3217,6 +3226,10 @@ def main():
                    # EruptionModel.display (the same Mutate): the tower's DisplayModel meanwhile (display only).
                    **{"eruption_fx": prefab_name(x["f"].get("display"))
                       for x in items(bf.get("behaviors")) if x and x["type"] == "EruptionModel"},
+                   # AbilityTriggerEclipseModel (Ice Paragon): the map goes dark (display only; `colour`'s x and y decode as "?None@4" / "?None@5").
+                   **{"night": {"fade_in": x["f"].get("fadeInDuration", 0.0), "dark": x["f"].get("darkDuration", 0.0), "amount": x["f"].get("darkAmount", 0.0),
+                                "fade_out": x["f"].get("fadeOutDuration", 0.0), "tint": [x["f"].get(k, 0.0) for k in ("?None@4", "?None@5", "colour")]}
+                      for x in items(bf.get("behaviors")) if x and x["type"] == "AbilityTriggerEclipseModel"},
                    # activateOnRoundEnd: it goes off by itself as each round ends (Jungle's Bounty).
                    "round_end": bool(bf.get("activateOnRoundEnd")),
                    # AbilityShareCooldownWithAbilityModel.abilityIds: Activate (VERIFIED-DECOMP 58.2
@@ -3299,7 +3312,10 @@ def main():
                                            # effectDuringCountdownModel / launchEffectModel / launchEjectEffectModel (display only).
                                            "during_fx": blazing_one(xf.get("effectDuringCountdownModel")),
                                            "launch_fx": blazing_one(xf.get("launchEffectModel")),
-                                           "eject_fx": blazing_one(xf.get("launchEjectEffectModel"))}
+                                           "eject_fx": blazing_one(xf.get("launchEjectEffectModel")),
+                                           # textEffectDisplay, nukeCountDownSoundModel, nukeLaunchSoundModel, missileLaunchTime (display only).
+                                           "text_fx": prefab_name(xf.get("textEffectDisplay")), "tick_sounds": sounds(x, ["nukeCountDownSoundModel"]),
+                                           "launch_sounds": sounds(x, ["nukeLaunchSoundModel"]), "launch_sound_at": xf.get("missileLaunchTime", 0)}
                 if x["type"] == "ActivateAttackModel" and not takedown:
                     out["activate"].append({"lifespan": xf.get("lifespan", 0.0), "one_shot": bool(xf.get("isOneShot")),
                                             "process_on_activate": bool(xf.get("processOnActivate")),
@@ -4195,13 +4211,15 @@ def main():
                     # STAND-IN P-FIGHTER: FighterMovementModel (Aircraft Carrier planes) steers
                     # at maxSpeed with no slow-down, turning at most turningSpeed rad per frame
                     # (sideways acceleration speed x turningSpeed x 60), so it overshoots and
-                    # comes round again like the game's flyovers. Rolls and loops aren't drawn.
+                    # comes round again like the game's flyovers.
                     air = {"display": prefab_name(b["f"].get("display")), "speed": fm["maxSpeed"],
                            "accel": fm["maxSpeed"] * fm.get("turningSpeed", 0.035) * 60.0, "slowdown": 1.0,
                            # FighterMovement.Process (VERIFIED-DISASM @0x180d23c90): maxSpeed,
                            # turningSpeed, minDistanceToTargetBeforeFlyover, distanceOfFlyover.
                            "fighter": [fm["maxSpeed"], fm.get("turningSpeed", 0.035), fm.get("minDistanceToTargetBeforeFlyover", 40.0),
-                                       fm.get("distanceOfFlyover", 75.0)]}
+                                       fm.get("distanceOfFlyover", 75.0)],
+                           "fighter_look": [fm.get(k, d) for k, d in (("bankAngleMax", 70.0), ("bankSmoothness", 0.025), ("rollTotalTime", 2.3),
+                                            ("rollRunUpDistance", 100.0), ("rollTimeBeforeNext", 12.0), ("rollChancePerSecondPassed", 0.02))]}
                 elif hm:
                     air = {"display": prefab_name(b["f"].get("display")), "speed": hm["maxSpeed"],
                            "accel": hm["movementForceStart"], "slowdown": hm["slowdownRadiusMax"],
@@ -4272,7 +4290,7 @@ def main():
         # spawned as permanent sub-towers inside the handler's range (HYPOTHESIS P-PET).
         pets = []
         leash_rotate = False
-        merge_fx = merged_fx = power_fx = None
+        merge_fx = merged_fx = buffed_fx = power_fx = None
         merge_sound = []
         leash_power = {}
         paragon_towers = []
@@ -4314,6 +4332,7 @@ def main():
                 # mergedTextDisplayPrefab / powerTextDisplayPrefab / mergeSound: Contribute's texts
                 # and sound.
                 merged_fx = prefab_name(b["f"].get("mergedTextDisplayPrefab"))
+                buffed_fx = prefab_name(b["f"].get("buffedTextDisplayPrefab"))
                 power_fx = prefab_name(b["f"].get("powerTextDisplayPrefab"))
                 merge_sound = sounds(b, ["mergeSound"])
                 # piranhaPetModel / microraptorPetModel / gyrfalconPetModel (+0x90 / 0x98 / 0xa0):
@@ -4469,7 +4488,8 @@ def main():
                           "group_count": b["f"].get("towerGroupCount", 0),
                           "fx": prefab_name((deref(b["f"].get("effectModel")) or {}).get("f", {}).get("assetId")),
                           # towerEffectModel: on each tower it consumes (visual).
-                          "tower_fx": prefab_name((deref(b["f"].get("towerEffectModel")) or {}).get("f", {}).get("assetId"))}
+                          "tower_fx": prefab_name((deref(b["f"].get("towerEffectModel")) or {}).get("f", {}).get("assetId")),
+                          "hero_lift": [tobj["f"]["radius"], b["f"].get("heroOverlapYAdjustment", 0.0)]}
         for b in items(tobj["f"]["behaviors"]):
             if not (temple is not None and b and b["type"].startswith("TempleTowerMutatorGroupTier")):
                 continue
@@ -4502,6 +4522,7 @@ def main():
                     bs = [x for x in items(mf.get("behaviors")) if x]
                     mu["supports"] = supports_of(bs)
                     mu["round_cash"] = sum(x["f"].get("cashPerRound", 0.0) for x in bs if x["type"] == "PerRoundCashBonusTowerModel")
+                    mu["round_cash_fx"] = next((prefab_name(x["f"].get("assetId")) for x in bs if x["type"] == "PerRoundCashBonusTowerModel"), None)
                     # BonusCashZoneModel (the Support groups): x multiplier on pop cash in the tower's
                     # range (BonusCashZone.GetRange @0x180c36130: towerModel.range), one per stackName.
                     mu["cash_zones"] = [[x["f"].get("multiplier", 0.0), x["f"].get("stackName") or ""] for x in bs if x["type"] == "BonusCashZoneModel"]
@@ -4581,7 +4602,9 @@ def main():
                 # displayRadius (those extras, the Inferno Ring loop).
                 # (positionOffset's x and y decode as "?None@2" and "?None@3".)
                 "extras": [{"name": prefab_name(b["f"].get("display")), "scale": b["f"].get("scale", 0.0),
-                            **({"offset": [b["f"].get("?None@2", 0.0), b["f"].get("?None@3", 0.0)]} if b["f"].get("?None@2") or b["f"].get("?None@3") else {})}
+                            **({"offset": [b["f"].get("?None@2", 0.0), b["f"].get("?None@3", 0.0)]} if b["f"].get("?None@2") or b["f"].get("?None@3") else {}),
+                            # (It never turns with the tower: every Mermonkey's rock, the Sniper Paragon's platform.)
+                            **({"still": True} if b["f"].get("ignoreRotation") else {})}
                            for b in items(f["behaviors"]) if b and b["type"] == "DisplayModel"
                            and b["f"].get("display") and b["f"].get("display") != f.get("display") and prefab_name(b["f"].get("display"))],
                 # CreateEffectOnUpgradeModel: the effect this tier plays as it's bought (Beast
@@ -4630,7 +4653,7 @@ def main():
                 # tower targets targetType, a ReloadTimeTowerMutator (rate - rate x multiplier).
                 "reload_prio": [[b["f"].get("targetType"), b["f"].get("multiplier", 0.0)] for b in items(f["behaviors"])
                                 if b and b["type"] == "WeaponReloadPercentageOnTargetPrioModel"],
-                "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "blowback": blowback, "temple": temple,
+                "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "buffed_fx": buffed_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "blowback": blowback, "temple": temple,
                 "round_start_rate": round_start_rate, "druid_wrath_start": druid_wrath_start, "cold_chain": cold_chain, "vigilante": vigilante, "vigilante_fx": vigilante_fx,
                 # VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while the buff runs,
                 # a leaked bloon pays GetCashForLayers x income multiplier x bloonLeakValueModifier.
@@ -4785,6 +4808,12 @@ def main():
                 "bonus_lives": next(([b["f"].get("livesRestored", 0), b["f"].get("maxLivesAboveStartingLives", 1.0)]
                                      for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "BonusLivesPerRoundModel"
                                      and "amount" not in b["f"]), None),
+                # Their "+n" texts: [prefab, lifespan]. (The decoder names BonusLivesPerRoundModel's lifespan and assetId by offset.)
+                "lives_fx": next(([prefab_name(g), b["f"].get("lifespan") or 1.25] for b in items(tobj["f"]["behaviors"])
+                                    if b and b["type"] in ("BonusLivesPerRoundModel", "LifeRegenModel")
+                                    for g in [b["f"].get("assetId") or b["f"].get("?56@2")] if prefab_name(g)), None),
+                "round_cash_fx": next((prefab_name(b["f"].get("assetId")) for b in items(tobj["f"]["behaviors"])
+                                         if b and b["type"] == "PerRoundCashBonusTowerModel" and prefab_name(b["f"].get("assetId")) not in (None, "CashUp")), None),
                 # The other BonusLivesPerRoundModel (Monkey Knowledge Healthy Bananas, mk_mutate.py):
                 # BonusLivesPerRound.OnRoundEnd (VERIFIED-DECOMP) AddHealth(amount), a "+n" text.
                 "life_regen": next(([b["f"].get("regenAmount", 0.0), b["f"].get("overRegenAmount", 0.0)] for b in items(tobj["f"]["behaviors"])
@@ -5532,6 +5561,8 @@ def main():
                 if not b:
                     continue
                 bf = b["f"]
+                if b["type"] == "CreateEffectOnGeraldoItemModel" and prefab_name(bf.get("effectId")):
+                    item.setdefault("use_fx", []).append(prefab_name(bf["effectId"]))
                 if b["type"] == "CreateSoundOnGeraldoItemModel":
                     item["sound"] = snd(bf.get("soundId")) or bf.get("soundId")
                 if b["type"] == "GeraldoUpgradeTowerModel" and bf.get("towerId") in towers_by_name:
@@ -5590,7 +5621,8 @@ def main():
                                     item["merge"] = [m["f"].get("mergeAmountRequired", 4), wsp]
                 elif b["type"] == "RejuvPotionBehaviorModel":
                     item["kind"] = "rejuv"
-                    item["params"] = {"lives": bf.get("livesGained", 0)}
+                    item["params"] = {"lives": bf.get("livesGained", 0), "text_fx": prefab_name(bf.get("textEffectId")) or "",
+                                      "text_life": bf.get("textEffectLifespan", 0.0)}
             # GeraldoShopInventory.GetModifiedCost (@0x180f7e770): an item whose name contains
             # "RareQuincyActionFigure" costs x IncreaseTowerWorthOverRoundsModel.GetWorthMultiplier
             # (round, the round its stock started), the model on RareQuincyActionFigureTower

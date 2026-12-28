@@ -14,6 +14,7 @@
 //!   SOAK_MAP     host: the map's id (default Tutorial) SOAK_CASH   host: starting cash (a room mod; default none)
 //!   SOAK_ACTIONS actions per 100 frames (default 20)  SOAK_RELAY  relay-only connections when set
 //!   SOAK_PARAGON each player works towards a Paragon of its own kind (any value; default off)
+//!   SOAK_INSTAS  as SOAK_POWERS, with Insta Monkeys too (their rule on, and the players place any)
 //!   SOAK_POWERS  host: the room's Powers rule on (else off), and every player with it set uses random
 //!                Powers      SOAK_KNOWLEDGE  host: the rule on: every item for everyone
 //!                (game/game_mk_all.json; build it with tools/assets/build_mk.py)
@@ -118,6 +119,7 @@ fn soak(){
     if let Err(e)=run(){panic!("soak failed: {e}");}
 }
 
+/// One player of the co-op soak test (host, join or rejoin), set up by the SOAK_ variables.
 fn run()->Result<(),String>{
     let role=env("SOAK_ROLE").ok_or("SOAK_ROLE (host / join / rejoin)")?;
     let dir=PathBuf::from(env("SOAK_DIR").ok_or("SOAK_DIR")?);std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
@@ -128,7 +130,7 @@ fn run()->Result<(),String>{
     let (mut cost,mut came)=((Duration::ZERO,Duration::ZERO,0u32),Instant::now());
     let rate=env_num("SOAK_RATE",10.0f64);let per100=env_num("SOAK_ACTIONS",20usize);
     let mut rng=Rng(env_num("SOAK_SEED",1u64).wrapping_mul(0x9E3779B97F4A7C15)|1);
-    let want=Want{paragons:env("SOAK_PARAGON").is_some(),powers:env("SOAK_POWERS").is_some(),knowledge:env("SOAK_KNOWLEDGE").is_some()};
+    let want=Want{paragons:env("SOAK_PARAGON").is_some(),powers:env("SOAK_POWERS").is_some(),instas:env("SOAK_INSTAS").is_some(),knowledge:env("SOAK_KNOWLEDGE").is_some()};
     let mut log=Log::new(&dir,role=="rejoin");
     let chaos=chaos();
     let mut options=Options::new(format!("Soak {role} {}",std::env::consts::OS),"rrbtd6-private-coop-1");
@@ -140,7 +142,7 @@ fn run()->Result<(),String>{
     let client=match role.as_str(){
         "host"=>{let mut s=Settings::default();s.map=env("SOAK_MAP").unwrap_or_else(||"Tutorial".into());s.difficulty=1;
             s.knowledge=if env("SOAK_KNOWLEDGE").is_some(){rrbtd6_coop::KNOWLEDGE_ALL}else{rrbtd6_coop::KNOWLEDGE_OFF};
-            s.powers=if env("SOAK_POWERS").is_some(){rrbtd6_coop::POWERS_ON}else{rrbtd6_coop::POWERS_OFF};Client::host(options,s)},
+            s.powers=if env("SOAK_INSTAS").is_some(){rrbtd6_coop::POWERS_INSTAS}else if env("SOAK_POWERS").is_some(){rrbtd6_coop::POWERS_ON}else{rrbtd6_coop::POWERS_OFF};Client::host(options,s)},
         "join"=>{
             let invite=match env("SOAK_INVITE"){Some(i)=>i,None=>{
                 let deadline=Instant::now()+Duration::from_secs(120);

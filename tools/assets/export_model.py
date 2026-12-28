@@ -162,6 +162,10 @@ def trs(tr):
 # turned 90 degrees about x (which drew the Prince's undead MOAB off its projectile, nose down);
 # Moab3D's root is plain.
 PREFAB_ROOT_AT_ORIGIN = False
+# Prefab exports whose Animator switches whole objects on (the boss screen's worlds:
+# export_boss_worlds.py): the GameObjects (path ids) a clip can switch on; what is only inactive
+# because of those is exported too, marked "inactive".
+INCLUDE_INACTIVE = set()
 # Skin one-bone-per-vertex meshes (no BlendWeight channel) by their bones, as Unity draws every
 # SkinnedMeshRenderer: map scenes, the home world and projectile prefabs alike (docs/dev/VISUALS.md).
 # Only a comparison of the old pose sets it False.
@@ -336,6 +340,15 @@ def mat4(m):
     return np.array([[getattr(m, f"e{r}{c}") for c in range(4)] for r in range(4)])
 
 
+def wound(ind, m):
+    """A rigid mesh's triangles as Unity draws them: a renderer whose transform mirrors it (an odd number of negative
+    scales) has its culling turned round, so the baked vertices need the other winding (the Bloonscrapper xx5 bike's
+    right propeller showed its inside)."""
+    if m is None or np.linalg.det(m[:3, :3]) >= 0.0:
+        return ind
+    return ind.reshape(-1, 3)[:, ::-1].reshape(-1)
+
+
 def single_bone_indices(mesh_obj, n):
     """BlendIndices (channel 13) of a mesh with one bone per vertex and no BlendWeight channel,
     from the raw VertexData (streams packed in channel order, each 16-byte aligned); UnityPy
@@ -388,14 +401,16 @@ TRANSLATED = {
     "NinjaKiwi/BTD6/UnlitWithDiffuseTransparent", "NinjaKiwi/BTD6/UnlitWithDiffuseScrolling",
     "Shader Graphs/ScrollingTransparentCutOut", "NinjaKiwi/BTD6/GodRay", "Shader Graphs/Cloud1",
     "Shader Graphs/ParticleGlow", "Shader Graphs/ShoreFoam",
+    # Lost Crevasse's and Erosion's auroras; the land under Castle Revenge.
+    "Shader Graphs/Aurora", "NinjaKiwi/BTD6/UnlitScrolling",
     # Midnight Mansion's portals.
     "Shader Graphs/Swirl",
     # Covered Garden's pond fish wiggle (vertex animation).
     "unlit/Flag",
     # Projectile meshes with no texture: the Wizard Lord Phoenix's lava ball, the Plasma Accelerator beam.
     "Shader Graphs/FireballCore", "Shader Graphs/BeamLightMesh", "Shader Graphs/BeamLight",
-    # Phayze's body (PhayzeStandardMat).
-    "Shader Graphs/PhayzeCamoDownURP",
+    # Phayze's body (PhayzeStandardMat), its damaged ones; Lych in its entrance.
+    "Shader Graphs/PhayzeCamoDownURP", "Shader Graphs/PhayzeCamoDownDamage", "Shader Graphs/Dissolve",
     # Lych's body (Ethereal), Vortex's body lightning layers (WindBoost).
     "Shader Graphs/Ethereal", "Shader Graphs/WindBoost",
 }
@@ -410,6 +425,22 @@ shader_done = {}
 
 def shader_file(name):
     return name.replace("/", "_").replace(" ", "_") + ".json"
+
+
+_default_env = {}
+
+
+def mesh_object(af, pptr):
+    """The mesh a renderer names: resolve, or one of Unity's built-in ones (Plane, Quad... in "unity default resources",
+    beside the bundles, not in one: the planes of Desperado's phantom fire, Rogue Wave's ball of water)."""
+    fid, pid = pptr["m_FileID"], pptr["m_PathID"]
+    if fid and pid and af.externals[fid - 1].path.split("/")[-1].lower() == "unity default resources":
+        if "f" not in _default_env:
+            path = os.path.join(GAME, "BloonsTD6_Data", "Resources", "unity default resources")
+            _default_env["f"] = next(iter(UnityPy.load(path).files.values())) if os.path.exists(path) else None
+        f = _default_env["f"]
+        return f.objects.get(pid) if f is not None else None
+    return resolve(af, pptr)
 
 
 def export_shader(mat_obj, mt, name):
@@ -723,6 +754,8 @@ def add_renderer(r_obj, root_tr=None):
         g_pid = tt["m_GameObject"]["m_PathID"]
         if not af.objects[g_pid].read_typetree().get("m_IsActive", 1):
             inactive_below = True
+            if INCLUDE_INACTIVE and g_pid not in INCLUDE_INACTIVE:
+                return
         if (af.name, g_pid) in SOLD_ROOTS:
             # (Its own ancestors must still be active.)
             sold, inactive_below = inactive_below, False
@@ -734,11 +767,11 @@ def add_renderer(r_obj, root_tr=None):
                 t = tt["m_Father"]["m_PathID"]
             inactive_below = sold
             break
-        if inactive_below and not SOLD_ROOTS:
+        if inactive_below and not SOLD_ROOTS and not INCLUDE_INACTIVE:
             return
         t = tt["m_Father"]["m_PathID"]
     else:
-        if inactive_below:
+        if inactive_below and not INCLUDE_INACTIVE:
             return
     # SwapEventTexture on this renderer: one copy of the part per material set, each with the
     # settings that show it.
@@ -766,7 +799,10 @@ def add_renderer(r_obj, root_tr=None):
     else:
         mf = next((af.objects[c["component"]["m_PathID"]] for c in go["m_Component"]
                    if af.objects[c["component"]["m_PathID"]].type.name == "MeshFilter"), None)
-        mesh_obj = resolve(af, mf.read_typetree()["m_Mesh"]) if mf else None
+        # (A map's built-in meshes under Map/Data are its track's marker balls, which the game hides; the others it shows: Lost Crevasse's
+        # and Erosion's auroras, Adora's Temple's foam, Castle Revenge's ground. Mushroom Grotto's fog of war draws into a mask, not the picture.)
+        find = resolve if "map_" in os.path.basename(os.path.abspath(OUT)) and ("/Data/" in hierarchy + "/" or "/FogOfWarAreas/" in hierarchy) else mesh_object
+        mesh_obj = find(af, mf.read_typetree()["m_Mesh"]) if mf else None
     if mesh_obj is None:
         return
     mesh = mesh_obj.read()
@@ -831,7 +867,7 @@ def add_renderer(r_obj, root_tr=None):
         voff = sum(len(x) for x in verts)
         ioff = sum(len(x) for x in idxs)
         verts.append(np.c_[world[used], uv[used]].astype(np.float32))
-        idxs.append(remap[ind])
+        idxs.append(remap[wound(ind, None if w is not None or world is v else m)])
         mt = mat_obj.read_typetree()
         cols = dict(mt["m_SavedProperties"].get("m_Colors", []))
         grad = [cols[k] for k in ("_ColorBot", "_ColorMid", "_ColorTop") if k in cols]

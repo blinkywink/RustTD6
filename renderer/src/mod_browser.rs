@@ -1767,6 +1767,7 @@ impl Browser {
         }
         self.refresh_browser(node);
     }
+    /// Writes the Content Browser's state into its nodes: tabs, filter, cards, details.
     fn refresh_browser(&mut self,node:&mut Node){
         use crate::community_mods as cm;
         let Some(template)=self.extra.cb_card.clone() else{return};

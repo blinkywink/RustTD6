@@ -189,9 +189,18 @@ def restore(backup):
     print(f"restored {shared} (the files the export had added are in {undone})")
 
 
+def without(prefixes, *lists):
+    """Each list without the files under one of these prefixes, and how many were left out."""
+    cut = tuple(prefixes)
+    kept = [[k for k in keys if not k.startswith(cut)] if cut else list(keys) for keys in lists]
+    return (*kept, sum(map(len, lists)) - sum(map(len, kept)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--except", dest="leave", metavar="LIST",
+                    help="a file of path prefixes under local_extracted (one a line) to leave as the shared folder has them")
     ap.add_argument("--restore", metavar="BACKUP")
     ap.add_argument("--shared", default=str(HOME / "Desktop/rrbtd6/local_extracted"))
     ap.add_argument("--rev", default="pubsync")
@@ -215,6 +224,10 @@ def main():
     fresh = root / "local_extracted"
     new, old, added, changed, leftover, kept = plan(shared, fresh, folders, names)
     print(f"{args.rev} {rev[:9]} against {shared}")
+    if args.leave:
+        prefixes = [line.strip() for line in Path(args.leave).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+        added, changed, leftover, out = without(prefixes, added, changed, leftover)
+        print(f"excluded by {args.leave}: {out} files ({', '.join(prefixes)})")
     report(args, added, changed, leftover, kept)
     if not args.apply:
         print("dry run: nothing changed. Add --apply to do it.")

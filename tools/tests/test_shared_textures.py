@@ -40,6 +40,18 @@ class TextureTests(unittest.TestCase):
                 self.assertEqual((path.parent/"shadow.png").read_bytes(),b"implicit shadow")
             self.assertEqual(storage.compact(d)["net_bytes_saved"],0)
 
+    def test_a_rigs_swapped_in_materials_follow_their_textures(self):
+        with tempfile.TemporaryDirectory() as d:
+            a,ta,_=model(d,"a");b,_,_=model(d,"b")
+            rig=a.parent/"rig.json";only=a.parent/"tex"/"only.png";only.write_bytes(b"rig only")
+            rig.write_text(json.dumps({"materials":[{"texture":"tex/a.png","props":{"textures":{"_MainTex":{"file":"tex/a.png"},"_X":{"file":"tex/only.png"}}}},{"texture":None}],"clips":[]}))
+            storage.compact(d)
+            self.assertFalse(ta.exists())
+            m=json.loads(rig.read_bytes())["materials"][0]
+            for name in (m["texture"],m["props"]["textures"]["_MainTex"]["file"]):
+                self.assertEqual((rig.parent/name).read_bytes(),b"identical png bytes")
+            self.assertEqual((rig.parent/m["props"]["textures"]["_X"]["file"]).read_bytes(),b"rig only")
+
     def test_equal_size_different_bytes_not_shared(self):
         with tempfile.TemporaryDirectory() as d:
             _,ta,_=model(d,"a",b"abc");_,tb,_=model(d,"b",b"def")

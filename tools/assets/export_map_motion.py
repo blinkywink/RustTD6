@@ -174,12 +174,15 @@ def main():
         del env
 
 
-def export(key, env, out_dir):
-    objs = [o for o in env.objects if not o.assets_file.name.endswith(".sharedAssets")]
+def export(key, env, out_dir, prefab=None):
+    """`prefab`: (the objects of one prefab, its materials) instead of a map's scene; what is
+    inactive in it is exported too and its nodes say so ("inactive"), as a clip can show it
+    (export_boss_worlds.py)."""
+    objs = prefab[0] if prefab else [o for o in env.objects if not o.assets_file.name.endswith(".sharedAssets")]
     if not objs:
         return
     PROPS.clear()
-    for o in env.objects:
+    for o in prefab[1] if prefab else env.objects:
         if o.type.name == "Material":
             try:
                 sp = o.read_typetree()["m_SavedProperties"]
@@ -205,13 +208,16 @@ def export(key, env, out_dir):
     def name(tid):
         return tt(gos[tt(transforms[tid])["m_GameObject"]["m_PathID"]])["m_Name"]
 
-    sold = em.sold_roots(env)
+    sold = em.sold_roots(env) if not prefab else set()
     # HolidaySkin objects (export_model.EVENTS): shown by a Map Decorations setting, so exported
     # when any setting shows them (their model parts carry "events").
     em.EVENTS.clear()
-    em.EVENTS.update(em.event_rules(env))
+    if not prefab:
+        em.EVENTS.update(em.event_rules(env))
 
     def event_active(tid, active):
+        if prefab:
+            return True
         ev = em.event_visibility(af, tid) if em.EVENTS else None
         return active if ev is None else bool(ev)
 
@@ -353,6 +359,8 @@ def export(key, env, out_dir):
             nodes.append({"path": p, "parent": parent, "position": [t["m_LocalPosition"][a] for a in "xyz"],
                           "rotation": [t["m_LocalRotation"][a] for a in "xyzw"], "scale": [t["m_LocalScale"][a] for a in "xyz"],
                           "rest": em.world_matrix(af, t_id).T.flatten().tolist(), "channels": [], "tid": t_id})
+            if prefab and not tt(gos[t["m_GameObject"]["m_PathID"]])["m_IsActive"]:
+                nodes[-1]["inactive"] = True
             stack.extend((c["m_PathID"], index) for c in reversed(t["m_Children"]) if c["m_PathID"] in transforms)
         animated = False
         # Every transform channel the clip binds in the subtree (Unity writes constant ones too).

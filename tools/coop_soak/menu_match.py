@@ -8,7 +8,8 @@ while a menu is open; every frame's state digest compared as it goes (compare.py
 <PC data root>: a folder with btd6-game.exe and its local_extracted. The Mac plays in ~/rrbtd6-w2/round,
 Linux in ~/rrbtd6-coopflow/w2data (its image rrbtd6-coopgui, under Xvfb), each with a local_extracted.
 Settings (environment):
-  MM_CUSTOM   the room's rules, RRBTD6_COOP_CUSTOM (round=30:cash=3000000:lives=9999999)
+  MM_CUSTOM   the room's rules, RRBTD6_COOP_CUSTOM (round=30:cash=3000000:lives=9999999; boss:Lych:elite:cash=9999999)
+  MM_MODE     its difficulty and mode, RRBTD6_COOP_MODE ("Hard HalfCash")
   MM_MAP      the map's id (SpiceIslands)        MM_HOST   who hosts (the first of MM_SIDES)
   MM_SIDES    who plays (pc mac linux); "mac linux linux2" opens no window on the PC (linux2: ~/rrbtd6-coopflow/w2data2)
   MM_ROUND    stop once this round is over (101) MM_WATCH  or after this many seconds (6300)
@@ -57,8 +58,10 @@ def start(side, invite=None):
     else:
         e["RRBTD6_FRONT"] = "coop_lobby"
         if E(f"MM_CHAOS_{side.upper()}"): e["RRBTD6_COOP_PLAY_CHAOS"] = E(f"MM_CHAOS_{side.upper()}")
-        if side == HOST: e.update(RRBTD6_COOP_HOST="1", RRBTD6_COOP_MAP=E("MM_MAP", "SpiceIslands"), RRBTD6_COOP_CUSTOM=E("MM_CUSTOM", "round=30:cash=3000000:lives=9999999"),
+        if side == HOST:
+            e.update(RRBTD6_COOP_HOST="1", RRBTD6_COOP_MAP=E("MM_MAP", "SpiceIslands"), RRBTD6_COOP_CUSTOM=E("MM_CUSTOM", "round=30:cash=3000000:lives=9999999"),
                                   RRBTD6_COOP_INVITE_OUT=str(out/"invite.txt") if side == "pc" else f"{SEEN[side]}/invite.txt")
+            if E("MM_MODE"): e["RRBTD6_COOP_MODE"] = E("MM_MODE")
         else: e["RRBTD6_COOP_JOIN"] = invite
     log = f"{side}.log" + (f".{n}" if again else "")
     if side == "pc":

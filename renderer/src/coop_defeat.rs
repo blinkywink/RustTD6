@@ -72,6 +72,7 @@ impl CoopDefeatScreen {
 }
 
 impl Hud {
+    /// Co-op's defeat screen: its state and its buttons; returns what was clicked.
     pub(crate) fn draw_coop_defeat(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
         let mut out = Vec::new();
         let Some(view) = self.coop_end_view.clone() else { return out };

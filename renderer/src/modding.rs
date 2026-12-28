@@ -226,6 +226,7 @@ impl SandboxRules {
     }
 }
 impl Manifest {
+    /// Reads a mod.json and checks it; the error says where the mistake is.
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         if let Some(problem)=encoding_problem(bytes){return Err(problem.into());}

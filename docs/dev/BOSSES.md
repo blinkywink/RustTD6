@@ -425,6 +425,7 @@ instead of the mode screen.
   other, matching the 5-entry array and the server's 6 `checkpointCosts`, not read through the field. A boss
   recording should confirm them. When an event overrides them is unknown; `BossGameData` also has `bossBloon`,
   `bossEliteMode`, `bossRankedMode`, `bossForcePreSpawnBoss` and `bossSpawnDistanceOverride`.
-- The penalty timer and `GetBossTime` scoring.
+- (Known since 2026-12-26: the penalty timer and the scores, `Game::boss_penalty_step`, `boss_score`; with it `PauseCashAbilities`:
+  a cash ability that isn't ready stops recharging while the penalty timer runs, `cash_generating`.)
 - The exact damage `GetModifiedDamage` returns at a threshold, and the rest of `OverheatTrigger`.
 - `BossTierRewardUI` (the scene shown between tiers), not exported yet.

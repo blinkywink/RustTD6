@@ -685,6 +685,7 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
     c.disable_mk = body["disableMK"].as_bool().unwrap_or(false);
     c.disable_selling = body["disableSelling"].as_bool().unwrap_or(false);
     c.disable_powers = body["disablePowers"].as_bool().unwrap_or(false);
+    c.disable_instas = body["disableInstas"].as_bool().unwrap_or(false);
     c.no_continues = body["noContinues"].as_bool().unwrap_or(false);
     if let Some(n) = int(&body["leastCashUsed"]).filter(|n| *n > 0) {
         (c.special, c.special_amount) = (1, n.min(9_999_999));

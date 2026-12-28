@@ -82,6 +82,9 @@ def finish_background():
 
 
 run("tools/assets/build_display_plan.py", GAME, *TOWERS)
+# What no tower's plan has (lightning bolts, Spikeageddon's balls, the Spike Factory paragon's small spikes). It reads
+# game.json, which a fresh install doesn't have yet when tower_models runs it: none of the 48 were ever exported there.
+run("tools/assets/plan_catalog_displays.py")
 # The projectile displays need only the display plans: they export while the tiers do.
 in_background("tools/assets/export_projectiles.py", GAME)
 # Every tier's model (export_tower_tiers.py), exported on one pool with the models below.

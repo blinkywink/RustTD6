@@ -54,7 +54,8 @@ mod tests {
     /// place to go to (lists and panels, where a click beside them closes them; a closure's own argument; no node at all).
     /// "=": the game's own files have it as a button, toggle, dropdown or slider, which the hand finds by itself. That was
     /// not checked here: those files aren't in the repository.
-    const SAME: [(&str, &str, &str); 93] = [
+    const SAME: [(&str, &str, &str); 98] = [
+        ("boss_screen.rs", "{p}", ""),
         ("challenge_editor.rs", "Content", ""),
         ("challenge_editor.rs", "ExcludedBg", ""),
         ("challenge_editor.rs", "IncludedBg", ""),
@@ -140,6 +141,10 @@ mod tests {
         ("mod_tiers.rs", "list[i]", ""),
         ("placement_buttons.rs", "PATHS[i]", ""),
         ("placement_buttons.rs", "path", ""),
+        ("powers_menu.rs", "SHOW_INSTAS", ""),
+        ("powers_menu.rs", "Scroll", ""),
+        ("powers_menu.rs", "UI", ""),
+        ("powers_menu.rs", "view", ""),
         ("profile_browser.rs", "DROPDOWN", "="),
         ("profile_browser.rs", "Option{i}", "="),
         ("profile_browser.rs", "path", ""),

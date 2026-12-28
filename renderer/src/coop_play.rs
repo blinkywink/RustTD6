@@ -121,6 +121,15 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
         let c=g.track.pos(r.unit()*g.track.length());let (a,d)=(r.unit()*std::f32::consts::TAU,if r.below(2)==0{0.0}else{15.0+r.unit()*45.0});
         return Some(Action::Power{id,at:[c[0]+d*a.cos(),c[1]+d*a.sin()]});
     }
+    if want.instas&&r.below(8)==0{
+        // Any Insta Monkey, whatever its rules say of it: every peer refuses the same ones.
+        let kind=TOWERS[r.below(TOWERS.len())].to_owned();
+        let def=g.tower_defs.iter().position(|(id,_)|*id==kind)?;
+        let mut tiers=[0u8;3];let main=r.below(3);
+        tiers[main]=r.below(6) as u8;tiers[(main+1+r.below(2))%3]=r.below(3) as u8;
+        if let Some(Action::Place{kind,at})=place_near_track(r,g,def,&kind){return Some(Action::Insta{kind,tiers,at});}
+        return None;
+    }
     if roll<40||own.is_empty(){
         // Placement: a hero sometimes, else a tower, near the track.
         let kind=if r.below(10)==0{replica.heroes[me as usize].clone()?}else{TOWERS[r.below(TOWERS.len())].to_owned()};
@@ -157,7 +166,7 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
 
 /// What the players of this match go for besides plain towers.
 #[derive(Clone,Copy)]
-pub struct Want{pub paragons:bool,pub powers:bool,pub knowledge:bool}
+pub struct Want{pub paragons:bool,pub powers:bool,pub instas:bool,pub knowledge:bool}
 
 fn env(name:&str)->Option<String>{std::env::var(name).ok().filter(|v|!v.is_empty())}
 pub fn on()->bool{
@@ -185,13 +194,14 @@ const SCENES:&[&[(f64,Step)]]=&[
     &[(0.2,Click("UpgradeTreeButton")),(2.0,Shot("upgrades")),(0.5,Click("NextTower/Button")),(1.0,Click("Upgrade4/UpgradeButton")),(2.0,Click("Back/Back"))],
     &[(0.2,Select),(0.8,Shot("panel")),(0.2,Key("upgrade1")),(0.3,Key("upgrade2")),(0.3,Key("upgrade3")),(0.3,Key("targeting")),(0.5,Click("InfoToggleButton")),(0.8,Shot("panelinfo")),(0.8,Click("InfoToggleButton")),(0.5,Select),(0.5,Key("upgrade1")),(0.5,Click("CloseButton"))],
     &[(0.2,Select),(0.3,Key("upgrade2")),(0.2,Key("pause")),(1.5,Shot("pauseoverpanel")),(1.0,Click("ContinueBtn")),(0.5,Key("upgrade2")),(0.5,Key("reverse_targeting")),(1.0,Click("CloseButton"))],
+    &[(0.2,Select),(0.8,Shot("abilities")),(0.2,Click("AbilityButtons/Ability 1")),(0.6,Shot("abilityused")),(0.3,Select),(0.5,Click("AbilityButtons/Ability 1")),(0.3,Click("AbilityButtons/Ability 2")),(0.5,Click("CloseButton"))],
     &[(0.2,Click("CoopButton/Button")),(1.2,Shot("players")),(0.3,Click("RequestActionButton/Button")),(0.8,Click("GoldGiveBtn")),(1.0,Click("SliderPanel/CoopButton/Button"))],
     &[(0.2,Key("quick_restart")),(1.2,Shot("quickrestart")),(1.0,Click("ContinueBtn"))],
 ];
-struct Player{rng:Rng,steps:VecDeque<(f64,Step)>,next:f64,scene:usize,view:String,frame:u64,idle:u64,select:bool,shots:u32,seen:Vec<&'static str>,chaos:Vec<(String,u64)>,stuck:f64,towers:usize,used:std::collections::BTreeSet<String>,snaps:VecDeque<(f64,String)>}
+struct Player{rng:Rng,steps:VecDeque<(f64,Step)>,next:f64,scene:usize,view:String,frame:u64,idle:u64,select:bool,shots:u32,seen:Vec<&'static str>,chaos:Vec<(String,u64)>,stuck:f64,won:Option<f64>,towers:usize,used:std::collections::BTreeSet<String>,snaps:VecDeque<(f64,String)>}
 thread_local!(static PLAYER:RefCell<Player> =RefCell::new(Player{
     rng:Rng(env("RRBTD6_COOP_PLAY").and_then(|v|v.parse::<u64>().ok()).unwrap_or(1).wrapping_mul(0x9E37_79B9_7F4A_7C15)|1),
-    steps:VecDeque::new(),next:0.0,scene:0,view:String::new(),frame:0,idle:0,select:false,shots:0,seen:Vec::new(),stuck:0.0,used:Default::default(),snaps:VecDeque::new(),
+    steps:VecDeque::new(),next:0.0,scene:0,view:String::new(),frame:0,idle:0,select:false,shots:0,seen:Vec::new(),stuck:0.0,won:None,used:Default::default(),snaps:VecDeque::new(),
     chaos:env("RRBTD6_COOP_PLAY_CHAOS").unwrap_or_default().split(',').filter_map(|s|{let (k,f)=s.split_once('@')?;Some((k.trim().to_owned(),f.trim().parse().ok()?))}).collect(),
     towers:env("RRBTD6_COOP_PLAY_TOWERS").and_then(|v|v.parse().ok()).unwrap_or(16)}));
 
@@ -217,7 +227,7 @@ pub fn press(view:&str)->(Option<String>,Option<String>){
             }else if view.starts_with("Coop")&&!losing{return (None,None);} // (`pick` answers those.)
             else if now-p.stuck>6.0{
                 // A menu nobody closes (the end screens): its buttons, one after the other.
-                p.steps=[Shot("stuck"),Click("NextButton/NextButton"),Click("Buttons/NextButton"),Click("FreeplayButton"),Click("ContinueBtn"),Click("ContinueButton"),Click("RetryButton"),Click("Buttons/ConfirmButton"),Click("Back/Back")].into_iter().map(|s|(1.5,s)).collect();
+                p.steps=[Shot("stuck"),Click("NextButton/NextButton"),Click("Buttons/NextButton"),Click("FreeplayButton"),Click("ContinueBtn"),Click("ContinueButton"),Click("RetryButton"),Click("Buttons/ConfirmButton"),Click("Back/Back"),Click("AnimatedObject/Cancel")].into_iter().map(|s|(1.5,s)).collect();
             }else{return (None,None);}
             p.next=now+p.steps[0].0;
         }
@@ -270,6 +280,17 @@ pub fn drive(g:&mut Game,replica:&Replica,me:u8,players:&[u8],behind:bool,select
             }}
         }
         if env("RRBTD6_COOP_PLAY_LOSE").is_some()&&(g.game_over||g.won){return (out,None);}
+        if g.won&&!replica.freeplay_confirmed.get(me as usize).copied().unwrap_or(false){
+            // (The end screen: both its pages get a picture before this player goes on.)
+            let now=macroquad::prelude::get_time();
+            if p.won.is_none(){
+                eprintln!("co-op play: won, frame {}, round {}",replica.frame,g.round+1);
+                p.won=Some(now);p.next=now+1.0;
+                // (The pause screen, if up, holds the end screen back.)
+                p.steps=[(1.0,Click("ContinueBtn")),(9.0,Shot("won")),(2.0,Click("NextButton/NextButton")),(4.0,Shot("won-next"))].into_iter().collect();
+            }
+            if p.won.is_some_and(|t|now<t+25.0){return (out,None);}
+        }
         if me==players.iter().copied().min().unwrap_or(0){
             if p.idle>40&&!g.won&&!g.game_over{p.idle=0;out.push(Action::StartRound);}
             if replica.frame%200==0&&replica.speed!=3{out.push(Action::Speed{value:3});}
@@ -278,7 +299,7 @@ pub fn drive(g:&mut Game,replica:&Replica,me:u8,players:&[u8],behind:bool,select
             g.coop_project_cash(me);
             if let Some(a)=cast_step(&mut p.rng,g,replica,me,&own,kinds){out.push(a);return (out,None);}
         }
-        if p.rng.below(100)<20&&let Some(a)=pick(&mut p.rng,g,replica,me,players,Want{paragons:cast().is_none(),powers:g.powers_rule!=rrbtd6_coop::POWERS_OFF,knowledge:true}){
+        if p.rng.below(100)<20&&let Some(a)=pick(&mut p.rng,g,replica,me,players,Want{paragons:cast().is_none(),powers:g.powers_rule!=rrbtd6_coop::POWERS_OFF,instas:g.powers_rule==rrbtd6_coop::POWERS_INSTAS||env("RRBTD6_COOP_PLAY_INSTAS").is_some(),knowledge:true}){
             let kinds=env("RRBTD6_COOP_PLAY_KINDS").and_then(|v|v.parse().ok()).unwrap_or(TOWERS.len());
             let skip=matches!(&a,Action::Place{kind,..} if own.len()>=p.towers||TOWERS.iter().skip(kinds).any(|k|k==kind)&&!PARAGONS.contains(&kind.as_str()));
             // (The cast's own towers are cast_step's.)

@@ -27,6 +27,7 @@ pub struct FxShader {
     fs: Vec<Cb>,
     /// (material texture property, sampler slot)
     textures: Vec<(String, usize)>,
+    texture_defaults: Value,
     /// Drawn after the opaque map (Unity's Transparent queue or no depth write).
     pub transparent: bool,
     pub queue: i32,
@@ -63,6 +64,16 @@ fn cbs(v: &Value) -> Vec<Cb> {
 }
 
 /// UnityEngine.Rendering.BlendMode -> miniquad.
+/// The game's world is a picture with an alpha of its own, laid over black by it. A hand-written shader's `Blend SrcAlpha OneMinusSrcAlpha`
+/// blends the alpha too (the Shader Graphs' and URP's keep it at 1), so where it covers a share `a` the picture's alpha is a * a + 1 - a and
+/// everything there comes out that much darker. Drawn here in one go: (a c + (1 - a) behind) * that. Real vq_Bloonarius, the entrance's fog
+/// (Cloud02): 820 patches of 25 to 80 % cover, its colour 0.51 to 0.61 of ours, within 0.005 of this. (Exact over solid ground; where two
+/// such things overlap, to a few parts in a hundred.)
+fn through_alpha(fs: &str) -> Option<String> {
+    let at = fs.rfind("fragColor = o0;")?;
+    Some(format!("{}vec4 c1 = clamp(o0, 0.0, 1.0);\n    float f1 = c1.a * c1.a + 1.0 - c1.a;\n    fragColor = vec4(c1.rgb * c1.a * f1, 1.0 - f1 * (1.0 - c1.a));{}", &fs[..at], &fs[at + 15..]))
+}
+
 fn factor(m: u64) -> BlendFactor {
     match m {
         0 => BlendFactor::Zero,
@@ -100,6 +111,15 @@ impl FxShader {
             j["textures"].as_array()?.iter().filter_map(|t| Some((t[0].as_str()?.to_string(), t[1].as_u64()? as usize))).collect();
         let st = &j["state"];
         let (src, dst) = (st["src"].as_f64().unwrap_or(1.0) as u64, st["dst"].as_f64().unwrap_or(0.0) as u64);
+        let name = j["name"].as_str().unwrap_or("");
+        // (ParticleAlphaNoZTest, the only such shader in the opaque queue, leaves none: the corner fog of Blastapopoulos and Dreadbloon is
+        // within 2 to 4 of 255 blended plainly, 27 to 36 off with it, seven real pictures.)
+        let opaque_queue = st["queue"].as_str().is_some_and(|q| q.starts_with("Geometry"));
+        // (Two write colours only, ColorMask RGB: they leave the alpha as it was.)
+        let rgb_only = matches!(name, "Lightning" | "NinjaKiwi/BTD6/VFX/Butterfly");
+        let own = !opaque_queue && !rgb_only && src == 5 && dst == 10 && st["src_prop"].as_str().is_none_or(|p| p == "<noninit>") && !name.starts_with("Shader Graphs/") && !name.starts_with("Universal Render Pipeline/");
+        let dark = own.then(|| through_alpha(j["fs"].as_str()?)).flatten();
+        let src = if dark.is_some() { 1 } else { src };
         let blend = (!(src == 1 && dst == 0)).then(|| BlendState::new(Equation::Add, factor(src), factor(dst)));
         let zwrite = st["zwrite"].as_f64().unwrap_or(1.0) != 0.0;
         let ztest = match st["ztest"].as_f64().unwrap_or(4.0) as u64 {
@@ -124,7 +144,7 @@ impl FxShader {
             uniforms.push(UniformDesc::new(&c.uniform, UniformType::Float4).array(c.regs));
         }
         let mat = load_material(
-            ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: j["fs"].as_str()? },
+            ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: match &dark { Some(d) => d, None => j["fs"].as_str()? } },
             MaterialParams {
                 pipeline_params: PipelineParams {
                     depth_test: ztest,
@@ -144,7 +164,7 @@ impl FxShader {
                 return None;
             }
         };
-        Some(FxShader { mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
+        Some(FxShader { texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
     }
 }
 
@@ -256,7 +276,14 @@ impl Fx {
         let mut sizes = HashMap::new();
         for (prop, slot) in &shader.textures {
             let t = &props["textures"][prop];
-            let Some(tx) = t["file"].as_str().and_then(&mut tex) else { continue };
+            let Some(tx) = t["file"].as_str().and_then(&mut tex) else {
+                // (A property the material leaves empty: the shader's own default, "white" and so on.)
+                let c = match shader.texture_defaults[prop.as_str()].as_str() {
+                    Some("white") => [255; 4], Some("black") => [0, 0, 0, 255], Some("gray" | "grey") => [128, 128, 128, 255], _ => continue,
+                };
+                textures.push((format!("t{slot}"), Texture2D::from_rgba8(1, 1, &c)));
+                continue;
+            };
             let wrap = |i: usize| if t["wrap"][i].as_u64().unwrap_or(0) == 0 { TextureWrap::Repeat } else { TextureWrap::Clamp };
             let ctx = unsafe { get_internal_gl() }.quad_context;
             ctx.texture_set_wrap(tx.raw_miniquad_id(), wrap(0), wrap(1));
@@ -293,6 +320,25 @@ impl Fx {
                 if n == name && c < *dim {
                     put(regs, off + c * 4, &[value]);
                 }
+            }
+        }
+    }
+
+    /// Whether a pixel's colour depends on its place in the object's own space.
+    pub fn reads_object(&self) -> bool {
+        self.shader.fs.iter().any(|c| c.matrices.iter().any(|m| m.0 == "unity_WorldToObject"))
+    }
+
+    /// From the drawn world into the object's own space, for the next draw (None: the same). Only the pixel's: the vertices come
+    /// posed in the world.
+    pub fn set_object(&self, m: Option<Mat4>) {
+        if !self.reads_object() {
+            return;
+        }
+        let mut all = self.regs.borrow_mut();
+        for (c, regs) in self.shader.fs.iter().zip(all.iter_mut().skip(self.shader.vs.len())) {
+            for (_, off) in c.matrices.iter().filter(|m| m.0 == "unity_WorldToObject") {
+                put(regs, *off, &m.unwrap_or(Mat4::IDENTITY).to_cols_array());
             }
         }
     }

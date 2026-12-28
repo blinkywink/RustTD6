@@ -237,8 +237,7 @@ impl Game {
     pub(crate) fn challenge_tiers_left(&self) -> bool {
         match self.challenge.as_ref() {
             Some(c) if c.special == 2 && c.special_amount > 0 => {
-                let used: u32 = self.towers.iter().filter(|t| t.sub.is_none()).map(|t| t.tiers.iter().map(|&x| x as u32).sum::<u32>()).sum();
-                (used as i64) < c.special_amount
+                (self.stats.tiers_used as i64) < c.special_amount
             }
             _ => true,
         }
@@ -285,7 +284,7 @@ mod tests {
         assert_eq!((g.round, g.end_round), (19, 50));
         let boss = |end_round| {
             let mut d = data();
-            d.challenge = Some(Challenge { end_round, boss: Some(rrbtd6_coop::ChallengeBoss { family: "Bloonarius".into(), elite: false, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec() }), ..Default::default() });
+            d.challenge = Some(Challenge { end_round, boss: Some(rrbtd6_coop::ChallengeBoss { family: "Bloonarius".into(), elite: false, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec(), ..Default::default() }), ..Default::default() });
             Game::new(d).end_round
         };
         assert_eq!((boss(-1), boss(60)), (140, 60), "every tier comes, unless the match ends sooner by choice");
@@ -294,6 +293,47 @@ mod tests {
         assert_eq!(g.cash, 1234.0);
         assert!(g.rounds.iter().flatten().all(|grp| !["Red", "Blue", "Green", "Yellow", "Pink", "Black", "White", "Purple", "Zebra", "Lead", "Rainbow", "Ceramic"]
             .iter().any(|k| grp.bloon.contains(k)) || grp.bloon.contains("Camo")), "every coloured bloon camo");
+    }
+
+    /// Simulation.GetTiersUsed / cashSpent and BossBloonManager's penalty timer.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_boss_games_score_counts_sold_towers_and_the_penalty() {
+        let mut g = Game::new(data());
+        g.cash = 1e6;
+        g.boss_game = Some(crate::game::BossGame { spawn_rounds: vec![39, 59], ..Default::default() });
+        let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        place_near(&mut g, dart, 300.0);
+        let cash = g.cash;
+        assert!(g.upgrade(0, 0) && g.upgrade(0, 0));
+        assert_eq!(g.stats.tiers_used, 3, "the tower and its two upgrades");
+        assert!(g.stats.cash_spent >= cash - g.cash);
+        g.sell(0);
+        assert_eq!(g.stats.tiers_used, 3, "a sold tower still counts");
+        g.round = 4;
+        assert_eq!(g.boss_wait(), Some(35));
+        // The round's last bloon sent: 600 frames and 15 a round index later the penalty runs.
+        (g.round_active, g.sim_elapsed) = (true, 1000);
+        g.pending.clear();
+        for _ in 0..700 {
+            g.boss_penalty_step();
+            g.sim_elapsed += 1;
+        }
+        assert_eq!(g.boss_game.as_ref().unwrap().penalty, 40);
+        assert_eq!(g.boss_score().unwrap().0, 40.0 / 60.0);
+        assert!(g.boss_game.as_ref().unwrap().cash_paused);
+        let held: std::collections::BTreeSet<&str> = g.tower_tiers.iter().flatten().flat_map(|x| x.tiers.values()).flat_map(|x| &x.abilities)
+            .filter(|a| Game::cash_generating(a)).map(|a| a.name.as_str()).collect();
+        for name in ["Supply Drop", "Support Drop", "IMF loan", "Monkey-Nomics"] {
+            assert!(held.contains(name), "{name}: {held:?}");
+        }
+        assert!(!held.contains("Wall of Trees"));
+        g.round_active = false;
+        g.boss_penalty_step();
+        assert!(!g.boss_game.as_ref().unwrap().cash_paused);
+        assert_eq!(g.boss_game.as_ref().unwrap().penalty, 40, "off once the round ends");
+        g.boss_game.as_mut().unwrap().defeated = 1;
+        assert_eq!(g.boss_wait(), Some(55));
     }
 
     #[test]

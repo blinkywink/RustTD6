@@ -127,6 +127,8 @@ pub(crate) struct Channels { pub(crate) attribute: u32, pub(crate) curves: Vec<V
 pub(crate) struct RigidNodeData {
     pub(crate) path:String, pub(crate) parent:Option<usize>, pub(crate) position:[f32;3], pub(crate) rotation:[f32;4], pub(crate) scale:[f32;3],
     pub(crate) rest:[f32;16], pub(crate) channels:Vec<Channels>,
+    /// Off in the prefab, for a clip to switch on (boss_world.rs's scenes).
+    #[serde(default)] pub(crate) inactive:bool,
 }
 #[derive(serde::Deserialize)]
 pub(crate) struct RigidData {pub(crate) nodes:Vec<RigidNodeData>,pub(crate) parent:[f32;16],pub(crate) start:f32,pub(crate) stop:f32,pub(crate) looped:bool,pub(crate) speed:f32}
@@ -223,6 +225,7 @@ impl HomeMotion {
         !self.started || !self.pending.is_empty() || self.vegetation_pending.is_some()
             || self.triggers.iter().any(|t|t.pending.is_some())
     }
+    /// The main menu's 3D world: starts and moves its animations and buttons.
     pub(super) fn update(&mut self, root: &Path, world: &mut Model) {
         if !self.started {
             self.started = true;
@@ -415,7 +418,7 @@ impl HomeMotion {
         }
         let mut uploaded_trigger=false;
         if let Some(particles)=&mut self.particles {
-            particles.update(get_frame_time().min(0.1));
+            particles.update(get_frame_time().min(0.1), 1.0);
             for (effect,last) in self.effects.iter().zip(&mut self.effect_times) {
                 if let Some(began)=self.triggers.iter().find(|t|t.data.path==effect.path).and_then(|t|t.began) {
                     if *last!=Some(began) && get_time()-began>=effect.delay as f64 {

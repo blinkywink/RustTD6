@@ -29,7 +29,7 @@ pub fn available(root: &std::path::Path) -> Vec<&'static str> {
 pub fn from_rules(root: &std::path::Path, rules: &rrbtd6_coop::Challenge) -> Option<crate::game::BossGame> {
     let b = rules.boss.as_ref()?;
     let family = family(&b.family)?;
-    Have::read(root).families.iter().any(|f| f == family).then(|| boss_game(root, family, b.elite, b.rounds.clone()))
+    Have::read(root).families.iter().any(|f| f == family).then(|| set_up(root, &rrbtd6_coop::ChallengeBoss { family: family.to_owned(), ..b.clone() }))
 }
 
 /// A BossData sprite of this boss family (ui/runtime/boss_ui.json from tools/assets/export_boss_ui.py,
@@ -48,6 +48,32 @@ pub struct BossStart {
     pub family: String,
     pub elite: bool,
     pub spawn_rounds: Vec<i32>,
+    /// A Boss Challenge (not an event's game), its Battle Mode and what that is played for.
+    pub challenge: bool,
+    pub ranked: bool,
+    pub scoring: u8,
+}
+
+impl BossStart {
+    /// The match rules' boss.
+    pub fn boss(&self) -> rrbtd6_coop::ChallengeBoss {
+        rrbtd6_coop::ChallengeBoss { family: self.family.clone(), elite: self.elite, rounds: self.spawn_rounds.clone(), challenge: self.challenge, ranked: self.ranked, scoring: self.scoring }
+    }
+
+    /// InGameData.SetupBossChallenge: Battle Mode plays without Powers, Double Cash and Fast Track.
+    pub fn boss_challenge(mut self, ranked: bool, scoring: u8) -> Self {
+        (self.challenge, self.ranked, self.scoring) = (true, ranked, scoring);
+        if ranked {
+            let c = &mut self.planned.challenge;
+            (c.disable_powers, c.disable_double_cash, c.disable_fast_track) = (true, true, true);
+        }
+        self
+    }
+}
+
+/// The boss state of a match with this boss.
+pub fn set_up(root: &std::path::Path, b: &rrbtd6_coop::ChallengeBoss) -> crate::game::BossGame {
+    crate::game::BossGame { ranked: b.challenge && b.ranked, scoring: b.scoring, ..boss_game(root, &b.family, b.elite, b.rounds.clone()) }
 }
 
 /// The family of an event's `bossType` ("bloonarius" -> "Bloonarius").
@@ -122,7 +148,7 @@ pub fn plan(body: &Value, elite: bool, maps: &[String], have: &Have) -> Result<B
         return Err(crate::lang::ours("This boss event needs newer game data: run setup again."));
     }
     let planned = community_index::plan(&open_data(dcm), maps)?;
-    Ok(BossStart { planned, family: family.to_owned(), elite, spawn_rounds: SPAWN_ROUNDS.to_vec() })
+    Ok(BossStart { planned, family: family.to_owned(), elite, spawn_rounds: SPAWN_ROUNDS.to_vec(), challenge: false, ranked: false, scoring: 0 })
 }
 
 /// A Boss Challenge as a boss event body (plan reads it): BossEventScreen.GenerateChallengeDCM
@@ -150,6 +176,13 @@ mod tests {
         assert_eq!(c.round_sets, ["vortex"]);
         let elite = plan(&challenge_body("Vortex", "MonkeyMeadow"), true, &maps, &have).unwrap();
         assert_eq!(elite.planned.challenge.lives, 100);
+        // Battle Mode: no Powers, Double Cash or Fast Track; without it the rules stay.
+        let plain = normal.clone().boss_challenge(false, 1);
+        assert_eq!((plain.planned.challenge.clone(), plain.boss().challenge, plain.boss().ranked), (normal.planned.challenge.clone(), true, false));
+        let battle = elite.boss_challenge(true, 2);
+        let c = &battle.planned.challenge;
+        assert!(c.disable_powers && c.disable_double_cash && c.disable_fast_track);
+        assert_eq!((battle.boss().ranked, battle.boss().scoring), (true, 2));
     }
 
     fn event() -> Value {
@@ -218,7 +251,7 @@ mod tests {
         let root = std::path::Path::new("no-such-data");
         let mut rules = rrbtd6_coop::Challenge::default();
         assert!(from_rules(root, &rules).is_none(), "no boss");
-        rules.boss = Some(rrbtd6_coop::ChallengeBoss { family: "Diamondback".into(), elite: false, rounds: SPAWN_ROUNDS.to_vec() });
+        rules.boss = Some(rrbtd6_coop::ChallengeBoss { family: "Diamondback".into(), elite: false, rounds: SPAWN_ROUNDS.to_vec(), ..Default::default() });
         assert!(from_rules(root, &rules).is_none(), "a boss RustTD6 doesn't have");
         rules.boss.as_mut().unwrap().family = "NotABoss".into();
         assert!(from_rules(root, &rules).is_none());

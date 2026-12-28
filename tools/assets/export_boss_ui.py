@@ -47,6 +47,9 @@ for b in bosses["BossList"]["items"]:
         entry[field] = sprite
         wanted[sprite] = path
     out[name] = entry
+# BossEventScreen.playerIcons (the records' number of players), all in one folder.
+for n in range(1, 5):
+    wanted[f"CoopBest{n}Player"] = f"Assets/ResizedImages/UI/Events/BossBloons/BestScoreIcons/CoopBest{n}Player.png"
 dest = extracted/"ui/boss_ui"
 dest.mkdir(parents=True, exist_ok=True)
 (extracted/"ui/runtime").mkdir(parents=True, exist_ok=True)

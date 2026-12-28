@@ -55,6 +55,12 @@ pub(crate) struct Profile {
     /// the event screen's completed tiers (Btd6Player.HasDefeatedBossTier; DEVIATIONS.md: kept
     /// across events, as there are no rewards to claim).
     pub boss_tiers:std::collections::BTreeMap<String,u8>,
+    /// ProfileModel.seenBossChallenge: its information panel has shown by itself once.
+    pub seen_boss_challenge:bool,
+    /// Boss Challenge's records (boss_records.rs), and what was picked last (selectedChallengeBoss,
+    /// ...Map, ...Elite, ...Ranked, bossChallengeScoringType).
+    pub boss_records:crate::boss_records::Records,
+    pub boss_pick:BossPick,
     /// ProfileModel.instaTowers: by base tower id, each tier combination ever collected
     /// (InstaTowerModel; entries are never removed, a used-up one stays at quantity 0).
     pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
@@ -64,7 +70,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -795,6 +801,11 @@ fn preview_of(p:Profile)->Value {
         std::fs::remove_dir(root).unwrap();
     }
 }
+
+/// Profile::boss_pick: the Boss Challenge last set up (empty names: none yet).
+#[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
+#[serde(default)]
+pub(crate) struct BossPick{pub boss:String,pub map:String,pub elite:bool,pub ranked:bool,pub scoring:u8}
 
 /// The key of a boss's tiers in Profile::boss_tiers.
 pub(crate) fn boss_key(family:&str,elite:bool)->String{format!("{family}:{}",if elite{"elite"}else{"normal"})}

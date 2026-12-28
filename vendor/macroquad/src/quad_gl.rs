@@ -64,6 +64,43 @@ pub fn take_draw_stats() -> (usize, usize, usize) {
     DRAW_STATS.with(|c| c.replace((0, 0, 0)))
 }
 
+/// (rrbtd6) A mesh's place in the batch (`QuadGl::last_mesh`): its draw call and its indices.
+#[derive(Clone, Debug)]
+pub struct MeshAt {
+    call: usize,
+    indices: std::ops::Range<usize>,
+}
+
+/// (rrbtd6) One mesh's copy into the batch (`QuadGl::copy_later`): no two of them write the same place.
+pub struct MeshCopy {
+    vertices: *const [Vertex],
+    indices: *const [u16],
+    to: (*mut Vertex, *mut u16),
+    base: u16,
+}
+// SAFETY: plain numbers read and written through places that `take_copies`' caller keeps valid, each written by one copy only.
+unsafe impl Send for MeshCopy {}
+impl MeshCopy {
+    pub fn vertices(&self) -> usize {
+        self.vertices.len()
+    }
+    /// # Safety
+    /// Only as `QuadGl::take_copies` says.
+    pub unsafe fn run(&self) {
+        std::ptr::copy_nonoverlapping(self.vertices as *const Vertex, self.to.0, self.vertices.len());
+        let to = std::slice::from_raw_parts_mut(self.to.1, self.indices.len());
+        for (to, i) in to.iter_mut().zip(&*self.indices) {
+            *to = i.wrapping_add(self.base);
+        }
+    }
+}
+struct Later {
+    vertices: *const [Vertex],
+    indices: *const [u16],
+    at: (usize, usize),
+    base: u16,
+}
+
 struct DrawCall {
     vertices_count: usize,
     indices_count: usize,
@@ -87,6 +124,8 @@ struct DrawCall {
     /// (rrbtd6) An instanced draw: a static mesh (vertex, index buffers, index count) placed per
     /// instance by `inst_shader` (position + yaw cos / sin), in this call's place in the order.
     instanced: Option<(miniquad::BufferId, miniquad::BufferId, i32, Vec<[f32; 8]>)>,
+    /// (rrbtd6) `repeat_calls`: the earlier call whose vertices and indices this one draws again.
+    repeats: Option<usize>,
 }
 
 impl DrawCall {
@@ -114,6 +153,7 @@ impl DrawCall {
             render_pass,
             capture: false,
             instanced: None,
+            repeats: None,
         }
     }
 }
@@ -717,6 +757,8 @@ pub struct QuadGl {
     max_indices: usize,
 
     batch_vertex_buffer: Vec<Vertex>,
+    /// (rrbtd6) `copy_later`: meshes given a place in the batch but not copied there yet.
+    later: Option<Vec<Later>>,
     batch_index_buffer: Vec<u16>,
     /// (rrbtd6) The context draws instanced (`geometry_instanced` declines without it).
     instancing: bool,
@@ -759,6 +801,7 @@ impl QuadGl {
 
             white_texture,
             batch_vertex_buffer: Vec::with_capacity(max_vertices),
+            later: None,
             batch_index_buffer: Vec::with_capacity(max_indices),
             max_vertices,
             max_indices,
@@ -836,9 +879,11 @@ impl QuadGl {
     /// into chunks of whole batches that 16-bit indices can address, each batch's indices moved to
     /// where its vertices lie in the chunk. Returns the chunk and first index of every batch.
     fn upload_shared(&mut self, ctx: &mut dyn miniquad::RenderingBackend) -> Vec<(usize, usize)> {
-        let calls = &self.draw_calls[0..self.draw_calls_count];
+        let all = &self.draw_calls[0..self.draw_calls_count];
+        // (Repeats bring no vertices: they lie where the call they repeat does.)
+        let calls: Vec<&DrawCall> = all.iter().filter(|d| d.repeats.is_none()).collect();
         let chunks = shared_chunks(calls.iter().map(|d| (d.vertices_start, d.vertices_count)));
-        let mut place = Vec::with_capacity(calls.len());
+        let mut own = Vec::with_capacity(calls.len());
         for (c, chunk) in chunks.iter().enumerate() {
             let (first, last) = (&calls[chunk.start], &calls[chunk.end - 1]);
             let (v0, v1) = (first.vertices_start, last.vertices_start + last.vertices_count);
@@ -850,7 +895,7 @@ impl QuadGl {
                         *i = i.wrapping_add(base);
                     }
                 }
-                place.push((c, dc.indices_start - i0));
+                own.push((c, dc.indices_start - i0));
             }
             if self.shared_buffers.len() <= c {
                 self.shared_buffers.push((
@@ -864,10 +909,21 @@ impl QuadGl {
                 ctx.buffer_replace(ib, BufferSource::slice(&self.batch_index_buffer[i0..i1]));
             }
         }
+        let mut own = own.into_iter();
+        let mut place: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+        for dc in all {
+            let at = match dc.repeats {
+                // (Maybe only some of its indices: `mesh_again`.)
+                Some(k) => (place[k].0, place[k].1 + dc.indices_start - all[k].indices_start),
+                None => own.next().unwrap_or((0, 0)),
+            };
+            place.push(at);
+        }
         place
     }
 
     pub fn draw(&mut self, ctx: &mut dyn miniquad::RenderingBackend, projection: glam::Mat4) {
+        assert!(self.later.is_none(), "drawn within copy_later");
         let white_texture = self.white_texture;
         // (rrbtd6) One upload per flush; RRBTD6_NO_SHARED_BUFFERS restores two per batch. (Metal's
         // draw takes no first index, and a telemetry capture reads a batch's buffers from 0.)
@@ -922,7 +978,7 @@ impl QuadGl {
         // (rrbtd6) RRBTD6_DRAWSTATS: batches and vertices per flush, summed per frame by the game.
         DRAW_STATS.with(|c| {
             let (n, v, f) = c.get();
-            let verts: usize = self.draw_calls[0..self.draw_calls_count].iter().map(|d| d.vertices_count).sum();
+            let verts: usize = self.draw_calls[0..self.draw_calls_count].iter().filter(|d| d.repeats.is_none()).map(|d| d.vertices_count).sum();
             c.set((n + self.draw_calls_count, v + verts, f + 1));
         });
         let (screen_width, screen_height) = miniquad::window::screen_size();
@@ -1299,6 +1355,7 @@ impl QuadGl {
                 || draw_call.indices_count >= self.max_indices - indices.len()
                 || draw_call.capture != self.state.capture
                 || draw_call.instanced.is_some()
+                || draw_call.repeats.is_some()
                 || self.state.break_batching
         }) {
             let uniforms = self.state.pipeline.and_then(|pipeline| {
@@ -1333,6 +1390,7 @@ impl QuadGl {
             self.draw_calls[self.draw_calls_count].render_pass = self.state.render_pass;
             self.draw_calls[self.draw_calls_count].capture = self.state.capture;
             self.draw_calls[self.draw_calls_count].instanced = None;
+            self.draw_calls[self.draw_calls_count].repeats = None;
             self.draw_calls[self.draw_calls_count].indices_start = self.batch_index_buffer.len();
             self.draw_calls[self.draw_calls_count].vertices_start = self.batch_vertex_buffer.len();
 
@@ -1342,14 +1400,129 @@ impl QuadGl {
         };
         let dc = &mut self.draw_calls[self.draw_calls_count - 1];
 
-        self.batch_vertex_buffer.extend(vertices);
-        self.batch_index_buffer
-            .extend(indices.iter().map(|x| x.wrapping_add(dc.vertices_count as u16)));
+        let base = dc.vertices_count as u16;
+        if let Some(later) = self.later.as_mut() {
+            if !vertices.is_empty() || !indices.is_empty() {
+                let at = (self.batch_vertex_buffer.len(), self.batch_index_buffer.len());
+                self.batch_vertex_buffer.reserve(vertices.len());
+                self.batch_index_buffer.reserve(indices.len());
+                // SAFETY: the room is there, both are plain numbers, and `take_copies`' caller fills it before anything reads it.
+                #[allow(clippy::uninit_vec)]
+                unsafe {
+                    self.batch_vertex_buffer.set_len(at.0 + vertices.len());
+                    self.batch_index_buffer.set_len(at.1 + indices.len());
+                }
+                later.push(Later { vertices, indices, at, base });
+            }
+        } else {
+            self.batch_vertex_buffer.extend_from_slice(vertices);
+            self.batch_index_buffer.extend(indices.iter().map(|x| x.wrapping_add(base)));
+        }
 
         dc.vertices_count += vertices.len();
         dc.indices_count += indices.len();
 
         dc.texture = self.state.texture;
+    }
+
+    /// (rrbtd6) How many draw calls are queued; the next mesh starts a new one.
+    pub fn next_call(&mut self) -> usize {
+        self.state.break_batching = true;
+        self.draw_calls_count
+    }
+
+    /// (rrbtd6) Draws the queued calls `calls` (from `next_call`, nothing drawn since) again with the material in use now,
+    /// from the same vertices and indices.
+    pub fn repeat_calls(&mut self, calls: std::ops::Range<usize>) {
+        let Some(pip) = self.state.pipeline else { return };
+        for k in calls {
+            let (uniforms, textures) = match self.pipelines.get_quad_pipeline_mut(pip) {
+                Some(p) => (Some(p.uniforms_data.clone()), p.textures.iter().map(|name| p.textures_data.get(name).copied()).collect()),
+                None => (None, Vec::new()),
+            };
+            let of = &self.draw_calls[k];
+            debug_assert!(of.instanced.is_none());
+            let dc = DrawCall {
+                vertices_count: of.vertices_count,
+                indices_count: of.indices_count,
+                vertices_start: of.vertices_start,
+                indices_start: of.indices_start,
+                clip: of.clip,
+                viewport: of.viewport,
+                texture: of.texture,
+                model: of.model,
+                draw_mode: of.draw_mode,
+                pipeline: pip,
+                uniforms,
+                textures,
+                render_pass: of.render_pass,
+                capture: of.capture,
+                instanced: None,
+                repeats: Some(of.repeats.unwrap_or(k)),
+            };
+            match self.draw_calls.get_mut(self.draw_calls_count) {
+                Some(slot) => *slot = dc,
+                None => self.draw_calls.push(dc),
+            }
+            self.draw_calls_count += 1;
+            count_draw_tag();
+        }
+    }
+
+    /// (rrbtd6) Where the mesh given to `geometry` last, of `indices` indices, lies in the batch.
+    pub fn last_mesh(&self, indices: usize) -> MeshAt {
+        let call = self.draw_calls_count.saturating_sub(1);
+        let end = self.draw_calls.get(call).map_or(0, |d| d.indices_start + d.indices_count);
+        MeshAt { call, indices: end.saturating_sub(indices)..end }
+    }
+
+    /// (rrbtd6) Draws a mesh of this batch again, with the material in use now and `texture`: as `geometry` with the same
+    /// vertices and indices, but none are sent.
+    pub fn mesh_again(&mut self, at: &MeshAt, texture: Option<miniquad::TextureId>) {
+        let Some(pip) = self.state.pipeline else { return };
+        if self.draw_calls_count > 0 && !self.state.break_batching {
+            let state = &self.state;
+            let dc = &mut self.draw_calls[self.draw_calls_count - 1];
+            if dc.repeats == Some(at.call)
+                && dc.indices_start + dc.indices_count == at.indices.start
+                && dc.texture == texture
+                && dc.pipeline == pip
+                && dc.clip == state.clip
+                && dc.viewport == state.viewport
+                && dc.model == state.model()
+                && dc.render_pass == state.render_pass
+                && dc.capture == state.capture
+            {
+                dc.indices_count += at.indices.len();
+                return;
+            }
+        }
+        self.repeat_calls(at.call..at.call + 1);
+        let (clip, viewport, model, render_pass, capture) = (self.state.clip, self.state.viewport, self.state.model(), self.state.render_pass, self.state.capture);
+        let dc = &mut self.draw_calls[self.draw_calls_count - 1];
+        (dc.indices_start, dc.indices_count, dc.texture) = (at.indices.start, at.indices.len(), texture);
+        (dc.clip, dc.viewport, dc.model, dc.render_pass, dc.capture) = (clip, viewport, model, render_pass, capture);
+        self.state.break_batching = false;
+    }
+
+    /// (rrbtd6) From here to `take_copies`, `geometry` only gives the meshes their places in the batch.
+    /// (Two calls, not one with a closure: what is between them reaches this object by itself.)
+    ///
+    /// # Safety
+    /// Every mesh given to `geometry` until then must stay where it is until its copy is done, and nothing may be drawn (`draw`).
+    pub unsafe fn copy_later(&mut self) {
+        assert!(self.later.is_none(), "copy_later within copy_later");
+        self.later = Some(Vec::new());
+    }
+    /// (rrbtd6) The copies that fill those places, in the meshes' order, for any threads.
+    ///
+    /// # Safety
+    /// Every one must be done before anything else is given to this object.
+    pub unsafe fn take_copies(&mut self) -> Vec<MeshCopy> {
+        let later = self.later.take().unwrap_or_default();
+        // (Only now: the buffers may have moved while they grew.)
+        let (v, i) = (self.batch_vertex_buffer.as_mut_ptr(), self.batch_index_buffer.as_mut_ptr());
+        later.into_iter().map(|l| MeshCopy { vertices: l.vertices, indices: l.indices, to: (v.add(l.at.0), i.add(l.at.1)), base: l.base }).collect()
     }
 
     /// (rrbtd6) Queues one instance of a static mesh (`vb` / `ib`, `icount` indices) at `inst`
@@ -1412,6 +1585,7 @@ impl QuadGl {
         };
         list.push(inst);
         dc.instanced = Some((vb, ib, icount, list));
+        dc.repeats = None;
         self.draw_calls_count += 1;
         count_draw_tag();
         self.state.break_batching = false;

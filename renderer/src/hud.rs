@@ -13,6 +13,7 @@ use std::path::Path;
 mod coop_hud;
 #[path = "boss_hud.rs"]
 mod boss_hud;
+pub(crate) use boss_hud::completion_time;
 #[path = "placement_buttons.rs"]
 mod placement_buttons;
 #[path = "controller_hud.rs"]
@@ -150,6 +151,8 @@ pub enum Action {
     Upgrades(usize),
     /// An ability button (by ability name).
     Ability(String),
+    /// One tower's own ability button beside its panel (tower id, ability name).
+    TowerAbility(u64, String),
     /// The sandbox bloon menu.
     Sandbox(crate::sandbox::SandboxAction),
     /// The temple popup's OK: buy (tower, path).
@@ -161,6 +164,8 @@ pub enum Action {
     CorvusSpell(u8),
     /// A Power picked in the Powers menu (its id): taken in hand for the next map click.
     Power(String),
+    /// An Insta Monkey taken from its menu: the tower and its tiers.
+    Insta(usize, [u8; 3]),
     /// The camo priority toggle (TSMThemeCamo...): flip it on the selected tower.
     CamoPrio,
     /// AmbidextrousRangs: throw with the left (true) or right hand.
@@ -231,6 +236,8 @@ pub struct Hud {
     pub scale: f32,
     /// Shop button shown as selected (name box at the top of the shop).
     shop_sel: usize,
+    /// The placed tower the shop last took its title from (its id).
+    shop_from: Option<u64>,
     /// Shop list scroll offset (canvas units) and ScrollRect inertia (units/s).
     scroll: f32,
     /// The shop layout the scroll position belongs to (ShopMenu4:3 when true).
@@ -251,7 +258,7 @@ pub struct Hud {
     pub show_pops: bool,
     /// Advanced > Numerical Ability Timers (AccessibilitySettings.abilityTimersEnabled): the
     /// seconds left on an ability's cooldown (AbilityButton.ToggleTimerCountVisibility).
-    ability_timers: bool,
+    pub(crate) ability_timers: bool,
     /// Advanced > Cash Spent Tracker (ProfileModel.cashSpentTrackerActive): the LeastCashUsed
     /// box by the round counter with the cash spent this game.
     cash_spent_tracker: bool,
@@ -276,6 +283,8 @@ pub struct Hud {
     /// AbilitiesPanel (the AbilityMenu along the bottom left) and its buttonPrefab
     /// (StackedAbilityButton); None on installs from before ingame_ui step 10.
     ability_panel: Option<Node>,
+    /// BlackBars: the wood around the UIRect; None on installs from before ingame_ui step 16.
+    black_bars: Option<Node>,
     ability_button: Option<Node>,
     /// The AbilityMenu's VisibleState 1: the abilities slid away by its arrow button.
     abilities_hidden: bool,
@@ -390,6 +399,7 @@ impl Hud {
         self.account_ui=ui;
     }
 
+    /// Loads the HUD's prefabs (both sides, shop, tower panel) and their pictures.
     pub async fn load(root: &Path, game: &Game) -> Option<Hud> {
         let mut budget=crate::load_work::Budget::new();
         let dir = root.join("ui").join("prefabs");
@@ -638,7 +648,7 @@ impl Hud {
                 .chain(std::iter::once((crate::community_index::CHOSEN_HERO.to_owned(), None, true)))
                 .chain(game.heroes.iter().map(|s| (s.id.clone(), s.icon.clone(), true))).collect(),
             insta_towers: game.shop.iter().filter(|s| !s.modded).map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
-            powers: crate::powers_menu::PowersMenu::load(&dir, root),
+            powers: crate::powers_menu::PowersMenu::load(&dir, root).with_instas(game),
             helper: crate::helper_message::HelperMessage::load(&dir),
             mod_ui:crate::mod_ui::ModUi::load(root),
             account_ui:Default::default(),
@@ -671,6 +681,7 @@ impl Hud {
             ability_icons,
             scale: 1.0,
             shop_sel: 0,
+            shop_from: None,
             scroll: 0.0,
             shop_bottom: false,
             scroll_vel: 0.0,
@@ -694,6 +705,13 @@ impl Hud {
             menus,
             ability_rects: Vec::new(),
             ability_panel: Node::load(&dir.join("AbilitiesPanel.json")),
+            black_bars: Node::load(&dir.join("BlackBars.json")).map(|mut n| {
+                // (The top and bottom ones are the side ones turned a quarter.)
+                for bar in ["BlackBarT/Tiled", "BlackBarB/Tiled"] {
+                    if let Some(t) = n.find_mut(bar) { t.turns_children = true; }
+                }
+                n
+            }),
             ability_button: Node::load(&dir.join("StackedAbilityButton.json")),
             abilities_hidden: false,
             paragon_portraits,
@@ -701,12 +719,33 @@ impl Hud {
         })
     }
 
-    /// Everything outside the UIRect (render3d::layout): the shop's extra panel (ExtraSide:
+    /// The prefab's BlackBarL, R, T, B that `which` names, where the window shows any of them.
+    fn draw_black_bars(&mut self, l: &crate::render3d::Layout, which: impl Fn(&str) -> bool) {
+        let Some(bars) = self.black_bars.as_mut() else { return };
+        let (s, canvas_h) = (l.scale, screen_height() / l.scale);
+        let ui = R { min: vec2(l.ui.x / s, canvas_h - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
+        for b in &mut bars.children {
+            let seen = match b.name.as_str() {
+                "BlackBarL" => l.ui.x,
+                "BlackBarR" => screen_width() - l.ui.right(),
+                "BlackBarT" => l.ui.y,
+                _ => screen_height() - l.ui.bottom(),
+            };
+            b.active = seen > 0.01 && which(&b.name);
+        }
+        draw_tree(bars, ui, &mut Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None });
+    }
+
+    /// Everything outside the UIRect (render3d::layout): BlackBars, or on older installs the shop's extra panel (ExtraSide:
     /// UpgradesSlideoutBg_02 tinted 0.9528) under its tiled CornerFill pattern (ExtraSidePattern
     /// colour 0.5377, 0.3757, 0.2004 at 0.2667; ShopMenu4:3's ExtraBottomPattern 0.4811, 0.3326,
     /// 0.1748 at 0.4549; Image type Tiled), tiles at the sprite's canvas size (reference pixels
     /// per unit 10.8 / its ppu).
     pub fn draw_padding(&mut self, l: &crate::render3d::Layout) {
+        if self.black_bars.is_some() {
+            self.draw_black_bars(l, |_| true);
+            return;
+        }
         let (w, h) = (screen_width(), screen_height());
         let ui = l.ui;
         let bands = [
@@ -782,6 +821,7 @@ impl Hud {
             || self.tsm.find(INFO).is_some_and(|n| self.tsm.active && n.active && drawn_over(n, p))
             || self.right.rect("Anim/RoundPanel/PauseButton").is_some_and(|r| r.contains(p))
             || self.ability_rects.iter().any(|r| r.contains(p))
+            || self.tsm.active && (1..=6).any(|i| self.tsm.active_node(&format!("Ratio/Scaler/Abilities/AbilityButtons/Ability {i}")).is_some_and(|n| n.screen.contains(p)))
             || ["HealthGroup","HealthGroup/Health","CashGroup","CashGroup/Cash","CashGroup/CashIcon"].iter()
                 .any(|g|self.left.rect(&format!("LeftGroup/LayoutGroup/{g}")).is_some_and(|r|r.contains(p)))
             || self.sandbox_blocks(p)
@@ -790,6 +830,7 @@ impl Hud {
             || self.sandbox.typing()
             || self.named.editing()
             || self.geraldo_blocks(p)
+            || self.tsm.active && self.tsm.active_node("Ratio/Scaler/TowerElements/GeraldoShopContainer/CloseButtonContainer/CloseButtonAnimation/CloseButton").is_some_and(|n| n.screen.contains(p))
             || self.spellbook_blocks(p)
             || self.coop.blocks(p)
             || self.placement_button_blocks(p)
@@ -869,33 +910,7 @@ impl Hud {
             let mut b = tpl.clone();
             b.name = format!("B{i}");
             let ready = g.ready > 0;
-            let tw = &game.towers[g.tower];
-            let tower = &game.tower_defs[tw.def].0;
-            // The ability's own icon ("...AA": MonkeyPiratesUpgradeIconAA, RapidShotAA), by the
-            // ability's or its upgrade's name; else the upgrade's icon, as the game shows.
-            let ab = game.tier(g.tower).and_then(|tr| tr.abilities.iter().find(|a| a.name == g.name));
-            let upgrade = ab.map(|a| a.upgrade.clone().unwrap_or_else(|| a.name.clone()));
-            let own = std::iter::once(g.name.clone())
-                .chain(upgrade.iter().flat_map(|u| [u.clone(), self.menus.loc.get(u).cloned().unwrap_or_default()]))
-                .map(|n| n.rsplit('-').next().unwrap_or(&n).to_string())
-                .find_map(|n| crate::ui::find_ability_icon(&self.ability_icons, &self.icons, &n));
-            let icon = ab.and_then(|a| a.icon.clone()).map(|n| self.icons.get(&icon_key(&n)).cloned().unwrap_or(n)).or(own).or_else(|| {
-                let up = game.tower_tiers[tw.def].as_ref()?.upgrades.iter().find(|x| Some(&x.name) == upgrade.as_ref())?;
-                up.icon.clone().or_else(|| self.icon(&up.name, tower, up.path, up.tier))
-            });
-            // EmergencyUnlock.GetAbilityIcon (VERIFIED-DECOMP 58.2 @0x1811628b0): iconActive while on.
-            let icon = if ab.is_some_and(|a| a.emergency_unlock.is_some()) && game.unlock_following(g.tower) {
-                self.icons.get(&icon_key("EmergencyUnlockMkOnAA")).cloned().or(icon)
-            } else if ab.is_some_and(|a| a.primordial.is_some()) {
-                // PrimordialWrath.GetAbilityIcon (VERIFIED-DECOMP 58.2 @0x181183600; the ability's own icon is empty): iconActive while
-                // on, else iconNotActive.
-                let name = if game.primordial_on(g.tower) { "RootOfAllNatureIconAA" } else { "RootOfAllNatureWrathIconAA" };
-                self.icons.get(&icon_key(name)).cloned().or(icon)
-            } else if let Some(name) = ab.and_then(|a| game.next_sentry_icon(g.tower, a)) {
-                self.icons.get(&icon_key(name)).cloned().or(icon)
-            } else {
-                icon
-            };
+            let icon = self.ability_button_icon(game, g);
             b.set_sprite("Icon", icon.as_deref());
             b.set_img_color("Icon", if ready { WHITE } else { Color::new(0.5, 0.5, 0.5, 1.0) });
             if let Some(img) = b.find_mut("CooldownEffect").and_then(|n| n.img.as_mut()) {
@@ -947,6 +962,37 @@ impl Hud {
             }
         }
         self.ability_panel = Some(panel);
+    }
+
+    /// AbilityToSimulation.GetAbilityIcon: the picture on an ability's button.
+    pub(crate) fn ability_button_icon(&self, game: &Game, g: &crate::game::AbilityGroup) -> Option<String> {
+        let tw = &game.towers[g.tower];
+        let tower = &game.tower_defs[tw.def].0;
+        // The ability's own icon ("...AA": MonkeyPiratesUpgradeIconAA, RapidShotAA), by the
+        // ability's or its upgrade's name; else the upgrade's icon, as the game shows.
+        let ab = game.tier(g.tower).and_then(|tr| tr.abilities.iter().find(|a| a.name == g.name));
+        let upgrade = ab.map(|a| a.upgrade.clone().unwrap_or_else(|| a.name.clone()));
+        let own = std::iter::once(g.name.clone())
+            .chain(upgrade.iter().flat_map(|u| [u.clone(), self.menus.loc.get(u).cloned().unwrap_or_default()]))
+            .map(|n| n.rsplit('-').next().unwrap_or(&n).to_string())
+            .find_map(|n| crate::ui::find_ability_icon(&self.ability_icons, &self.icons, &n));
+        let icon = ab.and_then(|a| a.icon.clone()).map(|n| self.icons.get(&icon_key(&n)).cloned().unwrap_or(n)).or(own).or_else(|| {
+            let up = game.tower_tiers[tw.def].as_ref()?.upgrades.iter().find(|x| Some(&x.name) == upgrade.as_ref())?;
+            up.icon.clone().or_else(|| self.icon(&up.name, tower, up.path, up.tier))
+        });
+        // EmergencyUnlock.GetAbilityIcon (VERIFIED-DECOMP 58.2 @0x1811628b0): iconActive while on.
+        if ab.is_some_and(|a| a.emergency_unlock.is_some()) && game.unlock_following(g.tower) {
+            self.icons.get(&icon_key("EmergencyUnlockMkOnAA")).cloned().or(icon)
+        } else if ab.is_some_and(|a| a.primordial.is_some()) {
+            // PrimordialWrath.GetAbilityIcon (VERIFIED-DECOMP 58.2 @0x181183600; the ability's own icon is empty): iconActive while
+            // on, else iconNotActive.
+            let name = if game.primordial_on(g.tower) { "RootOfAllNatureIconAA" } else { "RootOfAllNatureWrathIconAA" };
+            self.icons.get(&icon_key(name)).cloned().or(icon)
+        } else if let Some(name) = ab.and_then(|a| game.next_sentry_icon(g.tower, a)) {
+            self.icons.get(&icon_key(name)).cloned().or(icon)
+        } else {
+            icon
+        }
     }
 
     /// BuffManager.prefab over the selected tower at screen `at`: 100-unit icons in rows of up to
@@ -1031,39 +1077,13 @@ impl Hud {
         });
     }
 
-    /// Title-font text `px` pixels high centred on `at`, in TextMeshPro's four-corner gradient
-    /// (top left, top right, bottom left, bottom right) with the black outline material.
-    pub fn gradient_text(&self, text: &str, at: Vec2, px: f32, gradient: [Color; 4]) {
-        let a = gradient[0].a;
-        let style = TmpStyle {
-            outline: Color::new(0.0, 0.0, 0.0, a),
-            outline_width: 0.25,
-            face_dilate: 0.2,
-            ratio_a: 0.8333,
-            ratio_c: 0.5104,
-            ..Default::default()
-        };
-        let (w, h) = (px * 8.0, px * 3.0);
-        self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: Some(gradient),
-            text,
-            rect: Rect::new(at.x - w / 2.0, at.y - h / 2.0, w, h),
-            size: px,
-            color: WHITE,
-            h_align: 2,
-            v_align: 512,
-            style: &style,
-            bold: false,
-            spacing: 0.0,
-        });
-    }
-
     /// An effect's world-space TextMeshPro (particles::WorldText) projected to `rect` (screen),
     /// `px` per em, in its gradient (or face colour) and TMP alignment, with the title font's
-    /// black outline as `gradient_text`.
+    /// black outline.
     pub fn effect_text(&self, text: &str, rect: Rect, px: f32, gradient: [Color; 4], h_align: u32, v_align: u32, outline: [f32; 4]) {
-        let a = gradient[0].a;
+        // (The letters' own alpha is on the outline too, in the shader: here as well it faded twice as fast as they did.)
         let style = TmpStyle {
-            outline: Color::new(outline[0], outline[1], outline[2], a),
+            outline: Color::new(outline[0], outline[1], outline[2], 1.0),
             outline_width: 0.25,
             face_dilate: 0.2,
             ratio_a: 0.8333,
@@ -1174,6 +1194,7 @@ impl Hud {
         self.coop_rejoining.draw(full, &mut ctx)
     }
 
+    /// Draws the HUD (shop, tower panel, top bar) and returns what was clicked.
     pub fn draw(&mut self, game: &Game, mut selected: Option<usize>, placing: Option<usize>, speed: u32, auto_start: bool) -> Vec<Action> {
         self.mod_ui.sync(game, selected, game.mod_view_slot());
         // (The co-op Disconnected popup over the match: nothing under it takes clicks.)
@@ -1212,13 +1233,15 @@ impl Hud {
         self.sandbox_resources(game,&mut out);
         self.cash_spent(game);
         let round = (game.round + 1).min(game.total_rounds());
-        let round_text=if game.sandbox||game.freeplay{round.to_string()}else{format!("{round}/{}",game.total_rounds())};
+        // RoundDisplay.OnUpdate (@0x180e34c80): a boss match shows the round alone, without the last one.
+        let round_text=if game.sandbox||game.freeplay||game.boss_game.is_some(){round.to_string()}else{format!("{round}/{}",game.total_rounds())};
         self.right.set_text("Anim/RoundPanel/RoundGroup/Round/Value", &round_text);
 
         // Shop: Go / fast-forward state, affordability, hovered tower name. Below 14:9 the game
         // shows ShopMenu4:3 (the bottom bar) instead of ShopMenu16:9.
         let shop_root = if l.bottom { SHOP_BOTTOM } else { SHOP };
         self.shop.set_active(SHOP, !l.bottom);
+        // SECTION: shop bar: shown, sandbox, animations
         self.shop.set_active(SHOP_BOTTOM, l.bottom);
         if self.shop_bottom != l.bottom {
             self.shop_bottom = l.bottom;
@@ -1312,6 +1335,7 @@ impl Hud {
                 self.press = Some(Press { start: m, from: self.scroll, dragging: false });
                 self.scroll_vel = 0.0;
             }
+            // SECTION: shop: pulling a tower to the map, scrolling
             if let Some(p) = self.press.as_mut() {
                 if is_mouse_button_down(MouseButton::Left) {
                     // (along, across) the scroll axis; pulling toward the map takes the tower.
@@ -1359,10 +1383,20 @@ impl Hud {
                 sorter.rt.pos.y = self.scroll;
             }
         }
+        // SECTION: shop: keys, clicks on a tower or power
         if let Some(def) = placing
             && let Some(i) = game.shop.iter().position(|it| it.id == game.tower_defs[def].0) {
                 self.shop_sel = i;
             }
+        // Selecting a placed tower picks its shop tile and title too, and they stay after it is let
+        // go (real 58.2 pictures; a hero who isn't in the shop leaves them as they were).
+        let picked = selected.and_then(|t| game.towers.get(t));
+        if picked.map(|t| t.id) != self.shop_from {
+            self.shop_from = picked.map(|t| t.id);
+            if let Some(i) = picked.and_then(|t| game.shop.iter().position(|it| it.id == game.tower_defs[t.def].0)) {
+                self.shop_sel = i;
+            }
+        }
         for (i, item) in game.shop.iter().enumerate() {
             let b = format!("{list}/Sorter/Tower{i}");
             // TowerPurchaseButton.Update: cost = UnityToSimulation.GetTowerCost (the difficulty's
@@ -1415,6 +1449,8 @@ impl Hud {
             out.push(Action::Go);
         }
         let powers_button=format!("{shop_root}/PowersButton");
+        // While the Powers menu is out, the button shows the way back to the monkeys.
+        self.shop.set_sprite(&powers_button, Some(if self.powers.open { "MonkeysBtn" } else { "PowersBtnSquare" }));
         if !game.sandbox && !(game.chimps() && !tray) && self.shop.clicked(if tray { &tb } else { &powers_button }) {
             // RightMenu.TogglePowersMenu's clickSound.
             crate::ui_sound::play("RightMenu.clickSound", 1.0, "RightMenu.TogglePowersMenu");
@@ -1440,6 +1476,7 @@ impl Hud {
         // Upgrade menu. (Geraldo's shop, when shown, lies over it: its buttons take no clicks.)
         crate::uitree::block_input(self.mod_ui.modal() || self.geraldo.covers(mouse_position().into())
             || self.spellbook.covers(mouse_position().into()));
+        // SECTION: tower panel (TSMThemeDefault): which tower, its theme
         let tw = selected.and_then(|t| game.towers.get(t).map(|tw| (t, tw)));
         self.tsm.active = tw.is_some();
         // MainHudRightAlign "OpenRight" state: the round panel slides left of an open menu.
@@ -1478,6 +1515,12 @@ impl Hud {
                 self.tsm.set_active(&format!("{th}/TSMCoopPlayerID/PlayerIcon{}", k + 1), owner.is_some_and(|(o, _)| o == k));
             }
             let not_mine = owner.is_some_and(|(_, mine)| !mine);
+            self.tower_ability_buttons(game, t, open_right, !not_mine, &mut out);
+            // Geraldo's Shop and Corvus's Spells stand on the panel's map side too.
+            if matches!(theme_id.as_str(), "Geraldo" | "Corvus")
+                && let Some(n) = self.tsm.find_mut(&format!("{}/TSMActionButton", theme_path(&theme_id))) {
+                    n.rt.pos.x = if open_right { -580.0 } else { 580.0 };
+                }
             match self.tower_key.take().filter(|_| !not_mine) {
                 Some(key @ (TowerKey::Special | TowerKey::Special2)) => {
                     let button = special_buttons(&theme_id, key == TowerKey::Special2)
@@ -1510,11 +1553,12 @@ impl Hud {
             // co-op player's shows theirs, and in co-op nobody has the pencil (`can_edit`).
             {
                 let hero = game.hero_def(tw.def).is_some();
-                let key = self.named.key(tw.id).filter(|k| crate::named_monkeys::is_base_key(k, name, hero)).map(str::to_owned);
-                let shown = key.as_deref().map(|k| match self.named.other_owner {
+                let key = self.named.key(tw.id).filter(|k| hero || crate::named_monkeys::is_base_key(k, name, hero)).map(str::to_owned);
+                // (A hero's banner shows its skin's name, with no pencil: real 58.2 pictures.)
+                let shown = key.as_deref().map(|k| if hero { k.to_owned() } else { match self.named.other_owner {
                     None => crate::local_profile::monkey_name_at(&self.named.root, k, &display),
                     Some(slot) => self.named.player_names.get(&slot).and_then(|n| n.get(k).cloned()).unwrap_or_else(|| display.clone()),
-                });
+                }});
                 let banner = format!("{th}/TSMNamedMonkeysInput");
                 self.tsm.set_active(&banner, shown.is_some());
                 // The banner lies exactly over TowerNameText (same rect in every theme): a named
@@ -1523,7 +1567,7 @@ impl Hud {
                 if let Some(shown) = &shown {
                     self.tsm.set_text(&format!("{banner}/Text"), shown);
                 }
-                let can_name = crate::named_monkeys::can_edit(key.as_deref(), self.named.other_owner, self.named.coop);
+                let can_name = !hero && crate::named_monkeys::can_edit(key.as_deref(), self.named.other_owner, self.named.coop);
                 self.tsm.set_active(&format!("{banner}/EditButton"), can_name);
                 if can_name && self.tsm.clicked(&format!("{banner}/EditButton"))
                     && let (Some(k), Some(current)) = (key.as_deref(), shown.as_deref()) {
@@ -1543,6 +1587,7 @@ impl Hud {
             self.tsm.set_text(&format!("{th}/{stats}/CashEarnt/CashText"), &(tw.cash_earned.floor() as i64).to_string());
             // Towers whose attacks have a single Target*Model (Tack Shooter) can't change mode.
             let modes = game.target_modes(t);
+            // SECTION: tower panel: targeting arrows, buttons of the theme
             let fixed = (modes.len() <= 1).then(|| modes.first().copied()).flatten();
             // A tower that only aims at a set point (Mortar) has the long "Set Target" button
             // instead of targeting arrows (TSMThemeMortarMonkey); the Dartling's "Locked" mode
@@ -1597,6 +1642,7 @@ impl Hud {
                     out.push(Action::RegrowPick);
                 }
             }
+            // SECTION: tower panel themes: Sniper's ammo, Monkey Ace, Monkey Sub
             // Sniper Monkey 040/050 (TSMThemeAmmoSwap.UpdateFromSimInfo @0x180b8c4b0):
             // AmmoSwapAbilityToggle stays hidden without the SniperAmmoSwapBehavior toggle sim info.
             if theme_id == "AmmoSwap" {
@@ -1619,9 +1665,23 @@ impl Hud {
                 self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo"), tw.cash_earned > 0.0);
                 self.tsm.set_active(&format!("{th}/BankDeposit"), false);
             }
-            if theme_id == "Geraldo" && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
-                let open = !self.geraldo.open;
-                self.geraldo.set_open(open);
+            // GeraldoShopContainer: while the shop is open its X stands where the Shop button was.
+            const SHOP: &str = "Ratio/Scaler/TowerElements/GeraldoShopContainer";
+            let shop_open = theme_id == "Geraldo" && self.geraldo.is_open();
+            self.tsm.set_active(SHOP, shop_open);
+            self.tsm.set_active(&format!("{SHOP}/CloseButtonContainer/CloseButtonAnimation/CloseButton"), shop_open);
+            if theme_id == "Geraldo" {
+                self.tsm.set_active(&format!("{th}/TSMActionButton"), !shop_open);
+                if let Some(n) = self.tsm.find_mut(&format!("{SHOP}/CloseButtonContainer")) {
+                    n.rt.pos.x = if open_right { -566.0 } else { 566.0 };
+                }
+                if shop_open {
+                    if self.tsm.clicked(&format!("{SHOP}/CloseButtonContainer/CloseButtonAnimation/CloseButton")) {
+                        self.geraldo.set_open(false);
+                    }
+                } else if self.tsm.clicked(&format!("{th}/TSMActionButton")) {
+                    self.geraldo.set_open(true);
+                }
             }
             // The camo priority toggle; HYPOTHESIS P-CAMOTICK: its cross shows while it's on.
             // Boomerang Monkey: TSMThemeAmbidextrousRangs.UpdateFromSimInfo (VERIFIED-DISASM
@@ -1801,6 +1861,7 @@ impl Hud {
                 }
                 self.tsm.set_text(&format!("{th}/TSMCounterContainer/Graveyard/GraveyardText"), &(pool as i32).to_string());
             }
+            // SECTION: tower panel: camo priority; Beast Handler's buttons
             // The camo priority toggle (some themes keep it in their button group): TSMThemeCamo and
             // the themes built on it show it only with "TargetCamo" sim info, which a
             // Target*PrioCamoModel gives.
@@ -1958,6 +2019,7 @@ impl Hud {
                 (_, _, 8) => "PortraitContainerSupport",
                 _ => "PortraitContainerPrimary",
             };
+            // SECTION: tower panel: portrait, name, pops
             self.tsm.set_sprite(&format!("{th}/BackgroundImage"), Some(frame));
             self.tsm.set_active(&format!("{th}/MonkeyImage"), portrait.is_some());
             if let Some(n) = self.tsm.find_mut(&format!("{th}/MonkeyImage")).and_then(|n| n.img.as_mut()) {
@@ -2030,6 +2092,7 @@ impl Hud {
                     }
                 }
             }
+            // SECTION: tower panel: upgrade paths, their prices and locks
             let mut owned_names: [Option<String>; 3] = [None, None, None];
             let mut first_names: [Option<String>; 3] = Default::default();
             for path in 0..3 {
@@ -2169,6 +2232,7 @@ impl Hud {
                     out.push(Action::Upgrade(path));
                 }
             }
+            // SECTION: tower panel: sell, statistics
             let sell = game.sale_value(t);
             self.tsm.set_text("Ratio/Scaler/TowerElements/SelectedTowerWorth/SellTxt", &money(sell));
             if self.tsm.clicked("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell") && !not_mine {
@@ -2202,10 +2266,8 @@ impl Hud {
             if self.info_open || popup.is_some() {
                 // InfoPanel sits beside the menu, on the map side.
                 if let Some(p) = self.tsm.find_mut(INFO) {
-                    let w = p.rt.size.x;
-                    p.rt.amin.x = if open_right { 0.0 } else { 1.0 };
-                    p.rt.amax.x = p.rt.amin.x;
-                    p.rt.pos.x = if open_right { -w / 2.0 } else { w / 2.0 };
+                    // (SlideInFromRight / SlideInFromLeft: InfoPanel's anchoredPosition.x.)
+                    p.rt.pos.x = if open_right { -1112.0 } else { 1112.0 };
                 }
                 // (TowerSelectionMenu.prefab advancedStatsData: each row's name key and icon.)
                 let sell = game.sale_value(t);
@@ -2295,6 +2357,7 @@ impl Hud {
                 }
             }
         }
+        // SECTION: mods' panel, start button, IMF Loan's debt, co-op
         let _ = auto_start;
 
         self.mod_ui.sync(game, selected, game.mod_view_slot());
@@ -2314,13 +2377,15 @@ impl Hud {
         }
         draw_tree(&mut self.left, map, &mut ctx);
         draw_tree(&mut self.right, map, &mut ctx);
-        self.boss.draw(game, map, &mut ctx);
+        self.boss.draw(game, placing.is_some(), map, &mut ctx);
         draw_tree(&mut self.shop, full, &mut ctx);
         self.draw_geraldo(game, selected, canvas.y, s, &mut out);
         self.draw_spellbook(game, selected, canvas.y, s, &mut out);
         // BloonMenu.ShowHideExternal listens to placement-blocking UI, not TSM side.
         crate::uitree::block_input(self.mod_ui.modal());
         self.draw_sandbox(game, full, canvas.y, s, placing.is_some(), &mut out);
+        // (InGame's order of its canvases: BlackBars after the tower panel, shop and bloon menu, before the Powers and boss ones.)
+        self.draw_black_bars(&l, |b| b != "BlackBarL");
         self.draw_powers(game, full, canvas.y, s, l.bottom, &mut out);
         self.mod_ui.set_tray_open(tray && self.powers.tray_area.is_some());
         {
@@ -2328,6 +2393,8 @@ impl Hud {
             self.helper.draw(full, &mut ctx);
         }
         if !self.review {self.draw_abilities(game, &mut out);}
+        // (Over the abilities slid away to the left.)
+        self.draw_black_bars(&l, |b| b == "BlackBarL");
         self.draw_temple(full, canvas.y, s, &mut out);
         self.draw_set_value(full, canvas.y, s, &mut out);
         // The Named Monkey's SetNamePopup over everything (modal: other HUD actions this frame are

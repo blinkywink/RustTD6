@@ -27,12 +27,18 @@ def digest(path):
 
 def slots(meta):
     """Only fields read as texture paths by Model/AnimModel; never names/text."""
-    for part in meta.get("parts", []):
+    # (`materials`: rig.json, the bodies a boss swaps in; left out, they lost their files and drew white.)
+    for part in [*meta.get("parts", []), *meta.get("materials", [])]:
         if isinstance(part.get("texture"), str):
             yield part, "texture"
         for texture in part.get("props", {}).get("textures", {}).values():
             if isinstance(texture, dict) and isinstance(texture.get("file"), str):
                 yield texture, "file"
+
+
+def documents(root):
+    """Every file that names model textures: a model's meta.json, a rigged one's rig.json."""
+    return sorted(p for p in root.rglob("*.json") if p.name in ("meta.json", "rig.json"))
 
 
 _resolved = {}
@@ -82,7 +88,7 @@ def compact(models):
     if shared.is_symlink() or os.path.isjunction(shared):
         raise ValueError("refusing linked shared directory")
     docs, refs = {}, defaultdict(list)
-    for meta_path in sorted(root.rglob("meta.json")):
+    for meta_path in documents(root):
         if meta_path.is_symlink():
             raise ValueError("refusing linked model metadata")
         stamp = signature(meta_path)
@@ -140,7 +146,7 @@ def compact(models):
 
     # Re-read current metadata so any still-referenced original is retained.
     live = set()
-    for path in root.rglob("meta.json"):
+    for path in documents(root):
         for obj, key in slots(json.loads(path.read_bytes())):
             live.add(texture_path(root, path.parent, obj[key]))
     for path in sorted(removable):

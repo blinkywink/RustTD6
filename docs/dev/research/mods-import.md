@@ -478,6 +478,10 @@ Modded recordings (2026-12-17, btd6mod_{gsc_village_dart,cbt_dart_strong,gxe_red
   sim effect (TLE ASB VUY VRS GSP AXG APG BGY VUA BOH BWL VPU SBP GBT XMC BGD SVM TLF GYY HGV; family copies
   placed by `<rootId>_<base>`). Display-only imports not recorded: ACR BLM CRY GBU GTO HKF HTY VAF VVU. No
   imported mod uses Inc / Mul on a bloon's speed or health, so the postMode Mul / Inc case stays untested.
+- 2026-12-26, 58.2, build ac98f0fba, data 172: 23 of the 24 btd6mod_* MATCH (VUY too), BOH differs from rt 4 (P-PTRTHROWHOLD written). The 4 save_mod_*
+  and the 3 custommap_zmywrov_* MATCH too. All need files beside the data folder, else train.sh reports NO RESULT: `btd6_mods/` (compare.sh finds it;
+  a fresh `official_mods.py import` of research/realmods, 14 minutes, 33 imported, 8 refused; an import of 2026-12-03 gave 12 false differences)
+  and `maps_btd6_community/<CODE>.json` (only ZMYWROV is still here; ZFGTGVP, ZFMCVXR, ZFUYDAD and ZMLHHVA must be downloaded again).
 - Results of the 20 (2026-12-17). MATCH: TLE (its scenario now stops at frame 1420, before the first new
   DynamiteBloon; its first-sight popup paused the game, "stuck" at 1427), ASB APG AXG BGD BGY BWL GBT GYY HGV SBP
   SVM TLF VRS VUA XMC, and the 4 earlier. Fixes: ATTACK_MODEL had the wrong namespace (it's

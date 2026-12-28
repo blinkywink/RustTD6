@@ -331,7 +331,7 @@ fn a_popup_or_an_open_dropdown_has_the_hand_to_itself() {
 /// Popups dim the screen behind them. Each says that nothing behind takes a click now, or is no popup.
 #[test]
 fn everything_that_dims_the_screen_is_a_curtain() {
-    const NO_POPUP: [(&str, usize); 2] = [("mod_editor.rs", 1), ("startup.rs", 0)];
+    const NO_POPUP: [(&str, usize); 3] = [("mod_editor.rs", 1), ("startup.rs", 0), ("boss_world.rs", 1)];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut seen = 0;
     for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {

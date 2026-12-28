@@ -4,6 +4,7 @@ import platform
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -30,6 +31,17 @@ class BootstrapTests(unittest.TestCase):
             self.assertTrue(platform.win32_ver()[1])
             self.assertEqual(sys.path[0], str(HOOK.parent / "assets"))
         self.assertEqual(sys.path, before)
+
+    def test_hook_is_a_pth_module_not_a_second_sitecustomize(self):
+        sys.path.insert(0, str(HOOK.parent))
+        try:
+            import extract_all
+        finally:
+            sys.path.remove(str(HOOK.parent))
+        with tempfile.TemporaryDirectory() as site:
+            extract_all.install_hook(HOOK.parents[1], site)
+            self.assertEqual(sorted(os.listdir(site)), ["rrbtd6_hook.pth", "rrbtd6_hook.py"])
+            self.assertEqual(Path(site, "rrbtd6_hook.pth").read_text(), "import rrbtd6_hook\n")
 
     def test_isolated_helpers_are_available_without_adding_working_directory(self):
         before = sys.path[:]

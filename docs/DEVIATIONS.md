@@ -31,8 +31,9 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
   BTD6's own **Boss Challenge** mode: any boss the install has (not Diamondback yet) on any map,
   Normal or Elite, alone or in co-op, with BTD6's generated rules. A cached live boss event shows
   its own button there and opens in its Event mode (its boss can't be challenged, as in BTD6).
-  Battle Mode, records and leaderboards have no service here. The last boss and map are kept for
-  the session only.
+  Map Records, Battle Mode, Display in Game and Hide Defeated work as in BTD6 and are kept in the
+  player's own save; a match with mods writes no record. Left out: the leaderboards and the ranked
+  boss events, which need Ninja Kiwi's service.
 - **Mods button** (with Show Mods Button, off by default; 2026-12-23) sits in the bottom-right
   corner and opens the game's Mod Manager. RustTD6's own mods are found, added and updated in the
   Content Browser's **RustTD6 Mods** tab (where BTD6 has Odysseys, which RustTD6 doesn't have).
@@ -156,8 +157,11 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
 - **Rejoin:** answering No keeps a **Rejoin Co-op** card on the Social screen.
 - **Waiting for a returning player:** while the match stands still for one, the others read "Waiting for
   <name> to catch up..." (our own text). Too slow, and the match goes on without them until they keep up.
-- **Lobby rows:** Difficulty, Game Mode, **Powers** (All, None, Farmer & Tech Bot) and **Monkey
-  Knowledge** (All, None). Powers in co-op are infinite and cost nobody's inventory.
+- **Lobby rows:** Difficulty, Game Mode, **Powers** and **Monkey Knowledge** (All, None). Powers is
+  Simple (the default: Banana Farmer, Tech Bot and their Pro versions), All Powers, Powers + Insta Monkeys
+  or None. They are infinite in co-op and cost nobody's inventory; each player places the Insta Monkeys they
+  have collected (2026-12-26, owner).
+- **Freeplay after a win** doesn't wait for a player whose game is gone (a won match can't be rejoined).
 - **Custom Rules** (the lobby's Mods button): the host uses the game's Challenge Editor; guests
   view it (2026-11-30, 2026-12-22 layout kept).
 - **Room mods:** the host picks them and they apply to everyone. Guests are asked to Download or
@@ -182,7 +186,8 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
   single player except CHIMPS (2026-12-18). The RustTD6 Utility cheats mod is gone.
 - **Powers:** buying is free and adds one; using one takes it.
 - **Trophy Store:** nothing is priced, limited or hidden.
-- **Insta Monkeys** are earned and collected but can't be placed.
+- **Insta Monkeys:** one collected is there for good: placing it doesn't use it up, so the menu in a
+  match shows no count (2026-12-26, owner). Earning them, their rules and the modes without them are BTD6's.
 - **Custom profile picture and banner** from your own image file (2026-12-16, owner's request).
   Co-op players see them.
 - **Profile stats:** Overall Stats only (no Main Game / Rogue / Frontier list).

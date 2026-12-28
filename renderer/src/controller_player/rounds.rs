@@ -78,7 +78,7 @@ impl Round {
             selected: None, placing: None, aiming: None, bar: Vec::new(), scrolled: 0.0, marked: 0, menu: false, slots: 9, rolled: 0.0, wheel: 0.0, rock: None, cleared: false, ask: false, answer: None, walker: None, pressed: None,
             used: vec![], aimed: vec![], upgraded: vec![], sold: vec![], small: vec![], lying: 0, other: 0 }
     }
-    fn field(&self) -> Field<'_> { Field { game: &self.game, hud: None, coop: None, cam: Some(&self.cam), flat: &self.flat, size: self.size, selected: self.selected, placing: self.placing, aiming: self.aiming.is_some(), popup: false } }
+    fn field(&self) -> Field<'_> { Field { game: &self.game, hud: None, coop: None, cam: Some(&self.cam), flat: &self.flat, size: self.size, selected: self.selected, placing: self.placing, placing_insta: None, aiming: self.aiming.is_some(), popup: false } }
     pub fn screen(&self, p: [f32; 2]) -> Vec2 { crate::render3d::to_screen(&self.cam, [p[0], 0.0, p[1]], self.size.x, self.size.y) }
     pub fn ground(&self, at: Vec2) -> Option<[f32; 2]> { crate::render3d::pick_ground(&self.cam, at, self.size.x, self.size.y) }
     /// Pixels a map unit is wide.

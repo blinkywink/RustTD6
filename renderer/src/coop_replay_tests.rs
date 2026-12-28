@@ -212,7 +212,7 @@ fn a_long_three_player_match_never_diverges(){
 fn a_boss_the_host_picks_plays_alike_on_every_guest(){
     use rrbtd6_coop::{Challenge,ChallengeBoss,Room,Settings};
     let root=std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted"));
-    let rules=Challenge{boss:Some(ChallengeBoss{family:"Bloonarius".into(),elite:true,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec()}),..Default::default()};
+    let rules=Challenge{boss:Some(ChallengeBoss{family:"Bloonarius".into(),elite:true,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec(),..Default::default()}),..Default::default()};
     let room=Room{revision:1,settings:Settings{challenge:Some(rules),..Default::default()},players:Vec::new(),mods:Vec::new()};
     let guest_room:Room=serde_json::from_slice(&serde_json::to_vec(&room).unwrap()).unwrap();
     let boss=|r:&Room|crate::boss_event::from_rules(&root,r.settings.challenge.as_ref().unwrap()).expect("the data has Bloonarius");

@@ -28,7 +28,7 @@ use crate::render3d::Model;
 use macroquad::prelude::*;
 use std::path::Path;
 
-struct Skin { mesh: usize, vertices: Vec<SkinVertex>, bones: Vec<usize>, binds: Vec<Mat4>, matrices: Vec<Mat4> }
+struct Skin { hull: Option<Hull>, mesh: usize, vertices: Vec<SkinVertex>, bones: Vec<usize>, binds: Vec<Mat4>, matrices: Vec<Mat4> }
 struct Clip {
     data: SkinData,
     parent: Mat4,
@@ -46,16 +46,70 @@ struct Clip {
     active: Vec<bool>,
     /// The parts this rig hid last frame.
     hid: Vec<usize>,
+    /// The boss scenes' scripts moving a node (boss_world.rs): (node, script).
+    scripts: Vec<(usize, Script)>,
+    /// Outlines of rigid parts: (hull, its part, node, rest normals).
+    rigid_hulls: Vec<(usize, usize, usize, Vec<Vec3>)>,
     /// Material curves: (node, property, component, the parts' scene values).
     mats: Vec<(usize, String, i32, Vec<MatTarget>)>,
+    /// What each of `mats` is now (None: the scene's own).
+    mat_values: Vec<Option<f32>>,
     /// A sold rig: its root's scene path and its parent in the root's space.
     sold: Option<(String, Mat4)>,
     /// A sold rig playing: the clock it started at.
     started: Option<f32>,
 }
+/// world.json's scripts (tools/assets/export_boss_worlds.py): "spin" CustomRotationSimple.Update
+/// (@0x18051cab0), "turn" CustomRotationAnimator (@0x180522600), "move" CustomMoveAnimator
+/// (@0x18051c2a0); "scroll" is boss_world.rs's.
+#[derive(serde::Deserialize, Clone)]
+pub struct Script {
+    pub kind: String, pub path: String,
+    #[serde(default)] pub speed: f32,
+    #[serde(default)] pub axis: [f32; 3],
+    #[serde(default)] pub range: [f32; 2],
+    #[serde(default)] curve: Vec<[f32; 4]>,
+    #[serde(default)] duration: f32,
+    #[serde(default, rename = "loop")] looped: bool,
+    #[serde(default)] rotations: f32,
+    #[serde(default)] angle: f32,
+    #[serde(default)] start: [f32; 3],
+    #[serde(default)] end: [f32; 3],
+}
+impl Script {
+    /// The node's local rotation or position `time` seconds in.
+    fn pose(&self, home: Vec3, time: f32) -> (Option<Quat>, Option<Vec3>) {
+        let axis = Vec3::from_array(self.axis).normalize_or(Vec3::Y);
+        if self.kind == "spin" {
+            return (Some(Quat::from_axis_angle(axis, (time * self.speed * 360.0).rem_euclid(360.0).to_radians())), None);
+        }
+        let e = time * self.speed / self.duration.max(1e-6);
+        let v = crate::particles::eval_keys(&self.curve, if self.looped { e.rem_euclid(1.0) } else { e.min(1.0) });
+        match self.kind.as_str() {
+            "turn" => (Some(Quat::from_axis_angle(axis, (v * self.rotations * 360.0 + self.angle).to_radians())), None),
+            "move" => (None, Some(home + Vec3::from_array(self.start).lerp(Vec3::from_array(self.end), v.clamp(0.0, 1.0)))),
+            _ => (None, None),
+        }
+    }
+}
 /// A material curve's part with its scene value: a translated shader's property, or a plain
 /// part's vertex colour component (per vertex).
-enum MatTarget { Fx(usize, f32), Vertex(usize, Vec<u8>) }
+/// or a Gradient_3Color part's ramp.
+enum MatTarget { Fx(usize, f32), Vertex(usize, Vec<u8>), Grad(usize, f32) }
+
+/// The component of a Gradient_3Color ramp a material curve sets.
+fn grad_value<'a>(g: &'a mut crate::render3d::Grad, prop: &str, comp: i32) -> Option<&'a mut f32> {
+    let c = usize::try_from(comp).ok().filter(|c| *c < 4);
+    match (prop, c) {
+        ("_ColorBot", Some(c)) => Some(&mut g.bot.as_mut()[c]),
+        ("_ColorMid", Some(c)) => Some(&mut g.mid.as_mut()[c]),
+        ("_ColorTop", Some(c)) => Some(&mut g.top.as_mut()[c]),
+        ("_Middle", None) => Some(&mut g.middle),
+        _ => None,
+    }
+}
+/// A skinned part's outline (render3d hulls): its rest normals, to turn with the bones.
+struct Hull { index: usize, normals: Vec<Vec3>, inverse_rest: Vec<Mat4> }
 
 /// The value of a generic channel (attribute 5 / 6, or 7 with `prop` / `comp`) among `channels`.
 fn generic(channels: &[Channels], attribute: u32, prop: Option<&str>, comp: i32, time: f32) -> Option<f32> {
@@ -281,6 +335,7 @@ fn trs(node: &RigidNodeData, channels: &[Channels], time: f32) -> (Vec3, Quat, V
 }
 
 impl MapMotion {
+    /// Loads a map's moving parts (motion.json) and their animation controllers.
     pub fn load(dir: &Path, model: &Model) -> Option<Self> {
         let text = crate::packed::read_to_string(&dir.join("motion.json")).ok()?;
         let entries: Vec<SkinData> = serde_json::from_str(&text).ok()?;
@@ -290,6 +345,7 @@ impl MapMotion {
         solds.resize_with(entries.len(), || None);
         let mut skinned = std::collections::HashSet::new();
         let mut clips = Vec::new();
+        let switches = entries.iter().any(|e| e.rig.nodes.iter().any(|n| n.inactive));
         for ((data, controller), sold) in entries.into_iter().zip(controllers).zip(solds) {
             let mut slots = std::collections::HashMap::<String, usize>::new();
             let mut skins = Vec::new();
@@ -312,7 +368,12 @@ impl MapMotion {
                     SkinVertex { position: Vec3::from_array(*p), weights, indices }
                 }).collect();
                 skinned.insert(mesh);
-                skins.push(Skin { mesh, vertices, bones: part.bones[..used].to_vec(), binds: part.binds.iter().map(Mat4::from_cols_array).collect(),
+                let rest = |b: usize| Mat4::from_cols_array(&data.rig.nodes[b].rest);
+                let hull = model.hulls.iter().position(|h| h.0 == mesh).map(|index| Hull {
+                    index, normals: model.hulls[index].1.vertices.iter().map(|v| v.normal.truncate()).collect(),
+                    inverse_rest: part.bones[..used].iter().zip(&part.binds).map(|(&b, bind)| (Mat4::from_scale(vec3(1.0, 1.0, -1.0)) * rest(b) * Mat4::from_cols_array(bind)).inverse()).collect(),
+                });
+                skins.push(Skin { hull, mesh, vertices, bones: part.bones[..used].to_vec(), binds: part.binds.iter().map(Mat4::from_cols_array).collect(),
                     matrices: vec![Mat4::IDENTITY; used] });
             }
             let speed = data.speed_range.map_or(data.rig.speed, |[lo, hi]| macroquad::rand::gen_range(lo, hi));
@@ -336,6 +397,10 @@ impl MapMotion {
             }
             for (i, prop, comp, targets) in &mut mats {
                 for part in model.parts_at_path(&data.rig.nodes[*i].path) {
+                    if let Some(v) = model.grads[part].clone().as_mut().and_then(|g| grad_value(g, prop, *comp)) {
+                        targets.push(MatTarget::Grad(part, *v));
+                        continue;
+                    }
                     let c = (*comp).clamp(0, 3) as usize;
                     if let Some(fx) = &model.fx[part] {
                         if let Some(v) = fx.prop(prop, *comp) {
@@ -347,9 +412,13 @@ impl MapMotion {
                 }
             }
             // (A nested rig follows its enclosing node's active too.)
-            let shown = if toggles || data.within.is_some() { data.rig.nodes.iter().map(|n| model.parts_at_path(&n.path)).collect() } else { Vec::new() };
+            let shown = if toggles || data.rig.nodes.iter().any(|n| n.inactive) || data.within.is_some() { data.rig.nodes.iter().map(|n| model.parts_at_path(&n.path)).collect() } else { Vec::new() };
+            // (Parts whose object starts inactive are hidden from the start, for a clip to show.)
+            let hid = if sold.is_none() && switches {
+                shown.iter().flatten().copied().filter(|&p| model.starts_hidden(p)).collect()
+            } else { Vec::new() };
             clips.push(Clip {
-                shown, mats, active: vec![true; data.rig.nodes.len()], hid: Vec::new(),
+                scripts: Vec::new(), rigid_hulls: Vec::new(), shown, mat_values: vec![None; mats.len()], mats, active: vec![true; data.rig.nodes.len()], hid,
                 sold: sold.map(|s| (s.path, Mat4::from_cols_array(&s.below))), started: None,
                 driver,
                 parent: Mat4::from_cols_array(&data.rig.parent),
@@ -362,6 +431,9 @@ impl MapMotion {
         for clip in &mut clips {
             clip.rigid = clip.data.rig.nodes.iter().map(|n| model.parts_at_path(&n.path).into_iter().filter(|i| !skinned.contains(i))
                 .map(|i| (i, model.parts[i].vertices.iter().map(|v| v.position).collect())).collect()).collect();
+            clip.rigid_hulls = clip.rigid.iter().enumerate().flat_map(|(n, r)| r.iter().map(move |(p, _)| (*p, n)))
+                .filter_map(|(p, n)| model.hulls.iter().position(|h| h.0 == p).map(|h| (h, p, n, model.hulls[h].1.vertices.iter().map(|v| v.normal.truncate()).collect())))
+                .collect();
         }
         if std::env::var_os("RRBTD6_TIMING").is_some() {
             eprintln!("map motion: {} clips, {} rigid parts, {} skinned parts", clips.len(),
@@ -420,6 +492,48 @@ impl MapMotion {
         }
     }
 
+    /// Lets `script` move its node, unless an Animator's clip does the same (it writes later in the
+    /// frame, every state's bound values).
+    pub fn add_script(&mut self, script: &Script) {
+        for c in &mut self.clips {
+            let Some(i) = c.data.rig.nodes.iter().position(|n| n.path == script.path) else { continue };
+            let turns = script.kind != "move";
+            let bound = |chs: &[Channels]| chs.iter().any(|ch| if turns { matches!(ch.attribute, 2 | 4) } else { ch.attribute == 1 });
+            if !bound(&c.data.rig.nodes[i].channels) && !c.driver.as_ref().is_some_and(|d| d.channels.iter().any(|x| bound(&x[i]))) {
+                c.scripts.push((i, script.clone()));
+            }
+        }
+    }
+
+    /// Animator.SetInteger / SetFloat on the driven Animator at `path`.
+    pub fn set_param(&mut self, path: &str, name: &str, value: f32) {
+        for c in &mut self.clips {
+            let Some(d) = c.driver.as_mut().filter(|_| c.data.rig.nodes.first().is_some_and(|n| n.path == path)) else { continue };
+            for (i, p) in d.data.params.iter().enumerate() {
+                if p.0 == name { d.params[i] = value; }
+            }
+        }
+    }
+
+    /// The node at scene path `path`: its world matrix (Unity) and whether it is active.
+    pub fn node(&self, path: &str) -> Option<(Mat4, bool)> {
+        self.clips.iter().rev().find_map(|c| {
+            let i = c.data.rig.nodes.iter().position(|n| n.path == path)?;
+            Some((c.worlds[i], c.active.get(i).copied().unwrap_or(true)))
+        })
+    }
+
+    /// The four channels of `prop` that a clip sets on the renderer at `path` now.
+    pub fn colour(&self, path: &str, prop: &str) -> [Option<f32>; 4] {
+        let mut out = [None; 4];
+        for c in &self.clips {
+            for ((i, p, comp, _), v) in c.mats.iter().zip(&c.mat_values) {
+                if p == prop && (0..4).contains(comp) && v.is_some() && c.data.rig.nodes[*i].path == path { out[*comp as usize] = *v; }
+            }
+        }
+        out
+    }
+
     /// The state each driven Animator at `path` is in (tests, RRBTD6_AUTOTEST notes).
     pub fn state_of(&self, path: &str) -> Option<&str> {
         self.clips.iter().filter(|c| c.data.rig.nodes.first().is_some_and(|n| n.path == path))
@@ -449,6 +563,11 @@ impl MapMotion {
             }
             for (i, node) in rig.nodes.iter().enumerate() {
                 let local = match &clip.driver { Some(d) => d.local(node, i), None => local_pose(node, t) };
+                let local = clip.scripts.iter().filter(|s| s.0 == i).fold(local, |local, (_, s)| {
+                    let (scale, r, p) = local.to_scale_rotation_translation();
+                    let (turn, place) = s.pose(Vec3::from_array(node.position), time);
+                    Mat4::from_scale_rotation_translation(scale, turn.unwrap_or(r), place.unwrap_or(p))
+                });
                 clip.worlds[i] = node.parent.and_then(|p| clip.worlds.get(p).copied()).unwrap_or(parent) * local;
                 if clip.rigid[i].is_empty() { continue; }
                 let matrix = reflection * clip.worlds[i] * clip.inverse_rest[i] * reflection;
@@ -458,10 +577,27 @@ impl MapMotion {
                     }
                 }
             }
+            for (h, part, n, normals) in &clip.rigid_hulls {
+                let matrix = reflection * clip.worlds[*n] * clip.inverse_rest[*n] * reflection;
+                let posed = &model.parts[*part].vertices;
+                for ((v, p), normal) in model.hulls[*h].1.vertices.iter_mut().zip(posed).zip(normals) {
+                    v.position = p.position;
+                    v.normal = matrix.transform_vector3(*normal).normalize_or_zero().extend(v.normal.w);
+                }
+            }
             for skin in &mut clip.skins {
                 for (i, m) in skin.matrices.iter_mut().enumerate() { *m = reflection * clip.worlds[skin.bones[i]] * skin.binds[i]; }
                 for (vertex, source) in model.parts[skin.mesh].vertices.iter_mut().zip(&skin.vertices) {
                     vertex.position = skin_position(source, &skin.matrices);
+                }
+                if let Some(h) = &skin.hull {
+                    let turn: Vec<Mat4> = skin.matrices.iter().zip(&h.inverse_rest).map(|(m, r)| *m * *r).collect();
+                    let posed = &model.parts[skin.mesh].vertices;
+                    for (((v, p), n), s) in model.hulls[h.index].1.vertices.iter_mut().zip(posed).zip(&h.normals).zip(&skin.vertices) {
+                        v.position = p.position;
+                        let n: Vec3 = s.indices.iter().zip(&s.weights).map(|(&i, &w)| turn[i].transform_vector3(*n) * w).sum();
+                        v.normal = n.normalize_or_zero().extend(v.normal.w);
+                    }
                 }
             }
             let value = |clip: &Clip, i: usize, attribute: u32, prop: Option<&str>, comp: i32, default: Option<f32>| match &clip.driver {
@@ -476,7 +612,7 @@ impl MapMotion {
                 let mut hide = Vec::new();
                 for (i, node) in clip.data.rig.nodes.iter().enumerate() {
                     let up = node.parent.and_then(|p| active.get(p).copied()).unwrap_or(outer);
-                    active[i] = up && value(clip, i, 5, None, 0, Some(1.0)).is_none_or(|v| v > 0.5);
+                    active[i] = up && value(clip, i, 5, None, 0, Some(if node.inactive { 0.0 } else { 1.0 })).map_or(!node.inactive, |v| v > 0.5);
                     if !active[i] || value(clip, i, 6, None, 0, Some(1.0)).is_some_and(|v| v <= 0.5) {
                         hide.extend_from_slice(&clip.shown[i]);
                     }
@@ -491,11 +627,17 @@ impl MapMotion {
             }
             // Material curves.
             let clip = &self.clips[c];
+            let mut now = Vec::with_capacity(clip.mats.len());
             for (i, prop, comp, targets) in &clip.mats {
                 let v = value(clip, *i, 7, Some(prop), *comp, None);
+                now.push(v);
                 for target in targets {
                     match target {
                         MatTarget::Fx(part, scene) => if let Some(fx) = &model.fx[*part] { fx.set_prop(prop, *comp, v.unwrap_or(*scene)); },
+                        MatTarget::Grad(part, scene) => if let Some(x) = model.grads[*part].as_mut().and_then(|g| grad_value(g, prop, *comp)) {
+                            *x = v.unwrap_or(*scene);
+                            if prop == "_Middle" { *x = x.clamp(1e-3, 1.0 - 1e-3); }
+                        },
                         MatTarget::Vertex(part, scene) => {
                             let k = (*comp).clamp(0, 3) as usize;
                             for (vertex, s) in model.parts[*part].vertices.iter_mut().zip(scene) {
@@ -505,6 +647,7 @@ impl MapMotion {
                     }
                 }
             }
+            self.clips[c].mat_values = now;
         }
     }
 }

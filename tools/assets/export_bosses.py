@@ -24,14 +24,13 @@ MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon")
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants"}
 # Version of how a boss model folder is exported (written into its meta.json as "boss_export"); a
 # folder with an older or no version is exported again. 2: boss shaders translated (Phayze, Lych, Vortex).
-BOSS_EXPORT = 2
+BOSS_EXPORT = 5  # 5: material curves (Bloonarius' fog), mirrored parts keep their winding; 4: their own overlays (fire, glue, stuns), nested Animators, turning parts; 3: every boss with its rig (export_boss_rig.py)
 
 
-def current(folder, family):
-    """Exported as the current version needs (no "boss_export" is version 1; only these families' materials changed in 2)."""
-    need = BOSS_EXPORT if family in ("Phayze", "Lych", "Vortex") else 1
+def current(folder):
+    """Exported as the current version needs (no "boss_export" is version 1)."""
     try:
-        return json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("boss_export", 1) >= need
+        return json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("boss_export", 1) >= BOSS_EXPORT
     except (OSError, ValueError):
         return False
 
@@ -95,6 +94,8 @@ def main():
             # (Their stats are in game.json's bloons too; this keeps the behaviour models.)
             # ("model": its display prefab = the folder in models/extra; drawn by main.rs.)
             minions[name] = {"baseId": f.get("baseId"), "model": prefabs.get(f.get("display"), "").removesuffix(".prefab"),
+                             "damage_models": [{"model": prefabs.get(x["displayPath"], x["displayPath"]).removesuffix(".prefab"), "health": x["healthPercent"]}
+                                               for x in plain(f.get("damageDisplayStates")) or [] if x and x.get("displayPath")],
                              "health": f.get("maxHealth"), "speed": f.get("speed"),
                              "radius": f.get("radius"), "tags": plain(f.get("tags")) or [],
                              "behaviors": [b for b in plain(f.get("behaviors")) or []
@@ -128,7 +129,7 @@ def main():
             print("no prefab", prefab, flush=True)
             continue
         out = ROOT / "models/bosses" / boss["model"]
-        stale = (out / "meta.json").exists() and not current(out, boss["family"])
+        stale = (out / "meta.json").exists() and not current(out)
         if stale or not (out / "meta.json").exists():
             # (Its bundle by the container index: 58.0 moved some tiers to asset_library.)
             # An out-of-date folder (older BOSS_EXPORT) is exported again beside it and swapped in
@@ -136,7 +137,21 @@ def main():
             target = out.with_name(out.name + ".new") if stale else out
             shutil.rmtree(target, ignore_errors=True)
             jobs.append([str(target), paths[prefab].rsplit("_", 1)[0], prefab])
+    # The minions' displays and their damage stages, with their Animators (a tombstone rises, a mini Lych has a boss's layers).
+    by_name = {}
+    for p in paths:
+        if "/Bloons/Graphics/Prefabs" in p or "/BossBloons/" in p:
+            by_name.setdefault(p.rsplit("/", 1)[-1].removesuffix(".prefab"), p)
+    for name in sorted({n for m in minions.values() for n in [m["model"], *(d["model"] for d in m["damage_models"])] if n}):
+        if (only and only not in name) or name not in by_name:
+            continue
+        out = ROOT / "models/extra" / name
+        if not (out / "meta.json").exists() or not current(out):
+            target = out.with_name(out.name + ".new") if out.exists() else out
+            shutil.rmtree(target, ignore_errors=True)
+            jobs.append([str(target), paths[by_name[name]].rsplit("_", 1)[0], by_name[name]])
     if jobs:
+        os.environ["RRBTD6_ANIM_RIG"] = "1"  # (the workers': export_animated.RIG)
         run(sys.argv[1], jobs)
         for job in jobs:
             done = Path(job[0])

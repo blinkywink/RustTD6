@@ -8,6 +8,11 @@ from bisect import bisect_right
 import numpy as np
 
 
+# Key times are float32: 20 / 60 is a hair under the key at 20 frames (0.33333334), so a stepped curve (m_IsActive, a colour) changed a
+# frame late where the clip is sampled every 1/60 s (the Mortar's muzzle shell: gone at 20, real vb_MortarMonkey_050).
+KEY_MARGIN = 1e-5
+
+
 class Clip:
     def __init__(self, t):
         self.name = t["m_Name"]
@@ -16,6 +21,7 @@ class Clip:
         self.start, self.stop = mc["m_StartTime"], mc["m_StopTime"]
         self.loop = bool(mc["m_LoopTime"])
         self.events = [(e["time"], e["functionName"]) for e in t.get("m_Events", [])]
+        self.event_names = {e["data"] for e in t.get("m_Events", []) if e["functionName"] == "EnableObject"}
         sc = c["m_StreamedClip"]
         self.n_streamed = sc["curveCount"]
         # PPtr curves (sprite swaps): stepped keys in the streamed data after its curveCount float
@@ -65,14 +71,14 @@ class Clip:
     def _curve(self, keys, times, t):
         v = 0.0
         if times is not None and t == t:
-            index = bisect_right(times, t) - 1
+            index = bisect_right(times, t + KEY_MARGIN) - 1
             if index >= 0:
                 k = keys[index]
                 dt = t - k[0]
                 v = ((k[1] * dt + k[2]) * dt + k[3]) * dt + k[4]
         else:
             for k in keys:
-                if k[0] <= t:
+                if k[0] <= t + KEY_MARGIN:
                     dt = t - k[0]
                     v = ((k[1] * dt + k[2]) * dt + k[3]) * dt + k[4]
                 else:
@@ -84,7 +90,7 @@ class Clip:
         for keys, times in zip(self.keys[:self.n_streamed], self.key_times[:self.n_streamed]):
             v = 0.0
             if times is not None and t == t:
-                index = bisect_right(times, t) - 1
+                index = bisect_right(times, t + KEY_MARGIN) - 1
                 if index >= 0:
                     k = keys[index]
                     dt = t - k[0]
@@ -92,7 +98,7 @@ class Clip:
             else:
                 # Preserve the original first-greater-key behavior for nonmonotonic data.
                 for k in keys:
-                    if k[0] <= t:
+                    if k[0] <= t + KEY_MARGIN:
                         dt = t - k[0]
                         v = ((k[1] * dt + k[2]) * dt + k[3]) * dt + k[4]
                     else:

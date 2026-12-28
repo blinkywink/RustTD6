@@ -144,6 +144,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // SimRecorder save_exit + save_continue (saved_games.rs check): the game left at a frame and
     // came back from its map save; the frame the loaded game's F lines start at (its time goes back).
     let mut save_continue = false;
+    // SECTION: lines of the recording: what is read from them, start values
     let mut save_start_round = false;
     // SimRecorder's `# golden` (GameModel.goldenBloonActive), or, in older recordings, its
     // buffered GoldenBloonManager.Init draws (`RES r 20 30 ...`).
@@ -207,6 +208,10 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // SimRecorder's `# sell k frame`: the k-th placed non-sub tower sold after that frame.
     let mut sells_in: Vec<(usize, usize)> = Vec::new();
     let mut sell_list: Vec<u64> = Vec::new();
+    // P-TOWERNUMBERS: the game's tower list by the TD lines, (frame, ids) where it changes, and the game's ids of our towers.
+    let mut td_lists: Vec<(usize, Vec<u64>)> = Vec::new();
+    let mut td_now: Vec<u64> = Vec::new();
+    let mut td_ids: Vec<(u64, u64)> = Vec::new();
     // SimRecorder's `# tability k model frame force ok` (TowerSpec.abilities): the k-th placed
     // non-sub tower's ability whose name is in that model name, after that frame.
     let mut tabilities: Vec<(usize, String, usize, bool)> = Vec::new();
@@ -237,6 +242,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // "# <word>" lines no arm below reads and that aren't on the list of pure diagnostics: named in one
     // UNREAD line, so a new recorder line can't be ignored in silence ("# degree" was).
     let mut unread: std::collections::BTreeMap<String, usize> = Default::default();
+    // SECTION: map purchases, abilities, merges, resets asked for by the recorder
     // SimRecorder's `# mapbuy <kind> <name> <index> <frame> - model <i>` (Scenario.map_actions):
     // kind removeable is MapModel.removeables[i], taken as map.json's i-th removeable, sold after
     // that frame (Map.SellRemoveable); `# mapclicked <name> <frame>`: the interactable name the
@@ -290,6 +296,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     let mut stats: Vec<(Option<f64>, Option<f64>, Vec<(String, u32, i64)>, Vec<(u32, u32, u32)>)> = Vec::new();
     // Each tower id's first W line: (frame index, its position), for UsePresetTarget below.
     let mut first_w: Vec<(u64, usize, [f32; 2], f32)> = Vec::new();
+    // The first frame's flying heroes and helis (RM / HM lines), for P-STARTAIRPOS below.
+    let mut first_air: Vec<[f32; 2]> = Vec::new();
     let mut first_ate: Vec<(u64, [f32; 2])> = Vec::new();
     let mut opens_at_one = false;
     // Per frame: Path.bloonsList as (type, distance), when recorded.
@@ -387,6 +395,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     }
                 }
             }
+            // SECTION: reads each line: match settings and start towers
             Some("#") if f.get(1) == Some(&"xpscale") => {
                 map_difficulty = f.iter().position(|x| *x == "map").and_then(|i| f.get(i + 1)?.parse().ok());
                 end_round = f.iter().position(|x| *x == "endRound").and_then(|i| f.get(i + 1)?.parse().ok());
@@ -481,6 +490,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     map_clicks_pre.push((f[2].to_string(), frames.len()))
                 }
             }
+            // SECTION: reads each line: actions with their frame
             Some("#") if f.get(1) == Some(&"tabilityat_ui") => ability_ui = true,
             Some("#") if f.get(1) == Some(&"tabilityat") => tabilities_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap(), [f[6].parse().unwrap(), -f[7].parse::<f32>().unwrap()])),
             Some("#") if f.get(1) == Some(&"place") => late.push((f[2].parse().unwrap(), f[3].parse().unwrap())),
@@ -490,7 +500,12 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             }
             Some("#") if f.get(1) == Some(&"freeplay") => freeplay_from = Some(frames.len()).filter(|_| !env_flag!("RRBTD6_NO_FREEPLAYIDLE")),
             Some("#") if !f.get(1).is_some_and(|w| REC_DIAGNOSTICS.contains(w)) => *unread.entry(f.get(1).copied().unwrap_or("").to_string()).or_default() += 1,
+            Some("TD") if !times.is_empty() => td_now.extend(f.get(1).and_then(|v| v.parse::<u64>().ok())),
             Some("F") => {
+                if !times.is_empty() && td_lists.last().is_none_or(|l| l.1 != td_now) {
+                    td_lists.push((times.len() - 1, td_now.clone()));
+                }
+                td_now.clear();
                 if frames.is_empty() {
                     opens_at_one = f.get(1).and_then(|x| x.parse::<i64>().ok()) == Some(1);
                 }
@@ -526,6 +541,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     stats.last_mut().unwrap().3.push((bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap()), pi.to_bits()));
                 }
             }
+            // SECTION: reads each line: the frames themselves (bloons, projectiles, cash)
+            Some("RM") if frames.len() == 1 && f.len() >= 5 => first_air.push([f[2].parse().unwrap(), -f[3].parse::<f32>().unwrap()]),
             Some("PM") if !frames.is_empty() => {
                 has_pm = true;
                 // (3: as for HM below; x_int_h_rosalia5 rt 90, an Ace set down between two frames.)
@@ -533,6 +550,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             }
             Some("HM") if !frames.is_empty() => {
                 has_hm = true;
+                if frames.len() == 1 {
+                    first_air.push([f[2].parse().unwrap(), -f[3].parse::<f32>().unwrap()]);
+                }
                 // (3: height 0, so set down and not flown yet; see P-RECPADPLANE.)
                 places.last_mut().unwrap().push((if f[4] == "0" { 3 } else { 2 }, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
             }
@@ -567,6 +587,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // game_mk_all.json (every item) has; P-POP made that matter. RRBTD6_MK_ALL=1: the old game_mk_all.json.)
     let subset = (knowledge && !(env_flag!("RRBTD6_MK_ALL") && knowledge_masks == "ffffffff,3fffffff,3fffff,1fffff,1fff,7fff"))
         .then(|| format!("{data}/game/mk/{}.json", knowledge_masks.replace(',', "_")));
+    // SECTION: game data and mods for this recording
     let p = &match subset {
         Some(s) => s,
         None if knowledge => format!("{data}/game/game_mk_all.json"),
@@ -661,6 +682,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // `# lives <v>` (SimRecorder `lives`: SetHealth(v, ignoreSoftCaps) before the first round)
     // overrides it; the AddHealth cap below stays 1e6, as the game's maxHealth.
     if let Some(v) = start_lives {
+        // SECTION: the Game: lives, cash, mode
         g.lives = v;
     }
     // (With MaxHealth / MaxSoftcapHealth 1e6: Simulation.AddHealth is set_Health(health + amount)
@@ -762,6 +784,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // cov_pairs/cov_pair_056: the Village 0-1-3 at (74, 0) is at (-18.75, -55.25) by rt 1, where the Spike Factory has its
     // range (46.2, 14 points). RRBTD6_NO_STARTWNONE.
     let start_none: Vec<Option<[f32; 2]>> = (0..towers.len()).map(|ti| {
+        // SECTION: start towers' weapon times; which towers are locked
         let w = |i: usize| if start_w.len() == towers.len() { start_w.get(i).map(|x| x.0) } else { start_w_id.get(i).and_then(|x| x.as_ref()).map(|x| x.0) };
         if on_gear.get(ti) != Some(&true) || w(ti).is_some() || env_flag!("RRBTD6_NO_STARTWNONE") {
             return None;
@@ -841,7 +864,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 // gear's own turn (a multiple of 90 degrees, with another tower's float error if one
                 // on the gear hasn't turned), then turns from there with its yVelocity. An attack
                 // with its own display (Dartling 5-x-x) turns only itself (RotateToPointer.SetRotation
-                // 58.2 @0x18110fb90: parentTransform set, the tower stays): recording cmb3073, the
+                // 58.2 @0x18110b8a0: parentTransform set, the tower stays): recording cmb3073, the
                 // 5-0-0's W rot -2070.0002 throughout, its beam at 97.39307 at rt 4, four turns from
                 // 90. (A gear can rest at half such a turn: cmb0602, the Desperado's W rot -2385, the Dartling
                 // at 133.597 on frame 1, from 135.) RRBTD6_NO_STARTWROTPTR.
@@ -863,6 +886,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
         }
+        // SECTION: places the start towers, with the ids and areas the game gave them
         let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
         let rt_forced = forced.is_empty() && probe_forced.is_none() && !env_flag!("RRBTD6_NO_PROBEFORCED") && !env_flag!("RRBTD6_NO_RTFORCED") && !(placed_on.len() == towers.len() && placed_on[ti] && !env_flag!("RRBTD6_NO_PLACEDZ")) && {
             // (Not where the placedarea line names the raised area it stands on, P-PLACEDZ: a
@@ -921,6 +945,16 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         // (P-HELIGROUNDED: the recorder's game is a loaded save.)
         let id = g.towers[t].id;
         g.grounded_air.insert(id);
+        // (P-DRONEAREA: Etienne's first drone is made with him. RRBTD6_NO_DRONEAREA.)
+        if !env_flag!("RRBTD6_NO_DRONEAREA") {
+            let own: Vec<u64> = g.towers.iter().filter(|x| x.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.drone.is_some())).map(|x| x.id).collect();
+            for d in own {
+                g.grounded_air.insert(d);
+                if let Some(&a) = g.area_of.get(&id) {
+                    g.area_of.insert(d, a);
+                }
+            }
+        }
         // (A hero keeps the level 1 it is placed at.)
         if g.hero_def(def).is_none() {
             g.towers[t].tiers = [tiers[0], tiers[1], tiers[2]];
@@ -946,6 +980,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         // and the Spike Factory's frame-1 draws; the clone drew them at placement). The
         // draw is in `towers_phase`, at the parent's first turn. RRBTD6_NO_DRONEPROCESS.
         let tid = g.towers[t].id;
+        // SECTION: drones and first shots of the start towers
         for d in 0..g.towers.len() {
             let Some(ds) = g.towers[d].sub.as_ref().filter(|s| s.parent == tid).and_then(|s| s.spec.drone.clone()) else { continue };
             if !env_flag!("RRBTD6_NO_DRONEPROCESS") {
@@ -1037,6 +1072,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         let had: Vec<String> = g.tier(t).map_or(Vec::new(), |x| x.attacks.iter().map(|a| a.model_name.clone()).collect());
         let before = g.ability_snapshot(t);
         let had_attacks = g.attack_names(t);
+        // SECTION: hero levels, target settings
         g.towers[t].tiers[0] = level;
         // (P-ZONELATEPOP's order: as the level-up in play. cov_pair_052: Churchill's machine gun is newer than the Ice Monkey's zone.)
         g.note_attacks_made(t, &had_attacks);
@@ -1081,6 +1117,17 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     g.pets_respot();
     // The late towers placed so far: (tower id, recorded index).
     let mut late_ids: Vec<(u64, usize)> = Vec::new();
+    // P-TOWERNUMBERS (harness): the recorder's tower numbers (`# upgrade`, `# sell`, `# tability`) go by the game's own list, where the last
+    // tower takes the place of one that goes, a sentry too. The TD lines give that list. Recordings exam_a_028 rt 107026 (upgrade 5 is the Super
+    // Monkey, which had moved ahead of the Tack Shooter in a gone sentry's place) and exam_a_014 rt 117513 (4 is the Ice Monkey after one
+    // sale). Without TD lines, or with other towers beside the start ones in the first frame: as before. RRBTD6_NO_TOWERNUMBERS.
+    let start_ids: Vec<u64> = placed_id.iter().flatten().copied().collect();
+    let numbered = !td_lists.is_empty() && !env_flag!("RRBTD6_NO_TOWERNUMBERS") && td_lists[0].0 == 0 && td_lists[0].1.len() == start_ids.len();
+    if numbered {
+        let mut ids = td_lists[0].1.clone();
+        ids.sort_unstable();
+        td_ids.extend(ids.into_iter().zip(start_ids));
+    }
     // The scenario's settings of recorded tower `k`, whose index among the clone's is `n`: at the
     // start, or as a late one ("# place") is placed.
     let settings = |g: &mut Game, k: usize, n: usize| {
@@ -1176,12 +1223,30 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // (recording types_t44/ace_003_t44, started 19 frames in: 1010.00006 + 19 rounds to 1029, its Zebra
     // comes on frame 1010, 1011 in those started 4 in). RRBTD6_NO_STARTCLOCK.
     if let (Some(t0), Some((rt0, _, _)), false) = (first_time, frames.first(), env_flag!("RRBTD6_NO_STARTCLOCK")) {
+        // SECTION: clocks at the recording's start
         g.sim_elapsed = (t0 - rt0).dmax(0) as u64;
     }
     g.start_round();
     // The game's frame count when the recording starts (its flush every 60 frames keys off it).
     if let (Some(t0), Some((rt0, _, _))) = (first_time, frames.first()) {
         g.sim_elapsed = (t0 - rt0).dmax(0) as u64;
+    }
+    // P-SETUPSHRED (harness; VERIFIED-DECOMP Bloonscrapper.Process 58.2 @0x18102c820 -> UpdateProjectile @0x18102d200 whenever it has none): the
+    // towers' turns run between placing and the round's start too, so the standing shredHit projectile is made before any shot and
+    // is first in the projectile list, with the first pooled object. Recording cov_bosses/cov_boss_bloonarius_t3: PL "151 490 498 ..."
+    // on the first frame, 151 the Bloonscrapper 5-0-1's; ours was ninth, and other objects were used again from rt 609 on.
+    // RRBTD6_NO_SETUPSHRED.
+    // (With its buffs, P-SHREDPIERCE: recordings rt_0017, rt_0664, rt_0683, cmb0753 have it at pierce 3 on frame 1.)
+    if g.sim_elapsed > 0 && !env_flag!("RRBTD6_NO_SETUPSHRED") {
+        let models: Vec<_> = (0..g.towers.len()).filter_map(|t| g.scrapper_model(t).map(|m| (t, m))).collect();
+        if !models.is_empty() {
+            let now = g.compute_buffs();
+            let kept = std::mem::replace(&mut g.buffs, now);
+            for (t, m) in models {
+                g.scrap_make_proj(t, &m);
+            }
+            g.buffs = kept;
+        }
     }
     if !env_flag!("RRBTD6_NO_LEVELLISTS") && !env_flag!("RRBTD6_NO_LEVELATTACKS") {
         // (Only with a later tower to wait for: the last one's new attacks act in its own turn, its lists just
@@ -1295,14 +1360,31 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 _ => eprintln!("    save_continue at frame {fi}: no clone save to load"),
             }
         }
+        // SECTION: each frame, before the step: towers placed late, upgrades, sales
         for &(k, at) in &late {
             // (A checked placement the game refused: "# refused k", no tower.)
             if at == fi && !refused.contains(&k) {
                 place_tower(&mut g, k);
                 let n = g.towers.iter().filter(|t| t.sub.is_none()).count();
+                if numbered {
+                    // (Listed from the frame before the one it's written for: exam_a_014's Alchemist, 97064. Placed before that frame's step, so
+                    // its id is older than those of the sub-towers made in it.)
+                    let before = if fi < 2 { &[][..] } else { td_list(&td_lists, fi - 2) };
+                    let new = (fi.saturating_sub(1)..fi + 2)
+                        .find_map(|j| td_list(&td_lists, j).iter().filter(|x| !before.contains(x) && !td_ids.iter().any(|i| i.0 == **x)).min().copied());
+                    if let (Some(x), Some(w)) = (new, g.towers.iter().filter(|t| t.sub.is_none()).nth(n - 1)) {
+                        td_ids.push((x, w.id));
+                    }
+                }
                 settings(&mut g, k, n - 1);
                 if let Some(w) = g.towers.iter().filter(|t| t.sub.is_none()).nth(n - 1) {
                     late_ids.push((w.id, k));
+                }
+                // (P-PLACEDTRACKLIST.)
+                if upgrades.iter().any(|u| u.0 == k && u.2 == fi) {
+                    if let Some((t, _)) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(n - 1) {
+                        g.placed_track_lists(t);
+                    }
                 }
             }
         }
@@ -1314,7 +1396,11 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 // (No such tower: a recording made when the game never placed it, e.g. the
                 // recorder's "X-000" ids before 2026-12-08 (GetTowerFromId null); skip, not panic.)
                 // (P-SELLLIST.)
-                let listed = sell_list.get(k).and_then(|id| g.towers.iter().position(|t| t.id == *id));
+                let listed = if numbered {
+                    td_tower(&g, &td_lists, &td_ids, k, at)
+                } else {
+                    sell_list.get(k).and_then(|id| g.towers.iter().position(|t| t.id == *id))
+                };
                 let Some(t) = listed.or_else(|| g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i)) else {
                     if verbose {
                         eprintln!("    upgrade tower {k} path {path} at frame {fi}: no tower {k}");
@@ -1403,6 +1489,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
         }
+        // SECTION: each frame, before the step: merges, Corvus's mana
         for &(k, into, slot, at) in &merges_in {
             if at == fi {
                 let nth = |g: &Game, k: usize| g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i);
@@ -1429,7 +1516,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         }
         for &(k, at) in &sells_in {
             if at == fi {
-                let t = if sell_list.is_empty() {
+                let t = if numbered {
+                    td_tower(&g, &td_lists, &td_ids, k, at)
+                } else if sell_list.is_empty() {
                     g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i)
                 } else {
                     sell_list.get(k).and_then(|id| g.towers.iter().position(|t| t.id == *id))
@@ -1494,6 +1583,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
         }
+        // SECTION: each frame, before the step: map purchases, rounds that start
         // Map purchases (`# mapbuy`) of removeables and regens, queued before this frame's step
         // (`Game::queued_map_sales`, P-MAPSALESTEP). RRBTD6_NO_MAPBUYPRE: sold after the step,
         // as before (the same cash frame, the towers a frame later).
@@ -1558,7 +1648,11 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     eprintln!("rec: spawn of {name}: no such bloon");
                 }
             }
+            let first_step = g.steps == 0;
             g.step();
+            if first_step && !env_flag!("RRBTD6_NO_SHREDSETUP") {
+                g.rec_shreds_first();
+            }
             // DBGNEAR=from:to:x:y:r (game coordinates, y down as in the recording): the shots and bloons within r of the spot.
             if let Ok(v) = std::env::var("DBGNEAR") {
                 let n: Vec<f32> = v.split(':').filter_map(|x| x.parse().ok()).collect();
@@ -1612,7 +1706,11 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         // ability finds rounds active only once the round's first frame has run. Recording cov_late_r128 step 2380: Bomb Blitz
         // takes 2000 off the round's first ZOMG. RRBTD6_NO_FREEPLAYSTART.
         let by_button = freeplay_hold(fi) && !env_flag!("RRBTD6_NO_FREEPLAYSTART");
-        if ability_auto && idled && !g.round_active && !freeplay_hold(fi + 1) && !by_button && !env_flag!("RRBTD6_NO_AUTOROUNDEND") {
+        // P-AUTOROUNDBOSS (harness): without ability_auto too in a boss game, where that StartRound puts the boss out
+        // (BossBloonManager.OnRoundStart 58.x, `boss_round_start`): it stands there on the second frame of the pair already. Recording
+        // exam_a_037 rt 60752 (Vortex1 in round 40), its only differing frame. RRBTD6_NO_AUTOROUNDBOSS.
+        let boss_auto = g.boss_game.is_some() && !env_flag!("RRBTD6_NO_AUTOROUNDBOSS");
+        if (ability_auto || boss_auto) && idled && !g.round_active && !freeplay_hold(fi + 1) && !by_button && !env_flag!("RRBTD6_NO_AUTOROUNDEND") {
             g.start_round();
             idled = false;
         }
@@ -1629,6 +1727,17 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             for (id, r) in start_rots_near.borrow().iter() {
                 if let Some(tw) = g.towers.iter_mut().find(|tw| tw.id == *id && tw.game_rot.is_some_and(|x| (x - *r).abs() < 0.01)) {
                     tw.game_rot = Some(*r);
+                }
+            }
+        }
+        // P-STARTAIRPOS (harness): on an area turned before the first frame, the game's Rosalia or heli stands a last digit off its tower's
+        // turned spot: the clone takes its first place. cov_pairs/cov_pair_056 on Geared (24.75176, the tower 24.751762; it grows to 5e-5
+        // by rt 1374), rt_0587 rt 1. RRBTD6_NO_STARTAIRPOS.
+        if fi == 0 && !(start_rots.borrow().is_empty() && start_rots_near.borrow().is_empty()) && !env_flag!("RRBTD6_NO_STARTAIRPOS") {
+            // SECTION: each frame, before the step: planes' first place, target changes
+            for a in g.towers.iter_mut().filter_map(|tw| tw.air.as_mut()) {
+                if let Some(p) = first_air.iter().find(|p| (p[0] - a.pos[0]).abs() < 1e-5 && (p[1] - a.pos[1]).abs() < 1e-5) {
+                    a.pos = *p;
                 }
             }
         }
@@ -1690,6 +1799,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     if factory[i].2.is_some_and(|d| step >= d + 30) { factory.swap_remove(i); } else { i += 1; }
                 }
             }
+        // SECTION: each frame, before the step: abilities the recorder used
         // `ability_auto`: every ability whenever it is ready (Ability.Activate(false): IsReady
         // and CanUseAbility, the cooldown started), towers in order.
         if ability_auto {
@@ -1795,6 +1905,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         // degree comes after that frame's step: Phoenix Rebirth has counted 30 of its 2400 frames, not 29 (recordings cov_paragons/
         // cov_par_wizardmonkey_high rt 1480, _mid rt 1644, _low rt 1839). RRBTD6_NO_DEGREEAFTER: before that step.
         let degree_after = !env_flag!("RRBTD6_NO_DEGREEAFTER");
+        // SECTION: each frame: paragons, powers, map sales
         for (_, d) in degrees.iter().filter(|(at, _)| *at == fi + !degree_after as usize) {
             let paragons: Vec<u64> = g.towers.iter().filter(|w| w.paragon.is_some() && w.sub.is_none()).map(|w| w.id).collect();
             for id in paragons {
@@ -1836,33 +1947,12 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             if *at != fi + 1 {
                 continue;
             }
-            let Some(t) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(*k).map(|(i, _)| i) else { continue };
-            let m = model.to_lowercase();
-            // (By AbilityModel name first: Turbo Charge's is plain "AbilityModel_Ability".)
-            let abs: Vec<(String, String)> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| (a.name.clone(), a.model.clone())).collect()).unwrap_or_default();
-            let names: Vec<String> = abs.iter().map(|a| a.0.clone()).collect();
-            let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1.replace(' ', "_") == *model).map(|a| a.0.clone());
-            let Some(name) = by_model.or_else(|| names.iter().find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
-                if verbose {
-                    eprintln!("    tower ability {model} of tower {k}: no clone ability in {names:?}");
-                }
-                continue;
-            };
-            let saved = g.towers[t].ability_cd.clone();
-            if *force {
-                g.towers[t].ability_cd.remove(&name);
-            }
-            let ok = g.ability_on_tower_plain(t, &name);
-            if *force {
-                g.towers[t].ability_cd = saved;
-            }
-            // (SetAbilityCustomInputData is queued, the recorder's Activate isn't: the activation still has the
-            // points before these. Recording visual/vis_carpet rt 592: the bombs fall along the default line.)
-            if let Some([a, b]) = tability_points.iter().find(|x| x.0 == *k && x.1 == *model && x.2 == *at).map(|x| &x.3[..]).filter(|_| !env_flag!("RRBTD6_NO_ABILITYPOINTS")) {
-                g.towers[t].pab.carpet_line = Some([*a, *b]);
-            }
+            let points = tability_points.iter().find(|x| x.0 == *k && x.1 == *model && x.2 == *at).map(|x| &x.3[..]);
+            // (P-TOWERNUMBERS: its place among our towers.)
+            let k = &numbered.then(|| td_tower(&g, &td_lists, &td_ids, *k, *at)).flatten().map_or(*k, |t| g.towers[..t].iter().filter(|x| x.sub.is_none()).count());
+            let done = tower_ability(&mut g, *k, model, *force, points);
             if verbose {
-                eprintln!("    tower ability {name} of tower {k} at frame {fi}: {ok}");
+                eprintln!("    tower ability {model} of tower {k} at frame {fi}: {done:?}");
             }
         }
         // TSM theme buttons / sell buttons on map towers (`# maptheme` / `# mapsell`): the k-th
@@ -1980,6 +2070,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 continue;
             };
             let redeploy = g.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && Game::is_redeploy(a)));
+            // SECTION: each frame: abilities with a target, then the step
             let ok = if *target >= 0 && redeploy {
                 main(&g, *target as usize).is_some_and(|tt| g.ability_redeploy(t, &name, tt, *p))
             } else if *target >= 0 {
@@ -2103,6 +2194,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     }
                 }
             }
+            // SECTION: after the step: throws of one-shot weapons
             // The ability's one-shot weapons fire now and are gone after the next frame:
             // their throws count here.
             for tw in g.towers.iter().filter(|tw| !tw.weapons.is_empty()) {
@@ -2150,6 +2242,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
         }
+        // SECTION: after the step: state printed for RRBTD6_REC_AT
         if let Some((lo, hi)) = std::env::var("RRBTD6_REC_AT").ok().and_then(|v| v.split_once("..").map(|(a, b)| (a.parse::<i64>().unwrap_or(0), b.parse::<i64>().unwrap_or(0)))) {
             if (lo..=hi).contains(rt) {
                 eprintln!("  rt {rt} clone bloons {:?}", g.bloons.iter().map(|b| (b.id, g.names[b.kind].as_str(), b.dist, b.hp, b.rot, g.mrot(b), b.path, b.pos)).collect::<Vec<_>>());
@@ -2196,6 +2289,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 first_diff = Some((*rt, fg, fc));
             }
         }
+        // SECTION: compares cash, lives, health, pierce
         // Cash, lives, health and pierce (a bloon's health only where the bloons themselves
         // agree: a set that differs is the bloon count above).
         {
@@ -2242,6 +2336,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         if g.sim_elapsed as i64 != times[fi] && time_off.is_none() {
             time_off = Some((*rt, times[fi], g.sim_elapsed));
         }
+        // SECTION: compares bloons' order, positions, projectiles
         if let Some(l) = &lists[fi] {
             let by_id: std::collections::HashMap<u64, &Bloon> = g.bloons.iter().map(|b| (b.id, b)).collect();
             let c: Vec<(String, u32)> = g.path_lists.first().into_iter().flatten().filter(|e| e.1).filter_map(|e| by_id.get(&e.0)).map(|b| (g.names[b.kind].clone(), b.dist.to_bits())).collect();
@@ -2273,6 +2368,20 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             3 => (env_flag!("RRBTD6_NO_RECPADPLANE") || pc.contains(&(2, x, y))).then_some((2, x, y)),
             _ => Some((kind, x, y)),
         }).collect();
+        // P-RECSHREDPLACED (harness, as P-RECPADPLANE): a Bloonscrapper set down between two frames has its standing shredHit projectile in the
+        // game's first (P-SHREDPLACED); the clone sets it down with the next step, so one missing at its spot there is no difference.
+        // x_int_h_rosalia5, 6 rt 180. RRBTD6_NO_RECSHREDPLACED.
+        if !env_flag!("RRBTD6_NO_RECSHREDPLACED") {
+            for &(k, _) in late.iter().filter(|l| l.1 == fi + 1 && !refused.contains(&l.0)) {
+                let (id, x, y) = (&towers[k].0, towers[k].1, towers[k].2);
+                let shot = (1, bits(x), bits(y));
+                if id.starts_with("Bloonscrapper") && !pc.contains(&shot) {
+                    if let Some(i) = pg.iter().position(|q| *q == shot) {
+                        pg.remove(i);
+                    }
+                }
+            }
+        }
         pg.sort();
         pc.sort();
         if std::env::var("TMPWIN").ok().and_then(|v| v.parse::<i64>().ok()).is_some_and(|w| (*rt as i64 - w).abs() <= 6) {
@@ -2290,6 +2399,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 first_place = Some((*rt, pg, pc));
             }
         }
+        // SECTION: compares the weapons' throws
         for (tid, wi, last) in weapons {
             let ti = match game_ids.iter().position(|x| x == tid) {
                 Some(i) => i,
@@ -2319,6 +2429,11 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             let fresh_form = tw.morph.is_some() && !morphed_before.contains(&tw.id);
             for st in tw.weapons.iter().filter(|_| !fresh_form) {
                 let wi = st.slot;
+                // (Made anew in the step it fired in, as above: cov_pairs/cov_pair_009 rt 1850, a Bomb Shooter's ability just before Striker Jones's
+                // Artillery Support resets it.)
+                if st.last as i64 == *rt as i64 && weapons.iter().any(|w| w.1 == wi && w.2 == i32::MIN as i64 && game_ids.iter().position(|x| *x == w.0) == Some(ti)) {
+                    continue;
+                }
                 let v = throws_clone.entry((ti, wi)).or_default();
                 if v.last() != Some(&st.last) && st.last > NEVER {
                     v.push(st.last);
@@ -2377,6 +2492,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     if let Some((rt, t, c)) = time_off {
         eprintln!("    frame count out of step from roundTime {rt}: game {t}, clone {c}");
     }
+    // SECTION: prints the result: MATCH or DIFF with the first differences
     if let Some((rt, a, b)) = &first_list {
         eprintln!("    first list order difference at roundTime {rt}:
   game  {:?}
@@ -2423,5 +2539,101 @@ mod tests {
         let src = include_str!("rec_replay.rs");
         let built_in = src.lines().filter(|l| l.contains(concat!("env!(\"CARGO_", "MANIFEST_DIR\")")) && !l.contains("RRBTD6_REC_DATA")).count();
         assert_eq!(built_in, 1, "only repo_dir may use the folder the program was built in");
+    }
+}
+
+/// The game's tower list (TD lines) after frame `fi`.
+fn td_list(lists: &[(usize, Vec<u64>)], fi: usize) -> &[u64] {
+    let n = lists.partition_point(|l| l.0 <= fi);
+    if n == 0 { &[] } else { &lists[n - 1].1 }
+}
+
+/// P-TOWERNUMBERS: our tower for the recorder's number `k` in what it did before frame `at` (`ids`: the game's id, ours). A tower placed for
+/// that same frame isn't in the list yet: it stands at the end.
+fn td_tower(g: &Game, lists: &[(usize, Vec<u64>)], ids: &[(u64, u64)], k: usize, at: usize) -> Option<usize> {
+    let list = if at == 0 { &[][..] } else { td_list(lists, at - 1) };
+    let ours = |x: &u64| ids.iter().find(|i| i.0 == *x).map(|i| i.1);
+    let new = ids.iter().filter(|i| !list.contains(&i.0) && (at == 0 || td_list(lists, at).contains(&i.0))).map(|i| i.1);
+    let id = list.iter().filter_map(ours).chain(new).nth(k)?;
+    g.towers.iter().position(|t| t.id == id)
+}
+
+/// One tower's ability (`# tability`): the k-th placed tower's, by AbilityModel name. force is Activate(true), which neither
+/// needs nor starts the cooldown. Err: no such tower or ability.
+fn tower_ability(g: &mut Game, k: usize, model: &str, force: bool, points: Option<&[[f32; 2]]>) -> Result<bool, Vec<String>> {
+    let Some(t) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i) else { return Err(vec![]) };
+    let m = model.to_lowercase();
+    // (By AbilityModel name first: Turbo Charge's is plain "AbilityModel_Ability".)
+    let abs: Vec<(String, String)> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| (a.name.clone(), a.model.clone())).collect()).unwrap_or_default();
+    let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1.replace(' ', "_") == model).map(|a| a.0.clone());
+    let Some(name) = by_model.or_else(|| abs.iter().map(|a| &a.0).find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
+        return Err(abs.into_iter().map(|a| a.0).collect());
+    };
+    let saved = g.towers[t].ability_cd.clone();
+    if force {
+        g.towers[t].ability_cd.remove(&name);
+    }
+    let ok = g.ability_on_tower_plain(t, &name);
+    if force {
+        g.towers[t].ability_cd = saved;
+    }
+    // (SetAbilityCustomInputData is queued, the recorder's Activate isn't: the activation still has the
+    // points before these. Recording visual/vis_carpet rt 592: the bombs fall along the default line.)
+    if let Some([a, b]) = points.filter(|_| !env_flag!("RRBTD6_NO_ABILITYPOINTS")) {
+        g.towers[t].pab.carpet_line = Some([*a, *b]);
+    }
+    Ok(ok)
+}
+
+/// What a recording did itself (abilities, upgrades, merges, Geraldo's items), for the steps the drawn game takes on its own
+/// (RRBTD6_PLAY_REC): each at the sim step whose frame it follows. Pictures only; upgrades cost what they cost in the clone.
+#[derive(Default)]
+pub struct Actions(Vec<(u64, Vec<String>)>, Vec<(Vec<String>, Vec<[f32; 2]>)>);
+
+impl Actions {
+    pub fn read(text: &str) -> Self {
+        let (mut sim, mut by_frame, mut points) = (std::collections::HashMap::new(), Vec::new(), Vec::new());
+        for l in text.lines().filter(|l| l.starts_with("F ") || l.starts_with("# ")) {
+            let f: Vec<&str> = l.split(' ').collect();
+            let own = || f[2..].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            match f[..] {
+                ["F", s, rt, ..] => { if let (Ok(s), Ok(rt)) = (s.parse::<u64>(), rt.parse::<u64>()) { sim.insert(rt, s); } }
+                ["#", "tabilitypoints", _, _, _, p, ..] => points.push((own(), p.split(';')
+                    .filter_map(|q| q.split_once(',').and_then(|(x, y)| Some([x.parse().ok()?, -y.parse::<f32>().ok()?]))).collect())),
+                ["#", kind @ ("tability" | "upgrade" | "merge" | "geraldo"), a, _, c, ..] => {
+                    let at = match kind { "tability" | "upgrade" => c, "geraldo" => a, _ => f.get(5).copied().unwrap_or("") };
+                    if let Ok(at) = at.parse::<u64>() { by_frame.push((at, std::iter::once(kind.to_owned()).chain(own()).collect::<Vec<_>>())); }
+                }
+                _ => {}
+            }
+        }
+        Actions(by_frame.into_iter().filter_map(|(rt, a)| Some((*sim.get(&rt)?, a))).collect(), points)
+    }
+    /// After the step that brought the game to `sim_elapsed`.
+    pub fn play(&self, g: &mut Game) {
+        let now = g.sim_elapsed;
+        for (_, a) in self.0.iter().filter(|a| a.0 == now) {
+            let n = |i: usize| a.get(i).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let nth = |g: &Game, k: usize| g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i);
+            let done = match a[0].as_str() {
+                "tability" => {
+                    let points = self.1.iter().find(|p| p.0[..3] == a[1..4]).map(|p| &p.1[..]);
+                    tower_ability(g, n(1), &a[2], a.get(4).is_some_and(|f| f == "1"), points).unwrap_or(false)
+                }
+                "upgrade" => match nth(g, n(1)) {
+                    Some(t) if n(2) == 3 => g.buy_paragon(t, 0.0),
+                    Some(t) => g.upgrade(t, n(2)),
+                    None => false,
+                },
+                "merge" => nth(g, n(1)).zip(nth(g, n(2))).is_some_and(|(x, y)| g.merge_beast(x, n(3), y)),
+                _ => {
+                    let at = [3, 4].map(|i| a.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0));
+                    let i = g.geraldo_items().iter().position(|it| it.name == a[2]);
+                    g.queued_items.extend(i.map(|i| (i, [at[0], -at[1]])));
+                    i.is_some()
+                }
+            };
+            eprintln!("autotest: step {} {}: {done}", g.sim_elapsed, a.join(" "));
+        }
     }
 }

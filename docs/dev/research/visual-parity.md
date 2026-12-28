@@ -545,7 +545,7 @@ Still different: the Wind blades are near white / yellow-green at the top where 
 
 Colour (same day): Sprites/Default and the premultiplied particle mode multiply the colour by its alpha in the shader before One/OneMinusSrcAlpha, but PART_FS only does tex x vertex colour, so a fading blade (alpha < 1, which is most of a Wind blade's life: its alpha curve ramps 0 -> 1 -> 0) was added too bright (near-white). particles.rs now multiplies rgb by alpha for MESH particles with a premultiplied blend: the blades become translucent lilac like the real top ring. Billboard premul systems were left alone (verified against recordings before); they most likely have the same missing factor: check one with a real capture before extending. Still different: the real funnel interior is darker and denser.
 
-**Particle speeds follow the system scale (2026-12-23, `vscale`):** a local-space system with Hierarchy or Local scaling moves its particles by the same scale its positions take: start speed, velocity / force over lifetime, noise, radial, speed limit (speed-driven size / rotation / colour read the speed back in local units). Shape scaling and world space: unchanged. Real capture: Dreadbloon ExplosionRocks (speed 90, node scale 3.5, bounds radius grows ~350/s = 90 x 3.5 + gravity). Numbers (span of the particle centres, real vs ours without / with): ExplosionSmall TopSmoke (scale 0.6, speed 35) at 0.05/0.15/0.3 s real 8.5/16.8/28.5, 10.6/24.5/43.1 -> 7.8/16.1/27.3; ShellShockExplosionXXL SmokeTop (1.25, speed 40) real 47.4/67.1/75.3, 45.5/61.5/66.8 -> 47.5/67.5/74.2; tornado Wind as before. Not verified: TempleStormBlast StarsBase (scale 0.04, speed 800: real quads all degenerate, no motion visible), the 80 map / 60 boss / 43 sub systems (no real shot), gravity (left unscaled until measured). `RRBTD6_NO_PSPEEDSCALE=1` turns it off.
+**Particle speeds follow the system scale (2026-12-23, `vscale`):** a local-space system with Hierarchy or Local scaling moves its particles by the same scale its positions take: start speed, velocity / force over lifetime, noise, radial, speed limit (speed-driven size / rotation / colour read the speed back in local units). World space: unchanged. (Shape scaling: 2026-12-26 below.) Real capture: Dreadbloon ExplosionRocks (speed 90, node scale 3.5, bounds radius grows ~350/s = 90 x 3.5 + gravity). Numbers (span of the particle centres, real vs ours without / with): ExplosionSmall TopSmoke (scale 0.6, speed 35) at 0.05/0.15/0.3 s real 8.5/16.8/28.5, 10.6/24.5/43.1 -> 7.8/16.1/27.3; ShellShockExplosionXXL SmokeTop (1.25, speed 40) real 47.4/67.1/75.3, 45.5/61.5/66.8 -> 47.5/67.5/74.2; tornado Wind as before. Not verified: TempleStormBlast StarsBase (scale 0.04, speed 800: real quads all degenerate, no motion visible), the 80 map / 60 boss / 43 sub systems (no real shot), gravity (left unscaled until measured). `RRBTD6_NO_PSPEEDSCALE=1` turns it off.
 
 ## Eject effects: where they play (2026-12-23, VERIFIED-DECOMP 58.2)
 EjectEffect.ProjectilesCreated @0x180f99c50 -> Simulation.SpawnEffect @0x180bfa7e0. Exported as weapons'
@@ -924,6 +924,36 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 
 - **Display order** (Scene.PresentModels @0x181879930): a shot's display has the sorting order -32767 + 20 x its entity's number (mod 3277), effects 0:
   a newer shot lies over an older one.
+- **Shots and particle systems share one order inside a layer** (2026-12-27, real vqd_Blastapopoulos 1029: layer 14, True Sun God's newer blasts over the
+  temple's arcane ones): each shot first lets the systems with a lower key be drawn (`Particles::draw_under(shot_key)`), the keys gathered once a frame.
+- **maxParticleSize of a flat billboard** holds its side, the size over √2 (real vq_Bloonarius 174/204, the roar's rings; also Vortex' corner clouds), and so does a billboard aligned to the world (vq_Lych 900/930). Camera-aligned ones: not measured, limit x 1.
+- **Averaging all pictures of a set** (real mean against ours) takes the random particles out and shows steady faults only: Vortex' clouds, the missing glow below.
+- **A display used before** (the game's pool) keeps its animated scales: True Sun God's blast has its wide glow in its first picture unless its display was made for it (99 of 100 pictures against 0 of 4). `ShotLoads::made`.
+- **Effect texts** ('Immune', TextFloatGeneric) are renderers in the shots' sorting layer at order 0: a shot covers them or not by its own order (vq_Dreadbloon_elite 595, 1195). Exported as the text's `layer`/`order`.
+- **Turned child under an uneven scale** is sheared (full matrices for effect sprites and meshes): VortexAmbientMapFx, LegendOfTheNightFX, TheAntiBloonSacrificeFX.
+- **OffsetTowardsCamera in a boss' rig** (`toward` in rig.json): Bloonarius' entrance fog stands 50 nearer the camera and covers him. A boss'
+  see-through mesh parts (Cloud02, WindBoost, Molotov eyes) are sorted by distance among the particle systems of layer Default.
+- **Crossfades**: an exit-time transition of an effect's Animator crosses for its duration (`fade`); a GameObject is on while either state has it
+  on (real vq_Lych_elite 654: the tombstone's ring).
+- **Mesh particles aligned to their velocity** (align 4: only Phayze's charge trail and the butterflies): Z along it, X level (real vqd_Phayze 1134).
+- **Sub-emitters from the display's own space into the world** start where the parent's particle is in the world (Blastapopoulos' skull rocks, elite
+  Vortex, DartTimeMatrixFX: they rose at the map's centre). `Lightning` and `VFX/Butterfly` write colour only (ColorMask RGB): no alpha darkening.
+- **Lightning bolts** (CreateLightningEffect.CreateEffect @0x180fc7a70): up to 20 units a small one, up to 50 a medium one, else a large one, one of three each at random; halfway between the ends, at the shot's Position.z, stretched by distance / displayLengths (17.96, 50, 85.19 for the Druid), layer ProjectilesOverBloons at order 0. None of them was exported on a fresh install: `plan_catalog_displays.py` ran before game.json was there; `export_tower_assets.py` runs it now.
+- **Final Strike** (Sub paragon): `CountDown` over the tower each second with its tick, the launch sound at missileLaunchTime.
+- **Temple round cash**: each PerRoundCashBonusTowerModel shows its own amount with its own assetId (a Sun God: up to three `CashUpExtra`, not one summed `CashUp`).
+- **Phayze's portal**: a new one at each skull (ChangeBloonSpawn @0x18131d1e0 removes the old behaviour, whose OnDestroy plays portalExpiryEffect); the last closes as the body goes; height 2.
+- **Heights**: a tower on a Flagship's deck and a hero a temple has raised (heroOverlapYAdjustment 7, P-HEROLIFT) show at their own spot on the screen, only nearer the camera. MonkeyTempleModel.heroEffectModel is never read by the game; transformationEffect / theAntiBloonSacrificeEffect / legendOfTheNightSacrificeEffect belong to the knowledge "There Can Be Only One" (checkForThereCanOnlyBeOne), whose rule isn't built.
+- **Object space in shaders**: a boss' vertices reach the translated shaders posed in the world, so `unity_WorldToObject` was the identity. Three pixel shaders read it: Lych's Dissolve (spawn; alpha by the body's own height against `_Swipe`: the body stayed invisible for the clip's 3 s) and Phayze's two CamoDown ones (his circuit pattern: plain grey instead of black). Now each part's own inverse (`object` in meta.json: a skinned mesh's root bone, taken without its scale).
+- **Material curves of a swapped-in material** (Lych's `_Swipe`) were dropped by export_boss_rig.py: only the resting materials' property names were known.
+- **Bloons a boss throws** (MoveWithAnimator.Process @0x181359cc0) are drawn at their flight's height (over the boss, up to 235) and with the curve's scale (display scale +0x1fc, 1 once down).
+- **RRBTD6_PLAY_REC** plays the recording's `# tability`, `# upgrade`, `# merge` and `# geraldo` lines in the drawn steps too (before, ability scenes showed no ability).
+- **Never drawn until now** (found by listing every prefab the models name that has no data here): CreateEffectOnGeraldoItemModel (9 items: `use_fx`), the "+n" of BonusLivesPerRound / LifeRegen / Healthy Bananas (`lives_fx`), Rejuv Potion's text, Benjamin's own cash text (`round_cash_fx`), the beasts' "Buffed" (UpdatePowerMutator @0x1810284a0). Still open: PetRabbitMerge's BunnyTransform (our rabbits merge at once, the game's walk together first), BankDeposits' CashDeposit and EmergencyUnlock's buff (Monkey Knowledge), SkeletorCashUp.
+- **Monkey Fan Club**: otherDisplayModel (the cloud) only on the other fans, not on the leader.
+- Method: compare effect names per scene (real `VP`/`VN` roots against our dump's `M` lines): it finds what is never drawn at all, which a percentage hides.
+- **CreateEffectOnExhaustFraction's time** is a share of the AgeModel's lifespan, as for its projectiles: the Ultra-Juggernaut's two clouds come together
+  at its end (real vq_Dreadbloon_elite 354).
+- Not faults: the boss bar's Animators (skulls, rock edge) run 1.54 times as fast in the captures, as they take unscaled time and the pictures hold the
+  game up (`VT` columns 5 and 7); a boss' first load is up to 14 steps late (`display:<name>` in <capture>.waits.json, scratch tool bwait.py).
 - **DisplayModel.positionOffset** decodes as `?None@2`, `?None@3`, `positionOffset` (x, y, z). Only Arctic Wind's snow has one; it and its effects are
   scaled by range / displayRadius (2x at range 40). GlaiveLordGlaiveOrbit: the sprite hangs 4 above its display.
 - **ScaleProjectile.Process** (@0x181000ca0) reads its mover's progress: before the mover in the behaviour list it has the last step's (`look_now`;
@@ -934,7 +964,7 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 - **AttackIdle after Placement**: any throw in the last 2 s counts, also one whose own pose was swallowed.
 - **A Bloonscrapper banks** (`HoverState.tilt`): it was worked out but never drawn. Circling and flying sub-towers are drawn at height 250.
 - **Mermonkey tentacles 2 to 8** have an AnimatorOverrideController: their entry clip is TentacleRespawnN (`entry_of`, export_animated.py).
-- **Effect Animators** (`clip`) are one update ahead of the effect's particle systems (all four Mortar shells and muzzle flashes; the only effects
+- **Effect Animators** (`clip`) are one update ahead of the effect's particle systems, in a newly made object only (2026-12-26) (all four Mortar shells and muzzle flashes; the only effects
   with clips in the captures).
 - **Mesh parts of effects** had their picture upside down (a Mortar shell was red instead of grey).
 - **Two shadows**: 11 Dart Monkey tiers (3xx+) and every Geraldo have two shadow sprites; the export kept the first. meta.json `shadows`.
@@ -975,5 +1005,185 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 - **Bloonscrapper x-x-5's hover** plays VehicleAttack from its last throw, not on the global clock.
 - **The tentacles' clips** (`VA` lines: Unity's own Animators are recorded). Controller TentacleBase: Respawn, idle over and over; a throw: Submerge at
   speed 2, Submerged at 0.75, Respawn; no fades, left-over time carried on (`AnimModel::tentacle_pose`). They had only idled.
-- Open: GreenGlueSplatter's turn (real 279 / 280, ours 90);
-  AttackIdle against Idle after a throw lost in the drop-in (Mermonkey, shot 120).
+- **AttackIdle needs a running round** (SetAttackReadyParam @0x181526180) and a state set in the last 2 s whose index lies in the model's
+  `animationStates` (SetState @0x1815264c0): a throw or an ability, not the placement (`placementConfigs`: Mortar and Mermonkey 000 idle plainly
+  after it). A Mermonkey the recorder places as xx5 stands in AttackIdle after its drop-in though no weapon fired: what set it is not known; it
+  can't happen in play (every tower is placed as 000).
+
+### 2026-12-26: marks, built-in meshes, the real clock
+
+- **Shape scaling**: a system with scalingMode Shape scales its emitter's shape alone, not its particles.
+- **Flat particles turn in 3D** (a billboard's rotation is about the view, a mesh or horizontal one's about its own axes); plane bodies pitch before they bank.
+- **SortingGroup**: a prefab whose root has a `LodGroup` with dontAddSortingGroup off gets one (VERIFIED-DECOMP 58.2 @0x181870b60): its renderers draw
+  as one, at the root's order. `sorting_group` in effect.json. RRBTD6_NO_SORTGROUP.
+- **Map grass (queue 1967 to 1988) lies under the towers' ground shadow** (1999, ZTest Always).
+- **useUnscaledTime**: 219 of 10681 particle systems run by the real clock, not the game's speed (Super Monkey 0-0-5's hand blurs). `unscaled` in the
+  export; the bench takes 0.01 s a step (`RRBTD6_REAL_DT`), what the captures had.
+- **Velocity over lifetime of a world-space system** turns with its emitter's node as it is now, not with its rest pose (Desperado 5-0-0's revolvers).
+- **A display's sorting layer** comes from its sprites and meshes; its particle systems have their own (the acid puddle lies under the bloons).
+- **Built-in meshes** (Plane, Sphere, Quad of "unity default resources") were left out of models and projectiles: the fire on Desperado x-x-5's coat
+  (15 models), Rogue Wave's balls of water, Root of All Nature's thorn. `mesh_object` in export_model.py. Maps still leave them out: unchecked.
+- **Marks on bloons** the simulation keeps apart from its effects list were never drawn, nor their pictures exported: Galvanised, Chilled and Windlash
+  1 to 3, PsiBase, SniperStun (Cripple / Maim MOAB), BenjaminTrojan, BenjaminSyphon, CamoBlock, MonkeySubRadiation, RimeOverlay (`state_overlay`,
+  `Bloon::stage_overlays`; 148 more prefabs in plan_overlays.py). An overlay prefab's particle systems play too (`overlay_fx`). Still missing:
+  VortexBloonSpeedBuff, SheriffDynamiteOverlay, KineticChargeDisplay.
+- **Carrier planes' shots** (Buccaneer 4xx+) fly at 250 + the height of the shot that launched the plane (P-FIGHTERZ, simulation; every P line of three
+  recordings: 251, 251, 253.5). At 0 they flickered in the ground.
+- **An effect's Animators are one update ahead only in a new object**; a used one's are level with its particles (Mortar 0-5-0, shot 120).
+- **Stepped keys** (m_IsActive, colours) came a frame late where the key time rounds up to float32 (20 / 60): KEY_MARGIN in mecanim_clip.py.
+- **The third-of-a-degree table** (`shown_yaw`): the margin was 1e-3, which put the Alchemist's -71.33328 a step on; 1e-4. Every tower body of the
+  bench now has the real yaw, at step shot + 39.
+
+### 2026-12-26, later: births, nested Animators, order of solid shots
+
+- **Births along the way** hold for every world-space emitter: a particle born part of a step ago starts where the display AND its node were then
+  (`emit_step`'s `went`). A step as long as the cycle emits the whole cycle. Prewarm: see unity-particles.md; a new match starts them again.
+- **A new copy** of an effect is there at once, like a shot's (19 of 19 in the vb_* captures; "1 step late" above came from comparing ages only),
+  and shows its first step at ages 0 and 1; a used one is a step further. Only a prefab still loading comes late.
+- **New objects' scripts** (rotation, scale, frames) are an update ahead like their Animators (Ice 050's snow ring: 144.4 degrees, ours 137.8).
+- **Trimmed sprites**: a sprite's `textureRect` can be smaller than its `m_Rect`; the image must be padded to the rect or it is stretched or stands
+  off centre. Data exported before `full_rect_image` had 74 effects wrong (True Sun God's beams 2:1, the snow ring, the lightning ball 5 % too big), Pop's four frames up to 2 texels off
+  (`export_effect_sprites.py`, misc_art 8). `next_step.sh` doesn't count extract_all.py's loop: misc_art stood at 7 already.
+- **Sub-towers' models load too**: the first of a kind comes 1 to 5 steps late and its placement clip starts then (real Sentry Paragon: 3). `Particles::display_age`.
+- **Nested Animators** with their own controller (all Druids' capes, Dart fan club's, Geraldo's bag, Ice's scarf, PortableLakePro) play their default
+  clip from when the display was made, whatever the body does. `inner` in the export. An empty clip counts as none.
+- **RotateDisplayModel** (@0x1804ee020): local yaw = start + turns x 360 x t LESS the grandparent's world yaw. A clip that sways the mount (Special
+  Poperations' front rotor: 121.6 at rest, 128 in its attack) does not sway the rotor. `Turns::rotors`.
+- **CustomRotationSimple** turns mesh shots too (Sticky Bombs, Rosalia's grenades, Perma-Spike's gears, plane propellers): tweens.json. On the prefab's root it
+  replaces the shot's heading, its particles' with it (Village's Shuriken 72, 96, 120 at ages 3, 4, 5). A 0..360 start (Dark Champion's blades) is
+  the real game's own chance: those pictures never match exactly.
+- **DisplayModel.ignoreRotation**: extra displays that keep facing 180 (Mermonkey bases, Snowstorm, Superstorm cloud). `TierExtra.still`.
+- **Solid shots come before the towers' shadows**: everything up to queue 2500 is one pass, by sorting layer and order; a shot's order is -32767 + 20 x id,
+  a tower's 0. So the shadow (no depth test) lies on the XXL trap, and a tower covers the trap's outline. `draw_shots!(true)`.
+- **A spent shot's exhaust-fraction effect** stands where the shot was before the step's move, as its other effects (Bomb 005: 3.0 back; Tack 500: 1.667).
+- **A banked display has its exact yaw**, not the third-of-a-degree table's (planes, Bloonscrapper x-x-5, Etienne's drones; no Heli).
+- **Clip players on a rig that isn't theirs alone.** PlayableAnimatorSimple's `animator` may be another object's (the Village flags' player
+  sits on a child of `RedFlag`): its rig is that Animator's transform. A mesh shared with the body (the Phoenix wings of Wizard 050, 204
+  vertices of 1750) is split by vertex: those that hang wholly from the rig play its clip (`some` in inner.json). `anim_states` 9.
+- **Private data folders for tests are full of links to the shared `local_extracted`.** An exporter run in one writes through them. Copy
+  each target for real first and check with realpath that nothing resolves into the shared folder (done wrong on 2026-12-26: 147 files).
+- **A tower's extra displays without a mesh** (storm cloud, ink whirlpool, Arctic Wind's rings) have a yaw too: 180, or the tower's without
+  ignoreRotation. Ours stood at 0 (`extra_yaw`).
+- **Clips of a new copy** run on: restarting them with its systems in the second step was tried and is wrong (v41 pictures: Ice 0-5-0's snow
+  0.1 to 30, Mortar 0-5-0 @49 9 to 20, Beast Handler 0-0-5, Buccaneer 5-0-0, Engineer 5-0-0 worse).
+- **Tower shadows over water (open):** on Logs a tower on land has its shadow, a Mermonkey none on the water but one on its base (0.71 in the middle; the
+  base is ordered -28707, before the shadow). Ours leaves the base bright, and the xx5 totem's shadow lies on the water. Not the whole ground: shd_Logs, shd_Cubism.
+
+## Bosses (2026-12-26, `renderer/src/boss_look.rs`, `tools/assets/export_boss_rig.py`)
+- Until now a boss played its idle clip only. Missing in all six families, most visible first: the death (3 to 9 s of clip, explosion, what goes when),
+  the entrance, damage stages 1 to 4 (Bloonarius: other parts; the rest: other materials), attack / skull / dash clips, their effects' on and off.
+- The game's boss Animator has 3 to 7 layers, each with a state of its own; "Attacks" layers are additive (reference: the clip's own first frame),
+  Bloonarius' is masked to 10 nodes. An any-state transition onto itself fires every frame: a damage stage stays at its first frame (captures 2026-12-26: time 0 in every picture). Clip events `EnableObject` / `DisableObject <name>` switch the explosion, roar, trail... objects.
+  Material curves: attribute = low 28 bits of crc32(property), the channel above them (4 to 7 r g b a, 8 a float).
+- Exported as a rig (node tree, clips at 60 a second, controller), mixed when drawn. Idle poses equal the baked ones to 1e-5.
+- Triggers: PlayAnimTrigger / AbsorbTowerBuffs triggerName, DashForwards dashAnimationName, Phayze's four camo names, Overheat animTriggerId,
+  SpawnDeathAnim's two labels (death clears the step's others first). `State` = int((1 - health / max) x 5); ArmourState @0x1812f5670.
+- Now also drawn: fireballs (height and size by the BlastFireball curve), magma pools, the overheat's full screen, stuns' MagmaTowerEffect, rocks and their
+  crumble, Phayze's portal and its end, burnt shots, RemoveCamoDebuff. Vortex' ShieldOn: while its 6 s ReflectProjectiles runs (SetShieldAnimation @0x18137cc30). LychTowerDebuff is in the data, but PerformAction never uses it.
+- Death: the pop sound (BossBloonariusDeath...) and the Pop mark come at 0 health, before the body's clip (Bloon.Degrade @0x1812e91a0: PreDegrade, then LayersExhaused).
+- What a boss spawns wears its look: AddBossSkinMutator's overlay (BloonariusChildren, LychChildren), Vortex' wind on sped-up bloons (VortexBloonSpeedBuff).
+- Minions: damageDisplayStates of tombstones, undead MOABs and rocks (boss_minions.json `damage_models`; an undead's share is of its health override), rigs for LychMini and the
+  tombstones (TombstoneSpawn), their own particle systems (`sub_<model>`), no turning where rotateToFollowPath is off, TombstoneExpireFx when popped or rushed.
+  The rocks (DreadRockBloon*) are a sprite and dust, no mesh: they were not drawn at all.
+- Blastapopoulos: BlastapopoulosBurnoffFx only when a damage over time was removed (@0x18131de20), and it moves with him.
+- **A boss' own overlays:** its `...Overlays` node holds `keysToGameObjects` (24 overlayTypes: glue, fire, stuns, Chilled 1 to 3, ...) to
+  switched-off child groups; those types draw the group (rig.json `overlays`), not the MOAB overlay. Their nested Animators (`inner`) and turning nodes (`spin`) too.
+- **Map effects:** a boss match has `<Family>TrackFx` at GetBossSpawnLocation (+0.5 up) and `<Family>AmbientMapFx` from its start
+  (InGame.CheckGameType @0x180dc99d0, MapLoader.AddBossAmbientFx @0x18180db40); the map's own tagged ambient effects are off.
+- **Boss bar** (`boss_hud.rs`; BossUI.Update @0x180eb9500, UpdateHealthAndShield @0x180eb8460, UpdateHeat @0x180eb8e50, Initialise @0x180ec7c60):
+  unlit stars are black at 0.396; the timer only with bossRankedMode; armour bar per family (edge at width x fill - width / 2), an ethereal
+  Lych's filled by its MiniLychs' health; heart grey while the boss is invulnerable; badge and text for the TowerSet immunity; with no boss out
+  "Boss Appears In: n Rounds". The Diamondback's bar shows health (GetBehavior<DiamondbackBehavior>), not in our data.
+- The bar and the "Boss Appears In" panel each slide on one switch (VisibleState): one comes as the other goes, both leave while a tower is being placed
+  (HideShowOnPlacement @0x180eb69f0). The camo mark = the boss' model isCamo now. A boss match's round label has no "/ last" (RoundDisplay.OnUpdate @0x180e34c80).
+- A boss' effect systems sit on objects its clips switch on: the loader must keep those that start inactive (it dropped them all until 2026-12-26).
+  The entrance cue comes one step after the bloon. Phayze: TogglePhayzeTimerEffects @0x181362e60, UpdateCamoState @0x181363200 (gain: enterCamo, loss: exitCamo).
+- Dreadbloon's rocks and Lych's tombstones have no Animator: no rig, only the baked model.
+- The captures' replays are exact on the Mac (5/5), but the picture bench itself lands one sniper shot otherwise on Bloonarius: compare his later bleeds by clip, not by step.
+- Pictures with a boss: the dev settings' Boss Size (`boss_scale` 0.6 in local_extracted/settings.json) makes ours 0.6 of the game's; set 1.0 first.
+
+### Carrier planes' bank and roll, rolling Juggernauts, flipbook rounding (2026-12-26)
+
+- **Carrier planes bank and roll** (FighterMovement.Process, 58.2 @0x1810521e0): each step `lastBank = LerpAngle(lastBank, clamp((new - old
+  rotation) / (turningSpeed x 60) x bankAngleMax), bankSmoothness)`, 70 degrees and 0.025 for every plane; real vb_MonkeyBuccaneer_500 has
+  -15.66 then -17.02 at sims 51 and 52, which is exactly that. The barrel roll (2.3 s, one turn) uses no random number: once a second, further
+  than 100 from its point, it starts when `(seconds since the last - 12) x 0.02 > 0.5` (37 s). A pooled FighterMovement keeps its bank and
+  roll clocks. The loop's fields are not used by the game. They had lain flat.
+- **Juggernaut and Ultra-Juggernaut balls** roll about the MAP's x axis (CustomRotationAnimator with `useLocalCoordinateSustem` false sets
+  the world rotation); nothing else uses it.
+- **Flipbooks**: the frame is `floor((age + 1e-3) x fps)`: float rounding kept each frame a step too long (pops, sampled clips).
+- **First looks**: the bench also gives ours the real game's first load of mesh shots and of the pop (37 of 61 captures one step, 24 two).
+- **Permanent Brew's pot stands still**: its clip player's clock runs in the real game, yet the mesh keeps its rest pose in all of
+  vb_Alchemist_500's pictures; the exporter leaves that player out (export_animated.py STILL). Its renderer is below its Animator and the body's
+  clips do not touch its nodes, so neither explains it: why is open.
+- Checked and right as they are: only Bloonarius and Lych have child tags (BossData.bossChildrenOverlay names one for every boss, but
+  bloonOverlayData knows just those two); Legend of the Night's blades start at a random angle. Open: Grandmaster Ninja shows its attack's last
+  pose one step longer when AttackIdle starts (five other hand-overs do not: Mortar 005/500, Spike Factory 005/050/500).
+
+### Bosses against the elite and damage captures (2026-12-26, second batch)
+
+- **Auto start** sent the next round one step early (InGame's round end -> the next frame's start): every later shot and ability of a boss picture
+  sat one step off. Fixed as P-AUTOIDLE (`history/sim-fixes-done.md`), app and co-op.
+- **Phayze from 75 % health** (damage stages 1 to 4, death included) was black and green: its damaged materials use the Shader Graph
+  `PhayzeCamoDownDamage`, which was not translated. The same for Lych's `Dissolve` (its SpawnMaterial clip). `export_model.py` TRANSLATED.
+- **Blastapopoulos' rocks** stand on the ground (the game's nodes are at y 0), whatever the land's height: ours put the second circle on top of the
+  first, 200 and 300 up and off the screen. Their crumble has the rocks' scale (propScale) and turn (180 - the rock's).
+- **Boss bar**: a graphic with `m_Maskable` 0 is not cut by masks above it (49 of BossUi's; the RectMask2D's padding is 0); without that Dreadbloon's ceramic icon under the armour bar was
+  cut away and the lead one showed. The immunity text's glow is off until the idle clip.
+- **Particles**: `UnlitWithDiffuse(Transparent)` ignores the particle's colour and fade (Bloonarius' roar, the flying rocks). A particle with a
+  translated shader must not get the material's tint a second time. `ParticleAlphaNoZTest` draws black under itself: smoke 0.34 x its colour,
+  1.8 x the cover (Blastapopoulos' and Dreadbloon's map smoke).
+- **"Immune" and "Resist"** (Tower.ShowTowerEffect @0x180d15340 from Bloon.PreCheckDamageOutcome @0x1812f3d20): GameData.towerEffectText
+  (TextFloatGeneric) over the attacking tower, 1 s, a tower's next no sooner than 60 steps on. Ours showed none (`tower_says`).
+- **A shot's end effects go at their EffectModel's lifespan** (game/effect_lives.json), not when their particles are gone: the overheat's
+  ProjectileBurnupEffect 0.2 s (OverheatMutator.Mutate @0x1814dede0, 0x1843efc20; real vqd_Blastapopoulos), missile pods' launch flashes 0.3 s.
+- **Bench trap**: the autotest's buying bot acts in any step without a round; since P-AUTOIDLE there is one between rounds. Off with PLAY_REC.
+- **Maim marks**: a boss, BAD or miniboss that is maimed shows SniperStun's sparks (`state_overlay`).
+- **Not faults**: the boss bar's Animators run on unscaled time, so in captures (about 2.5 x slower than play) a burning skull or the immunity text looks
+  further along; a boss prefab's first load took 10 (Lych) and 13 (Vortex) steps in the captures (`waits.json`).
+
+### Bosses, second pass (2026-12-26, pictures of v48 against the game's)
+
+- **Shots and effects are sorted together by layer**: a True Sun God's blasts (layer 14) lie over the explosions' clouds (5), pops on 13. `Renderer::draw_under`,
+  `draw_shots!`; solid meshes first.
+- **The wood around the UI rect** is its own prefab, BlackBars (`InGameUi/Prefabs`, wood tile, gradient, 12-unit edge), not RightPanel's ExtraSide: in InGame's
+  order after the tower panel, shop and bloon menu, before the Powers. Left strip against the real picture: mean difference 12.6 -> 0.9.
+- **CustomAnimationComponent.useUnscaledTime** (Update @0x180521830): the overheat's red corners fade by the real clock (`unscaled` in effect.json's anims).
+- Effects on the sorting layers under "Bloons" (the maim crosses, entrance fog) draw after every solid body, depth-tested: they lay under the boss.
+- Parts with the game's own shaders are drawn where they are posed (`anim::draw_fx` after the bosses and again after the shots); they waited for the next
+  frame's towers. Phayze's light grey outline (the only such part with one) was left out.
+- A boss' effects step after its pose (`Particles::update_posed`): everything a clip switches on was a step behind, on all six.
+- An Animator's running crossfade is not interrupted (no boss controller has an interruption source): a trigger set meanwhile waits for its end.
+- RemoveCamoDebuff only on towers whose camo sight was given (`Buff::camo_jammed`; the mutator returns false before it adds the icon otherwise).
+- Scripted animators' clocks survive their display's pooling unless `resetOnEnable` (CustomAnimationComponent.OnEnable @0x180521770).
+- Unity turns a renderer's front face round when its transform mirrors it: the exporters turn the triangles (`export_model.wound`).
+- `scratchpad` comparisons with a tolerance of 0.02 s hide exactly one step: compare clocks in steps.
+- **The world picture's alpha counts**: the game lays its world over black by it. A hand-written shader with `Blend SrcAlpha OneMinusSrcAlpha` (Cloud02,
+  Lightning, FireStorm, GodRay, MatrixRune, Gradient_3Color, CartoonParticle, Butterfly, BenjaminMatrix; no Shader Graph or URP one, nor the opaque queue's
+  ParticleAlphaNoZTest: measured, plain)
+  blends the alpha too, so what it covers by `a` comes out times a * a + 1 - a. Bloonarius' fog: within 0.005 over 820 patches (`fx::through_alpha`).
+- An Animator inside a boss model whose clip moves a material is the rig's (`inner`, from its node's activation): the fog's _CloudBrightness.
+- **Animator timing**: one look at the triggers with no time passed as the display comes; a transition with an exit time is taken inside the step, the
+  next state gets the rest of it, and a trigger another layer has used is gone (Lych's body plays no Spawn clip). AttackDeflection 339 + 197.5 = 536.5.
+- **A boss is drawn at height 180** (blimps 120, all else 20, a bloon with a height of its own there: a BAD out of Bloonarius sinks from 180), as the
+  simulation has it: at 120 every explosion and shot covered the rocks and hull that hide it in the game (`Game::bloon_height`).
+- **A boss' outline covers no tower**: bosses have the towers' shader (SimpleUnlitOutline, one stencil), so they are drawn in the towers' own batch.
+- **Effect texts**: a clip's `m_AnchoredPosition` moves them ("Immune" rises 16 units; attr 8), the outline has the letters' alpha once, not twice.
+  "Crit!" is CritText.prefab itself now; the hand-drawn one stood 18 units too high (its clip's position replaces the node's own).
+- **Eclipse of Fimbulwinter's night**: AbilityTriggerEclipse (Process @0x1811242a0) drives the render feature "Night" (URP renderer, event 550: over the
+  world, under the UI; material NightTime, float `_NightIntensity`): `mix(c, mix(luminance, c, 0.3) * tint, intensity)`, up in 300 frames to 0.8, held 1200, off
+  in 60 (`Game::night`, `render3d::draw_night`, `night` in game.json). Not modelled: the picture's own alpha in it. Nothing else but Legends uses it.
+- **A billboard with sizes per axis (startSize3D) takes its place's scale per axis**, others only X: the bosses' death clouds are squashed by their clip.
+
+### Open after the hand-over of 2026-12-27 (bosses)
+
+- A boss' stun lightning is on the planes themselves too (height 250, not turned with them; real vqd_Vortex 885). Fixed.
+- Dreadbloon 570: a cloud of DreadbloonAmbientMapFx (layer 14, order 0) stands over the True Sun God's blasts in ours, not in the real picture. Real
+  blast orders there run from -31145 to 31389, so either order can be right for one blast: not proven to be a fault.
+- The size limit of billboards towards the camera (align 0) is not measured. Real scenes for it, never captured: vi_ParagonDart, vi_ParagonAce
+  (ParagonFXExpire's TransformationGlow, 135.8 units against a limit of 100.5). Turned ones (align 2) are limited at sqrt(2) times: Lych's rings, and
+  VortexStunRange's GlowCircle (max_size 0.5) is a second case.
+- The tier 5 sets (vq5_*) differ far more than the others (mean 17 to 32 with v52); not looked into: steady fault or random particles.
+- True Sun God: thin edge lines on head and arm in every set (a small pose offset, no wrong part).
+- Not captured yet: vi_GeraldoItems, vi_TempleHero, vi_Lives, vi_BeastBuff. Not drawn yet: BunnyTransform, CashDeposit, EmergencyUnlockBuff,
+  SkeletorCashUp. Skull ice waits for blockNextBossSkull.

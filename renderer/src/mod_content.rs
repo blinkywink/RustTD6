@@ -196,6 +196,7 @@ impl Edit {
         }
         Ok(())
     }
+    /// Puts this content entry of a mod into the game data.
     fn apply(&self,game:&mut Value)->Result<(),String>{
         self.validate()?;
         match self {

@@ -236,6 +236,8 @@ impl Game {
                 continue;
             }
             self.cash -= cost;
+            // (RemoveCash as MapInteractableUsed: in Simulation.cashSpent.)
+            self.stats.cash_spent += cost;
             self.gizmo_activate(i, k);
             any = true;
         }
@@ -304,6 +306,7 @@ impl Game {
             return false;
         }
         self.cash -= cost;
+        self.stats.cash_spent += cost;
         // (roundTime as the bridge queue runs: see gizmo_activate.)
         let now = self.round_clock - (self.round_active && !env_flag!("RRBTD6_NO_GIZMO_CLOCK")) as i64;
         let st = &mut self.logic.gizmos[i][k];

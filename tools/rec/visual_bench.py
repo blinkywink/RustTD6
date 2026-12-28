@@ -1,6 +1,8 @@
 """Pictures of every tower alone, the real game beside ours, compared pixel by pixel.
 
-    python tools/rec/visual_bench.py gen <out dir> [--towers a,b] [--heroes]     scenario files (one per tower and tier)
+    python tools/rec/visual_bench.py gen <out dir> [--towers a,b] [--heroes] [--paragons]     scenario files (one per tower and tier)
+    python tools/rec/visual_bench.py gen-abilities <out dir> --data <game.json> [--towers a,b]   every ability of the tier 5s, paragons and
+                                                                                 heroes (level 20), cast at a fixed step, pictures until it is over
     python tools/rec/visual_bench.py ours <rec dir> <out dir> <exe folder> <exe>  our pictures of the same moments
     python tools/rec/visual_bench.py fires <rec dir> <ours dir>                   beside each recording, when ours (VB_DUMP=1) first asks for each effect: the next
                                                                                  `ours` then waits as long for its first load as the real game did
@@ -23,6 +25,8 @@ GlueGunner HeliPilot IceMonkey Mermonkey MonkeyAce MonkeyBuccaneer MonkeySub Mon
 SpikeFactory SuperMonkey TackShooter WizardMonkey""".split()
 HEROES = """AdmiralBrickell Adora Benjamin CaptainChurchill Corvus DanDMonke Etienne Ezili Geraldo Gwendolin ObynGreenfoot PatFusty Psi Quincy
 Rosalia Sauda Silas StrikerJones""".split()
+PARAGONS = """BombShooter BoomerangMonkey DartMonkey Druid EngineerMonkey IceMonkey MonkeyAce MonkeyBuccaneer MonkeySub NinjaMonkey SniperMonkey
+SpikeFactory TackShooter WizardMonkey""".split()
 WATER = {"MonkeySub", "MonkeyBuccaneer", "Mermonkey", "AdmiralBrickell"}
 LEVELS = (1, 3, 7, 10, 14, 20)
 AT = re.compile(r"(.+)_(\d+)\.png$")
@@ -38,7 +42,17 @@ def scene(tower, name, tid, level=0):
             "shots": [120], "event_fire": [0, 1, 6], "event_hit": [0, 1, 4, 12]}
 
 
-def gen(out, towers, heroes):
+def paragon(tower):
+    """The three tier 5s, made a paragon at once; pictures from its first shot 200 steps on (the transformation is over)."""
+    s = scene(tower, f"vb_{tower}_paragon", f"{tower}-500")
+    a = s["towers"][0]
+    a["upgrades"] = [{"frame": 5, "path": 3}]
+    s["towers"] += [dict(id=f"{tower}-{c}", x=a["x"] + dx, y=a["y"] + dy) for c, dx, dy in (("050", 26, 0), ("005", 0, -26))]
+    s.update(event_from=200, frames=1500, round=45, shots=[30, 60, 120, 200])
+    return s
+
+
+def gen(out, towers, heroes, paragons=False):
     os.makedirs(out, exist_ok=True)
     n = 0
     for t in [t for t in TOWERS + HEROES * heroes if not towers or t in towers]:
@@ -49,6 +63,45 @@ def gen(out, towers, heroes):
             todo = [(f"vb_{t}_{c}", f"{t}-{c}" if c != "000" else t, 0) for c in codes]
         for name, tid, lv in todo:
             json.dump(scene(t, name, tid, lv), open(os.path.join(out, name + ".json"), "w", newline="\n"), indent=1)
+            n += 1
+    for t in [t for t in PARAGONS * paragons if not towers or t in towers]:
+        json.dump(paragon(t), open(os.path.join(out, f"vb_{t}_paragon.json"), "w", newline="\n"), indent=1)
+        n += 1
+    print(n, "scenes")
+
+
+def gen_abilities(out, data, towers):
+    """One scene per tier 5 with an ability, paragon and hero (level 20): ability k is cast 240 + 480 k steps in (cooldown ignored)."""
+    os.makedirs(out, exist_ok=True)
+    tiers = json.load(open(data, encoding="utf-8"))["tower_tiers"]
+    after, n = (1, 3, 6, 10, 15, 22, 30, 45, 60, 90, 120, 180, 240, 330, 420), 0
+
+    def first(o):
+        """The first `abilities` list with something in it."""
+        if isinstance(o, dict):
+            if o.get("abilities"):
+                return o["abilities"]
+            o = o.values()
+        return next((a for v in o if isinstance(v, (dict, list)) for a in [first(v)] if a), None) if not isinstance(o, str) else None
+
+    for t in [t for t in TOWERS + HEROES if not towers or t in towers]:
+        d = tiers[t]
+        todo = [("l20", scene(t, "", t, 20), d["tiers"].get("2000"))] if t in HEROES else \
+            [(c, scene(t, "", f"{t}-{c}"), d["tiers"].get(c)) for c in ("500", "050", "005")]
+        if t in PARAGONS:
+            todo.append(("paragon", paragon(t), d["paragon"]))
+        for name, s, tier in todo:
+            cast = [a["name"] for a in first(tier or {}) or []]
+            if not cast:
+                continue
+            at = [240 + 480 * k for k in range(len(cast))]
+            s["towers"][0]["abilities"] = [{"frame": f, "index": k, "force": True} for k, f in enumerate(at)]
+            for k in ("event_fire", "event_hit", "event_from"):
+                s.pop(k, None)
+            more = (900, 1490, 1500, 1520, 1540, 1558, 1562) * (t == "IceMonkey" and name == "paragon")  # Eclipse's night: 5 + 20 + 1 s
+            s.update(name=f"va_{t}_{name}", round=45, frames=at[-1] + (after + more)[-1] + 20, shots=[f + k for f in at for k in after + more])
+            json.dump(s, open(os.path.join(out, s["name"] + ".json"), "w", newline="\n"), indent=1)
+            print(s["name"], *(f"{f}:{c}" for f, c in zip(at, cast)))
             n += 1
     print(n, "scenes")
 
@@ -73,7 +126,7 @@ def moments(rec):
 
 # How far (degrees) the real rotor turned on while the recorder held the simulation before the visual restart: measured in the pictures.
 # (Two numbers: the second for the rotors that turn the other way, a Chinook's rear one.)
-SPIN = {"vb_HeliPilot_000": "-30", "vb_HeliPilot_005": "60", "vb_HeliPilot_050": "9,-12", "vb_HeliPilot_500": "-30"}
+SPIN = {"vb_HeliPilot_000": "-32", "vb_HeliPilot_005": "60,-15", "vb_HeliPilot_050": "9,-12", "vb_HeliPilot_500": "-30"}
 
 
 def shader_time(fx):
@@ -100,7 +153,12 @@ def first_waits(fx):
     the disk gives (the same scene recorded twice differs), so ours is given the real ones where they aren't the usual 2: <name>.waits.json
     beside the recording, written by `fires`."""
     p = fx[:-3] + ".waits.json"
-    return json.load(open(p)) if os.path.exists(p) else {}
+    waits = json.load(open(p)) if os.path.exists(p) else {}
+    # (A sub-tower's model and the systems in its prefab are one object: the Phoenix. The model is asked for before the step's update, the
+    # systems after it: one step less.)
+    for k in [k for k in waits if k.startswith("sub_")]:
+        waits.setdefault("display:" + k[4:], max(waits[k] - 1, 0))
+    return waits
 
 
 def ages(fx, real):
@@ -125,7 +183,7 @@ def fires(recs, dumps):
     import collections
     for fx in glob.glob(os.path.join(dumps, "*.fx")):
         name = os.path.basename(fx)[:-3]
-        rec, first = os.path.join(recs, name + ".fx"), {}
+        rec, first, first_wait = os.path.join(recs, name + ".fx"), {}, {}
         if not os.path.exists(rec):
             continue
         for line in open(fx, errors="replace"):
@@ -138,8 +196,64 @@ def fires(recs, dumps):
             o, k = mine.get((step, path), []), path.split("/")[0]
             if k in first and len(o) == len(r) and step < max(first[k][1], 40) + 40:
                 off[k].update(round((x - y) * 60) for x, y in zip(sorted(r), sorted(o)))
+        # (Sub-towers' models, `D step name wait` in ours: when their first clip starts.)
+        subs, vt = {}, None
+        for line in open(fx, errors="replace"):
+            if line.startswith("D "):
+                p = line.split()
+                subs.setdefault(p[2], int(p[1]))
+        for line in open(rec, errors="replace") if subs else ():
+            p = line.split()
+            if p[:1] == ["VT"]:
+                vt = int(p[-1])
+            elif p[:1] == ["VL"] and "/Objects/" in p[1]:
+                n = p[1].split("/Objects/")[1].split("(Clone)")[0]
+                if n in subs and "Placement" in p[3] and subs[n] > 41:
+                    w = vt - round(float(p[4]) * 60) - subs.pop(n)
+                    if 1 <= w <= 6 and w != 2:
+                        first_wait["display:" + n] = w
+        # (Shots, `J step uid x z height age yaw name` in ours: their display's systems start with it, whether they show anything or not.)
+        shots, clocks = {}, {}
+        for line in open(fx, errors="replace"):
+            if line.startswith("J "):
+                p = line.split()
+                shots.setdefault(p[8], int(p[1]) - round(float(p[6])) - 1)
+        for (step, path), r in ages(rec, True).items():
+            n = path.split("/")[0]
+            if shots.get(n, 0) > 41 and "proj_" + n not in off:
+                clocks.setdefault(n, {}).setdefault(step, []).append(round(max(r) * 60))
+        for n, at in clocks.items():
+            step = min(at)
+            c, k = collections.Counter(at[step]).most_common(1)[0]
+            w = step - c - shots[n]
+            if k == len(at[step]) and w != 2 and 1 <= w <= 6:
+                first_wait["shot:" + n] = w
+        # (Mesh shots and the pop star have no systems, but the recording's `VN` lines say in which steps the first one is there and in which
+        # not yet: that bounds its load. The usual time where it fits.)
+        there, alive, pop, vt = collections.defaultdict(set), collections.defaultdict(set), None, None
+        for line in open(rec, errors="replace"):
+            p = line.split()
+            if p[:1] == ["VT"]:
+                vt = int(p[-1])
+                there["."].add(vt)
+            elif p[:1] == ["VN"] and "/Objects/" in p[1]:
+                there[p[1].split("/Objects/")[1].split("(Clone)")[0]].add(vt)
+        for line in open(fx, errors="replace"):
+            if line.startswith("J "):
+                p = line.split()
+                alive[p[8]].add(int(p[1]))
+            elif line.startswith("P ") and pop is None:
+                pop = int(line.split()[1])
+        firsts = [(n, "shot:" + n, b + 1, 2, alive[n]) for n, b in shots.items() if b > 41 and n != "-" and n not in clocks and "proj_" + n not in off]
+        for n, key, born, usual, live in firsts + ([("Pop", "Pop", pop, 1, set(range(pop, pop + 7)))] if pop else []):
+            seen = [k - born for k in there["."] if 0 <= k - born <= 6 and k in live]
+            hi = min([d for d in seen if born + d in there[n]], default=6)
+            lo = max([d + 1 for d in seen if born + d not in there[n] and d < hi], default=0)
+            w = min(max(usual, lo), hi)
+            if w != usual and lo <= hi:
+                first_wait[key] = max(w, 0 if key == "Pop" else 1)
         # (A picture made with waits already keeps them.)
-        waits = {k: w for k, w in first_waits(rec).items() if re.sub(r"^(proj|fx)_", "", k) in off}
+        waits = {k: w for k, w in first_waits(rec).items() if re.sub(r"^(proj|fx)_", "", k) in off or k.startswith("display:")} | first_wait
         for k, c in off.items():
             (d, n), wait = c.most_common(1)[0], first[k][2]
             if d and n * 2 > sum(c.values()) and 0 <= wait - d <= 6:
@@ -179,7 +293,10 @@ def ours(recs, out, folder, exe):
         if name in SPIN and "RRBTD6_SPIN_OFFSET" not in env:
             env["RRBTD6_SPIN_OFFSET"] = str(SPIN[name])
         with open(os.path.join(out, name + ".log"), "w") as log:
-            subprocess.run([os.path.join(folder, exe)], cwd=folder, env=env, stdout=log, stderr=log, timeout=600)
+            try:
+                subprocess.run([os.path.join(folder, exe)], cwd=folder, env=env, stdout=log, stderr=log, timeout=2400)
+            except subprocess.TimeoutExpired:
+                print(name, "stopped after 40 minutes: its pictures so far are kept")
         for s, e in want.items():
             p = os.path.join(out, f"{name}.tmp_{e}.png")
             if os.path.exists(p):
@@ -249,11 +366,13 @@ def table(real, mine, limit):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    opt = {k: a[a.index(k) + 1] for k in ("--towers", "--limit") if k in a}
+    opt = {k: a[a.index(k) + 1] for k in ("--towers", "--limit", "--data") if k in a}
     if a[:1] == ["fires"]:
         fires(a[1], a[2])
     elif a[:1] == ["gen"]:
-        gen(a[1], set(opt.get("--towers", "").split(",")) - {""}, "--heroes" in a)
+        gen(a[1], set(opt.get("--towers", "").split(",")) - {""}, "--heroes" in a, "--paragons" in a)
+    elif a[:1] == ["gen-abilities"]:
+        gen_abilities(a[1], opt["--data"], set(opt.get("--towers", "").split(",")) - {""})
     elif a[:1] == ["ours"]:
         ours(*a[1:5])
     elif a[:1] == ["table"]:

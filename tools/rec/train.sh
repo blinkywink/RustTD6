@@ -105,7 +105,8 @@ case "$cmd" in
       fi
       own=" $* "
       [ -n "${TRAIN_ALONE:-}" ] || for f in $(ls "$Q" | sort -t- -k1,1n -k2,2n); do
-        [ "$f" != "$now-$$" ] && grep -qa train.sh "/proc/${f##*-}/cmdline" 2>/dev/null || continue
+        # (The folder test first: it starts no program. With 1,270 old tickets the greps alone took 12 minutes a build, 2026-12-26.)
+        [ "$f" != "$now-$$" ] && [ -d "/proc/${f##*-}" ] && grep -qa train.sh "/proc/${f##*-}/cmdline" 2>/dev/null || continue
         for b in $(cat "$Q/$f"); do
           case "$b" in pubsync|wt:*) continue;; esac
           case " $* " in *" $b "*) continue;; esac

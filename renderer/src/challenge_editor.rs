@@ -392,7 +392,7 @@ fn set_boss(rules: &mut Challenge, boss: Option<(String, bool)>, root: &Path) {
         let set = family.to_ascii_lowercase();
         if rules.round_sets.is_empty() && crate::boss_event::Have::read(root).round_sets.contains(&set) { rules.round_sets = vec![set]; }
     }
-    rules.boss = boss.map(|(family, elite)| rrbtd6_coop::ChallengeBoss { family, elite, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec() });
+    rules.boss = boss.map(|(family, elite)| rrbtd6_coop::ChallengeBoss { family, elite, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec(), ..Default::default() });
 }
 
 /// The Boss dropdown's text: None, or the boss's name.
@@ -606,6 +606,7 @@ impl ChallengeEditor {
         }
     }
 
+    /// Loads the Challenge Editor's scene and texts and takes out what this game doesn't have.
     pub fn load(root: &Path, loc: std::collections::HashMap<String, String>) -> Self {
         let mut boss_list = None;
         let node = crate::menus::scene(&root.join("ui/prefabs/ChallengeEditor.json")).map(|mut n| {
@@ -1035,6 +1036,7 @@ impl ChallengeEditor {
         }).collect()
     }
 
+    /// Writes the rules being edited into the screen's nodes (texts, ticks, towers, modifiers).
     fn bind(&mut self) {
         let rules = self.rules.clone();
         let focus = self.focus.clone();
@@ -1790,6 +1792,7 @@ impl ChallengeEditor {
         let Some(mut node) = self.node.take() else { return None };
         let n = &mut node;
         if self.sub == Sub::Presets {
+            // SECTION: presets screen, name and question popups
             let nodes = self.preset_screen(ctx.fonts);
             if let Some(screen) = n.find_mut(&format!("{ROOT}/{PRESETS_SCREEN}")) { screen.children = nodes; }
         }
@@ -1839,6 +1842,7 @@ impl ChallengeEditor {
                 }
             }
         }
+        // SECTION: draws the tree, the open boss list, the info panel
         crate::uitree::block_input(false);
         draw_tree(n, full, ctx);
         // The open boss list, over the rows below (an open TMP dropdown's own sorting canvas).
@@ -1930,6 +1934,7 @@ impl ChallengeEditor {
                 }
             }
         }
+        // SECTION: clicks: fields, dragging, presets
         let mut closed = None;
         if click && self.drag.is_none() {
             let before = self.focus.as_ref().map(|f| f.0);
@@ -2027,6 +2032,7 @@ impl ChallengeEditor {
                             *modifier(&mut self.rules, i) = false;
                         }
                     } else if !hit(n, &format!("{MODS}/Content")) {
+                        // SECTION: clicks: rules, modifiers, rounds
                         self.sub = Sub::Main;
                     }
                 }
@@ -2127,6 +2133,7 @@ impl ChallengeEditor {
                         if inc.contains(&i) && !self.towers[i].2 && hit(n, &format!("{path}/PlusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max < 0 { 1 } else { (e.max + 1).min(99) };
+                        // SECTION: clicks: towers and their limits
                         } else if inc.contains(&i) && !self.towers[i].2 && hit(n, &format!("{path}/MinusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max <= 1 { -1 } else { e.max - 1 };
@@ -2174,6 +2181,7 @@ impl ChallengeEditor {
                 }
             }
         }
+        // SECTION: Escape; closes with the rules
         if is_key_pressed(KeyCode::Escape) && !asking && !rename_keys && !boss_esc {
             if self.sub != Sub::Main {
                 self.commit_focus();
