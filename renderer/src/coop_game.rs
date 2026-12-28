@@ -1272,6 +1272,26 @@ impl Runtime{
         }
         out
     }
+    /// A state made up by a changed host can be whole and still name a tower that doesn't exist: playing on
+    /// from it closed the guest's game.
+    #[test]fn a_made_up_state_stops_the_match_and_not_the_game(){
+        let (mut host,mut r)=(stand_in(),Replica::new(vec![0,1]).unwrap());
+        r.prepare(&mut host).unwrap();r.start=Some(Box::new(host.clone()));
+        let mut guest=host.clone();let mut runtime=Runtime::new(vec![0,1],&mut guest).unwrap();runtime.replica.start=r.start.clone();
+        let at=stand_in_spots(&host)[0];
+        r.apply(&mut host,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Dart".into(),at}),input(0,2,Action::StartRound)]}).unwrap();
+        host.towers[0].def=9999;
+        let sent=crate::saved_state::save(&host,&r,&crate::saved_state::known(&r).unwrap()).unwrap();
+        let e=runtime.caught(&mut guest,|run,g|{
+            assert!(run.states.load(g,&mut run.replica,1,&sent)&&g.towers.len()==1);
+            for number in 2..=60{run.replica.apply(g,&Frame{number,actions:Vec::new()})?;}Ok(())
+        }).unwrap_err();
+        assert!(e.contains("left the match"),"{e}");
+        assert!(guest.towers.is_empty(),"the broken game isn't the one drawn behind the message");
+        // Nothing else changes: an update that ends well, or with its own message, does as before.
+        assert_eq!(runtime.caught(&mut guest,|_,g|{g.cash=77.0;Ok(())}),Ok(()));
+        assert_eq!(runtime.caught(&mut guest,|_,_|Err("why".into())),Err("why".into()));assert_eq!(guest.cash,77.0);
+    }
     /// Two clients of a match on the stand-in data: the guest's game is knocked out of sync at
     /// frame 40 (as a bug or a cosmic ray would). The digests show it at that frame; the guest
     /// resyncs (Replica::resync: the game as the match began, every frame so far played again, as
@@ -1314,26 +1334,6 @@ impl Runtime{
         assert!(rb.owns(1,gb.towers.iter().find(|t|t.sub.is_none()&&t.pos==spots[spots.len()/2]).unwrap().id),"ownership rebuilt too");
     }
 
-    /// A state made up by a changed host can be whole and still name a tower that doesn't exist: playing on
-    /// from it closed the guest's game.
-    #[test]fn a_made_up_state_stops_the_match_and_not_the_game(){
-        let (mut host,mut r)=(stand_in(),Replica::new(vec![0,1]).unwrap());
-        r.prepare(&mut host).unwrap();r.start=Some(Box::new(host.clone()));
-        let mut guest=host.clone();let mut runtime=Runtime::new(vec![0,1],&mut guest).unwrap();runtime.replica.start=r.start.clone();
-        let at=stand_in_spots(&host)[0];
-        r.apply(&mut host,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Dart".into(),at}),input(0,2,Action::StartRound)]}).unwrap();
-        host.towers[0].def=9999;
-        let sent=crate::saved_state::save(&host,&r,&crate::saved_state::known(&r).unwrap()).unwrap();
-        let e=runtime.caught(&mut guest,|run,g|{
-            assert!(run.states.load(g,&mut run.replica,1,&sent)&&g.towers.len()==1);
-            for number in 2..=60{run.replica.apply(g,&Frame{number,actions:Vec::new()})?;}Ok(())
-        }).unwrap_err();
-        assert!(e.contains("left the match"),"{e}");
-        assert!(guest.towers.is_empty(),"the broken game isn't the one drawn behind the message");
-        // Nothing else changes: an update that ends well, or with its own message, does as before.
-        assert_eq!(runtime.caught(&mut guest,|_,g|{g.cash=77.0;Ok(())}),Ok(()));
-        assert_eq!(runtime.caught(&mut guest,|_,_|Err("why".into())),Err("why".into()));assert_eq!(guest.cash,77.0);
-    }
     #[test]fn pending_places_reserve_cash_free_footprint_and_surface_rejections(){
         let mut g=stand_in();
         // Two players share 500 -> 250 each; give player 0 one free Dart.
