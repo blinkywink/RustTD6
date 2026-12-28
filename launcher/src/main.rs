@@ -278,7 +278,7 @@ fn app() {
 rrbtd6 launcher failed: {error}");
             std::process::exit(1);
         }
-        let problem = Problem::of(&error.to_string());
+        let problem = Problem::in_folder(&error.to_string(), &dir);
         attempt += 1;
         // Fix it ourselves first: once as it was, then after a repair (fresh tools and Python
         // packages). Setup keeps finished stages, so a retry carries on where it stopped.
@@ -315,10 +315,10 @@ rrbtd6 launcher failed: {error}");
             match choice {
                 "Find BTD6 myself" => match system::pick_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)")
                     .map(|p| system::btd6_near(&p).ok_or(p)) {
-                    Some(Ok(p)) => {
-                        let _ = fs::write(dir.join("rrbtd6.json"), serde_json::json!({"game": p}).to_string());
-                        break;
-                    }
+                    Some(Ok(p)) => match save_btd6_folder(&dir, &p) {
+                        Ok(()) => break,
+                        Err(e) => { ui::ask("Couldn't save your choice", &format!("RustTD6 couldn't write to its folder, {}: {}.", dir.display(), write_problem(&e, &dir)), &["OK"]); }
+                    },
                     Some(Err(_)) => { ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]); }
                     None => {}
                 },
@@ -365,6 +365,13 @@ fn short(e: &str) -> String {
 struct Problem { heading: &'static str, body: &'static str, retry: bool, pick_folder: bool }
 
 impl Problem {
+    /// `of`, for a launcher in `dir`: a folder called "GitHub" or "network" says nothing about the error.
+    fn in_folder(error: &str, dir: &Path) -> Problem {
+        let dir = dir.display().to_string();
+        // (Quoted paths have their backslashes doubled.)
+        Problem::of(&error.replace(&dir.replace('\\', "\\\\"), "RustTD6").replace(&dir, "RustTD6"))
+    }
+
     fn of(error: &str) -> Problem {
         let e = error.to_ascii_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
@@ -431,7 +438,9 @@ impl Problem {
         // "status code 5..": any server error (GitHub's own outages: 500, 504 as much as 502, 503).
         // A garbled answer ("decoding chunks", "bad status") is the network's doing too.
         if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed",
-            "status code 5", "decoding chunks", "bad status"]) {
+            "status code 5", "decoding chunks", "bad status",
+            // Windows' network errors, 10050 to 10065, in whatever language it words them.
+            "os error 1005", "os error 1006"]) {
             return Problem { heading: "Couldn't download RustTD6", retry: true, pick_folder: false,
                 body: "RustTD6 couldn't reach GitHub, where it downloads from. Check your internet connection, then press Try again. School and work networks sometimes block GitHub." };
         }
@@ -490,6 +499,40 @@ fn repair(dir: &Path) {
     }
 }
 
+/// Writes rrbtd6.json beside the old one and swaps them: a full disk keeps the old choices.
+fn write_config(dir: &Path, config: &serde_json::Value) -> io::Result<()> {
+    let new = dir.join("rrbtd6.json.new");
+    fs::write(&new, config.to_string()).and_then(|()| fs::rename(&new, dir.join("rrbtd6.json"))).inspect_err(|_| {
+        let _ = fs::remove_file(&new);
+    })
+}
+
+/// The BTD6 folder the player picked.
+fn save_btd6_folder(dir: &Path, game: &Path) -> io::Result<()> {
+    let mut config: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    config["game"] = serde_json::json!(game);
+    write_config(dir, &config)
+}
+
+/// The update failed and the installed build is still there to play. What it had downloaded and
+/// unpacked (gigabytes) goes, and an update the player was watching says why it failed. Returns whether
+/// to try the update again.
+fn update_failed(dir: &Path, e: &dyn std::error::Error) -> bool {
+    say!("Update check skipped: {e}");
+    let begun = transaction::staging(dir).exists();
+    if let Err(e) = transaction::recover(dir) {
+        say!("Couldn't remove the unfinished update: {e}");
+    }
+    if !begun || !ui::is_open() {
+        return false;
+    }
+    let error = e.to_string();
+    let problem = Problem::in_folder(&error, dir);
+    ui::ask("The update didn't finish", &format!("{}. You can still play the version you have; RustTD6 tries the update again next time it starts.\n\nWhat went wrong: {}", problem.heading, short(&error)),
+        &["Try again", "Play now"]) == 0
+}
+
 fn resolve_btd6(dir: &Path) -> Result<PathBuf> {
     let config: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -500,7 +543,7 @@ fn resolve_btd6(dir: &Path) -> Result<PathBuf> {
     let found = system::find_btd6().ok_or("Couldn't find Bloons TD 6")?;
     let mut config = if config.is_object() { config } else { serde_json::json!({}) };
     config["game"] = serde_json::Value::String(found.to_string_lossy().into_owned());
-    let _ = fs::write(dir.join("rrbtd6.json"), serde_json::to_string(&config)?);
+    let _ = write_config(dir, &config);
     say!("Found BTD6 at {}", found.display());
     Ok(found)
 }
@@ -569,7 +612,7 @@ fn run(dir: &Path) -> Result<bool> {
     }
 
     if !skip_update {
-        match update(dir,refresh_assets) {
+        loop { match update(dir,refresh_assets) {
             Ok(Update::Installed) => {
                 say!("Updated to the latest build.");
                 installed_or_updated = true;
@@ -578,9 +621,12 @@ fn run(dir: &Path) -> Result<bool> {
             Ok(Update::Current) => say!("Up to date."),
             Ok(Update::KeepInstalled) => say!("Starting the installed version."),
             // Offline or GitHub unreachable: keep playing the installed build if there is one.
-            Err(e) if dir.join(GAME).exists() && !transaction::pending(dir) && !first_run => say!("Update check skipped: {e}"),
+            Err(e) if dir.join(GAME).exists() && !transaction::pending(dir) && !first_run => if update_failed(dir, e.as_ref()) {
+                ui::stage("Trying again");
+                continue;
+            },
             Err(e) => return Err(e),
-        }
+        } break; }
     }
     // A working install is playable offline and while a new asset revision is deferred.
     if !setup_complete(dir) {
@@ -610,7 +656,7 @@ fn run(dir: &Path) -> Result<bool> {
         shortcuts(&launcher, dir, ticked[0], ticked[1]);
         let mut config = if fresh.is_object() { fresh } else { serde_json::json!({}) };
         config["shortcuts_asked"] = serde_json::Value::Bool(true);
-        let _ = fs::write(dir.join("rrbtd6.json"), serde_json::to_string(&config)?);
+        let _ = write_config(dir, &config);
         if choice != 0 {
             return Ok(installed_or_updated);
         }
@@ -1203,6 +1249,12 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
+/// GitHub's answer as JSON. Anything else (a Wi-Fi sign-in page, a filter's block page, an answer cut
+/// short) is a connection problem.
+fn read_json(response: ureq::Response) -> Result<serde_json::Value> {
+    response.into_json().map_err(|e| format!("the answer didn't come from GitHub or was cut off ({e})").into())
+}
+
 fn get(url: &str) -> Result<ureq::Response> {
     Ok(agent().get(url).set("User-Agent", USER_AGENT).call()?)
 }
@@ -1435,11 +1487,11 @@ fn content_range_start(header: Option<&str>) -> Option<u64> {
 
 /// Installs the latest release when it is newer than version.json. Returns whether it changed.
 fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
-    let latest: serde_json::Value = get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?.into_json()?;
+    let latest = read_json(get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?)?;
     let assets = latest["assets"].as_array().ok_or("release has no assets")?;
     let asset = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["browser_download_url"].as_str());
     let size = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["size"].as_u64());
-    let remote: serde_json::Value = get(asset("version.json").ok_or("release has no version.json")?)?.into_json()?;
+    let remote = read_json(get(asset("version.json").ok_or("release has no version.json")?)?)?;
     let build = remote["build"].as_u64().ok_or("release version has no valid build number")?;
     let local: serde_json::Value = fs::read_to_string(dir.join("version.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -1842,7 +1894,9 @@ fn check(cmd: &mut Command) -> Result<()> {
     CHILDREN.lock().unwrap().retain(|&p| p != child.id());
     if !status.success() {
         // The last error lines say what went wrong (a Python traceback ends with it).
-        let reason = tail.iter().rev().find(|l| l.contains("Error") || l.contains("error") || l.contains("Exception"))
+        // (tar names the full disk first and ends with "exiting due to previous errors".)
+        let reason = tail.iter().rev().find(|l| l.contains("No space left on device"))
+            .or_else(|| tail.iter().rev().find(|l| l.contains("Error") || l.contains("error") || l.contains("Exception")))
             .cloned().unwrap_or_else(|| tail.last().cloned().unwrap_or_default());
         return Err(format!("{:?} stopped ({status}): {reason}", cmd.get_program().to_string_lossy().rsplit(['\\', '/']).next().unwrap_or("")).into());
     }
@@ -2347,6 +2401,84 @@ mod update_tests{
         assert_eq!(p.heading,"Not enough disk space","{error}");
         assert!(!p.retry);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An update that fails (here: a disk that filled up) leaves the installed build to play, without the
+    /// gigabytes it had already downloaded and unpacked: saves need that room.
+    #[test]
+    fn a_failed_update_gives_its_disk_space_back_before_the_game_starts(){
+        let dir=download_dir("failed-update");
+        fs::write(dir.join(GAME),b"installed").unwrap();
+        let payload=transaction::prepare(&dir).unwrap();
+        fs::write(payload.join("half"),vec![1u8;1<<20]).unwrap();
+        assert!(!update_failed(&dir,&io::Error::other("No space left on device (os error 28)")),"nobody to ask here: play");
+        assert!(!transaction::staging(&dir).exists());
+        assert_eq!(fs::read(dir.join(GAME)).unwrap(),b"installed");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The chosen BTD6 folder is kept when the file can't be written, and the player is told why.
+    #[test]
+    fn a_btd6_folder_that_cannot_be_saved_says_so_and_keeps_the_old_one(){
+        let dir=download_dir("config");
+        write_config(&dir,&serde_json::json!({"game":"/games/Bloons \u{430}","shortcuts_asked":true})).unwrap();
+        let old=fs::read(dir.join("rrbtd6.json")).unwrap();
+        save_btd6_folder(&dir,Path::new("/other")).unwrap();
+        let now:serde_json::Value=serde_json::from_slice(&fs::read(dir.join("rrbtd6.json")).unwrap()).unwrap();
+        assert_eq!(now,serde_json::json!({"game":"/other","shortcuts_asked":true}),"the other choices stay");
+        #[cfg(target_os="linux")]
+        {
+            fs::write(dir.join("rrbtd6.json"),&old).unwrap();
+            std::os::unix::fs::symlink("/dev/full",dir.join("rrbtd6.json.new")).unwrap();
+            let error=save_btd6_folder(&dir,Path::new("/third")).unwrap_err();
+            assert_eq!(write_problem(&error,&dir),"that drive is full");
+            assert_eq!(fs::read(dir.join("rrbtd6.json")).unwrap(),old);
+            // Room again: the same choice works.
+            save_btd6_folder(&dir,Path::new("/third")).unwrap();
+        }
+        let _=old;
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A hotel's sign-in page, or a school's block page, answering instead of GitHub.
+    #[test]
+    fn a_web_page_instead_of_the_release_shows_the_connection_screen(){
+        for body in ["<html>Sign in to Wi-Fi</html>","","{\"assets\": ["]{
+            let (url,server)=serve(vec![format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_bytes()]);
+            let error=read_json(ureq::agent().get(&url).call().unwrap()).unwrap_err().to_string();
+            server.join().unwrap();
+            assert_eq!(Problem::of(&error).heading,"Couldn't download RustTD6","{error}");
+        }
+    }
+
+    /// Windows words these in the system's language; only the number is the same everywhere.
+    #[test]
+    fn a_connection_lost_in_another_language_shows_the_connection_screen(){
+        for error in ["Eine vorhandene Verbindung wurde vom Remotehost geschlossen. (os error 10054)","Se anul\u{f3} una conexi\u{f3}n (os error 10053)",
+            "Une op\u{e9}ration a \u{e9}chou\u{e9} (os error 10060)"]{
+            assert_eq!(Problem::of(error).heading,"Couldn't download RustTD6","{error}");
+        }
+    }
+
+    /// tar's last line only says that something failed before it.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_that_fills_up_while_tar_unpacks_shows_the_disk_space_screen(){
+        let error=check(Command::new("sh").args(["-c","echo 'tar: python/lib/a.py: Cannot write: No space left on device' >&2; echo 'tar: Exiting with failure status due to previous errors' >&2; exit 2"])).unwrap_err().to_string();
+        assert_eq!(Problem::of(&error).heading,"Not enough disk space","{error}");
+    }
+
+    /// The error's own words decide the screen, not the name of the folder it happened in.
+    #[test]
+    fn the_install_folders_name_does_not_pick_the_screen(){
+        for name in ["GitHub","My Network Games","virus","stuck"]{
+            let dir=PathBuf::from("/home/z\u{f6}e").join(name).join("RustTD6");
+            let error=format!("Couldn't start {:?} (No such file or directory (os error 2))",dir.join("python/bin/python3"));
+            assert_eq!(Problem::in_folder(&error,&dir).heading,"Setup couldn't finish","{error}");
+        }
+        let windows=Path::new(r"D:\GitHub\RustTD6");
+        assert_eq!(Problem::in_folder(r#"FileNotFoundError: 'D:\\GitHub\\RustTD6\\tools\\x.py'"#,windows).heading,"Setup couldn't finish");
+        assert_eq!(Problem::in_folder("D:\\GitHub\\RustTD6: connection timed out",windows).heading,"Couldn't download RustTD6");
     }
 
     #[test]
