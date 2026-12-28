@@ -1305,12 +1305,12 @@ impl GuestState{
         let start=self.start.as_ref()?;
         start.room.players.iter().map(|p|p.slot).filter(|&s|s!=self.host&&!self.left[s as usize]&&(s==self.slot||!self.away.contains(&s))).min()
     }
-    /// Whom to ask for the match, the `nth` time (from 1): the player expected to host, and every third time another
-    /// one, in turn. Who was away when the host went isn't the same for everyone: a player who had just come back
+    /// Whom to ask for the match, the `nth` time (from 1): the player expected to host, and every second time another
+    /// one, in turn (every third came too late for the RECONNECT_ATTEMPTS when a first try failed at once). Who was away when the host went isn't the same for everyone: a player who had just come back
     /// hosted, and one who still had it as away asked the next one until it was out (2026-12-26).
     fn host_to_ask(&self,expected:u8,nth:u32)->u8{
         let others:Vec<u8>=self.start.iter().flat_map(|s|&s.room.players).map(|p|p.slot).filter(|&s|s!=self.slot&&s!=self.host&&s!=expected&&!self.left[s as usize]).collect();
-        if !nth.is_multiple_of(3)||others.is_empty(){expected}else{others[(nth/3-1) as usize%others.len()]}
+        if !nth.is_multiple_of(2)||others.is_empty(){expected}else{others[(nth/2-1) as usize%others.len()]}
     }
     /// Player `slot`'s room, as an invite (a new host's address).
     fn invite_of(&self,slot:u8,token:&str)->Option<Invite>{
