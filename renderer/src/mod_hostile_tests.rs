@@ -156,6 +156,33 @@ fn models_that_name_files_outside_their_folder_are_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A PNG that says it is `w` x `h` (its header is right; the rest is one pixel).
+pub(crate) fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = Vec::new();
+    image::GrayImage::new(1, 1).write_to(&mut std::io::Cursor::new(&mut b), image::ImageOutputFormat::Png).unwrap();
+    b[16..20].copy_from_slice(&w.to_be_bytes());
+    b[20..24].copy_from_slice(&h.to_be_bytes());
+    let crc = b[12..29].iter().fold(!0u32, |c, x| (0..8).fold(c ^ u32::from(*x), |c, _| (c >> 1) ^ (0xedb8_8320 * (c & 1))));
+    b[29..33].copy_from_slice(&(!crc).to_be_bytes());
+    b
+}
+/// A picture of one colour is a small file however large it is: a 2 MB one took 2 GB of memory to draw.
+#[test]
+fn pictures_that_would_not_fit_in_memory_are_refused() {
+    let root = place("pictures");
+    let d = root.join("mods/huge/assets/body");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(root.join("mods/huge/mod.json"), mod_json("huge", json!({}))).unwrap();
+    std::fs::write(d.join("body.png"), png(20000, 20000)).unwrap();
+    assert!(scanned(&root, "huge").unwrap_err().contains("pictures are too large"));
+    // Together, too; and the largest a graphics card usually takes is still fine.
+    std::fs::write(d.join("body.png"), png(16384, 8192)).unwrap();
+    scanned(&root, "huge").unwrap();
+    std::fs::write(d.join("other.png"), png(16384, 8193)).unwrap();
+    assert!(scanned(&root, "huge").is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An enabled mod that can't be used is named, with what is wrong, instead of the mods quietly doing nothing.
 #[test]
 fn a_match_without_its_mods_says_which_mod_and_why() {

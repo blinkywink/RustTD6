@@ -168,6 +168,10 @@ impl ModsPopup {
                 if f.path.contains(".json") && (f.path.ends_with(".zst") || !crate::modding::art_names_ok(bytes)) {
                     return Err(format!("Cannot use {}: {} names a file outside its folder", m.id, f.path));
                 }
+                let size = crate::modding::picture_size(std::io::Cursor::new(bytes)).saturating_add(crate::modding::pictures_size(&dir.join(&m.id).join("assets"), 0));
+                if size > crate::packed::MAX_UNPACKED {
+                    return Err(format!("Cannot use {}: its pictures are too large", m.id));
+                }
             }
         }
         for m in mods {
@@ -280,6 +284,9 @@ mod tests {
         let e = save(br#"{"parts":[{"texture":"../../../../secret.png"}]}"#).unwrap_err();
         assert!(e.contains("example") && e.contains("outside its folder"), "{e}");
         assert!(!folder.join("assets/robot/meta.json").exists());
+        // (Nor one whose pictures wouldn't fit in memory.)
+        let e = save(&crate::mod_hostile_tests::png(20000, 20000)).unwrap_err();
+        assert!(e.contains("example") && e.contains("too large"), "{e}");
         save(br#"{"parts":[{"texture":"body.png"}]}"#).unwrap();
         assert!(folder.join("assets/robot/meta.json").is_file());
         std::fs::remove_dir_all(root).unwrap();
