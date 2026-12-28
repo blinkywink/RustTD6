@@ -11,13 +11,15 @@ pub struct Options{
     /// The simulation's data files (JSON), hashed canonically into the identity with `build`
     /// (identity.rs) on the worker, never on a render frame. A missing file counts as missing.
     pub identity_files:Vec<PathBuf>,
+    /// The player's mods folder: a room's mod.json already there isn't downloaded again.
+    pub mods_dir:Option<PathBuf>,
     /// This copy's versions: in the identity, and sent so a host can say what differs.
     pub build:crate::Build,
     /// Tests: the co-op protocol version this client speaks (another than VERSION plays an older
     /// or newer build).
     #[cfg(test)]pub(crate) protocol:u32,
 }
-impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION}}
+impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),mods_dir:None,force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION}}
     /// The co-op protocol version this client speaks.
     fn protocol(&self)->u32{
         #[cfg(test)]{self.protocol}
@@ -126,7 +128,7 @@ fn error(e:impl std::fmt::Display)->String{format!("{e}")}
 pub(crate) const BODY_TIMEOUT:Duration=Duration::from_secs(10);
 /// A message on the wire: its JSON's length (4 bytes, little-endian, 1 to MAX_FRAME), then the JSON.
 pub(crate) fn encode(message:&Wire)->Result<Vec<u8>,String>{
-    let body=serde_json::to_vec(message).map_err(error)?;
+    let body=match manifests::left_out(message){Some(m)=>serde_json::to_vec(&m),None=>serde_json::to_vec(message)}.map_err(error)?;
     if body.len()>MAX_FRAME{return Err("Network message too large".into());}
     let mut frame=Vec::with_capacity(body.len()+4);
     frame.extend_from_slice(&(body.len() as u32).to_le_bytes());frame.extend_from_slice(&body);
@@ -310,7 +312,7 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
 /// What a client goes on to do.
 enum Next{Done,Host(Box<Hosting>,channel::Receiver<Command>),Guest(Box<GuestRun>)}
 /// A guest connected to a running room's host.
-struct GuestRun{invite:Invite,st:GuestState,conn:Connection,send:SendStream,recv:RecvStream,commands:channel::Receiver<Command>}
+struct GuestRun{invite:Invite,st:GuestState,conn:Connection,send:SendStream,recv:RecvStream,commands:channel::Receiver<Command>,gate:manifests::Gate}
 
 enum Inbound{
     Check{version:u32,token:String,identity:String,slot:u8,key:String,peer:String,reply:oneshot::Sender<bool>},
@@ -710,7 +712,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             Wire::AssetRequest{digest,offset}=>{
                                 let listed=state.room.mods.iter().flat_map(|m|m.files()).any(|f|f.digest==digest);
                                 let pictured=state.room.players.iter().any(|p|p.profile.avatar_pic==digest||p.profile.banner_pic==digest);
-                                if let Some(bytes)=store.get(&digest).filter(|_|listed).or_else(||pics.get(&digest).filter(|_|pictured)){
+                                let manifest=state.room.mods.iter().find(|m|m.digest==digest).map(|m|m.manifest.as_bytes());
+                                if let Some(bytes)=manifest.or_else(||store.get(&digest).filter(|_|listed).or_else(||pics.get(&digest).filter(|_|pictured)).map(|b|b.as_slice())){
                                     let start=(offset as usize).min(bytes.len());let end=(start+mods::ASSET_CHUNK).min(bytes.len());
                                     use base64::Engine as _;
                                     let data=base64::engine::general_purpose::STANDARD.encode(&bytes[start..end]);
@@ -962,7 +965,8 @@ async fn join_host(found:Found,me:u8,key:String,secret:String,flow:&match_flow::
         acks:VecDeque::new(),unconfirmed,start:Some(start),history:frames,away:Vec::new(),left,host,host_left:false,ticket,early:Default::default(),public:HashMap::new(),host_has:0,input_sent:0,restarting:fresh};
     st.resumed(sequence);
     for w in st.next_inputs(){write(&mut send,&w).await?;}
-    Ok(Next::Guest(Box::new(GuestRun{invite,st,conn,send,recv,commands})))
+    let gate=manifests::Gate::new(None);
+    Ok(Next::Guest(Box::new(GuestRun{invite,st,conn,send,recv,commands,gate})))
 }
 
 /// Seconds the host may be unreachable before the next player takes the match over, and the
@@ -1425,7 +1429,9 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
         if tokio::time::Instant::now()>=deadline{break;}
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let (invite,(conn,send,mut recv,welcome))=opened?;
+    let (invite,(conn,mut send,mut recv,mut welcome))=opened?;
+    let mut gate=manifests::Gate::new(options.mods_dir.clone());
+    welcome=gate.complete(welcome,&mut send,&mut recv,events).await?;
     let hosts=ticket.as_ref().map(|t|t.hosts.clone()).unwrap_or_default();
     let host=hosts.iter().position(|e|*e==invite.endpoint.to_string()).unwrap_or(0) as u8;
     let mut st={
@@ -1446,16 +1452,16 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
             _=>return Err("Invalid rejoin response".into()),
         }
     }
-    Ok(Next::Guest(Box::new(GuestRun{invite,st,conn,send,recv,commands})))
+    Ok(Next::Guest(Box::new(GuestRun{invite,st,conn,send,recv,commands,gate})))
 }
 
 /// A guest's connection to the host until it leaves, rejoining when it drops (and taking the
 /// match over when the host is gone).
 async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&AtomicBool,events:&SyncSender<Event>)->Result<Next,String>{
-    let GuestRun{mut invite,mut st,mut conn,mut send,mut recv,mut commands}=run;
+    let GuestRun{mut invite,mut st,mut conn,mut send,mut recv,mut commands,mut gate}=run;
     let mut fetch=Fetch::default();
     loop{
-        match guest_session(Some(endpoint),&mut send,&mut recv,&mut st,&mut fetch,&mut commands,events).await?{
+        match guest_session(Some(endpoint),&mut send,&mut recv,&mut st,&mut fetch,&mut gate,&mut commands,events).await?{
             SessionEnd::Left=>{conn.close(0u32.into(),b"left room");return Ok(Next::Done);},
             SessionEnd::Dropped(reason)=>{
                 debug!("connection to the host dropped: {reason}");
@@ -1492,7 +1498,11 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                             attempt+=1;emit(events,Event::Reconnecting(attempt));
                             let Some(opened)=drain_lobby(&mut commands,open(endpoint,&target,&rejoin,4)).await else{return Ok(Next::Done);};
                             match opened{
-                                Ok((c,s,r,Wire::Welcome{version,slot:mine,room,..})) if version==options.protocol()&&mine==st.slot&&room.valid()=>break 'candidates (c,s,r,target,room),
+                                Ok((c,mut s,mut r,welcome@Wire::Welcome{..}))=>{
+                                    gate.reset();
+                                    let done=drain_lobby(&mut commands,gate.complete(welcome,&mut s,&mut r,events)).await;
+                                    if let Some(Ok(Wire::Welcome{version,slot:mine,room,..}))=done&&version==options.protocol()&&mine==st.slot&&room.valid(){break 'candidates (c,s,r,target,room);}
+                                },
                                 // (It took the room over and this player isn't in it.)
                                 Ok((_,_,_,Wire::Reject(why)))=>{emit(events,Event::Disconnected(explain_refusal(why)));return Ok(Next::Done);},
                                 _=>{},
@@ -1571,6 +1581,7 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                     }
                 }
                 let Some((c,s,mut r,target,target_slot))=back else{emit(events,Event::Disconnected(reason));return Ok(Next::Done);};
+                gate.reset();
                 // Resume: the inputs past what the host has go again; the missed frames follow.
                 let Some(resumed)=drain_during(&mut commands,&mut st,tokio::time::timeout(Duration::from_secs(12),read(&mut r))).await else{return Ok(Next::Done);};
                 let sequence=match resumed{
@@ -1720,9 +1731,25 @@ async fn drain_during<F:std::future::Future>(commands:&mut channel::Receiver<Com
 }
 
 /// One connection's messages until the player leaves or it drops.
-async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&Endpoint>,send:&mut W,recv:&mut R,st:&mut GuestState,fetch:&mut Fetch,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
+async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&Endpoint>,send:&mut W,recv:&mut R,st:&mut GuestState,fetch:&mut Fetch,gate:&mut manifests::Gate,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
     let (tx,mut inbox)=channel::channel(64);
-    let receiver=async{loop{tx.send(read(recv).await?).await.map_err(error)?;}#[allow(unreachable_code)]Ok::<(),String>(())};
+    // (A room's large manifests are asked for before the session sees its message: manifests.rs.)
+    let (ask_tx,mut asks)=channel::channel::<Wire>(64);
+    let receiver=async{
+        let mut ask=Vec::new();
+        for ready in gate.ready(&mut ask)?{tx.send(ready).await.map_err(error)?;}
+        let mut tick=tokio::time::interval(Duration::from_millis(250));
+        loop{
+            for w in ask.drain(..){ask_tx.send(w).await.map_err(error)?;}
+            let next=read(recv);tokio::pin!(next);
+            let message=loop{tokio::select!{
+                m=&mut next=>break m?,
+                _=tick.tick()=>for w in gate.retry()?{ask_tx.send(w).await.map_err(error)?;},
+            }};
+            for ready in gate.push(message,&mut ask,events)?{tx.send(ready).await.map_err(error)?;}
+        }
+        #[allow(unreachable_code)]Ok::<(),String>(())
+    };
     tokio::pin!(receiver);
     let (out_tx,mut out_rx)=channel::channel::<Wire>(256);
     let writer=async{while let Some(w)=out_rx.recv().await{write(send,&w).await?;}Ok::<(),String>(())};
@@ -1766,6 +1793,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
             }}
             return Ok(SessionEnd::Dropped(refused.unwrap_or_else(||HOST_DISCONNECTED.into())));
         },
+        Some(w)=asks.recv()=>send!(w),
         command=commands.recv()=>match command{
             Some(Command::Ready(ready))=>send!(Wire::Ready(ready)),
             Some(Command::Profile(profile))=>{if !st.prepared{send!(Wire::Profile(profile));}},
@@ -1904,6 +1932,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
 
 #[cfg(test)]
 mod hardening;
+mod manifests;
 #[cfg(test)]
 mod hostile_tests;
 
@@ -1922,6 +1951,8 @@ mod tests{
     /// One player's game, as far as the connection knows it: it readies up, loads, sends an
     /// input, hashes every frame in order and acknowledges it (as coop-probe does).
     pub(super) struct Seat{
+        /// Bytes of manifests this seat has downloaded.
+        pub(super) downloaded:u64,
         pub(super) client:Option<Client>,first_host:bool,rejoined:bool,hosting:bool,pub(super) slot:u8,pub(super) loaded:[u8;32],mods:bool,
         pub(super) frames:u64,digest:[u8;32],ticket:Option<Ticket>,pub(super) room:Option<Room>,pub(super) prepared:Option<MatchStart>,pub(super) running:bool,
         set:bool,ready:bool,pub(super) started:bool,advance:Instant,
@@ -1945,8 +1976,14 @@ mod tests{
             let first_host=false;
             Self{client:None,first_host,rejoined:false,hosting:first_host,slot:0,loaded:[7;32],mods:false,frames:0,digest:[7;32],ticket:None,room:None,prepared:None,running:false,
                 set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None,
-                lie:None,lying:false,resyncs:Vec::new(),burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
+                lie:None,lying:false,resyncs:Vec::new(),downloaded:0,burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
         }
+        /// The process dies: no goodbye.
+        pub(super) fn client_gone(&mut self){self.client.take().unwrap().suspend();}
+        pub(super) fn room(&self)->Option<&Room>{self.room.as_ref()}
+        pub(super) fn frames(&self)->u64{self.frames}
+        pub(super) fn ended(&self)->Option<&str>{self.ended.as_deref()}
+        pub(super) fn join_with(invite:&str,name:&str,mods:std::path::PathBuf)->Self{let mut o=options(name);o.mods_dir=Some(mods);Self::new(Client::join(o,Invite::parse(invite).unwrap()),false)}
         pub(super) fn host()->(Self,String){
             let seat=Self::new(Client::host(options("Host"),Settings::default()),true);
             let end=Instant::now()+Duration::from_secs(20);
@@ -1960,7 +1997,7 @@ mod tests{
         }
         pub(super) fn join(invite:&str,name:&str)->Self{Self::new(Client::join(options(name),Invite::parse(invite).unwrap()),false)}
         fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
-        fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
+        pub(super) fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
         /// The digest acknowledged: the real one, or a wrong one while out of sync.
         fn acked(&self)->[u8;32]{let mut d=self.digest;if self.lying{d[0]^=0xff;}d}
         fn frame(&mut self,frame:Frame){
@@ -1974,6 +2011,7 @@ mod tests{
         pub(super) fn step(&mut self,players:usize){
             let Some(client)=&self.client else{return};
             for event in client.poll().collect::<Vec<_>>(){match event{
+                Event::AssetProgress{done,..}=>self.downloaded=done,
                 Event::Joined{slot}=>self.slot=slot,
                 Event::Room(room)=>{
                     if self.first_host&&!self.started{

@@ -302,7 +302,7 @@ impl Game {
     pub fn item_cost(&self, i: usize) -> f64 {
         let it = &self.geraldo_items[i];
         let c = it.cost as i32;
-        let mut f = (c + ((self.cost_mult - 1.0) * c as f32) as i32) as f32;
+        let mut f = super::scaled_int(c, self.cost_mult) as f32;
         if let Some(w) = it.worth.filter(|_| it.name.contains("RareQuincyActionFigure")) {
             let start = self.geraldo_stock.get(self.stock_slot()).and_then(|v| v.get(i)).map_or(-1, |s| s.start);
             f *= Self::worth_multiplier(w, self.round as i32, start);
@@ -525,7 +525,7 @@ impl Game {
                         0.0
                     };
                     let dir = 0.0;
-                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
                     let tiers = self.towers[g].tiers;
                     let saved = self.emit_rot;
                     self.emit_rot = Some(rot);
@@ -658,7 +658,7 @@ impl Game {
         self.stats.towers_placed = placed;
         let Some(nt) = made.then(|| self.towers.iter().rposition(|x| x.sub.is_none() && x.id >= id0)).flatten() else { return false };
         let c = it.cost as i32;
-        let cost = (c + ((self.cost_mult - 1.0) * c as f32) as i32) as f32;
+        let cost = super::scaled_int(c, self.cost_mult) as f32;
         let tw = &mut self.towers[nt];
         tw.invested = (cost + worth as f32) as f64;
         tw.damage = damage;

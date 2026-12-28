@@ -165,7 +165,7 @@ async fn outcome(st:&mut GuestState,script:Vec<Wire>)->(Result<SessionEnd,String
     let task=tokio::spawn(says(script)(host_end));
     let (mut r,mut w)=tokio::io::split(guest_end);
     let (_tx,mut commands)=channel::channel(8);let (events,rx)=mpsc::sync_channel(1<<12);
-    let end=guest_session(None,&mut w,&mut r,st,&mut Fetch::default(),&mut commands,&events).await;
+    let end=guest_session(None,&mut w,&mut r,st,&mut Fetch::default(),&mut manifests::Gate::new(None),&mut commands,&events).await;
     task.abort();
     (end,rx.try_iter().collect())
 }

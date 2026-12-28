@@ -165,6 +165,9 @@ impl ModsPopup {
                 if !crate::mod_unpack::no_links_below(&dir.join(&m.id), &f.path) {
                     return Err(format!("Cannot save {}: the mod's folder has a link in the way", f.path));
                 }
+                if f.path.contains(".json") && !crate::modding::art_file_ok(&f.path, bytes) {
+                    return Err(format!("Cannot use {}: {} names a file outside its folder", m.id, f.path));
+                }
             }
         }
         for m in mods {

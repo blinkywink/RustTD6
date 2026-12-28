@@ -51,6 +51,12 @@ pub struct GameData {
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
+    /// A mod's world size (`world`, game/world.rs); the game's arena when none.
+    #[serde(default)]
+    pub world: Option<crate::game::world::WorldSize>,
+    /// A mod's rounds run into each other (`crowd`'s `endless`).
+    #[serde(default)]
+    pub endless: bool,
     /// A mod's upgrade rules (`upgrade_rules`); BTD6's 5-2-0 rule when none.
     #[serde(default)]
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
@@ -239,6 +245,14 @@ pub struct PostMode {
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct BossBar {
+    pub family: String,
+    pub elite: bool,
+    pub tier: u8,
+    pub skulls: Vec<f32>,
+}
+
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase")]
 pub struct BloonDef {
     #[serde(default)]
@@ -266,6 +280,12 @@ pub struct BloonDef {
     /// (official_mods.py post_mode_values).
     #[serde(default, rename = "postMode")]
     pub post_mode: Option<PostMode>,
+    /// How much larger than its own size it is drawn (a mod's crowd: `boss_size`). Display only.
+    #[serde(default)]
+    pub drawn: Option<f32>,
+    /// A boss that comes in a normal round (a mod's): what its health bar shows (boss_event::dress_wave_bosses).
+    #[serde(default)]
+    pub bar: Option<BossBar>,
     pub speed: f32,
     pub max_health: i32,
     pub radius: f32,
@@ -933,6 +953,9 @@ pub struct TowerTiers {
     /// one shows.
     #[serde(default)]
     pub model_from: HashMap<String, String>,
+    /// A mod's squad (the `squad` edit): the towers that stand in it at each tier state.
+    #[serde(default)]
+    pub squad: Option<crate::game::squads::Squad>,
 }
 
 /// Which tier combinations may be bought: at most `paths` paths used, at most `high` of them above
@@ -2863,9 +2886,9 @@ pub struct Emission {
     /// EmissionWithOffsetsModel.randomRotationCone: each shot turned within this cone (degrees).
     #[serde(default)]
     pub cone: f32,
-    /// EmissionWithOffsetsModel.rotateProjectileWithTower (false: shots go at the Target).
-    #[serde(default = "yes")]
-    pub with_tower: bool,
+    /// EmissionWithOffsetsModel.rotateProjectileWithTower (Some(false): shots go at the Target); None: another emission.
+    #[serde(default)]
+    pub with_tower: Option<bool>,
     /// RandomEmissionModel.useMainAttackRotation: from the main attack's rotation (the tower's).
     #[serde(default)]
     pub main_rot: bool,
@@ -5042,6 +5065,9 @@ pub struct SubTowerSpec {
     /// TestPlacementTowerBuff give it no buff icon.
     #[serde(default)]
     pub is_sub: bool,
+    /// A member of a mod's squad (game/squads.rs): drawn as the tower its def and tiers name.
+    #[serde(default)]
+    pub squad: bool,
     /// TowerModel name ("ShootyTurretTower").
     #[serde(default)]
     pub name: String,

@@ -435,7 +435,7 @@ where F:FnOnce(tokio::io::DuplexStream)->Fut,Fut:std::future::Future<Output=()>+
     let (mut r,mut w)=tokio::io::split(guest_end);
     let (_commands_tx,mut commands)=channel::channel(8);let (events,rx)=mpsc::sync_channel(1<<12);
     let started=tokio::time::Instant::now();
-    let end=guest_session(None,&mut w,&mut r,st,fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,st,fetch,&mut manifests::Gate::new(None),&mut commands,&events).await.unwrap();
     task.abort();
     (end,rx.try_iter().collect(),started.elapsed())
 }
@@ -511,7 +511,7 @@ async fn guest_session_drains_commands_when_writes_stall(){
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
-    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut manifests::Gate::new(None),&mut commands,&events).await.unwrap();
     feeder.abort();
     assert!(matches!(end,SessionEnd::Dropped(_)),"expected clean session drop when writes stall, got left");
 }
@@ -562,7 +562,7 @@ async fn lagged_and_jittered_guest_session_handles_bursts_and_40_frames(){
         }
         std::future::pending::<()>().await;
     });
-    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    let end=guest_session(None,&mut w,&mut r,&mut st,&mut fetch,&mut manifests::Gate::new(None),&mut commands,&events).await.unwrap();
     feeder.abort();host.abort();drop((r,w));t1.abort();t2.abort();
     // Host closing with Bye while st.running sets host_left, then after HOST_SILENT drops cleanly.
     assert!(matches!(end,SessionEnd::Dropped(_)));

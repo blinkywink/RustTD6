@@ -132,7 +132,9 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
     }
     if roll<40||own.is_empty(){
         // Placement: a hero sometimes, else a tower, near the track.
-        let kind=if r.below(10)==0{replica.heroes[me as usize].clone()?}else{TOWERS[r.below(TOWERS.len())].to_owned()};
+        // (With a squads mod on, mostly its squads: the Lucky Dip and the city among them.)
+        let squads=g.squad_names();
+        let kind=if r.below(10)==0{replica.heroes[me as usize].clone()?}else if !squads.is_empty()&&r.below(5)!=0{squads[r.below(squads.len())].clone()}else{TOWERS[r.below(TOWERS.len())].to_owned()};
         let def=g.tower_defs.iter().position(|(id,_)|*id==kind)?;
         return place_near_track(r,g,def,&kind);
     }

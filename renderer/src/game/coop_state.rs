@@ -76,7 +76,7 @@ impl Game{
     }
     fn coop_digest_into(&self,h:&mut Sink){
         let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.debt_rate),|w|(w.total(),w.debt(),0.0));
-        self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners);}
+        self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners,self.match_players);}
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
             self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue.iter().map(|q|(q.0,q.1)).collect::<Vec<_>>(),self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);

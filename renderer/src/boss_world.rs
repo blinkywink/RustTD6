@@ -124,10 +124,11 @@ impl BossWorld {
             z_near: c.near, z_far: c.far, ..Default::default() };
         set_camera(&camera);
         crate::fx::set_camera(&camera);
-        self.model.draw_scene_hulls(&self.shaders.outline, forward);
-        self.model.draw_with_time(time);
+        crate::fx::plain_alpha(true);
+        self.model.draw_outlined_scene(&self.shaders, forward, time);
         let right = forward.cross(up);
-        if std::env::var_os("RRBTD6_BOSS_NOFX").is_none() { self.particles.draw(right, up, screen_height() / (2.0 * (fovy * 0.5).tan() * 421.0), screen_height()); }
+        if std::env::var_os("RRBTD6_BOSS_NOFX").is_none() { self.particles.draw_scene(right, up, screen_height() / (2.0 * (fovy * 0.5).tan() * 421.0), screen_height()); }
+        crate::fx::plain_alpha(false);
         set_default_camera();
         // (The scene's materials write alphas of their own, some 0: the window and a screenshot of it stay opaque.)
         gl_use_material(&self.opaque);

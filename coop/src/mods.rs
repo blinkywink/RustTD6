@@ -14,7 +14,11 @@ pub struct ModPackage{pub id:String,pub version:String,pub digest:String,pub man
     /// The Mods page's pictures: the manifest's icon and gallery PNGs, at the paths it names
     /// (image_path_ok), fetched like the art. Left out when there are none, so a room without
     /// them reads as before.
-    #[serde(default,skip_serializing_if="Vec::is_empty")]pub images:Vec<AssetFile>}
+    #[serde(default,skip_serializing_if="Vec::is_empty")]pub images:Vec<AssetFile>,
+    /// In a message only: `manifest` was left out for its size, this many bytes, fetched by
+    /// `digest` like a mod's file (`stripped`). 0: the manifest is here.
+    #[serde(default,skip_serializing_if="is_zero")]pub size:u64}
+fn is_zero(n:&u64)->bool{*n==0}
 impl ModPackage{
     /// Every file the room lists for this mod: its art, then its pictures.
     pub fn files(&self)->impl Iterator<Item=&AssetFile>{self.assets.iter().chain(&self.images)}
@@ -42,8 +46,24 @@ pub const ASSET_CHUNK:usize=40*1024;
 /// 4 MiB (a gallery image's; an icon's 1 MiB is checked where it's read).
 pub const MAX_IMAGES:usize=9;
 pub const IMAGE_BYTES:u64=4*1024*1024;
-/// The encoded room mod set's limit.
+/// Manifests together up to this travel inside the room's messages; past it they are left out and
+/// fetched by hash, so one message stays small however large the mods are.
+pub const INLINE_MANIFESTS:usize=24*1024;
+/// One mod's manifest (the game's own limit, modding.rs MAX_MANIFEST) and a room's together.
+pub const MAX_MANIFEST:usize=4*1024*1024;
+pub const MAX_MANIFESTS:usize=16*1024*1024;
+/// The encoded room mod set's limit, as sent (large manifests left out).
 pub const MAX_ENCODED:usize=40*1024;
+/// `mods` as a message carries them: None when the manifests go along.
+pub fn stripped(mods:&[ModPackage])->Option<Vec<ModPackage>>{
+    if mods.iter().map(|m|m.manifest.len()).sum::<usize>()<=INLINE_MANIFESTS{return None;}
+    Some(mods.iter().map(|m|ModPackage{id:m.id.clone(),version:m.version.clone(),digest:m.digest.clone(),manifest:String::new(),
+        assets:m.assets.clone(),images:m.images.clone(),size:m.manifest.len() as u64}).collect())
+}
+/// The bytes `mods` take in a message.
+pub fn wire_size(mods:&[ModPackage])->usize{
+    let held=stripped(mods);serde_json::to_vec(held.as_deref().unwrap_or(mods)).map_or(usize::MAX,|v|v.len())
+}
 impl ModPackage{
     pub fn new(manifest:String)->Result<Self,String>{Self::with_assets(manifest,Vec::new())}
     pub fn with_assets(manifest:String,assets:Vec<AssetFile>)->Result<Self,String>{Self::with_files(manifest,assets,Vec::new())}
@@ -51,7 +71,7 @@ impl ModPackage{
         let value:serde_json::Value=serde_json::from_str(&manifest).map_err(|_|"Invalid mod JSON")?;
         let id=value["id"].as_str().ok_or("Mod has no ID")?.to_owned();
         let version=value["version"].as_str().ok_or("Mod has no version")?.to_owned();
-        let package=Self{id,version,digest:blake3::hash(manifest.as_bytes()).to_hex().to_string(),manifest,assets,images};
+        let package=Self{id,version,digest:blake3::hash(manifest.as_bytes()).to_hex().to_string(),manifest,assets,images,size:0};
         validate(std::slice::from_ref(&package))?;Ok(package)
     }
 }
@@ -76,7 +96,9 @@ fn windows_device(segment:&str)->bool{
         ||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&stem.as_bytes()[3].is_ascii_digit())
 }
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
-    if mods.len()>16||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>24*1024{return Err("Room mods exceed the current 16-mod / 24 KiB data limit".into());}
+    if mods.len()>16{return Err("A room takes at most 16 mods".into());}
+    if mods.iter().any(|m|m.manifest.len()>MAX_MANIFEST)||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>MAX_MANIFESTS{
+        return Err("These mods are too large for co-op: a mod's mod.json is at most 4 MiB, a room's together 16 MiB".into());}
     if mods.iter().any(|m|m.files().try_fold(m.manifest.len() as u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>=MAX_MOD_BYTES)){return Err(MOD_TOO_BIG.into());}
     let files:Vec<&AssetFile>=mods.iter().flat_map(|m|m.files()).collect();
     if files.len()>MAX_ASSET_FILES||files.iter().try_fold(0u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>MAX_ASSET_BYTES){return Err("Room mod art exceeds 128 files / 32 MiB".into());}
@@ -96,7 +118,7 @@ pub fn validate(mods:&[ModPackage])->Result<(),String>{
         let v:serde_json::Value=serde_json::from_str(&m.manifest).map_err(|_|"Invalid room mod JSON")?;
         if v["id"]!=m.id||v["version"]!=m.version||!matches!(v["api_version"].as_u64(),Some(1|2)){return Err("Room mod metadata mismatch or unsupported API".into());}
     }
-    if serde_json::to_vec(mods).map_err(|e|e.to_string())?.len()>MAX_ENCODED{return Err("Encoded room mod set is too large".into());}
+    if wire_size(mods)>MAX_ENCODED{return Err("Encoded room mod set is too large".into());}
     Ok(())
 }
 pub fn mode_ids(mods:&[ModPackage])->Vec<String>{
