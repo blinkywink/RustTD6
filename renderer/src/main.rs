@@ -139,6 +139,8 @@ mod determinism_tests;
 #[cfg(test)]
 mod fuzz_inputs;
 #[cfg(test)]
+mod mod_hostile_tests;
+#[cfg(test)]
 mod mod_json_examples_tests;
 #[cfg(test)]
 mod save_compat_tests;
@@ -925,10 +927,10 @@ type SoloChallenge = (String, rrbtd6_coop::Challenge, Vec<String>);
 /// Monkey Knowledge, and its own mods replace the player's (`forced`: none of the player's either).
 fn solo_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str, challenge: Option<&SoloChallenge>, forced: bool) -> data::GameData {
     let mods = match challenge.filter(|s| !s.2.is_empty()) {
-        Some(s) => modding::match_packages(root, &s.2, &s.1.mod_settings).unwrap_or_else(|e| { eprintln!("Challenge mods not applied: {e}"); Vec::new() }),
+        Some(s) => modding::match_packages(root, &s.2, &s.1.mod_settings).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); Vec::new() }),
         None => Vec::new(),
     };
-    let shared = modding::room_json(json, &mods).unwrap_or_else(|e| { eprintln!("Challenge mods invalid: {e}"); None });
+    let shared = modding::room_json(json, &mods).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); None });
     game_data_for(root, shared.as_deref().unwrap_or(json), hero, map, true, mods.is_empty() && !forced, challenge.map(|s| (s.0.as_str(), s.1.disable_mk)))
 }
 /// A solo match's disablePowers rule.
@@ -951,7 +953,7 @@ fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &s
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
     let effects = trophy_cosmetics::tower_effects(root);
     let models = modding::local_models(root, json, own_mods, effects.is_some()).unwrap_or_else(|error| {
-        eprintln!("Content mods not applied: {error}");
+        shader_guard::toast(format!("Mods not applied: {error}"));
         None
     });
     let mut d = match models {
@@ -3227,7 +3229,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let no_knowledge=mk.is_err();let mk=mk.unwrap_or_default();
                 let plain=if mk.is_none(){game_text(&worker_root)}else{String::new()};
                 let base=mk.as_deref().map(|s|s.as_str()).unwrap_or(&plain);
-                let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
+                let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{shader_guard::toast(format!("Room mods not applied: {error}"));None}};
                 // (Co-op: the data without the player's own hero, the same on every player's
                 // machine; the hero goes into the shop after (Game::coop_local_hero).)
                 let mut loaded=if worker_local{solo_data(&worker_root,base,worker_hero.as_deref(),&worker_map,worker_solo.as_ref(),worker_forced)}

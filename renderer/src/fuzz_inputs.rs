@@ -179,7 +179,7 @@ fn stand_in() -> Game {
     d.mode = String::new();
     Game::new(d)
 }
-fn stand_in_json() -> Value {
+pub(crate) fn stand_in_json() -> Value {
     let p = json!({"pierce":1,"radius":3,"damage":1,"immune":0,"speed":400,"lifespan":1.0});
     let tier = json!({"range":34,"attacks":[{"range":34,"camo":false,"weapons":[{"rate":0.35,"emission":{"kind":"Single"},"projectile":p,"crit":null}]}]});
     let d = json!({"start":{"cash":5000,"lives":200},"bloon_mutator_data":{},

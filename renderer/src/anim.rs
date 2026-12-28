@@ -1552,6 +1552,11 @@ impl AnimModel {
             eprintln!("model {}: no clips", dir.display());
             return None;
         }
+        // (A clip of no frames plays one, which may be past the last.)
+        if clips.iter().any(|c| (c.offset + c.frames) as u64 > frame_count) {
+            eprintln!("model {}: a clip has no frames", dir.display());
+            return None;
+        }
         // ("shadow": the first alone, exports before "shadows".)
         let shadow = meta["shadows"].as_array().cloned().unwrap_or_else(|| meta["shadow"].is_object().then(|| meta["shadow"].clone()).into_iter().collect());
         let shadow = shadow.iter().filter_map(|s| {

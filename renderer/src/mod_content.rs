@@ -196,6 +196,34 @@ impl Edit {
         }
         Ok(())
     }
+    /// How many values this edit copies into the game data, at most, and how many it replaces
+    /// (`MAX_COPIED`). What it names wrongly counts nothing here: `apply` says what is wrong.
+    fn copies(&self,game:&Value)->Result<(i64,i64),String>{
+        let of=|v:Option<&Value>|v.map_or(Ok(0),|v|size(v,0));
+        let at=|path:&str|game.pointer(path);
+        let depth=|path:&str|path.matches('/').count();
+        let tiers=|tower:&str|game["tower_tiers"][tower]["tiers"].as_object();
+        let replaced=if let Self::Copy{path,..}=self{of(at(path))?}else{0};
+        Ok((match self{
+            Self::Set{path,value}|Self::Insert{path,value,..}=>size(value,depth(path))?,
+            Self::Copy{from,path}=>at(from).map_or(Ok(0),|v|size(v,depth(path)))?,
+            Self::Tower{base,..}=>of(game["towers"].get(base))?+of(game["tower_tiers"].get(base))?,
+            Self::Bloon{base,..}=>of(game["bloons"].get(base))?,
+            Self::Mode{base,..}=>of(game["modes"].get(base))?,
+            Self::RoundSet{base,..}=>of(if base=="DefaultRoundSet"{game.get("rounds")}else{game["round_sets"].get(base)})?,
+            Self::AllModes{patch}=>size(patch,0)?*game["modes"].as_object().map_or(0,|m|m.len() as i64),
+            Self::UpgradePatch{tower,create,stats,weapon,projectile,projectile_from,..}=>{
+                let edits=[stats,weapon,projectile].into_iter().filter(|v|!v.is_null()).try_fold(0,|n,v|Ok::<_,String>(n+size(v,0)?))?;
+                (edits+of(projectile_from.as_deref().and_then(at))?)*tiers(tower).map_or(0,|t|t.len() as i64)+if *create{of(game["tower_tiers"].get(tower))?}else{0}
+            },
+            Self::Ability{tower,from,patch,..}=>(size(patch,0)?+of(from.as_deref().and_then(at))?)*tiers(tower).map_or(0,|t|t.len() as i64),
+            Self::Crosspath{tower,..}=>{
+                let states=tiers(tower).into_iter().flat_map(|t|t.values()).try_fold(0,|n,v|Ok::<_,String>(n.max(size(v,0)?)))?;
+                states*(216-tiers(tower).map_or(216,|t|t.len().min(216) as i64))
+            },
+            _=>0,
+        },replaced))
+    }
     /// Puts this content entry of a mod into the game data.
     fn apply(&self,game:&mut Value)->Result<(),String>{
         self.validate()?;
@@ -429,9 +457,51 @@ impl Edit {
         Ok(())
     }
 }
-/// Transactional: the caller keeps the original JSON on *any* validation failure.
+/// The most JSON values a mod set's edits may add to the game data by copying parts of it, and
+/// how deeply they may nest it. A `copy` of a list into itself doubles it every time, so without
+/// a limit a few lines of mod.json asked for all the computer's memory, or nested the data until
+/// reading it ran out of stack. (A copied tower is far under a hundredth of this; serde_json
+/// reads at most 128 levels.)
+const MAX_COPIED:i64=16_000_000;
+const MAX_NESTED:usize=120;
+/// How many values `v` holds, a long string as several; an error if it nests past `MAX_NESTED`
+/// when put `depth` levels down.
+fn size(v:&Value,depth:usize)->Result<i64,String>{
+    if depth>MAX_NESTED{return Err(format!("this nests the game data more than {MAX_NESTED} levels deep"));}
+    match v{
+        Value::Array(a)=>a.iter().try_fold(1,|n,v|Ok(n+size(v,depth+1)?)),
+        Value::Object(o)=>o.values().try_fold(1,|n,v|Ok(n+size(v,depth+1)?)),
+        Value::String(s)=>Ok(1+s.len() as i64/64),
+        _=>Ok(1),
+    }
+}
+/// The most shots, orbiting blades and such one tower entry may ask for (its `count`s), and bloons a round:
+/// the match makes them all at once, so billions of either ended the game for want of memory.
+const MAX_SHOTS:f64=10_000.0;
+const MAX_ROUND:u64=1_000_000;
+/// The largest `count` in `v`.
+fn most(v:&Value)->f64{
+    match v{
+        Value::Array(a)=>a.iter().map(most).fold(0.0,f64::max),
+        Value::Object(o)=>o.iter().map(|(k,v)|if k=="count"{v.as_f64().unwrap_or(0.0)}else{most(v)}).fold(0.0,f64::max),
+        _=>0.0,
+    }
+}
+/// Transactional: the caller keeps the original JSON on *any* validation failure, whose message names the mod.
 pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
+    compile_all(json,mods).map_err(|e|{
+        let Ok(mods)=super::dependency_order(mods) else{return e};
+        if mods.iter().any(|m|e.starts_with(&format!("{}: ",m.name))){return e;}
+        // (The first mod that fails with the ones before it.)
+        let (mut works,mut fails)=(0,mods.len());
+        while works+1<fails{let half=(works+fails)/2;if compile_all(json,&mods[..half]).is_ok(){works=half}else{fails=half}}
+        mods.get(works).map_or(e.clone(),|m|format!("{}: {e}",m.name))
+    })
+}
+fn compile_all(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     let mut game:Value=serde_json::from_str(json).map_err(|e|e.to_string())?;
+    let (mut copied,mut kept)=(0,0);
+    let shots=most(&game["tower_tiers"]).max(MAX_SHOTS);
     let mut writes=HashSet::new();
     for manifest in super::dependency_order(mods)? {
         // (Settings the caller didn't fill in, `Manifest::with_settings`, take their defaults.)
@@ -442,6 +512,9 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             // (Which edit: its place in the manifest, `content[3]`, and its op.)
             let at=||format!("content[{i}] ({})",serde_json::to_value(edit).ok().and_then(|v|v["op"].as_str().map(str::to_owned)).unwrap_or_default());
             if let Some(key)=key&& !writes.insert(key.clone()){return Err(format!("{}: {}: conflicting content edits at {key}",manifest.name,at()));}
+            let (copies,replaced)=edit.copies(&game).map_err(|e|format!("{}: {}: {e}",manifest.name,at()))?;
+            copied+=copies;kept+=copies-replaced;
+            if kept>MAX_COPIED||copied>8*MAX_COPIED{return Err(format!("{}: {}: the mods copy too much game data",manifest.name,at()));}
             edit.apply(&mut game).map_err(|e|format!("{}: {}: {e}",manifest.name,at()))?;
             if let Edit::Script{id,..}=edit{
                 let key=format!("script:{}:{id}",manifest.id);
@@ -498,6 +571,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             }}
         }
     }
+    if most(&game["tower_tiers"]).max(game.get("mod_projectiles").map_or(0.0,most))>shots{return Err(format!("A tower's or projectile's count is over {shots}"));}
     // Deserialize before returning so field types and required values cannot poison a game.
     let data = crate::data::GameData::deserialize(&game).map_err(|e|format!("Invalid game content: {e}"))?;
     validate_data(&data)?;
@@ -505,6 +579,8 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     serde_json::to_string(&game).map_err(|e|e.to_string())
 }
 
+/// Far over the game's own largest bloon.
+const MAX_INSIDE:u64=1_000_000;
 pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> {
     if data.bloons.len()>4096||data.towers.len()>512||data.modes.len()>256||data.round_sets.len()>256{return Err("Content exceeds the current definition limits".into());}
     for (id,bloon) in &data.bloons {
@@ -519,6 +595,18 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
         visiting.remove(id);done.insert(id);Ok(())
     }
     let mut done=HashSet::new();for id in data.bloons.keys(){visit(id,data,&mut HashSet::new(),&mut done)?;}
+    // (Every bloon inside a bloon can be in play at once, and starting a match walks them all: a few
+    // kinds of 200 children each, one inside the other, never finished loading.)
+    fn inside<'a>(id:&'a str,d:&'a crate::data::GameData,known:&mut std::collections::HashMap<&'a str,u64>)->u64{
+        if let Some(&n)=known.get(id){return n;}
+        let n=d.bloons[id].children.iter().fold(1u64,|n,c|n.saturating_add(inside(c,d,known)));
+        known.insert(id,n);n
+    }
+    let mut known=std::collections::HashMap::new();
+    let mut ids:Vec<_>=data.bloons.keys().collect();ids.sort();
+    if let Some(id)=ids.into_iter().find(|id|inside(id,data,&mut known)>MAX_INSIDE){return Err(format!("Bloon {id} holds more than {MAX_INSIDE} bloons, counting its children's"));}
+    if data.rounds.iter().chain(data.round_sets.values().flatten()).any(|r|r.iter().map(|g|u64::from(g.count)).sum::<u64>()>MAX_ROUND)
+        ||data.freeplay.iter().any(|g|u64::from(g.count)>MAX_ROUND){return Err(format!("A round has more than {MAX_ROUND} bloons"));}
     for (id,tower) in &data.towers {
         if !tower.cost.is_finite()||tower.cost<0.0||!tower.range.is_finite()||tower.range<0.0||!tower.radius.is_finite()||tower.radius<0.0
             ||tower.model.as_ref().is_some_and(|m|!identifier(m)&&crate::mod_assets::segments(m).is_none()){return Err(format!("Invalid tower {id}"));}
