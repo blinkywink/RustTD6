@@ -1736,6 +1736,7 @@ async fn drain_during<F:std::future::Future>(commands:&mut channel::Receiver<Com
 }
 
 /// One connection's messages until the player leaves or it drops.
+#[allow(clippy::too_many_arguments)]
 async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&Endpoint>,send:&mut W,recv:&mut R,st:&mut GuestState,fetch:&mut Fetch,gate:&mut manifests::Gate,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
     let (tx,mut inbox)=channel::channel(64);
     // (A room's large manifests are asked for before the session sees its message: manifests.rs.)
