@@ -3269,10 +3269,13 @@ the place depends on how many mutators the tower has. It needs one ordered list 
 ## exam_a, graded games of sim-types' group (2026-12-27, branch claude/sim-types-fg)
 Cut to just past the first difference (recordings are plain lines; stop at the F line after it), each replays in a minute or two and shows the same difference.
 - 005, 001, 036 (rt 54623, 65389, 98504): P-GUNBASE. With it the cuts of 005 and 001 match whole; 036's positions match, its cash is still 5 off from rt 34604
-  (game 1195, ours 1190; not looked at).
-- 022 (rt 178161), 021 (rt 88454): P-CRITUPGRADE, a Dart Monkey bought x-x-4, `Next(10, 11)` at the upgrade. Not replayed yet; 021 only by its draw at 88444.
-- 008 rt 27503, open: Skywarden 6415 at (-28, 56), throw begun 27497, shots out at 27502. The game's W rotation goes on following Red 9157 through the throw
-  (-133.7355 at 27499, -133.67091 at 27502, the shot's angle); ours stays at the throw's start, -133.82344. Next: why ours doesn't turn during this throw
-  when earlier ones match.
-- 012 rt 86735, open: not the Glue Gunner's own fault. Its target, Yellow 76526, is at 483.09155 on the path at rt 86728, ours at 483.25497, so it turns to
-  166.391, not 166.447. The replay's bloon check doesn't report 0.16. Next: the first frame where that bloon's distance differs.
+  (game 1195, ours 1190): the Beast Handler's Gyrfalcon, bought at Impoppable (F 34633: 1420 to 1195), is 225 in the game, 230 in ours (190 x 1.2 = 228, rounded to 5).
+  Its Horned Owl at 39883 is 1030 in both. No other line of that frame gives cash. 225 needs a base of 189 or less, or a small discount. Next: the same purchase in another
+  Impoppable recording, and the game's own price (UpgradeModel cost against our 190).
+- 022 (rt 178161), 021 (rt 88454): P-CRITUPGRADE, a Dart Monkey bought x-x-4, `Next(10, 11)` at the upgrade. The cuts of both match whole.
+- 008 (rt 27503): P-ROTLISTANY, a Skywarden upgraded to 0-2-0. Not replayed yet.
+- 012 rt 86735, cause known, a Beast Handler bird (0-0-3) lead, so sim-modes': at rt 86729 the Glue Gunner throws at Yellow 76526, ours at 74791 (12622), a little further
+  on the same segment 69. The bird held Pink 76929 (13135), further still, for one frame: "OT 76929 1" at 86727 only, on the track again at 86728 without a step, walking at 86729. So the
+  game's Path.Process files the Pink at 86729: it is the path's best, it is glued already, and the segment's first listed wins (76526). Ours still has the Pink off
+  the track when lead_snap is taken at 86729 (no DBGCAND line for it from 86727 to 86729), so 74791 becomes the leader. Next: the frame a bird that lets go
+  at once ends its hold (held_end).

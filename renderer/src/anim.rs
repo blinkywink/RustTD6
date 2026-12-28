@@ -151,6 +151,11 @@ impl Shaders {
         }
     }
 
+    /// The outlines' depth alone.
+    pub(crate) fn outline_depth(&self) -> &Material {
+        &self.outline_depth[0]
+    }
+
     /// `for_cull`'s body material for vertices that carry their outline's colour: the body's own is white.
     fn white(&self, cull: CullFace) -> &Material {
         &self.white[match cull { CullFace::Nothing => 0, CullFace::Front => 1, CullFace::Back => 2 }]

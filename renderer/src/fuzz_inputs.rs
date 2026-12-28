@@ -194,7 +194,7 @@ pub(crate) fn stand_in_json() -> Value {
 }
 
 /// A real save of the stand-in game, between rounds, with towers on it.
-fn save_seed() -> Vec<u8> {
+pub(crate) fn save_seed() -> Vec<u8> {
     let mut g = stand_in();
     assert!(g.place(0, [-80.0, 0.0]) && g.place(0, [20.0, 40.0]));
     g.upgrade(0, 0);

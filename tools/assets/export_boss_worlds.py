@@ -31,13 +31,19 @@ BOSSES = ONLY or sorted(PREFABS)
 sys.argv = [sys.argv[0], GAME]
 import export_map_motion as motion  # noqa: E402  (imports export_model, both read sys.argv)
 em = motion.em
+# (export_model.py takes the shader folder from the OUT it was imported with, which is the project's own.)
+em.SHADER_DIR = os.path.join(os.path.abspath(OUT), "shaders")
+os.environ.setdefault("RRBTD6_SHADERS", em.SHADER_DIR)
 
-# (A shader's file holds one variant for every model: what the maps and bosses already translated stays.)
+# (A shader's file holds one variant for every model: what the maps and bosses already translated stays. The scenes' own, below, are
+# made again each time: nothing else makes them, and an older translator's file would stay for good.)
 em.shader_done.update((n, True) for n in em.TRANSLATED if os.path.exists(os.path.join(em.SHADER_DIR, em.shader_file(n))))
 # The scenes' own shaders, beside the ones every model export translates.
 em.TRANSLATED |= {
     "NinjaKiwi/BTD6/VertexMoveWPOXZ", "NinjaKiwi/BTD6/BottomGlow", "Shader Graphs/CloudMove", "Shader Graphs/SimpleFresnel",
     "Shader Graphs/Dissolve", "NinjaKiwi/BTD6/SkyGradient", "TwoTextureLerp", "Shader Graphs/PhayzeSky",
+    # The fog over the ground (FogMesh).
+    "NinjaKiwi/BTD6/Cloud02",
 }
 
 
@@ -180,6 +186,7 @@ def world(boss):
         x.clear()
     em.OUT, em.MODE, em.BUNDLE = out, "prefab", bundle[:-len(".bundle")] if bundle.endswith(".bundle") else bundle
     em.SETTLE_ANIMATORS = False
+    em.SHADED_HULLS = True
     em.tex_cache.clear()
     sys.argv = [sys.argv[0], GAME, out, "prefab", em.BUNDLE, prefab]
     containers, objects = em._prefab_index(env)

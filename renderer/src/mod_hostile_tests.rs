@@ -153,6 +153,14 @@ fn models_that_name_files_outside_their_folder_are_refused() {
     }
     std::fs::write(d.join("assets/body/meta.json"), json!({"parts": [{"texture": "body.png", "path": "Root/Body", "material": "a/b"}]}).to_string()).unwrap();
     scanned(&root, "robot").unwrap();
+    // (Packed, as the game's own motion.json is: looked into, not refused for being packed.)
+    let packed = |v: Value| zstd::encode_all(v.to_string().as_bytes(), 1).unwrap();
+    std::fs::write(d.join("assets/body/motion.json.zst"), packed(json!({"bones": [1, 2]}))).unwrap();
+    scanned(&root, "robot").unwrap();
+    for bad in [packed(json!({"parts": [{"texture": "../x.png"}]})), b"not packed".to_vec()] {
+        std::fs::write(d.join("assets/body/motion.json.zst"), bad).unwrap();
+        assert!(scanned(&root, "robot").unwrap_err().contains("names a file outside its folder"));
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -271,6 +279,8 @@ fn absurd_numbers_never_freeze_a_match() {
     for path in paths {
         for value in [json!(0), json!(-1), json!(1e-30), json!(4_000_000_000u32), json!(1e30)] {
             let what = format!("{path} = {value}");
+            if let Ok(only) = std::env::var("RRBTD6_ONLY") && !what.contains(&only) { continue; }
+            if std::env::var_os("RRBTD6_ONLY").is_some() { eprintln!("{what}"); }
             // (Whole numbers past i32 wrap, as the game's own do: only a debug build stops there.)
             if value.as_f64() > Some(1e9) && (path.ends_with("projectile/damage") || path.ends_with("projectile/speed")) { continue; }
             let edit = json!([{"op": "set", "path": path, "value": value}]);
@@ -287,7 +297,7 @@ fn impossible_counts_are_refused_and_the_mod_is_named() {
     let weapon = "/tower_tiers/Dart/tiers/000/attacks/0/weapons/0";
     for edit in [json!({"op": "set", "path": "/rounds/0/0/count", "value": 4_000_000_000u32}),
         json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Arc", "angle": 360, "count": 4_000_000_000u32}}),
-        json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Single", "count": 90_000}})] {
+json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Single", "count": 90_000}})] {
         let parse = |id: &str, content: Value| Manifest::parse(&mod_json(id, json!({"name": format!("Mod {id}"), "content": content}))).unwrap();
         let mods = [parse("a", json!([{"op": "set", "path": "/start/cash", "value": 100}])), parse("b", json!([edit])), parse("c", json!([]))];
         let e = in_time("counts", move || content::compile(&stand_in_json().to_string(), &mods.iter().collect::<Vec<_>>())).unwrap_err();
@@ -321,4 +331,40 @@ fn bloons_with_endless_children_are_refused() {
         compile(edits.into())
     }).unwrap_err();
     assert!(e.contains("Nest"), "{e}");
+}
+
+/// Not run by itself: every mod under the folders of RRBTD6_CHECK_MODS (";" between them) must still
+/// be listed as usable and go into the game data of RRBTD6_CHECK_GAME (a game.json).
+#[test]
+#[ignore]
+fn every_mod_in_the_given_folders_still_loads() {
+    let game = std::fs::read_to_string(std::env::var("RRBTD6_CHECK_GAME").unwrap()).unwrap();
+    let (mut mods, mut failed) = (0, Vec::new());
+    for dir in std::env::var("RRBTD6_CHECK_MODS").unwrap().split(';') {
+        for entry in crate::modding::Catalog::scan(Path::new(dir)).entries {
+            let folder = Path::new(dir).join(&entry.folder);
+            if !folder.join("mod.json").exists() { continue; }
+            mods += 1;
+            let manifest = match entry.manifest { Ok(m) => m, Err(e) => { failed.push(format!("{}: {e}", entry.folder)); continue } };
+            let size = std::fs::metadata(folder.join("mod.json")).unwrap().len();
+            let began = std::time::Instant::now();
+            let loaded = content::compile(&game, &[&manifest]);
+            println!("MOD {} {} KiB {} ms", entry.folder, size / 1024, began.elapsed().as_millis());
+            if let Err(e) = loaded { failed.push(format!("{}: {e}", entry.folder)); }
+            // (And with each of its own settings at its least and at its most.)
+            for most in [false, true] {
+                let mut values = manifest.default_values();
+                for (name, c) in &manifest.settings.custom {
+                    values.insert(name.clone(), if most { c.max } else { c.min });
+                }
+                if values == manifest.default_values() { continue; }
+                if let Err(e) = manifest.with_settings(&values).and_then(|m| content::compile(&game, &[&m])) {
+                    failed.push(format!("{} (settings at {}): {e}", entry.folder, if most { "most" } else { "least" }));
+                }
+                println!("SET {} {}", entry.folder, if most { "most" } else { "least" });
+            }
+        }
+    }
+    println!("MODS {mods} FAILED {}", failed.len());
+    assert!(failed.is_empty(), "{failed:#?}");
 }

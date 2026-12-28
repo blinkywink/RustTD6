@@ -165,7 +165,7 @@ impl ModsPopup {
                 if !crate::mod_unpack::no_links_below(&dir.join(&m.id), &f.path) {
                     return Err(format!("Cannot save {}: the mod's folder has a link in the way", f.path));
                 }
-                if f.path.contains(".json") && (f.path.ends_with(".zst") || !crate::modding::art_names_ok(bytes)) {
+                if f.path.contains(".json") && !crate::modding::art_file_ok(&f.path, bytes) {
                     return Err(format!("Cannot use {}: {} names a file outside its folder", m.id, f.path));
                 }
                 let size = crate::modding::picture_size(std::io::Cursor::new(bytes)).saturating_add(crate::modding::pictures_size(&dir.join(&m.id).join("assets"), 0));

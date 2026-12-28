@@ -31,6 +31,8 @@ fn penalty_blinks(now: u64, from: u64) -> bool {
     (now + 300).checked_sub(from).is_some_and(|t| matches!(t / 60, 1 | 3))
 }
 
+const CONDITIONS: &str = "BossUiPosition/VictoryConditions";
+
 pub(super) struct BossHud {
     tree: Option<Node>,
     /// ui/runtime/boss_ui.json (tools/assets/export_boss_ui.py): BossData's sprites by BossType.
@@ -130,7 +132,58 @@ impl BossHud {
     }
 
     /// Draws the panel over the map in a boss game: the boss's bar, or while none is out how long till the next comes.
+    /// The bars of the bosses a mod's normal rounds send: the event's panel, one under the other.
+    fn draw_waves(&mut self, game: &Game, placing: bool, map: R, ctx: &mut Ctx) {
+        let bosses = game.wave_bosses();
+        let Some(n) = &mut self.tree else { return };
+        if bosses.is_empty() || placing { return; }
+        n.set_active(CONDITIONS, false);
+        n.set_active("BossUiPosition/AnimatedContainerBossWait", false);
+        n.set_active("BossUiPosition/AnimatedContainerBoss", true);
+        apply_animation(n, &self.clips, "BossUiSlide", "BossUiSlideOpen", Some(10.0));
+        for off in ["HealthGain", "HeatBar", "HPBar/CamoIcon", "HPBar/Regrow", "BossImmunityObject", "DreadbloonArmourBar", "LychArmourBar", "PhayzeArmourBar", "TimerSmall"] {
+            n.set_active(&format!("{OBJ}/{off}"), false);
+        }
+        // (Name and health on one line, smaller when long; the event's own panel keeps its text as it was.)
+        let hp = format!("{OBJ}/BossHpTxt");
+        let was = n.find_mut(&hp).and_then(|x| x.txt.as_mut()).map(|t| { let was = (t.wrap, t.auto); (t.wrap, t.auto) = (false, true); was });
+        for (k, (health, max, boss)) in bosses.into_iter().enumerate() {
+            let prop = if max > 0 { health.max(0) as f32 / max as f32 } else { 0.0 };
+            if let Some(img) = n.find_mut(&format!("{OBJ}/HPBar/InnerBar")).and_then(|x| x.img.as_mut()) {
+                img.fill_amount = prop;
+            }
+            let n0 = |v: i32| crate::tower_xp::format_n0(v.max(0) as f64);
+            let name = format!("{}{}", if boss.elite { "Elite " } else { "" }, boss.family);
+            n.set_text(&format!("{OBJ}/BossHpTxt"), &format!("{name}  {} / {}", n0(health), n0(max)));
+            let icon = self.sprites[boss.family.as_str()][if boss.elite { "eliteHudIcon" } else { "normalHudIcon" }].as_str();
+            n.set_sprite(&format!("{OBJ}/BossIcon"), icon);
+            n.set_active(&format!("{OBJ}/BossIcon"), icon.is_some());
+            for s in 1..=5 {
+                n.set_img_color(&format!("{OBJ}/StarsOn/Star{s}"), if s > boss.tier as usize { macroquad::prelude::Color::new(0.0, 0.0, 0.0, 0.396) } else { macroquad::prelude::WHITE });
+            }
+            let bar = n.rect(&format!("{OBJ}/HPBar/InnerBar")).map_or(0.0, |r| r.w);
+            let width = n.rect(&format!("{OBJ}/AbilityMarkersGroup")).map_or(0.0, |r| r.w);
+            if let (Some(group), Some(marker)) = (n.find_mut(&format!("{OBJ}/AbilityMarkersGroup")), &self.marker) {
+                group.children = boss.skulls.iter().map(|&v| {
+                    let mut m = marker.clone();
+                    m.active = width > 0.0;
+                    let x = if width > 0.0 { bar * v / width } else { 0.0 };
+                    (m.rt.amin.x, m.rt.amax.x, m.rt.pos.x) = (x, x, 0.0);
+                    m.set_active("SkullActivated", prop <= v);
+                    m
+                }).collect();
+            }
+            draw_tree(n, R { min: map.min + macroquad::math::vec2(0.0, map.size.y * -0.12 * k as f32), ..map }, ctx);
+        }
+        if let (Some((wrap, auto)), Some(t)) = (was, n.find_mut(&hp).and_then(|x| x.txt.as_mut())) { (t.wrap, t.auto) = (wrap, auto); }
+        // (The event's own panel sets its skulls afresh.)
+        self.skulls.clear();
+    }
+
     pub fn draw(&mut self, game: &Game, placing: bool, map: R, ctx: &mut Ctx) {
+        if game.boss_game.is_none() {
+            return self.draw_waves(game, placing, map, ctx);
+        }
         let Some(n) = &mut self.tree else { return };
         const WAIT: &str = "BossUiPosition/AnimatedContainerBossWait";
         let wait = game.boss_wait();
@@ -148,7 +201,6 @@ impl BossHud {
         let boss = game.boss_game.as_ref();
         // BossUI.Initialise (<Initialise>d__95 @0x180ec7c60): Battle Mode shows what it is played for (the
         // small timer, the tiers or the cash used) and the penalty timer.
-        const CONDITIONS: &str = "BossUiPosition/VictoryConditions";
         let ranked = boss.is_some_and(|b| b.ranked);
         let playing = |scoring: u8| ranked && boss.is_some_and(|b| b.scoring == scoring);
         n.set_active(CONDITIONS, playing(1) || playing(2));

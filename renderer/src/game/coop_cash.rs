@@ -7,10 +7,14 @@ impl Game{
             // Every player's inventory stocked alike (StockStandardTowerInventory runs for each):
             // the knowledge's free towers and first-buy discounts, each player their own.
             for &p in &players{self.coop_free[p as usize%4]=self.free_towers.clone();self.coop_discounts[p as usize%4]=self.sim_discounts.clone();}
+            self.match_players=players.len().clamp(1,4) as u8;
             // Simulation.DistributeCash: each player's share doubled with their Double Cash (P-DOUBLECASH).
             self.coop_wallets=Some(Wallets::new_double(self.cash as f32,players,self.coop_double)?);self.coop_restore_cash();
         }Ok(())
     }
+    /// How many started the match: the same on every player's machine, kept through leaving,
+    /// rejoining and a loaded state (what a mod's difficulty for more players goes by).
+    pub fn match_players(&self)->u8{self.match_players}
     pub(super) fn coop_save_actor(&mut self){
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor{let i=s as usize;w.balances[i]=self.cash;w.debts[i]=self.debt;w.repayment[i]=self.debt_rate;}}
     }
@@ -227,6 +231,12 @@ impl Game{
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn the_player_count_is_the_starts(){
+        let mut g=tests_support::game();assert_eq!(g.match_players(),1);
+        g.coop_init_cash(vec![0,1]).unwrap();let both=g.coop_digest();assert_eq!(g.match_players(),2);
+        assert!(g.coop_wallets.as_mut().unwrap().remove(1));g.coop_init_cash(vec![0]).unwrap();
+        assert_eq!(g.match_players(),2);assert_ne!(g.coop_digest(),both);
+    }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn income_and_loans_stay_with_the_producer_after_sale(){
         let mut g=tests_support::game();g.cash=650.0;g.coop_init_cash(vec![0,1]).unwrap();
         g.coop_wallets.as_mut().unwrap().owners.insert(42,1);

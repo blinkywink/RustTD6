@@ -10,6 +10,10 @@ pub mod content;
 pub mod rules;
 #[path="mod_tiers.rs"]
 pub mod tiers;
+#[path="mod_squads.rs"]
+pub mod squads;
+#[path="mod_world.rs"]
+pub mod world;
 
 /// The newest mod API; every one from 1 loads.
 pub const API_VERSION:u32=2;
@@ -187,11 +191,20 @@ pub fn art_names_ok(json:&[u8])->bool{
     }}
     serde_json::from_slice(json).map_or(true,|v|walk(&v))
 }
-/// `art_names_ok` for each model of a mod (assets/<asset>/*.json; not packed, where they'd go unseen).
+/// `art_names_ok` of a model file as the game reads it: a packed one (`.json.zst`, as the game's own
+/// models have) is unpacked first, and refused when it can't be or is over 64 MiB.
+pub fn art_file_ok(name:&str,bytes:&[u8])->bool{
+    if !name.ends_with(".zst"){return art_names_ok(bytes);}
+    use std::io::Read;
+    const MOST:u64=64<<20;
+    let mut out=Vec::new();
+    zstd::stream::read::Decoder::new(bytes).and_then(|d|d.take(MOST+1).read_to_end(&mut out)).is_ok()&&out.len() as u64<=MOST&&art_names_ok(&out)
+}
+/// `art_file_ok` for each model of a mod (assets/<asset>/*.json and *.json.zst).
 fn own_art_names(folder:&Path)->Result<(),String>{
     for asset in std::fs::read_dir(folder.join("assets")).into_iter().flatten().flatten(){
         for file in std::fs::read_dir(asset.path()).into_iter().flatten().flatten().filter(|f|{let n=f.file_name();n.to_string_lossy().contains(".json")}){
-            if file.path().extension().is_some_and(|x|x=="zst")||std::fs::read(file.path()).is_ok_and(|b|!art_names_ok(&b)){
+            if std::fs::read(file.path()).is_ok_and(|b|!art_file_ok(&file.file_name().to_string_lossy(),&b)){
                 return Err(format!("assets/{}/{} names a file outside its folder",asset.file_name().to_string_lossy(),file.file_name().to_string_lossy()));
             }
         }
@@ -719,7 +732,7 @@ pub fn room_packages_with(root:&Path,ids:&[String],overrides:&Overrides)->Result
             if packages[i].images.len()>=rrbtd6_coop::mods::MAX_IMAGES{break;}
             if count+1>rrbtd6_coop::mods::MAX_ASSET_FILES||bytes+file.size>rrbtd6_coop::mods::MAX_ASSET_BYTES{break 'rooms;}
             packages[i].images.push(file.clone());
-            if serde_json::to_vec(&packages).map_or(true,|v|v.len()>rrbtd6_coop::mods::MAX_ENCODED){packages[i].images.pop();break 'rooms;}
+            if rrbtd6_coop::mods::wire_size(&packages)>rrbtd6_coop::mods::MAX_ENCODED{packages[i].images.pop();break 'rooms;}
             count+=1;bytes+=file.size;
             store.insert(file.digest,std::sync::Arc::new(data));
         }

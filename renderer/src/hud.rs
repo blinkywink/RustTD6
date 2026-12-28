@@ -490,6 +490,7 @@ impl Hud {
                 };
                 b.set_sprite("Button", Some(container));
                 let icon = item.icon.clone().filter(|n| sprites.get(n).is_some()).unwrap_or_else(|| format!("{}Icon", item.id));
+                let icon = squad_picture(&mut sprites, game, &item.id).unwrap_or(icon);
                 b.set_sprite("Button/Icon", Some(&icon));
                 // The portraits aren't square (e.g. 201x259); the button keeps their shape.
                 if let Some(i) = b.find_mut("Button/Icon").and_then(|n| n.img.as_mut()) {
@@ -1483,6 +1484,9 @@ impl Hud {
         let menu_w = self.tsm.find("Ratio/Scaler/BG1").map_or(0.0, |n| n.screen.w / s);
         let open_right = tw.is_some_and(|(_, tw)| tw.pos[0] < (game.bounds.0[0] + game.bounds.1[0]) / 2.0);
         self.right.rt.pos.x = -25.0 - if open_right { menu_w } else { 0.0 };
+        if self.powers.panel_on_right(open_right) {
+            out.push(Action::Close);
+        }
         self.stats_slide = (tw.is_some() && !open_right).then(|| self.stats_slide.map_or(0.0, |t| t + dt));
         if let Some(g) = self.left.find_mut("LeftGroup") {
             g.rt.pos.x = self.stats_slide.map_or(STATS_SLIDE[0], stats_slide_x);
@@ -2474,4 +2478,22 @@ mod shop_tap_tests {
         assert!(!taps.tap(8,2.0),"slow taps only select");
         assert!(taps.tap(8,2.1));
     }
+}
+
+/// The shop picture of a mod's squad (game/squads.rs): one each of the three kinds it has most of, made
+/// from their own shop icons. None: no squad, or an icon isn't there.
+fn squad_picture(sprites: &mut Sprites, game: &Game, id: &str) -> Option<String> {
+    let def = game.tower_defs.iter().position(|d| d.0 == id)?;
+    let squad = game.tower_tiers[def].as_ref()?.squad.as_ref()?;
+    let mut kinds: Vec<&str> = Vec::new();
+    for e in squad.roster.iter().rev().filter(|e| e.at([0; 3]).0 > 0) {
+        let icon = game.tower_defs.iter().find(|d| d.0 == e.tower).map(|d| d.1.icon.as_str()).filter(|i| !i.is_empty())?;
+        if !kinds.contains(&icon) { kinds.push(icon); }
+    }
+    let n = kinds.len();
+    if n == 0 { return None; }
+    let name = format!("squad/{id}");
+    let parts: Vec<(String, [f32; 3])> = [(2, [150.0, 92.0, 172.0]), (1, [216.0, 200.0, 176.0]), (0, [86.0, 200.0, 176.0])]
+        .into_iter().filter(|p: &(usize, [f32; 3])| p.0 < n).map(|(k, at)| (kinds[k].to_owned(), at)).collect();
+    sprites.compose(&name, &parts).then_some(name)
 }

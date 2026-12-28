@@ -306,6 +306,9 @@ pub struct Save {
     /// The towers with a 5-x-x Alchemist's Permanent Brew (P-SAVEPERMABREW).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub perma_brews: Vec<u64>,
+    /// A squads mod's: each squad's members and where they stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub squads: Option<crate::game::squads::SquadsSave>,
     /// timeStep, roundTimeStep: Simulation.time and roundTime (P-SAVECLOCK; 0: a save from before).
     #[serde(default)]
     pub time: u64,
@@ -605,6 +608,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         geraldo: g.geraldo_save(),
         projectiles: std::env::var_os("RRBTD6_NO_SAVEPROJ").is_none().then(|| g.projectiles_save()),
         perma_brews: if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() { g.perma_brews_save() } else { Vec::new() },
+        squads: g.squads_save(),
         time: g.sim_elapsed,
         round_time: g.round_clock,
         cash_spent: g.stats.cash_spent,
@@ -615,7 +619,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .iter()
             .filter_map(|t| {
                 // (Echo's Spirit is made again by the running spell.)
-                let s = t.sub.as_ref().filter(|_| !g.corvus_is_duplicate(t.id))?;
+                let s = t.sub.as_ref().filter(|s| !s.spec.squad && !g.corvus_is_duplicate(t.id))?;
                 let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
                 cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
                 Some(SubSave {
@@ -907,6 +911,9 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() {
         g.perma_brews_restore(&s.perma_brews);
     }
+    if let Some(q) = &s.squads {
+        g.squads_restore(q);
+    }
     // Bloon.SetSaveData: each bloon on its path at its distance, with its health.
     let mut bloon_ids = Vec::new();
     for b in &s.bloons {
@@ -980,7 +987,10 @@ pub fn write(root: &Path, save: &Save) -> std::io::Result<()> {
 }
 /// `write` into the slot `key` (a map's, or `CUSTOM_KEY`).
 pub fn write_as(root: &Path, key: &str, save: &Save) -> std::io::Result<()> {
-    crate::save_file::write_json(&file(root, key), save)?;
+    let bytes = serde_json::to_vec(save)?;
+    // (JSON has no infinity: a number that isn't finite makes a save that can't be read, and the last good one would be gone.)
+    parse(&bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+    crate::save_file::write(&file(root, key), &bytes)?;
     set_summary(key, Some(summary_of(save)));
     Ok(())
 }
@@ -1013,8 +1023,12 @@ fn set_summary(map: &str, v: Option<serde_json::Value>) {
 /// The save in slot `map`: Ok(None) when there is none, Err when the file is there but can't be
 /// used. An older format is converted (`upgrade`); nothing here panics on a bad file.
 pub fn open(root: &Path, map: &str) -> Result<Option<Save>, Unreadable> {
-    let Ok(bytes) = std::fs::read(file(root, map)) else { return Ok(None) };
-    parse(&bytes).map(Some)
+    match std::fs::read(file(root, map)) {
+        Ok(bytes) => parse(&bytes).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // (There, but it can't be opened, now or at all: not an empty slot a new game may take.)
+        Err(e) => Err(Unreadable::Damaged(e.to_string())),
+    }
 }
 /// `open`, with an unreadable save counted as none.
 #[cfg(test)]

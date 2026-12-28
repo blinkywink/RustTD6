@@ -71,6 +71,8 @@ pub struct PowersMenu {
     /// The tower whose list shows (an index into `groups`), and when the list last came or went.
     group: Option<usize>,
     group_at: Option<f64>,
+    /// A tower's panel is open on the right, where the list goes.
+    panel_right: bool,
     /// What the list was built for, its tiers in order, and its scroll.
     listed: (usize, Vec<[u8; 3]>),
     list_scroll: f32,
@@ -152,7 +154,7 @@ impl PowersMenu {
             n
         });
         let mut menu = Self { node, tray:None, tray_area:None, using_tray:false, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false,
-            groups: Vec::new(), insta_button: None, group: None, group_at: None, listed: (usize::MAX, Vec::new()), list_scroll: 0.0, scroll_to: None, armed_insta: None };
+            groups: Vec::new(), insta_button: None, group: None, group_at: None, panel_right: false, listed: (usize::MAX, Vec::new()), list_scroll: 0.0, scroll_to: None, armed_insta: None };
         if let Some(n) = &mut menu.node {
             crate::frontend::apply_animation(n, &menu.runtime, "PowersSlideOut", "PowersSlideOutIdle", None);
             crate::frontend::apply_animation(n, &menu.runtime, "SelectedInstaTowerMenu", "SlideInIdle", None);
@@ -200,6 +202,17 @@ impl PowersMenu {
         tiers.sort_by(sort_by_tier);
         tiers.dedup();
         tiers
+    }
+
+    /// Each frame, whether a tower's panel is open on the right: the list and the panel never lie over each other
+    /// (docs/DEVIATIONS.md). One that opens closes the list at once; true when the list was opened over it, so that
+    /// the panel closes.
+    pub fn panel_on_right(&mut self, open: bool) -> bool {
+        let opened = open && !std::mem::replace(&mut self.panel_right, open);
+        if opened {
+            (self.group, self.group_at) = (None, None);
+        }
+        open && self.group.is_some()
     }
 
     fn show_group(&mut self, group: Option<usize>) {
@@ -519,6 +532,20 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_insta_list_and_a_towers_panel_never_show_together() {
+        let mut menu = PowersMenu::load(Path::new("no such folder"), Path::new("no such folder"));
+        menu.group = Some(2);
+        assert!(!menu.panel_on_right(false) && menu.group.is_some(), "a panel on the left leaves the list");
+        menu.group_at = Some(1.0);
+        assert!(!menu.panel_on_right(true), "the panel that opens stays");
+        assert_eq!((menu.group, menu.group_at), (None, None), "and the list is gone at once");
+        assert!(!menu.panel_on_right(true));
+        menu.group = Some(1);
+        assert!(menu.panel_on_right(true), "a list opened later closes the panel");
+        assert!(!menu.panel_on_right(false) && menu.group.is_some());
+    }
 
     /// The local export (skipped without one): every Power but the hidden ones gets a button,
     /// the menu starts idle off to the right and the Open clip ends at x -312.

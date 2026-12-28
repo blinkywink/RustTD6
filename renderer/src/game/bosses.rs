@@ -40,6 +40,8 @@ pub struct BossGame {
     /// Boss Challenge's Battle Mode (BossGameData.isRanked) and what it is played for
     /// (scoringType: 0 time, 1 least tiers, 2 least cash).
     pub ranked: bool,
+    /// Started as a Boss Challenge, not as the event's game: display only (the victory screen's panel).
+    pub challenge: bool,
     pub scoring: u8,
     /// The tiers whose boss was beaten this game (bit tier - 1), for the player's save
     /// (Btd6Player.HasDefeatedBossTier, the event screen's completed tiers).
@@ -3395,6 +3397,14 @@ impl Game {
         (if d.base_id.starts_with("Undead") { self.boss_kind_health(kind) } else { d.max_health as i32 }).max(1) as f32
     }
 
+    /// The bosses a mod's normal rounds have on the map, oldest first, for their health bars: (health, full health, bar).
+    pub fn wave_bosses(&self) -> Vec<(i32, i32, &crate::data::BossBar)> {
+        if self.boss_game.is_some() { return Vec::new(); }
+        let mut on: Vec<_> = self.bloons.iter().filter_map(|b| self.defs[b.kind].bar.as_ref().map(|bar| (b.id, b.hp, self.look_health(b.kind) as i32, bar))).collect();
+        on.sort_by_key(|b| b.0);
+        on.into_iter().take(3).map(|b| (b.1, b.2, b.3)).collect()
+    }
+
     /// The maxHealth of a bloon of `kind`: the Lych's tombstoneMoab / Bfb / ZomgHealthOverride on what its tombstones raise.
     pub(crate) fn boss_kind_health(&self, kind: usize) -> i32 {
         let own = self.defs[kind].max_health as i32;
@@ -3686,7 +3696,7 @@ impl Game {
         for (mut proj, owner) in bombs {
             self.effect_proj_buff(&mut proj, owner);
             let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
-            let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+            let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
             let (at, layer, start) = (self.bloons[i].pos, self.bloons[i].layer, self.projectiles.len());
             // (Its place in the process list: P-PROJPLACE.)
             let was = std::mem::replace(&mut self.emit_place, place);
@@ -4722,6 +4732,7 @@ impl Game {
         let d = &self.defs[kind];
         let boss = d.is_boss || (env_flag!("RRBTD6_NO_RULEISBOSS") && d.tags.iter().any(|t| t == "Boss"));
         let routed = self.spawn_route.as_ref().and_then(|r| r.route_boss(n as i32, round as i32, &d.tags, boss));
+        if let Some(p) = self.stray_path(n, d.is_moab, boss) { return p; }
         routed.or_else(|| self.spawn_tracks.get(n as usize % self.spawn_tracks.len().max(1)).copied()).unwrap_or(0) as u8
     }
 
