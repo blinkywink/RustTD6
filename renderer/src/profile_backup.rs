@@ -66,7 +66,8 @@ pub(crate) fn backup_files(root: &Path, into: &Path) -> std::io::Result<PathBuf>
         n += 1;
     }
     std::fs::create_dir_all(&dir)?;
-    for file in FILES {
+    // (The profile last: a backup that stops half-way has none, and `list` leaves it out.)
+    for file in FILES.into_iter().rev() {
         let source = root.join(file);
         if source.is_file() {
             std::fs::copy(&source, dir.join(file))?;
