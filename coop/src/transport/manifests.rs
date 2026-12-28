@@ -8,6 +8,8 @@ use std::path::Path;
 pub(crate) const BROKE_OFF:&str="The connection broke while the host's mods were downloading. Join again.";
 /// Messages kept while a room's manifests come: some ten minutes of a match's.
 const MOST_HELD:usize=8192;
+/// And their size together: most are a few bytes, but one can be 64 KB.
+const MOST_HELD_BYTES:usize=32*1024*1024;
 /// How long a join waits for the host's next message while downloading.
 const SILENT:Duration=Duration::from_secs(45);
 
@@ -31,11 +33,13 @@ pub(crate) struct Gate{
     fetch:Fetch,
     /// Messages in order, the first one waiting for its manifests.
     held:VecDeque<Wire>,
+    /// The size of what came behind the first of `held`.
+    held_bytes:usize,
 }
 impl Gate{
-    pub(crate) fn new(mods_dir:Option<PathBuf>)->Self{Self{have:Default::default(),mods_dir,fetch:Default::default(),held:Default::default()}}
+    pub(crate) fn new(mods_dir:Option<PathBuf>)->Self{Self{have:Default::default(),mods_dir,fetch:Default::default(),held:Default::default(),held_bytes:0}}
     /// For a new connection: what was waiting is stale; the manifests downloaded stay.
-    pub(crate) fn reset(&mut self){self.held.clear();self.fetch=Default::default();}
+    pub(crate) fn reset(&mut self){self.held.clear();self.held_bytes=0;self.fetch=Default::default();}
     fn waiting(&self)->bool{self.fetch.active.is_some()||!self.fetch.queue.is_empty()}
     /// The next message from the host. Ready ones come out in order; `ask`: what to send it.
     pub(crate) fn push(&mut self,message:Wire,ask:&mut Vec<Wire>,events:&SyncSender<Event>)->Result<Vec<Wire>,String>{
@@ -53,7 +57,8 @@ impl Gate{
             },
             other=>{
                 // (A host that never sends the manifests can't fill the memory with what waits for them.)
-                if self.held.len()>=MOST_HELD{return Err(BROKE_OFF.into());}
+                if self.held.is_empty(){self.held_bytes=0;}else{self.held_bytes+=encode(&other).map_or(MAX_FRAME,|b|b.len());}
+                if self.held.len()>=MOST_HELD||self.held_bytes>MOST_HELD_BYTES{return Err(BROKE_OFF.into());}
                 self.held.push_back(other)
             },
         }
@@ -195,6 +200,18 @@ mod tests{
         assert!(gate.push(Wire::Room(room),&mut ask,&events).unwrap().is_empty());
         let end=loop{if let Err(e)=gate.push(Wire::Away(Vec::new()),&mut ask,&events){break e;}assert!(gate.held.len()<=MOST_HELD);};
         assert_eq!(end,BROKE_OFF);
+    }
+    /// The same with the largest messages there are: 8192 of them were 512 MB.
+    #[test]
+    fn a_host_that_never_sends_the_manifests_fills_no_memory_with_large_messages(){
+        let room=Room{revision:1,settings:Settings::default(),players:Vec::new(),mods:mods::stripped(&[made_up("huge",100_000)]).unwrap()};
+        let (events,_heard)=std::sync::mpsc::sync_channel(8);
+        let mut gate=Gate::new(None);let mut ask=Vec::new();
+        gate.push(Wire::Room(room),&mut ask,&events).unwrap();
+        let mut kept=0;
+        let end=loop{if let Err(e)=gate.push(Wire::Frames("x".repeat(60_000)),&mut ask,&events){break e;}kept+=60_000;};
+        assert_eq!(end,BROKE_OFF);
+        assert!(kept<=MOST_HELD_BYTES,"{kept}");
     }
     #[test]
     fn a_large_room_stays_a_small_message(){

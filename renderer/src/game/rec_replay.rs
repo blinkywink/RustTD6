@@ -1669,7 +1669,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     }
                     for b in g.bloons.iter().filter(|b| near(b.pos)) {
                         let fx: Vec<&str> = b.effects.iter().map(|e| &*e.id).collect();
-                        eprintln!("DBGNEAR rt {at} bloon {} {} hp {} at {:.3} {:.3} dist {} path {} nontarget {} held {} off {} layer {:?} lineage {:?} fx {fx:?}", b.id, g.names[b.kind], b.hp, b.pos[0], -b.pos[1], b.dist, b.path, g.bloon_nontarget_now(b), b.held, b.off_track(), b.layer, b.lineage);
+                        eprintln!("DBGNEAR rt {at} bloon {} {} hp {} at {:.3} {:.3} dist {} path {} nontarget {} held {} off {} layer {:?} lineage {:?} fx {fx:?} rot {} family {:?}", b.id, g.names[b.kind], b.hp, b.pos[0], -b.pos[1], b.dist, b.path, g.bloon_nontarget_now(b), b.held, b.off_track(), b.layer, b.lineage, b.rot, g.kind_rot.get(&g.coll_group[b.kind]));
                     }
                 }
             }

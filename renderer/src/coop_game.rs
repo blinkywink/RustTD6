@@ -664,6 +664,15 @@ impl Runtime{
         if self.replica.restarted{self.pending_places.clear();self.rejected_places.clear();}
         Ok(())
     }
+    /// `update`, stopped by a panic (a bug, or a state a changed host made up): the match ends with a message, where
+    /// the game closed (solo's steps are caught too, sim_thread.rs). The panic hook writes the crash report, and the
+    /// game shown goes back to the match's start, as drawing the broken one could panic too.
+    pub fn caught(&mut self,g:&mut Game,update:impl FnOnce(&mut Self,&mut Game)->Result<(),String>)->Result<(),String>{
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||update(self,g))).unwrap_or_else(|_|{
+            self.replica.resync(g)?;self.resynced=true;
+            Err("This game ran into an error and left the match. There is a crash report in the logs folder.".into())
+        })
+    }
     pub fn update(&mut self,g:&mut Game,front:&mut crate::frontend::FrontEnd,dt:f32)->Result<(),String>{
         front.coop_poll();
         if front.coop_failed(){return Err(front.coop_status().to_owned());}
@@ -1262,6 +1271,26 @@ impl Runtime{
             }
         }
         out
+    }
+    /// A state made up by a changed host can be whole and still name a tower that doesn't exist: playing on
+    /// from it closed the guest's game.
+    #[test]fn a_made_up_state_stops_the_match_and_not_the_game(){
+        let (mut host,mut r)=(stand_in(),Replica::new(vec![0,1]).unwrap());
+        r.prepare(&mut host).unwrap();r.start=Some(Box::new(host.clone()));
+        let mut guest=host.clone();let mut runtime=Runtime::new(vec![0,1],&mut guest).unwrap();runtime.replica.start=r.start.clone();
+        let at=stand_in_spots(&host)[0];
+        r.apply(&mut host,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Dart".into(),at}),input(0,2,Action::StartRound)]}).unwrap();
+        host.towers[0].def=9999;
+        let sent=crate::saved_state::save(&host,&r,&crate::saved_state::known(&r).unwrap()).unwrap();
+        let e=runtime.caught(&mut guest,|run,g|{
+            assert!(run.states.load(g,&mut run.replica,1,&sent)&&g.towers.len()==1);
+            for number in 2..=60{run.replica.apply(g,&Frame{number,actions:Vec::new()})?;}Ok(())
+        }).unwrap_err();
+        assert!(e.contains("left the match"),"{e}");
+        assert!(guest.towers.is_empty(),"the broken game isn't the one drawn behind the message");
+        // Nothing else changes: an update that ends well, or with its own message, does as before.
+        assert_eq!(runtime.caught(&mut guest,|_,g|{g.cash=77.0;Ok(())}),Ok(()));
+        assert_eq!(runtime.caught(&mut guest,|_,_|Err("why".into())),Err("why".into()));assert_eq!(guest.cash,77.0);
     }
     /// Two clients of a match on the stand-in data: the guest's game is knocked out of sync at
     /// frame 40 (as a bug or a cosmic ray would). The digests show it at that frame; the guest

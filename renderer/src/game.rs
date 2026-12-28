@@ -1536,6 +1536,8 @@ pub struct ScrapTower {
 pub struct TranceState {
     /// The `elapsed` of its last step on the orbit and the angle before it (P-TRANCEOLDSHOT).
     was: (i32, f32),
+    /// The frame of its last step, and `elapsed`, `rotation` and `entered` before it (P-LTUNMOVETRANCE).
+    before: (u64, i32, f32, bool),
     /// towerToOrbit (by id).
     pub tower: u64,
     /// The orbit angle in degrees (game frame; Vector2.Rotate of (0, orbitRadius)).
@@ -2414,6 +2416,16 @@ fn one_shot_ability(t: &Tier) -> bool {
 
 fn one_shot_attack(a: &crate::data::Attack) -> bool {
     !a.weapons.is_empty() && a.weapons.iter().all(|w| w.rate >= 99999.0)
+}
+
+/// P-MIBLIST: whether a DamageModel of the attack (what its projectile makes too) has an immunity outside `mask`.
+fn attack_loses_immunity(a: &crate::data::Attack, mask: u32) -> bool {
+    fn proj(p: &Proj, mask: u32) -> bool {
+        p.damage_model && p.immune & !mask != 0
+            || p.on_contact.iter().any(|c| proj(&c.projectile, mask))
+            || p.on_exhaust.iter().any(|c| proj(&c.projectile, mask))
+    }
+    a.weapons.iter().any(|w| proj(&w.projectile, mask))
 }
 
 /// P-SILASFREEZERS: a FreezeModel or ChilledModel among the tower's models.
@@ -10716,6 +10728,12 @@ impl<T> From<T> for Shared<T> {
         Shared(std::sync::Arc::new(v))
     }
 }
+impl<T> Shared<T> {
+    /// The very same table: unchanged, as long as one of the two is held.
+    pub(crate) fn same(&self, o: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &o.0)
+    }
+}
 impl<T> std::ops::Deref for Shared<T> {
     type Target = T;
     fn deref(&self) -> &T {
@@ -10962,6 +10980,8 @@ pub struct Game {
     emit_dir_rot: Option<f32>,
     /// Height for the projectiles `emit` makes (Projectile.z).
     emit_z: f32,
+    /// P-SPENTLIFTKEPT: `emit_z` has the Target's part already.
+    emit_z_set: bool,
     /// What `emit` makes next has no emitter (P-ORPHANROT).
     emit_orphan: bool,
     /// The first emmisionIndex of the next `emit` (P-SECONDINDEX).
@@ -17948,6 +17968,7 @@ impl Game {
             emit_weapon: None,
             emit_dir_rot: None,
             emit_z: 0.0,
+            emit_z_set: false,
             emit_orphan: false,
             emit_first: 0,
             emit_target: None,
@@ -21290,11 +21311,12 @@ impl Game {
     /// CreateNearbyWater.FilterTower (VERIFIED-DECOMP 58.2 @0x18103f410: not itself, areaTypes has water, its area is land)
     /// and IsInZone (@0x18103f860: centre within the radius), display only: each tower whose pool shows under tower `t`
     /// (one per owner: vis_look_t5_18's 0-0-5 Mermonkey has two).
-    pub fn pools_under(&self, t: usize) -> Vec<(u64, &str)> {
+    pub fn pools_under(&self, t: usize, sources: &[usize]) -> Vec<(u64, &str)> {
         let Some(tw) = self.towers.get(t) else { return Vec::new() };
         let p = tw.pos;
         let mut out = Vec::new();
-        for (o, own) in self.towers.iter().enumerate() {
+        for &o in sources {
+            let own = &self.towers[o];
             let Some((r, fx)) = self.tier(o).and_then(|tr| tr.pool_fx.as_ref()) else { continue };
             if o != t && (own.pos[0] - p[0]).powi(2) + (own.pos[1] - p[1]).powi(2) <= r * r {
                 out.push((own.id, fx.as_str()));
@@ -21304,6 +21326,11 @@ impl Game {
             out.clear();
         }
         out
+    }
+
+    /// The towers that put a pool under others (`pools_under`), in tower order.
+    pub fn pool_sources(&self) -> Vec<usize> {
+        (0..self.towers.len()).filter(|&o| self.tier(o).is_some_and(|tr| tr.pool_fx.is_some())).collect()
     }
 
     /// FreezeNearbyWaterModel: `p` is within a water-freezing tower's reach. HYPOTHESIS
@@ -21934,7 +21961,14 @@ impl Game {
                     if b.wind.is_none() && b.off_track() && !(lt_snatched && self.snatched_now(b)) && !env_flag!("RRBTD6_NO_LTOFFTRACK") {
                         let rr = range + d.radius;
                         let p = Self::carried_spot(b, bolt_born0, self.projectiles[k].cseq);
-                        return (p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) <= rr * rr && self.lt_cell_seen(from, range, b);
+                        // P-LTMOABCIRCLEOFF (P-LTMOABCIRCLE for a Trance's, a Bloonscrapper's: the same BloonGrid query, CollisionState.MoveNext 58.2
+                        // @0x182ac0880): recording exam_a_007 rt 178562: ball lightning 785304 ends, entranced MOAB 778627 being 63.3 off, within
+                        // 43 + 21 but not by a circle. RRBTD6_NO_LTMOABCIRCLEOFF.
+                        let circle = || !d.is_moab || d.circles.is_empty() || env_flag!("RRBTD6_NO_LTMOABCIRCLEOFF") || (0..d.circles.len()).any(|ci| {
+                            let o = self.circle_off_rot(b, ci, self.mrot_at(b, self.projectiles[k].born, self.projectiles[k].cseq));
+                            (p[0] + o[0] - from[0]).powi(2) + (p[1] + o[1] - from[1]).powi(2) <= (range + d.circles[ci][2]).powi(2)
+                        });
+                        return (p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) <= rr * rr && self.lt_cell_seen(from, range, b) && circle();
                     }
                     if b.wind.is_some() || b.held && !(lt_snatched && self.snatched_now(b)) {
                         let rr = range + d.radius;
@@ -22341,7 +22375,12 @@ impl Game {
                         // VERIFIED-DECOMP P-LTUNMOVEHELD: Bloon.Process (58.2 @0x1812f42b0) returns with offTrackCount > 0, so one a bird took this frame has
                         // made no move to take back: its distance is the drop point's (SetPath, P-SNATCHROUTE). Recording _toplevel/rt_0286
                         // rt 4614: Green 76867, just snatched and hit by an older bolt, stands at 199.5, not 301.8. RRBTD6_NO_LTUNMOVEHELD.
-                        let taken = b.held && !env_flag!("RRBTD6_NO_LTUNMOVEHELD");
+                        // VERIFIED-DECOMP P-LTUNMOVEOFF (the same return; ScrapperBloonBehavior.Process 58.2 @0x181300660 and MermonkeyTrance.Process
+                        // @0x1812fdbb0 step once a frame): nor has a frozen one in a Bloonscrapper or a Trance. Recording exam_a_036 rt 212530: bolt
+                        // 865044 pops frozen Green 865176 in the scrapper's hold, which shakes once that frame (three draws). RRBTD6_NO_LTUNMOVEOFF.
+                        let off = b.dist == b.prev_dist && !env_flag!("RRBTD6_NO_LTUNMOVEOFF")
+                            && (b.scrap.is_some() || b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)));
+                        let taken = b.held && !env_flag!("RRBTD6_NO_LTUNMOVEHELD") || off;
                         if (b.born > born || (b.born == born && b.cseq > shot_cseq)) && (b.dist != b.prev_dist || still) && b.wind.is_none() && !taken {
                             // P-LTUNMOVEROT: Bloon.Process (VERIFIED-DECOMP @0x180fb5be0) turns prevRot
                             // toward the path once a frame, in its move: a move taken back takes its
@@ -22403,6 +22442,16 @@ impl Game {
                             // bolt pops Yellow 11313, blown at -19.56. RRBTD6_NO_LTUNMOVEZNEG.
                             if (b.wind_z0 > 0.0 || b.wind_z0 < 0.0 && !env_flag!("RRBTD6_NO_LTUNMOVEZNEG")) && !env_flag!("RRBTD6_NO_LTUNMOVEZ") {
                                 b.height = b.wind_z0;
+                            }
+                            // VERIFIED-DECOMP P-LTUNMOVETRANCE (P-WINDTRANCE; MermonkeyTrance.Process 58.2 @0x1812fdbb0 steps the angle once a frame): a
+                            // Trance on it too goes back with that move. Recording exam_a_007 rt 157383: bolt 481119 pops Yellow 480820, which
+                            // reaches the orbit that frame, at its first point (-72.693, -15.241), not the next. RRBTD6_NO_LTUNMOVETRANCE.
+                            for e in b.effects.iter_mut() {
+                                if let EffectKind::Trance(t) = &mut e.kind {
+                                    if t.in_seq && t.before.0 == sim_now as u64 && !env_flag!("RRBTD6_NO_LTUNMOVETRANCE") {
+                                        (t.elapsed, t.rotation, t.entered) = (t.before.1, t.before.2, t.before.3);
+                                    }
+                                }
                             }
                             b.pos = b.prev;
                             remove_after.push(b.id);
@@ -22491,7 +22540,15 @@ impl Game {
                 self.pop_in_process = true;
                 self.lt_cseq = self.projectiles.iter().find(|p| p.uid == uid).map(|p| (p.born, p.cseq)).filter(|_| !env_flag!("RRBTD6_NO_LTGROWTICK"));
                 self.pay_made = self.projectiles.iter().find(|p| p.uid == uid && !env_flag!("RRBTD6_NO_LTPAYORDER")).map_or((0, 0), |p| (p.born, p.cseq));
+                // VERIFIED-DECOMP P-LTTRANCEKID (P-TRANCEOLDSHOT for a bolt; Lightning.Process 58.2 @0x180ff06d0, MermonkeyTrance.Process @0x1812fdbb0,
+                // the process list's order): a copy off a bloon whose Trance is newer than the bolt is made where the bloon stood before the
+                // Trance's step. Recording exam_a_007 rt 176650: bolt 760603 pops Zebra 760811, copied at 176647: Yellow 760931 at
+                // (-72.271, -34.036), a step behind the first child; the younger bolt 760873's Yellow 760959 is with its. RRBTD6_NO_LTTRANCEKID.
+                let older = self.projectiles.iter().find(|p| p.uid == uid).and_then(|p| p.target.map(|t| (t, p.born)))
+                    .filter(|_| !env_flag!("RRBTD6_NO_LTTRANCEKID"));
+                self.pop_shot = older;
                 self.instant_pass();
+                self.pop_shot = None;
                 self.pay_made = (0, 0);
                 self.lt_cseq = None;
                 self.pop_in_process = false;
@@ -22523,6 +22580,24 @@ impl Game {
             for id in remove_after {
                 if let Some(bi) = bloon_idx(&self.bloons, &self.bidx, id) {
                     self.move_bloon(bi, zones, shoves, leak_voice);
+                }
+                // VERIFIED-DECOMP P-LTCARRY (CarryProjectile.Process 58.2 is the newer bloon's behaviour, the process list's order): what it carries
+                // follows that move, not the one taken back. Recording exam_a_036 rt 203478: bolt 746300 pops Yellow 746988, copied since, to
+                // a Blue that goes 0.73; its Icicle 746998 is at (-15.837, -8.828), not the Yellow's (-15.852, -9.767). RRBTD6_NO_LTCARRY.
+                let Some(b) = bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]) else { continue };
+                if b.carry_back == self.sim_elapsed as u64 || !b.effects.iter().any(|e| matches!(e.kind, EffectKind::Carry { .. })) || env_flag!("RRBTD6_NO_LTCARRY") {
+                    continue;
+                }
+                let mut put: Vec<(u64, [f32; 2], bool)> = Vec::new();
+                for e in &b.effects {
+                    if let EffectKind::Carry { uids, .. } = &e.kind {
+                        put.extend(uids.iter().map(|&u| (u, b.carry_put(e), e.added == self.sim_elapsed)));
+                    }
+                }
+                for (u, at, new) in put {
+                    if let Some(pr) = self.projectiles.iter_mut().find(|p| p.uid == u && p.carrier == id && !new) {
+                        pr.pos = at;
+                    }
                 }
             }
             subs.extend(sb_all);
@@ -24328,8 +24403,14 @@ impl Game {
     }
 
     fn los_clear(&self, los: Los, pos: [f32; 2], q: [f32; 2]) -> bool {
+        self.los_eye(los, pos).is_none_or(|eye| self.eye_clear(eye, pos, q))
+    }
+
+    /// Where the lines of sight of a tower at `pos` start: its attack's eject and the height; none: nothing is ever in the way.
+    /// (It searches the towers, so one search for targets asks once.)
+    fn los_eye(&self, los: Los, pos: [f32; 2]) -> Option<(Los, f32)> {
         if los.through_walls || !self.areas.iter().any(|a| a.is_blocker && !a.is_disabled) {
-            return true;
+            return None;
         }
         // P-FANLOS: a fan club's mutator changes the AttackModel's weapon, its eject with it (`weapon_eject` at the throw), and
         // Attack.UpdatedModel makes the PathSegmentInRange list again, so a fan looks from the club's eject (recording
@@ -24347,7 +24428,11 @@ impl Game {
         // ejectZ, or with an eject of zero the ejectZ of its first EmissionWithOffsets' first marker. Recording rt_0061 rt 1133: the
         // Super Monkey 0-1-4 (markers 10 up) sees over Mushroom Grotto's 4-high trigger area. RRBTD6_NO_MARKERHEIGHT.
         let eject_z = if env_flag!("RRBTD6_NO_MARKERHEIGHT") { los.eject_z } else { self.marker_height(pos, los) };
-        let z = self.los_z(pos) + eject_z;
+        Some((los, self.los_z(pos) + eject_z))
+    }
+
+    /// Whether the line from there to `q` is clear, and the one from the attack's eject.
+    fn eye_clear(&self, (los, z): (Los, f32), pos: [f32; 2], q: [f32; 2]) -> bool {
         if !self.line_clear(pos, z, q) {
             return false;
         }
@@ -27450,8 +27535,12 @@ impl Game {
                 // PathManager.targets has it filed with the leader (at this frame's start), among the segments in range, not for the
                 // one a move before (recording _scrapper_582/scrapper_203 rt 3343: Yellow 8952 at 281.1 has gone on to segment 40,
                 // out of range, and the hover turns for the next). RRBTD6_NO_LEADSEGNOW: the segment a move behind.
-                let k = (if env_flag!("RRBTD6_NO_LEADSEGNOW") { b.seg_dist } else { b.prev_dist } / 7.0).dmax(0.0) as usize;
-                let pi = b.path as usize;
+                // P-LEADROUTESEG (P-LEADROUTE; Path.Process 58.2 @0x1812af4b0 files once a frame, GetGlobalBest @0x18131a3e0 gives that segment): one a
+                // bird snatched this frame is still on its old track's segment, not on the drop's. Recording exam_a_009 rt 125478: the Heli's
+                // newer darts go at Zebra 309752 too, 345.5 along, snatched after the older ones' look. RRBTD6_NO_LEADROUTESEG.
+                let routed = b.routed_from.0 == self.sim_elapsed + 1 && !env_flag!("RRBTD6_NO_LEADROUTESEG");
+                let (pi, d) = if routed { self.aim_seg(b) } else { (b.path, if env_flag!("RRBTD6_NO_LEADSEGNOW") { b.seg_dist } else { b.prev_dist }) };
+                let (pi, k) = (pi as usize, (d / 7.0).dmax(0.0) as usize);
                 let seg_in = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false)
                     && self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_some_and(|q| {
                         let dd = (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2);
@@ -33775,6 +33864,7 @@ impl Game {
             let unmoved = self.destroy_at.filter(|_| !self.bloons[i].held && !env_flag!("RRBTD6_NO_BIRDPOPSPOT")).map(|d| (self.bloons[i].pos, d.1));
             let queued = self.pop_emits.len();
             let kind0 = self.bloons[i].kind;
+            let rots0 = self.defs[kind0].rotate_to_follow_path.then(|| self.kind_rot.clone());
             // (P-BIRDTHAWMOVE.)
             let iced_now = {
                 let b = &self.bloons[i];
@@ -33818,6 +33908,21 @@ impl Game {
             let made = kids[had..].iter().any(|k| k != id);
             if !env_flag!("RRBTD6_NO_BIRDLAYERS") && !made {
                 self.unmade_layers(*id, kind0);
+            }
+            // VERIFIED-DECOMP P-BIRDPOPROT (SpawnChildren.CreatedChildren 58.2 @0x181362320: the first child is the bloon itself, UpdateRootModel and then
+            // SetRotation @0x1812f4e20 with its own): the siblings the bird's hit doesn't make turn no circles, the bloon turns its new family's.
+            // Recording exam_a_009 rt 143584: BFB 419053, popped in the claws, is a MOAB at 294.85; a Heli's dart 434185 reaches it, 2.51 from a
+            // circle, not at the 288.89 of the last of three MOABs further back. RRBTD6_NO_BIRDPOPROT.
+            if let Some(was) = rots0.filter(|_| !made && !env_flag!("RRBTD6_NO_BIRDPOPROT")) {
+                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, *id).filter(|&j| self.bloons[j].kind != kind0 && self.defs[self.bloons[j].kind].rotate_to_follow_path) {
+                    let g = self.coll_group[self.bloons[j].kind];
+                    let later = self.kind_rot_moved.get(&g) == Some(&self.steps)
+                        && self.towers.iter().find(|t| t.id == owner).is_some_and(|t| self.kind_rot_cseq.get(&g).is_some_and(|&c| c > t.cseq));
+                    let rot = if later { was.get(&g).copied() } else { Some(self.bloons[j].rot) };
+                    if let Some(r) = rot {
+                        self.kind_rot.insert(g, r);
+                    }
+                }
             }
             // VERIFIED-DECOMP P-BIRDTHAWMOVE (P-PROCESSORDER's order): a bloon listed after the bird has its Bloon.Process, Move and all, still to come, so
             // one whose freeze went with the layers the bird popped takes its step that same frame. Recording more_combo2/cmb1332
@@ -49166,7 +49271,7 @@ impl Game {
                 // the Trance was put on, so its turn comes first and a copy is made where the bloon still stood. Recording exam_a_003
                 // rt 94137: shot 61860 of 94112 pops White 61827, in a Trance since 94120: Yellow 61906 at (-63.995, -32.533), the
                 // White's own place of the frame before, the first child a step on. RRBTD6_NO_TRANCEOLDSHOT.
-                if n > 0 && parent_prev[0].is_finite() && self.pop_shot.is_some_and(|s| s.0 == parent_id
+                if n > 0 && parent_prev[0].is_finite() && (self.lt_cseq.is_none() || parent_prev != pp0) && self.pop_shot.is_some_and(|s| s.0 == parent_id
                     && child.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq) && (e.added * 4).max(parent_born) > s.1)) {
                     child.pos = parent_prev;
                     child.prev = parent_prev;
@@ -50803,19 +50908,27 @@ impl Game {
                 let one_shot = ability_set && !env_flag!("RRBTD6_NO_ONESHOTRATE")
                     && self.tier(t).is_some_and(|tr| tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter())
                         .any(|a| a.model_name == self.towers[t].track_sets[k].key && one_shot_attack(a)));
-                // VERIFIED-DECOMP P-MIBLIST: DamageTypeMutatorClass.Mutate (58.2 @0x18156d3f0) changes every projectile with a DamageModel: a new model
-                // for the tower's lists, and for an ability's whose own projectiles have one. Recording exam_a_024 rt 72695: a Village's 2-3-0
-                // has Obyn's Brambles and Totem points made again. Off by default, its limits are only seen in recordings (2026-12-28): RRBTD6_MIBLIST=1.
-                // (`unfilter` comes with it, Village:DdtDamageModifier. Silas's Transform, whose Icewall keeps its list, vis_heroes_5_l20 rt 241, has none.)
-                if b.immune.is_some() && b.unfilter && env_flag!("RRBTD6_MIBLIST") && self.tier(t).is_some_and(|tr| {
-                    let hit = |a: &crate::data::Attack| a.weapons.iter().any(|w| w.projectile.damage_model);
-                    if ability_set {
-                        tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter()).any(|a| a.model_name == self.towers[t].track_sets[k].key && hit(a))
-                    } else {
-                        tr.attacks.iter().any(hit)
+                // VERIFIED-DECOMP P-MIBLIST: a Village's x-3-x (DamageTypeSupport/MutatorTower.Mutate, 58.2 @0x18104cbc0) clears the immunities of every
+                // DamageModel under the tower's model: Obyn's Brambles below level 16 have some (17), so that attack's model is another one and its
+                // points are made again. (From level 16 there are none to clear: vis_heroes_5_l20 rt 241.) Recording exam_a_024 rt 72695: two lists of
+                // 12 more. Only the first is explained. RRBTD6_NO_MIBLIST.
+                // VERIFIED-RECORDING P-MIBLISTTOTEM (off by default, RRBTD6_MIBLISTTOTEM=1): the second is taken as the Totem's, only for an attack that has
+                // no damage at all, and the Village's alone; not a Spike Factory's main list, x_b3x rt 2.
+                if let Some(mask) = b.immune.filter(|_| !env_flag!("RRBTD6_NO_MIBLIST")) {
+                    let key = &self.towers[t].track_sets[k].key;
+                    if self.tier(t).is_some_and(|tr| {
+                        let in_abilities = || tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter());
+                        let own = |a: &&crate::data::Attack| a.model_name == *key;
+                        if ability_set {
+                            in_abilities().filter(own).any(|a| attack_loses_immunity(a, mask))
+                        } else {
+                            tr.attacks.iter().filter(own).any(|a| attack_loses_immunity(a, mask))
+                                || b.unfilter && env_flag!("RRBTD6_MIBLISTTOTEM") && tr.attacks.iter().filter(own).all(|a| a.weapons.iter().all(|w| !w.projectile.damage_model))
+                                    && in_abilities().any(|a| self.towers[t].track_sets.iter().any(|s| s.key == a.model_name) && attack_loses_immunity(a, mask))
+                        }
+                    }) {
+                        b"mib".hash(&mut h);
                     }
-                }) {
-                    b"mib".hash(&mut h);
                 }
                 if one_shot || ability_set && b.dart_rate != 1.0 && !env_flag!("RRBTD6_NO_DARTABILITY") {
                     let mut b = b.clone();
@@ -57298,7 +57411,8 @@ impl Game {
                     && !mode.steers() && !env_flag!("RRBTD6_NO_ONLYCAMOAIM") {
                     break;
                 }
-                let mut close_rank = seg_rank::SegRank::none();
+                let no_rank = seg_rank::SegRank::none();
+                let mut close: Option<std::sync::Arc<seg_rank::SegRank>> = None;
                 if mode == TargetMode::Close && !self.bloons.is_empty() {
                     // HYPOTHESIS P-DRONECLOSEPARENT: a drone's attack takes its targets from its
                     // PursuitSettingCustom (GetTargets @0x180dd0b40), whose Close with useParentForClose is
@@ -57313,6 +57427,12 @@ impl Game {
                     };
                     let pos = parent_from.unwrap_or(pos);
                     let reach = if parent_from.is_some() { 99999.0 + 40.0 } else { range + if no_moab { 0.0 } else { 40.0 } };
+                    let air = (attack.air_target || attack.model_name.starts_with("AttackAirUnitModel_Spectre")) && !env_flag!("RRBTD6_NO_AIRCLOSETIE");
+                    #[cfg(test)] if self.reference_targeting { self.seg_order = Default::default(); }
+                    let asked = seg_order::Asked::new(if air { seg_order::By::CloseAir } else { seg_order::By::Close }, pos, reach);
+                    let who = (self.towers[t].id, ai, hand_pass == 1);
+                    let known = self.seg_order.known(who, asked, &self.track_segs, &self.track_seg_ok);
+                    close = Some(known.unwrap_or_else(|again| {
                     let mut segs: Vec<(u8, usize, f32)> = Vec::new();
                     for (pi, sg) in self.track_segs.iter().enumerate() {
                         for (k, q) in sg.iter().enumerate() {
@@ -57328,13 +57448,16 @@ impl Game {
                     // nearer one only, so of two paths over the same ground the first. Recording cov_bosses/cov_boss_bloonarius_elite_t5
                     // rt 440 (Ship Capture): the Spectre's middle dart takes Ceramic 15288 on path 0, not the boss on path 4.
                     // RRBTD6_NO_AIRCLOSETIE.
-                    if (attack.air_target || attack.model_name.starts_with("AttackAirUnitModel_Spectre")) && !env_flag!("RRBTD6_NO_AIRCLOSETIE") {
+                    if air {
                         segs.sort_by(|a, b| a.2.total_cmp(&b.2));
                     } else {
                         dotnet_sort(&mut segs, &|a: &(u8, usize, f32), b: &(u8, usize, f32)| if a.2 < b.2 { -1 } else { (b.2 < a.2) as i32 });
                     }
-                    close_rank = seg_rank::SegRank::new(&segs, &self.track_segs);
+                    let made = seg_rank::SegRank::new(&segs, &self.track_segs);
+                    self.seg_order.keep(who, asked, again, made)
+                    }));
                 }
+                let close_rank = close.as_deref().unwrap_or(&no_rank);
                 // VERIFIED-DECOMP P-FIRSTBRACKETSORT: a placed tower's First / Last brackets are the lists
                 // Attack.SetVisiblePathSegments (58.2 @0x1810d8ca0) builds from Attack.GetPathSegmentsInRange
                 // (paths in order, segments ascending): First is LINQ OrderBy (stable) by
@@ -57347,7 +57470,7 @@ impl Game {
                 // GetPathSegmentsInRangeFast (@0x1810d6270) sorts each frame with List.Sort (IntroSort,
                 // unstable: dotnet_sort) by CompareBracketFirst (@0x1810cede0). Only with more than one
                 // path. RRBTD6_NO_FIRSTBRACKETSORT.
-                let mut bracket_rank = seg_rank::SegRank::none();
+                let mut brackets: Option<std::sync::Arc<seg_rank::SegRank>> = None;
                 if matches!(mode, TargetMode::First | TargetMode::Last) && self.tracks.len() > 1 && !self.bloons.is_empty() && !env_flag!("RRBTD6_NO_FIRSTBRACKETSORT") {
                     // SECTION: First / Last / Close / Strong: brackets and leaders per path (PathManager, Path)
                     // VERIFIED-DECOMP P-SHAREDBRACKETS: a shared-range attack's brackets are TargetSupplierSharedRange.PressTheGridsTogether's
@@ -57386,16 +57509,16 @@ impl Game {
                             let (x, y) = if last { (b.2, a.2) } else { (a.2, b.2) };
                             if x < y { -1 } else { (y < x) as i32 }
                         });
+                        brackets = Some(std::sync::Arc::new(seg_rank::SegRank::new(&segs, &self.track_segs)));
                     } else {
                         // (Those in reach, out of all of them sorted: the same as sorting them, stable.)
+                        #[cfg(test)] if self.reference_targeting { self.seg_order = Default::default(); }
                         self.seg_order_refresh();
-                        segs.extend(self.seg_order.order.iter().filter(|s| in_reach(self, s.0 as usize, s.1)));
-                        if last {
-                            segs.reverse();
-                        }
+                        let who = (self.towers[t].id, ai, hand_pass == 1);
+                        brackets = Some(self.seg_order.brackets(who, pos, reach, last, &self.track_segs, &self.track_seg_ok));
                     }
-                    bracket_rank = seg_rank::SegRank::new(&segs, &self.track_segs);
                 }
+                let bracket_rank = brackets.as_deref().unwrap_or(&no_rank);
                 // (Last: the same with the last bloon and Attack.CompareBracketLast, VERIFIED-DISASM
                 // @0xdcb6f0: segments furthest from the exit first; recording dart_420_last, the
                 // first in list order of two on one segment, not the one further back.)
@@ -57485,12 +57608,17 @@ impl Game {
                 } else {
                     None
                 };
+                let eye = std::cell::OnceCell::new();
+                let seg_clear_to = |q: [f32; 2]| match seg_z {
+                    Some(_) => self.seg_line_clear_at(attack, pos, q, seg_z),
+                    None => eye.get_or_init(|| self.los_eye(Los::of(attack), pos)).is_none_or(|e| self.eye_clear(e, pos, q)),
+                };
                 let seg_check = |pi: usize, k: usize| {
                     let seg_ok = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false);
                     let seg_q = self.track_segs.get(pi).and_then(|sg| sg.get(k)).copied();
                     let near = |q: [f32; 2], reach: f32| seg_ok && (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= reach * reach;
                     // (Its line of sight only matters near enough, or for a shared range: a big map has thousands.)
-                    let clear = seg_q.is_some_and(|q| (!self.squads.on || attack.shared_range || near(q, range + 40.0)) && self.seg_line_clear_at(attack, pos, q, seg_z));
+                    let clear = seg_q.is_some_and(|q| (!self.squads.on || attack.shared_range || near(q, range + 40.0)) && seg_clear_to(q));
                     let plain = seg_q.is_some_and(|q| near(q, if no_moab { range } else { range + 2.0 })) && clear;
                     // (Attack.GetPathSegmentsInRangeFast, VERIFIED-DECOMP 58.2 @0x1810d6270: range + 40 only
                     // without cantTargetMoab, P-ATTACKCANTMOAB.)
@@ -57599,7 +57727,7 @@ impl Game {
                     let seg_q = self.track_segs.get(bp as usize).and_then(|sg| sg.get(seg_idx)).copied();
                     let seg_near = |q: [f32; 2], reach: f32| seg_ok && (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= reach * reach;
                     let check_segment=||{
-                        let clear=seg_q.is_some_and(|q|self.seg_line_clear_at(attack,pos,q,seg_z));
+                        let clear=seg_q.is_some_and(seg_clear_to);
                         let plain=seg_q.is_some_and(|q|seg_near(q,if no_moab{range}else{range+2.0}))&&clear;
                         // (Attack.GetPathSegmentsInRangeFast, VERIFIED-DECOMP 58.2 @0x1810d6270: the segments
                         // within range + 40 only without cantTargetMoab, else within range; P-ATTACKCANTMOAB.)
@@ -59343,8 +59471,8 @@ impl Game {
                     // VERIFIED-DECOMP P-YOUNGTHROWMOVED (the same list, Simulation.Simulate 58.2 @0x180bf99d0; Attack.FindTarget from Weapon.Process
                     // @0x180f41f80): with a Target too, a weapon newer than that bloon throws at it where this frame's move took it, its
                     // circle turned as well. Recording x_chain_skywarden rt 547: MOAB 423 is thrown at with 111.10416, the offset of 547's
-                    // rotation, which the bolt of 553 keeps. (Not one off the track, which GetTargets finds through the collision grid, not on the segments
-                    // this look goes over: mapmech_luminouscove_cave_upgraded_r40 rt 561, a tranced MOAB.) RRBTD6_NO_YOUNGTHROWMOVED.
+                    // rotation, which the bolt of 553 keeps. (Not one off the track: GetTargets' pass over the collision grid, 58.2 @0x18131ac50,
+                    // makes its Target of the bloon alone, with no circle: mapmech_luminouscove_cave_upgraded_r40 rt 561, a tranced MOAB.) RRBTD6_NO_YOUNGTHROWMOVED.
                     } else if let Some(ws) = best.filter(|_| !ambient && only_temp.is_none() && tier.air.is_none() && tier.hover.is_none() && !attack.random_target
                             && self.deferred_attack.is_none() && !self.towers[t].weapon_born.is_empty() && self.towers[t].weapons.get(w).is_some_and(|st| st.ready(clock) && st.anim < 0)
                             && !env_flag!("RRBTD6_NO_YOUNGTHROWMOVED"))
@@ -70609,6 +70737,7 @@ impl Game {
             b.unplaced = false;
             b.fresh = false;
         }
+        t.before = (self.sim_elapsed as u64, t.elapsed, t.rotation, t.entered);
         t.elapsed += 1;
         let dead = centre.is_none();
         // Vector2.Rotate((0, r), deg), game frame, + the tower (the clone's y flipped).
@@ -73650,7 +73779,15 @@ impl Game {
         let d = &self.defs[b.kind];
         let pct = b.hp as f32 / d.max_health as f32;
         let f5 = 1.0 - ((100.0 - pct * 100.0) * 0.25) as i32 as f32 / 100.0;
-        let sf = speed_frames(b.model_speed(d, b.frozen_speed(d, b.def_speed(d))) * b.speed_mult(d)) * b.track_mult * self.map_speed;
+        // VERIFIED-DECOMP P-SCRAPMOABZONE: get_TotalSpeedFrames (58.2 @0x1812f72f0) has a zone's slow in it as well, in the model's speed before
+        // the 1/60. Recording exam_a_024 rt 102197: MOAB 228917, held in Obyn's Totem's zone (0.8), is blown on 33.14, not 41.43; rt 104185:
+        // to 342.66879 (25 / 60), not ..882. RRBTD6_NO_SCRAPMOABZONE.
+        // P-SCRAPMOABZONENOW (Zoned.Process 58.1 @0x1829b7710, each frame): by where the pull has left it, not where its own last turn began.
+        // Recording exam_a_024 rt 129735: BFB 358972, pulled out of the Totem's zone that frame (no slow in its BM line), is let go in the
+        // next one and blown on 10.357, not 8.285. RRBTD6_NO_SCRAPMOABZONENOW.
+        let zone = if env_flag!("RRBTD6_NO_SCRAPMOABZONE") { 1.0 } else if env_flag!("RRBTD6_NO_SCRAPMOABZONENOW") || b.zone_mult == 1.0 { b.zone_mult }
+            else if Self::zones_made_in(&self.defs, &self.mutator_data, &self.zones_now, b.kind, b.pos).is_none() { 1.0 } else { b.zone_mult };
+        let sf = speed_frames(b.model_speed(d, b.frozen_speed(d, b.def_speed(d))) * b.speed_mult(d) * zone) * b.track_mult * self.map_speed;
         let dist = -(sf * frames as f32 * f5 * m.moab_dist_mult);
         let w = crate::data::Wind { first: false, min: dist, max: dist, chance: 0.0, moabs: true, tag_scale: 0.0, tags: Vec::new(), speed_mult: 1.0, tag_filter: Vec::new(), tag_inclusive: false, constant_speed: m.suction_speed };
         self.scrap_eject(i, &w);
@@ -75530,6 +75667,7 @@ impl Game {
                         tower: orbit_tower,
                         rotation: RAD2DEG * -a,
                         was: (0, RAD2DEG * -a),
+                        before: (0, 0, 0.0, false),
                         elapsed: 0,
                         orig: self.tracks[b.path as usize].bloon_pos(b.dist),
                         entered: false,
@@ -77131,7 +77269,14 @@ impl Game {
             let lift = if dead && ex.thrown_z > 0.0 && !env_flag!("RRBTD6_NO_DEADLIFT") { Some(ex.thrown_z - ex.thrown_obj.and_then(|o| self.gone_base.get(&o).copied()).unwrap_or(20.0)) } else { lift };
             if env_flag!("DBGEX") { eprintln!("DBGEX rt {} parent {parent} src {} pid {} proj_rot {} expire {} rot {:?} grot {grot:?} dir {dir_rot} step {} collide {}\n{}", self.round_clock, ex.src, ex.projectile.pid, ex.emission.proj_rot, ex.expire, self.emit_rot, self.sim_elapsed, self.in_proj_collide, std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("btd6_game")).take(6).collect::<Vec<_>>().join(" ")); }
             if env_flag!("DBGE") { eprintln!("DBGAIM exz rt {} at {:?} z {} lift {:?} expire {} target {:?} obj {:?} thrown {:?} {}", self.round_clock, pos, z, lift, ex.expire, target, ex.target_obj, ex.thrown_obj, ex.thrown_z); }
+            // P-SPENTLIFTKEPT (P-SPENTLIFT for a Target that lives on): recording exam_a_012 rt 202484: Sub's dart 727063 is used up on MOAB
+            // 723304, which a later shot of the pass pops to a Ceramic, still 120 up: the splits are made at 8.7, not 100, and 727202 ends at a
+            // tree two frames on. RRBTD6_NO_SPENTLIFTKEPT.
+            let kept = ex.spent_lift.filter(|_| lift.is_none() && !bonus && !env_flag!("RRBTD6_NO_SPENTLIFTKEPT")
+                && target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).is_some_and(|j| Some(self.bloons[j].obj) == ex.thrown_obj));
+            let lift = lift.or(kept);
             self.emit_z = lift.map_or(z, |l| if z < l { l } else { z });
+            self.emit_z_set = kept.is_some();
             self.emit_orphan = ex.orphan;
             self.emit_target = target;
             self.emit_dir_rot = Some(dir_rot);
@@ -77155,6 +77300,7 @@ impl Game {
                     self.emit_dir_rot = None;
                     self.emit_rot = None;
                     self.emit_z = 0.0;
+                    self.emit_z_set = false;
                     self.emit_orphan = false;
                     continue;
                 }
@@ -77190,6 +77336,7 @@ impl Game {
             self.emit_dir_rot = None;
             self.emit_rot = None;
             self.emit_z = 0.0;
+            self.emit_z_set = false;
             self.emit_orphan = false;
             // Made while the projectiles were processed, after this frame's pass: they move on the
             // next frame (recording dart_500: the Ultra-Juggernaut's twelve balls).
@@ -77525,6 +77672,9 @@ impl Game {
     /// sub_005: an Airburst dart popping its MOAB splits at z 100, over the 100-high logs).
     fn emit_height(&self) -> f32 {
         let z = self.emit_z;
+        if self.emit_z_set {
+            return z;
+        }
         let Some(b) = self.emit_target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j])) else {
             // VERIFIED-DECOMP P-DESTROYEDLIFT: BaseEmit (58.2 @0x180f2dd80) asks Target.GetPosition and the bloon's
             // model only, not whether it is destroyed: the Target the hits just destroyed raises it too (recording
@@ -78559,7 +78709,11 @@ impl Game {
                     // comes that frame, not the next. RRBTD6_NO_INTVLANDLATER.
                     let landing = b.wind.is_none() && b.wind_end == self.sim_elapsed && b.wind_seq > pr.cseq && b.prev[0].is_finite()
                         && !b.off_track() && !env_flag!("RRBTD6_NO_INTVLANDLATER");
-                    let at = if landing || (Self::wind_later(b, pr.cseq) || Self::scrap_later(b, pr.cseq)) && !env_flag!("RRBTD6_NO_INTVWINDPREV") {
+                    // P-INTVTRANCEPREV (P-SEEKTRANCEPREV's order, MermonkeyTrance.Process 58.2 @0x1812fdbb0): one tranced after the ball was made too.
+                    // Recording exam_a_007 rt 156968: Red 472282, 50.85 away after its move and 51.43 before it (reach 43 + 8), gets the bolt a
+                    // frame later. RRBTD6_NO_INTVTRANCEPREV.
+                    let tranced = !b.held && Self::trance_later(b, pr.born) && !env_flag!("RRBTD6_NO_INTVTRANCEPREV");
+                    let at = if landing || tranced || (Self::wind_later(b, pr.cseq) || Self::scrap_later(b, pr.cseq)) && !env_flag!("RRBTD6_NO_INTVWINDPREV") {
                         b.prev
                     } else if b.held && !env_flag!("RRBTD6_NO_INTVHELDPREV") {
                         // P-INTVHELDPREV: one a bird took after the ball was made likewise (MoveWithAirUnit, P-CARRYLAG).
@@ -82008,7 +82162,11 @@ impl Game {
                 let carried = !env_flag!("RRBTD6_NO_INSTANTWIND") && (Self::wind_later(b, pr.cseq) || Self::trance_later(b, born));
                 // (P-TURNHELD.)
                 let held = Self::held_later(b, born) && !env_flag!("RRBTD6_NO_TURNHELD");
-                let at = if held { b.held_prev } else if let Some(p) = b.bird_spot(born) { p } else if b.born > born || tie || carried { b.prev } else { b.spot_for(born) };
+                // VERIFIED-DECOMP P-INSTANTHELDSEQ (P-SEEKHELDSEQ's order for Instant.Process 58.2 @0x180fe79d0): made after the snatch in the same
+                // frame, it comes after the bird's move from then on. Recording exam_a_012 rt 201801: shot 716021 of 201799 is on Ceramic 715530,
+                // snatched just before, at (-95.223, 29.958), not at its spot of 201800. RRBTD6_NO_INSTANTHELDSEQ.
+                let first = Self::held_first(b, born, pr.cseq) && !env_flag!("RRBTD6_NO_INSTANTHELDSEQ");
+                let at = if first { b.pos } else if held { b.held_prev } else if let Some(p) = b.bird_spot(born) { p } else if b.born > born || tie || carried { b.prev } else { b.spot_for(born) };
                 ([at[0] + off[0], at[1] + off[1]], at)
             }).or_else(|| {
                 // P-INSTANTLEAKED: such a bloon leaking this frame was still valid when the shot's

@@ -3312,6 +3312,9 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
 - exam_a_024 rt 72695 (seen 72713): Obyn's new level gives three 12-point lists, then the Village's 2-3-0 (new: Village:DamageType,
   Village:DdtDamageModifier) two more; ours makes none for it. The Totem's attack has no DamageModel, so why its list is made again
   too isn't clear (game: 60 draws, ours 36).
+- exam_a_024 rt 72695, 2026-12-28: the first extra list is P-MIBLIST (level 9 Brambles have immunities, level 20 ones don't). Open: why a second list of 12 comes with it (P-MIBLISTTOTEM, off: 024 stops at 72713; `RRBTD6_MIBLISTTOTEM=1` goes on).
+  Ruled out: the Village's range, rate and camo supports and their BuffIndicatorModels are equal by value for 2-2-0 and 2-3-0; Obyn has no FilterOutTagModel for
+  Village:DdtDamageModifier (@0x1810bad70); the Totem has no DamageModel; a level alone (60168, 96652) makes only 2 + the round's.
 - exam_a_007 rt 137722: the Druid 4-2-0's tornado goes out at heading -59.07 (Ceramic 217086), ours near -164. The game has no target
   in 137721 (its last one, 217710, died), ours takes 217086 a frame earlier.
 - exam_a_009 rt 118793: not looked at yet. exam_a_055 rt 237445: the Wall of Fire misses four children made in the same pass; the

@@ -496,3 +496,56 @@ fn wave_bosses_have_their_bars_after_a_load() {
     c.step();
     assert_eq!(shown(&c), shown(&g));
 }
+
+/// With the game's data on this computer: rounds 39 to 41 with fourteen squads and the round's boss, step by step beside the
+/// same game with every attack's segments looked up anew (`reference_targeting`): the same co-op checksum after every step.
+/// ARMY_STEPS: how many (6000), ARMY_FROM: the first round (39).
+#[test]
+#[ignore = "minutes long, needs the game's data; cargo test --profile game army_remembers -- --ignored --nocapture"]
+fn army_remembers_its_segments() {
+    let plain = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
+    let d: Value = serde_json::from_str(&with_army_war(&plain, "")).unwrap();
+    let number = |k: &str, or: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let kinds = [("infantry", [3, 2, 0]), ("artillery", [2, 3, 0]), ("mages", [3, 2, 0]), ("lucky-dip", [3, 0, 2]), ("infantry", [0, 3, 2]), ("air-force", [3, 2, 0]), ("artillery", [3, 0, 2]),
+        ("mages", [0, 2, 3]), ("city", [2, 3, 0]), ("lucky-dip", [4, 2, 0]), ("infantry", [4, 2, 0]), ("artillery", [0, 2, 4]), ("mages", [4, 0, 2]), ("infantry", [2, 0, 5])];
+    let modes = [TargetMode::First, TargetMode::Last, TargetMode::Close, TargetMode::Strong];
+    let made = || {
+        let mut g = game_of(d.clone());
+        // (The clock seeds these: both need the same.)
+        g.freeplay_seed = 12345;
+        g.synced = None;
+        (g.cash, g.lives) = (1e10, 1e9);
+        for (i, (kind, tiers)) in kinds.iter().enumerate() {
+            let k = def(&g, &format!("army-war-{kind}"));
+            assert!(g.place_at(k, [(i % 7) as f32 * 140.0 - 420.0, (i / 7) as f32 * 200.0 - 100.0], false));
+            let id = g.towers.iter().rev().find(|t| t.sub.is_none()).unwrap().id;
+            for p in 0..3 { for _ in 0..tiers[p] { let t = g.towers.iter().position(|t| t.id == id).unwrap(); assert!(g.upgrade(t, p)); } }
+        }
+        g.step();
+        for (i, t) in g.towers.iter_mut().enumerate() { t.target = modes[i % 4]; }
+        g.round = number("ARMY_FROM", 39) as _;
+        g
+    };
+    let (mut new, mut old) = (made(), made());
+    old.reference_targeting = true;
+    let mut time = [0.0f64; 2];
+    let steps = number("ARMY_STEPS", 6000);
+    let mut most = 0;
+    for step in 0..steps {
+        for (i, g) in [&mut new, &mut old].into_iter().enumerate() {
+            if !g.round_active { g.start_round(); }
+            // (Half way, some squads move on: sold, and others in their place.)
+            if step == steps / 2 { let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap(); g.sell(t); }
+            let t = std::time::Instant::now();
+            g.step();
+            time[i] += t.elapsed().as_secs_f64();
+            g.sfx.clear();
+            g.place_fx.clear();
+            g.removed.clear();
+        }
+        most = most.max(new.bloons.len());
+        assert!(new.coop_digest() == old.coop_digest(), "apart at step {step}, round {}", new.round + 1);
+    }
+    eprintln!("ARMY SAME: {steps} steps to round {}, {} monkeys, up to {most} bloons, {} pops; ms a step new {:.2} old {:.2}", new.round + 1, new.towers.len(), new.popped,
+        time[0] * 1000.0 / steps as f64, time[1] * 1000.0 / steps as f64);
+}

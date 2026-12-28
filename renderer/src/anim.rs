@@ -1578,7 +1578,8 @@ impl AnimModel {
                 frames: (a["frames"].as_u64().unwrap_or(1) as usize).max(1),
                 fps: a["fps"].as_f64().unwrap_or(60.0) as f32,
                 looping: a["loop"].as_bool().unwrap_or(false),
-                offset: a["offset"].as_u64().unwrap_or(0) as usize,
+                // (A clip of no frames at the very end shows the last one there is.)
+                offset: (a["offset"].as_u64().unwrap_or(0) as usize).min((frame_count as usize).saturating_sub(1)),
                 duration: a["duration"].as_f64().unwrap_or(1.0) as f32,
                 place: a["role"] == "place",
                 role: a["role"].as_str().unwrap_or("").to_string(),
@@ -1591,9 +1592,9 @@ impl AnimModel {
             eprintln!("model {}: no clips", dir.display());
             return None;
         }
-        // (A clip of no frames plays one, which may be past the last.)
-        if clips.iter().any(|c| (c.offset + c.frames) as u64 > frame_count) {
-            eprintln!("model {}: a clip has no frames", dir.display());
+        // (No frame at all: a clip plays at least one.)
+        if frame_count == 0 {
+            eprintln!("model {}: no frames", dir.display());
             return None;
         }
         // ("shadow": the first alone, exports before "shadows".)
@@ -2664,7 +2665,7 @@ impl Prefetch {
             loop{if let std::task::Poll::Ready(model)=task.as_mut().poll(&mut cx){return Some(model);}std::thread::yield_now();}
         }
         let staged = match self.pending.remove(dir) {
-            Some(h) => h.join().ok().flatten(),
+            Some(h) => joined(dir, h),
             None => AnimModel::stage(dir),
         };
         staged.map(AnimModel::from_staged)
@@ -2674,7 +2675,7 @@ impl Prefetch {
         if self.warming.as_ref().is_some_and(|(path,_)|path==dir){return Some(self.warming.take().unwrap().1.await);}
         let handle=self.pending.remove(dir).unwrap_or_else(||{let path=dir.to_owned();std::thread::spawn(move||AnimModel::stage(&path))});
         while !handle.is_finished(){crate::load_work::yield_once().await;}
-        let staged=handle.join().ok().flatten()?;
+        let staged=joined(dir,handle)?;
         Some(AnimModel::from_staged_cooperative(staged).await)
     }
 
@@ -2692,7 +2693,7 @@ impl Prefetch {
         if self.warming.is_none(){
             let path=self.pending.iter().filter(|(path,job)|wanted(path)&&job.is_finished())
                 .map(|(path,_)|path).min().cloned()?;
-            let staged=self.pending.remove(&path).unwrap().join().ok().flatten();
+            let staged=joined(&path,self.pending.remove(&path).unwrap());
             let Some(staged)=staged else{return Some((path,None));};
             self.warming=Some((path,Box::pin(AnimModel::from_staged_cooperative(staged))));
         }
@@ -2702,6 +2703,17 @@ impl Prefetch {
             let path=path.clone();self.warming=None;Some((path,Some(model)))
         }else{None}
     }
+}
+
+/// A loading thread's model; one that couldn't be loaded is named, as it is drawn flat or not at all.
+fn joined(dir:&Path,job:std::thread::JoinHandle<Option<Staged>>)->Option<Staged>{
+    let end=job.join();
+    match &end{
+        Err(e)=>eprintln!("model {}: loading crashed: {}",dir.display(),e.downcast_ref::<String>().map(String::as_str).or_else(||e.downcast_ref::<&str>().copied()).unwrap_or("?")),
+        Ok(None) if dir.join("meta.json").is_file()=>eprintln!("model {}: not loaded",dir.display()),
+        _=>{}
+    }
+    end.ok().flatten()
 }
 
 pub async fn verify_prefetch(root:&Path){
@@ -2904,6 +2916,16 @@ pub async fn verify_prefetch(root:&Path){
             assert!(bits(&both)==bits(&hull2),"shared pose {k}");
         }
     }
+    /// A clip of no frames plays one: at the end of the animation that was the frame after the last.
+    #[test]fn a_clip_of_no_frames_at_the_end_shows_the_last_frame(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-empty-clip-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();
+        let clip=|name:&str,offset:u32,frames:u32|serde_json::json!({"name":name,"offset":offset,"frames":frames,"fps":30,"loop":false,"duration":1});
+        let meta=serde_json::json!({"vertex_count":3,"quant":{"min":[0,0,0],"max":[1,1,1]},"parts":[],"anims":[clip("idle",0,2),clip("empty",2,0)]});
+        for (file,bytes) in [("meta.json",meta.to_string().into_bytes()),("verts.bin",vec![0;24]),("idx.bin",vec![]),("anim_q.bin",vec![0;60])]{std::fs::write(dir.join(file),bytes).unwrap();}
+        let st=AnimModel::stage(&dir).expect("still loads");
+        assert_eq!(st.clips.iter().map(|c|(c.offset,c.frames)).collect::<Vec<_>>(),[(0,2),(1,1)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]fn frames_in_use_stay_and_old_ones_go_when_room_runs_out(){
         assert_eq!(frame_age_limit(&[10,10,10,10,10],100),5);
         assert_eq!(frame_age_limit(&[10,10,10,10,10],45),4);
@@ -3035,5 +3057,18 @@ mod spin_tests {
         let rps: Vec<f32> = spins.iter().flatten().map(|s| s.0).collect();
         assert!(rps.contains(&2.0) && rps.contains(&-2.0), "{spins:?}");
         assert!(spins.iter().any(|s| s.is_none()), "the body doesn't spin: {spins:?}");
+    }
+}
+
+#[cfg(test)]
+mod boss_model_tests {
+    /// Every boss model setup made loads: one that doesn't is drawn as a flat picture (seen 2026-12-28).
+    /// Skipped without the local assets.
+    #[test]
+    fn every_boss_model_loads() {
+        let Ok(dirs) = std::fs::read_dir(crate::root().join("models/bosses")) else { return };
+        let bad: Vec<String> = dirs.flatten().filter(|d| d.path().join("meta.json").is_file())
+            .filter(|d| super::AnimModel::stage(&d.path()).is_none()).map(|d| d.file_name().to_string_lossy().into_owned()).collect();
+        assert!(bad.is_empty(), "these don't load: {bad:?}");
     }
 }

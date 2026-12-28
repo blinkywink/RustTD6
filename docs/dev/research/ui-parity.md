@@ -25,7 +25,7 @@ real picture exists so far.
 | Boss victory (BossVictoryUI) | 2026-12-27 (event mode: Phayze, Phayze elite, Lych) | 2026-12-27 | title, card, portraits match; a won challenge has the BossChallenge skull panel and no loot (BossVictoryScreen.Open, isEventMode off; from the code, no real picture of it); an event game's Rewards box is left out (DEVIATIONS) |
 | Boss defeat (BossDefeatUI) | 2026-12-22 (5 s: title only) | 2026-12-23 | title matches; card / buttons not in the real 5 s frame. Round, price and Retry From Round were the prefab defaults until 84a28f93c; a co-op boss loss opens it too |
 | Co-op victory, co-op boss victory | none | no | ours drawn by autotest only (`RRBTD6_MENU=coop_victory`, `RRBTD6_COOP_ME`, `RRBTD6_COOP_NAME`, `RRBTD6_END_REOPEN` for the freeplay page): a 30-letter name breaks at the character as TMP does (fixed 2026-12-23) |
-| Settings (+ sub-pages) | 2026-12-22 (main page) | no | - |
+| Settings (+ sub-pages) | 2026-12-22 (main page) | 2026-12-28 (main page; all five pages ours at 16:9, 16:10, 4:3) | fixed: struck-through volume icons at 0% (MusicVolumeControl), panel 13 px too tall (additionalSettingsContainer off on PC), an empty band under Ambient Map Effects (the Stereo row's room); nothing cut at 16:10 / 4:3 (no real captures of those shapes). Open: whether clicking a volume icon mutes (not decompiled) |
 | Heroes | 2026-12-22 | no | - |
 | Monkey Knowledge | 2026-12-22 | no | - |
 | Powers | 2026-12-22 | no | - |
@@ -33,7 +33,7 @@ real picture exists so far.
 | Trophy store | 2026-12-22 | no | - |
 | Achievements | 2026-12-22 | no | - |
 | Events | 2026-12-22 | no | - |
-| Upgrades (tower upgrade screen) | 2026-12-22 | no | - |
+| Upgrades (tower upgrade screen) | 2026-12-22 (unloaded placeholders: frame layout only) | 2026-12-28 (all 14 paragon pages, ours) | frame matches; all 14 draw with portrait, name, cost, no missing sprite; no ability badge on a paragon card is the game's (PopulateParagon @0x18054f690 gives it the base tower's abilities); no loaded real picture to diff against |
 | Co-op lobby | none | no | - |
 | Boss event screen | 2026-12-23 (uip2: no event data, challenge mode) | no | not comparable to our event-mode autotest |
 | Challenge screens | none | no | - |

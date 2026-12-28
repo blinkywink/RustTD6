@@ -168,6 +168,10 @@ impl ModsPopup {
                 if f.path.contains(".json") && !crate::modding::art_file_ok(&f.path, bytes) {
                     return Err(format!("Cannot use {}: {} names a file outside its folder", m.id, f.path));
                 }
+                let size = crate::modding::picture_size(std::io::Cursor::new(bytes)).saturating_add(crate::modding::pictures_size(&dir.join(&m.id).join("assets"), 0));
+                if size > crate::packed::MAX_UNPACKED {
+                    return Err(format!("Cannot use {}: its pictures are too large", m.id));
+                }
             }
         }
         for m in mods {
@@ -261,6 +265,31 @@ mod tests {
         for d in [host, guest, other] {
             let _ = std::fs::remove_dir_all(d.parent().unwrap());
         }
+    }
+
+    /// The host's art is checked like a mod's own (modding::own_art_names): a model that names a picture
+    /// elsewhere on this computer isn't saved.
+    #[test]
+    fn room_art_that_names_files_outside_its_folder_is_refused() {
+        let root = std::env::temp_dir().join(format!("rrbtd6-room-names-{}", std::process::id()));
+        let folder = crate::modding::directory(&root.join("data")).join("example");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(super::ROOM_MARK), "").unwrap();
+        let save = |bytes: &[u8]| {
+            let mut m = rrbtd6_coop::ModPackage::new(r#"{"api_version":1,"id":"example","name":"Example","version":"1"}"#.into()).unwrap();
+            let digest = rrbtd6_coop::pictures::digest(bytes);
+            m.assets.push(rrbtd6_coop::AssetFile { path: "assets/robot/meta.json".into(), size: bytes.len() as u64, digest: digest.clone() });
+            ModsPopup::save(&root.join("data"), &[m], &digest, bytes)
+        };
+        let e = save(br#"{"parts":[{"texture":"../../../../secret.png"}]}"#).unwrap_err();
+        assert!(e.contains("example") && e.contains("outside its folder"), "{e}");
+        assert!(!folder.join("assets/robot/meta.json").exists());
+        // (Nor one whose pictures wouldn't fit in memory.)
+        let e = save(&crate::mod_hostile_tests::png(20000, 20000)).unwrap_err();
+        assert!(e.contains("example") && e.contains("too large"), "{e}");
+        save(br#"{"parts":[{"texture":"body.png"}]}"#).unwrap();
+        assert!(folder.join("assets/robot/meta.json").is_file());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A PNG header (and padding) of this size.

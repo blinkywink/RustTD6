@@ -161,7 +161,21 @@ fn own_files(folder:&Path)->Result<(),String>{
     }
     let base=folder.canonicalize().map_err(|e|format!("Cannot read the mod's folder: {}",e.kind()))?;
     check(&base,&base.join("mod.json"),"mod.json",0)?;
-    check(&base,&base.join("assets"),"assets",0)
+    check(&base,&base.join("assets"),"assets",0)?;
+    if pictures_size(&base.join("assets"),0)>crate::packed::MAX_UNPACKED{return Err("Its pictures are too large: over 1 GiB of memory in all".into());}
+    Ok(())
+}
+/// The memory a folder's pictures take when drawn, 4 bytes a pixel, by their headers: a 2 MB file can be 20000 x 20000.
+pub fn pictures_size(path:&Path,depth:u32)->u64{
+    if depth<8&&std::fs::symlink_metadata(path).is_ok_and(|m|m.is_dir()){
+        return std::fs::read_dir(path).into_iter().flatten().flatten().fold(0,|t:u64,e|t.saturating_add(pictures_size(&e.path(),depth+1)));
+    }
+    if !path.is_file(){return 0;}
+    std::fs::File::open(path).map_or(0,|f|picture_size(std::io::BufReader::new(f)))
+}
+/// `pictures_size` of one file (0: not a picture).
+pub fn picture_size(file:impl std::io::BufRead+std::io::Seek)->u64{
+    image::io::Reader::new(file).with_guessed_format().ok().and_then(|r|r.into_dimensions().ok()).map_or(0,|(w,h)|(u64::from(w)*u64::from(h)).saturating_mul(4))
 }
 /// The file names a model's .json gives (its pictures and shaders) stay in the model's folder. (On Windows
 /// a name like \\server\x.png would also make the player's computer sign in to that server.)

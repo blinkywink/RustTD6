@@ -3583,7 +3583,7 @@ const VINE_END_FRAMES: i32 = 23;
                 next_frame().await;
             }
             for (index,m) in moabs.iter().enumerate() {
-                for upcoming in moabs.iter().skip(index).take(4){prefetch.request(root.join("models").join("bloons").join(upcoming));}
+                for upcoming in moabs.iter().skip(index).take(4){prefetch.request(bloon_model_dir(&root, upcoming));}
                 let path = bloon_model_dir(&root, m);
                 bloon_models.insert(m.clone(),loading_task(prefetch.load_cooperative(&path),&mut front,&mut hud,&mut audio,adv.fps_cap).await);
                 mark(&format!("warm bloon {m}"));
@@ -3605,7 +3605,7 @@ const VINE_END_FRAMES: i32 = 23;
             // (Test: RRBTD6_AUTOTEST + RRBTD6_COOP_TEST_REFUSED=<frame>: the match stops there as a
             // closed seat would stop it, for the Disconnected popup.)
             let refused=autotest.is_some()&&std::env::var("RRBTD6_COOP_TEST_REFUSED").ok().and_then(|v|v.parse::<u32>().ok()).is_some_and(|f|frames==f);
-            if let Err(error)=runtime.update(&mut game,&mut front,get_frame_time()).and_then(|r|if refused{Err("Your co-op position was closed in your last game, unable to rejoin.".to_owned())}else{Ok(r)}){
+            if let Err(error)=runtime.caught(&mut game,|r,g|r.update(g,&mut front,get_frame_time())).and_then(|r|if refused{Err("Your co-op position was closed in your last game, unable to rejoin.".to_owned())}else{Ok(r)}){
                 // (Out of the match without leaving it: no goodbye, the ticket kept for Rejoin.)
                 // (A closed seat can't be rejoined: its ticket goes, and the popup gives the reason.)
                 if rrbtd6_coop::seat_closed(&error){frontend::FrontEnd::coop_forget_rejoin(&root);}
@@ -4020,7 +4020,8 @@ const VINE_END_FRAMES: i32 = 23;
             let boss_model_root=root.join("models").join("bosses");
             let extra_model_root=root.join("models").join("extra");
             if let Some((path,model))=prefetch.advance_where(|p|p.parent()==Some(bloon_model_root.as_path())||p.parent()==Some(boss_model_root.as_path())||(p.parent()==Some(extra_model_root.as_path())&&p.file_name().and_then(|n|n.to_str()).is_some_and(|n|warm_bloons.iter().any(|w|w==n)))){
-                if let Some(name)=path.file_name().and_then(|n|n.to_str()){bloon_models.insert(name.to_owned(),model);}
+                // (Never nothing over a model that is there: a boss looked for among the bloons did that, and was drawn flat.)
+                if let Some(name)=path.file_name().and_then(|n|n.to_str())&&(model.is_some()||!bloon_models.contains_key(name)){bloon_models.insert(name.to_owned(),model);}
             }
             // The selected tower's next tiers (and the tower in hand), uploaded ahead too: an
             // upgrade or placement then finds its model ready instead of uploading it that frame.
@@ -7167,8 +7168,9 @@ const VINE_END_FRAMES: i32 = 23;
             // whose zone another one stands on land, under it. Twice, 0 and 1 high: MermonkeyWaterTowerMutator.Mutate
             // (VERIFIED-DECOMP 58.2 @0x181569fb0) adds a DisplayModel and a ShowDisplayForTerrainModel (both captured in
             // vis_look_t5_18).
+            let pool_sources = game.pool_sources();
             let pools: Vec<(u64, u64, String, [f32; 2])> = (0..game.towers.len())
-                .flat_map(|t| game.pools_under(t).into_iter().map(move |(o, fx)| (t, o, fx.to_string())))
+                .flat_map(|t| game.pools_under(t, &pool_sources).into_iter().map(move |(o, fx)| (t, o, fx.to_string())))
                 .map(|(t, o, fx)| (game.towers[t].id, o, fx, game.towers[t].pos))
                 .collect();
             // SECTION: effects that stay while something is there: pools, Vigilante, zones

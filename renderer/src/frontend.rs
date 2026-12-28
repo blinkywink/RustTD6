@@ -326,7 +326,8 @@ fn advanced_sections(tree:&mut Node,selected:usize,rows:&[crate::advanced::Row])
         let mut y=ADV_ROW_GAP;
         for row in &mut content.children{
             if row.name==ADV_LIST{continue;}
-            row.active=advanced_row_section(&row.name,rows).0==selected;
+            // (Stereo: the game's TurnOffOnPlatform destroys the row on PC, so it takes no room.)
+            row.active=row.name!="Stereo"&&advanced_row_section(&row.name,rows).0==selected;
             if !row.active{continue;}
             row.ignore_layout=true;
             row.rt.amin=vec2(0.0,1.0);row.rt.amax=vec2(0.0,1.0);row.rt.pivot=vec2(0.0,1.0);
@@ -1359,6 +1360,9 @@ impl FrontEnd {
                     // Account / platform parts.
                     for n in ["Panel/Buttons/LogoutButton", "Panel/Buttons/BackupButton/BackingDataInfo",
                         "Panel/Buttons/Notifications",
+                        // (SettingsScreen.Open: additionalSettingsContainer is off on PC; left on, its spacing
+                        // made the panel 13px taller.)
+                        "Panel/MainPanel/AddtionalSettings",
                         "ButtonsBottomRight", "UpdateButton", "FrontierGroup", "ScreenSizePanel"] {
                         m.set_active(&format!("{SETTINGS}/{n}"), false);
                     }
@@ -2990,6 +2994,9 @@ impl Hud {
                         crate::menus::set_slider(m, &sl, fe.sliders[k]);
                         let pct = fe.sliders[k] * 100.0;
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
+                        // MusicVolumeControl / FXVolumeControl (SettingsUI: mutedImage, unMutedImage): struck through at nothing.
+                        let icon = if pct.round() == 0.0 { ["SoundOffIcon", "VolumeOffIcon", "HeroVolumeOffIcon"][k] } else { ["SoundIcon", "VolumeIcon", "HeroVolumeOnIcon"][k] };
+                        m.set_sprite(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/Icon/Image"), Some(icon));
                     }
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
