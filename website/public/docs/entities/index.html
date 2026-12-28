@@ -191,7 +191,7 @@ A missing entity, a bad argument or a path the map lacks gives <code>()</code> i
 
 <h2 id="listen">Turn hooks on and off</h2>
 <div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code><span class="tok-k">fn</span> on_toggle(ctx) {
-    <span class="tok-k">this</span>.enabled = !<span class="tok-k">this</span>.enabled;
+    <span class="tok-k">this</span>.enabled = <span class="tok-k">this</span>.enabled == <span class="tok-k">false</span>;   <span class="tok-c">// unset at first: a hook starts on</span>
     [#{op: <span class="tok-s">&quot;listen&quot;</span>, event: <span class="tok-s">&quot;before_fire&quot;</span>, enabled: <span class="tok-k">this</span>.enabled}]
 }
 <span class="tok-c">// Apply the last shield charge, then stop receiving damage callbacks:</span>

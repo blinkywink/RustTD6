@@ -1941,3 +1941,6 @@ mod tests_safety {
 #[cfg(test)]
 #[path = "mod_examples_tests.rs"]
 mod tests_examples;
+#[cfg(test)]
+#[path = "mod_doc_samples_tests.rs"]
+mod tests_doc_samples;

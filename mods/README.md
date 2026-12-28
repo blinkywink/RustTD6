@@ -628,8 +628,9 @@ A script can be a Wasm module instead of Rhai source. Write it with `tools/modsd
 (example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
 
 ```text
-# in the example's folder
+cd tools/mod_examples/wasm-shield
 cargo build --release --target wasm32-unknown-unknown
+cd ../../..
 python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
     --out mods/wasm-shield/mod.json
 ```
@@ -1534,7 +1535,7 @@ All declared one-argument callbacks start subscribed for compatibility. Return a
 
 ```rhai
 fn on_toggle(ctx) {
-    this.enabled = !this.enabled;
+    this.enabled = this.enabled == false;   // unset at first: a hook starts on
     [#{op:"listen", event:"before_fire", enabled:this.enabled}]
 }
 ```

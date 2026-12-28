@@ -143,7 +143,7 @@ seconds).</p>
 }
 <span class="tok-k">fn</span> before_leak(ctx) { <span class="tok-k">this</span>.loser = ctx.event.path; #{cancel: <span class="tok-k">true</span>} }   <span class="tok-c">// a leak on your lane (track = slot) loses</span>
 <span class="tok-k">fn</span> on_tick(ctx) {
-    <span class="tok-k">if</span> <span class="tok-k">this</span>.loser != () &amp;&amp; !<span class="tok-k">this</span>.ended { <span class="tok-k">this</span>.ended = <span class="tok-k">true</span>; <span class="tok-k">return</span> [#{op: <span class="tok-s">&quot;end_match&quot;</span>, losers: [<span class="tok-k">this</span>.loser]}]; }
+    <span class="tok-k">if</span> <span class="tok-k">this</span>.loser != () &amp;&amp; <span class="tok-k">this</span>.ended != <span class="tok-k">true</span> { <span class="tok-k">this</span>.ended = <span class="tok-k">true</span>; <span class="tok-k">return</span> [#{op: <span class="tok-s">&quot;end_match&quot;</span>, losers: [<span class="tok-k">this</span>.loser]}]; }
     []
 }
 <span class="tok-k">fn</span> on_player_left(ctx) { [#{op: <span class="tok-s">&quot;end_match&quot;</span>, winners: ctx.event.players}] }</code></pre></div>

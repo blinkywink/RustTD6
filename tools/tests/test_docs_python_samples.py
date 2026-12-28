@@ -46,6 +46,19 @@ def stand_ins(folder, code):
         meta.write_text("{}", encoding="utf-8")
 
 
+def clash(manifest):
+    """Why the game would refuse the manifest's edits as clashing with each other, or None: two writes
+    of one place, and a crosspath state that an earlier rule of the tower already made."""
+    seen = set()
+    for edit in manifest["content"]:
+        place = edit.get("path") if edit["op"] in ("set", "copy") else edit["tower"] if edit["op"] == "crosspath" else None
+        if place in seen:
+            return f"the game refuses the mod: two {edit['op']} edits of {place}"
+        if place:
+            seen.add(place)
+    return None
+
+
 def run_page(blocks, temp):
     """Runs one page's samples; returns (sample number, sample, error) for the first that fails."""
     folder = Path(temp) / "example"
@@ -67,6 +80,11 @@ def run_page(blocks, temp):
             exec(compile(code, f"sample {number}", "exec"), names)
         except Exception as error:
             return number, code, f"{type(error).__name__}: {error}"
+        # (Every mod the page has made so far: an earlier one's tower may still be edited.)
+        for made in {id(m): m for v in names.values() for m in (v, getattr(v, "mod", None)) if isinstance(m, sdk.Mod)}.values():
+            refused = clash(made.manifest)
+            if refused:
+                return number, code, refused
     return None
 
 
