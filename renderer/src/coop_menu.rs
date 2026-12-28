@@ -469,7 +469,7 @@ mod tests{
         let mut node=Node::from_json(&json!({"name":"Scene","active":true}));
         let mut lobby=Lobby::new(&mut node);
         let manifest=|id:&str,modes:&[&str]|json!({"id":id,"content":modes.iter().map(|m|json!({"op":"mode","id":m})).collect::<Vec<_>>()}).to_string();
-        let package=|id:&str,modes:&[&str]|rrbtd6_coop::mods::ModPackage{id:id.into(),version:"1.0.0".into(),digest:String::new(),manifest:manifest(id,modes),assets:Vec::new(),images:Vec::new()};
+        let package=|id:&str,modes:&[&str]|rrbtd6_coop::mods::ModPackage{id:id.into(),version:"1.0.0".into(),digest:String::new(),manifest:manifest(id,modes),assets:Vec::new(),images:Vec::new(),size:0};
         let rules=rrbtd6_coop::Challenge{towers:vec![rrbtd6_coop::ChallengeTower{tower:"DartMonkey".into(),max:2,blocked:[0,1,5]}],
             lives:7,cash:900,all_camo:true,disable_powers:true,round_sets:vec!["AlternateRoundSet".into()],..Default::default()};
         let room=|settings:rrbtd6_coop::Settings,revision:u64|rrbtd6_coop::Room{revision,settings,players:Vec::new(),

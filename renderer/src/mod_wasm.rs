@@ -270,8 +270,17 @@ fn bytes(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<Vec<u8>> {
     let memory = c.get_export("memory")?.into_memory()?;
     memory.data(c).get(ptr as usize..(ptr as usize).checked_add(len as usize)?).map(<[u8]>::to_vec)
 }
+/// An encoded query or look, and a name or line of text, are read only this long (a copy costs the
+/// guest no fuel, so a loop of 256 KiB "names" froze the game).
+const SPEC_BYTES: u32 = 4096;
+const TEXT_BYTES: u32 = 1024;
 fn text(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<String> {
+    if len > TEXT_BYTES { return None; }
     String::from_utf8(bytes(c, ptr, len)?).ok()
+}
+fn spec(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<crate::mod_commands::Spec> {
+    if len > SPEC_BYTES { return None; }
+    crate::mod_wire::spec(&bytes(c, ptr, len)?).ok()
 }
 
 impl Script {
@@ -351,7 +360,7 @@ impl Script {
             }).map_err(e)?;
             // Visuals (stage E, presentation only): `look` an encoded `Spec::Look` (`mod_wire::spec`).
             linker.func_wrap("rtd6", "visual_show", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()) else { return Ok(crate::mod_refs::INVALID) };
+                let Some(spec) = spec(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
                 entity(&mut c, crate::mod_refs::GONE, |a| a.show(r, spec))
             }).map_err(e)?;
             linker.func_wrap("rtd6", "visual_hide", |mut c: Caller<'_, Host>, r: i64| -> Result<u32, wasmi::Error> {
@@ -411,7 +420,7 @@ impl Script {
             // `fields` `n` u32 field ids; writes whole rows (reference, fields...) as f64 and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query_rows", |mut c: Caller<'_, Host>, p: u32, n: u32, fp: u32, fnum: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
+                let Some(spec) = spec(&c, p, n).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
                 let Some(fb) = bytes(&c, fp, fnum.min(17).saturating_mul(4)) else { return Err(wasmi::Error::new("bad pointer")) };
                 let fields: Vec<u32> = fb.chunks_exact(4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
                 let Some((rows, data)) = entity(&mut c, None, |a| a.query_rows(&spec, &fields, cap as usize))? else { return Ok(-1) };
@@ -440,7 +449,7 @@ impl Script {
             // `spec` an encoded `Spec::Query` (`mod_wire::spec`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
+                let Some(spec) = spec(&c, p, n).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
                 let Some(refs) = entity(&mut c, None, |a| a.query_spec(&spec))? else { return Ok(-1) };
                 let fit: Vec<u8> = refs.iter().take(cap as usize).flat_map(|r| r.to_le_bytes()).collect();
                 write_out(&mut c, out, &fit)?;

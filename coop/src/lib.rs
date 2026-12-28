@@ -43,7 +43,8 @@ use serde::{Deserialize,Serialize};
 /// replaying every frame; an older build can't decode them.
 /// 40: those old frames go compressed (Wire::Frames is a text).
 /// 41: Action::Insta (an Insta Monkey), the Powers row's POWERS_INSTAS; an older build knows neither.
-pub const VERSION:u32=41;
+/// 42: large mod manifests are left out of messages and fetched by hash (mods::stripped).
+pub const VERSION:u32=42;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

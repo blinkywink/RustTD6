@@ -1334,6 +1334,82 @@ impl Runtime{
         assert!(rb.owns(1,gb.towers.iter().find(|t|t.sub.is_none()&&t.pos==spots[spots.len()/2]).unwrap().id),"ownership rebuilt too");
     }
 
+    /// Any input another player's game can send: whatever is valid on the wire, with numbers from nowhere.
+    fn any_action(next:&mut impl FnMut()->u64)->Action{
+        let n=next();
+        let id=|n:u64|if n%5==0{n}else{n%8};
+        let at=|n:u64|{let v=|k:u64|match k%7{0=>4096.0,1=>-4096.0,2=>0.0,3=>1e-30,_=>(k%320) as f32-160.0};[v(n),v(n>>20)]};
+        let (tower,spot,index)=(id(next()),at(next()),(next()%300) as u16);
+        let change=|n:u64|match n%14{0=>TowerChange::CamoPriority(true),1=>TowerChange::Submerged(true),2=>TowerChange::Reverse,3=>TowerChange::Hand{left:true},4=>TowerChange::LeftTarget((n>>8) as u8%32),
+            5=>TowerChange::DefaultPoint,6=>TowerChange::Stance,7=>TowerChange::CollectBank,8=>TowerChange::BankDeposit,9=>TowerChange::MovePet{slot:(n>>8) as u8%2,at:at(n>>9)},
+            10=>TowerChange::Merge{slot:(n>>8) as u8%8,into:id(n>>9)},11=>TowerChange::RegrowLink{farm:id(n>>9)},12=>TowerChange::TechManual(true),_=>TowerChange::SwapWeapon(true)};
+        let word=|n:u64|["Dart","Nothing","","DartMonkey1","mod:script"][n as usize%5].to_owned();
+        match n%36{
+            0..=5=>Action::Place{kind:"Dart".into(),at:at(next())},6=>Action::Place{kind:word(next()),at:spot},7|8=>Action::Upgrade{tower,path:(n>>9) as u8%3},9=>Action::Sell{tower},
+            10=>Action::Target{tower,mode:(n>>9) as u8%32},11=>Action::Point{tower,at:spot},12=>Action::Ability{tower,index:index%256,at:Some(spot),target:None},13=>Action::Ability{tower,index:index%256,at:None,target:Some(id(next()))},
+            14|15=>Action::StartRound,16=>Action::Pointer{at:spot},17=>Action::Collect{at:spot},18=>Action::Speed{value:3},19=>Action::AutoStart{value:n&64==0},20=>Action::Freeplay,21=>Action::Special{tower},
+            22=>Action::Donate{to:(n>>9) as u8%4,amount:[1.0,1e-300,f64::MAX,50.5][(n>>12) as usize%4]},23=>Action::RequestCash,24|25=>Action::Tower{tower,change:change(next())},26=>Action::CollectBanks,
+            27=>Action::Removeable{index},28=>Action::Paragon{tower,extra:[0.0,999_999_999.0,1e-300][(n>>9) as usize%3]},29=>Action::Item{index:index%256,at:Some(spot)},30=>Action::Power{id:word(next()),at:spot},
+            31=>Action::ModEvent{owner:word(next()),event:word(next())},32=>Action::MapClick{index},33=>Action::Gizmo{index},34=>Action::ThemeUpgrade{tower},
+            _=>match (n>>9)%8{0=>Action::Spell{tower,spell:(n>>12) as u8%16},1=>Action::AbilityLine{tower,index:index%256,from:spot,to:at(next())},2=>Action::Insta{kind:"Dart".into(),tiers:[(n>>12) as u8,(n>>20) as u8,(n>>28) as u8],at:spot},
+                3=>Action::FreeplayWithout{slot:(n>>12) as u8%4},4=>Action::Emote{id:"Wave".into()},5=>Action::MonkeyName{key:"DartMonkey1".into(),name:"x".into()},6=>Action::Continue,_=>Action::Restart},
+        }
+    }
+    /// Thousands of inputs of every kind, most of them nonsense, from both players: each is applied or
+    /// refused, the same on both games, and nothing panics.
+    #[test]fn any_input_a_player_can_send_is_applied_or_refused_alike(){
+        for seed in 1..=4u64{
+            let mut x=seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);let mut next=move||{x^=x<<13;x^=x>>7;x^=x<<17;x>>8};
+            let (mut ga,mut gb)=(stand_in(),stand_in());
+            let (mut ra,mut rb)=(Replica::new(vec![0,1]).unwrap(),Replica::new(vec![0,1]).unwrap());
+            ra.prepare(&mut ga).unwrap();rb.prepare(&mut gb).unwrap();
+            ra.start=Some(Box::new(ga.clone()));rb.start=Some(Box::new(gb.clone()));
+            let mut seq=[0u64;2];
+            for number in 1..=150u64{
+                let actions=(0..next()%6).filter_map(|_|{
+                    let action=any_action(&mut next);if !action.valid(){return None;}
+                    let slot=(next()%2) as u8;seq[slot as usize]+=1;Some(input(slot,seq[slot as usize],action))
+                }).collect();
+                let frame=Frame{number,actions};
+                let wire:Frame=serde_json::from_slice(&serde_json::to_vec(&frame).unwrap()).unwrap();
+                assert_eq!(ra.apply(&mut ga,&frame).unwrap(),rb.apply(&mut gb,&wire).unwrap(),"seed {seed}, frame {number}: {frame:?}");
+                assert_eq!(ra.digest(&ga),rb.digest(&gb),"seed {seed}, frame {number}: {frame:?}");
+            }
+        }
+    }
+    /// The host's state with bytes changed or cut off on the way is refused and the game stays as it was. One made
+    /// up with a right checksum is read to the end or refused, without a panic or memory without end.
+    #[test]fn a_damaged_state_from_the_host_is_refused(){
+        let (mut g,mut r)=(stand_in(),Replica::new(vec![0,1]).unwrap());
+        r.prepare(&mut g).unwrap();r.start=Some(Box::new(g.clone()));
+        let spots=stand_in_spots(&g);
+        r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Dart".into(),at:spots[0]}),input(1,1,Action::Place{kind:"Dart".into(),at:spots[2]}),input(0,2,Action::StartRound)]}).unwrap();
+        let start=r.start.clone().unwrap();
+        for number in 2..=30{r.apply(&mut g,&Frame{number,actions:Vec::new()}).unwrap();}
+        let known=crate::saved_state::known(&r).unwrap();
+        let plain=crate::saved_state::bytes(&g,&r,&known).unwrap();
+        let mut x=0x9e37_79b9_7f4a_7c15u64;let mut next=move||{x^=x<<13;x^=x>>7;x^=x<<17;(x>>8) as usize};
+        let good=crate::saved_state::pack(&plain,&known.hash).unwrap();
+        let mut load=|packed:&[u8]|{
+            let (mut gg,mut rr)=((*start).clone(),Replica::new(vec![0,1]).unwrap());
+            rr.prepare(&mut gg).unwrap();rr.start=Some(start.clone());
+            let before=rr.digest(&gg);
+            let loaded=States::default().load(&mut gg,&mut rr,30,packed);
+            assert!(loaded||rr.digest(&gg)==before);loaded.then(||rr.digest(&gg))
+        };
+        let whole=load(&good);assert!(whole.is_some(),"the whole one loads");
+        for n in 0..300{
+            let mut spoil=|bytes:&mut Vec<u8>|{
+                for _ in 0..1+next()%4{let i=next()%bytes.len();let old=bytes[i];while bytes[i]==old{bytes[i]=match next()%4{0=>0,1=>0xff,2=>old^(1<<(next()%8)),_=>next() as u8};}}
+                if n%10==9{bytes.truncate(next()%bytes.len());}
+            };
+            let mut sent=good.clone();spoil(&mut sent);
+            // (A changed byte may still unpack to the same state.)
+            let got=load(&sent);assert!(got.is_none()||got==whole);
+            let mut made_up=plain.clone();spoil(&mut made_up);
+            load(&crate::saved_state::pack(&made_up,&known.hash).unwrap());
+        }
+    }
     #[test]fn pending_places_reserve_cash_free_footprint_and_surface_rejections(){
         let mut g=stand_in();
         // Two players share 500 -> 250 each; give player 0 one free Dart.

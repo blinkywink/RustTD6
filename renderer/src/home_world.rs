@@ -489,7 +489,7 @@ impl HomeMotion {
             let right=forward.cross(Vec3::Y).normalize_or_zero();
             let up=right.cross(forward).normalize_or_zero();
             let fov=home_fov_degrees(screen_width()/screen_height().max(1.0)).to_radians();
-            particles.draw(right,up,screen_height()/(2.0*(fov*0.5).tan()*800.0),screen_height());
+            particles.draw_scene(right,up,screen_height()/(2.0*(fov*0.5).tan()*800.0),screen_height());
         }
     }
     fn collider_world(&self,trigger:&Trigger)->Mat4 {

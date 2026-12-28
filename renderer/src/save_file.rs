@@ -60,8 +60,11 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> std::
 /// A damaged file is moved aside to `damaged_copy(path)` (replacing an older damaged copy), so the
 /// next save doesn't overwrite what the player had and the file can be looked at or mended.
 pub fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let bytes = std::fs::read(path).ok()?;
-    match serde_json::from_slice(&bytes) {
+    let read = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        read => read,
+    };
+    match read.map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())) {
         Ok(value) => Some(value),
         Err(error) => {
             let kept = damaged_copy(path);

@@ -19,6 +19,8 @@ A short map of `coop/src` for whoever changes co-op next. Code is the source of 
 ## Connection and framing
 
 - iroh QUIC with ALPN `rrbtd6/private-coop/1`; one bidirectional stream per player.
+- A room whose `mod.json` texts together pass 24 KiB (`mods::INLINE_MANIFESTS`) goes with them left out (`ModPackage.size`);
+  the guest fetches each by digest with `AssetRequest` before it acts on the message (`transport/manifests.rs`).
 - Each message: 4-byte little-endian length, then JSON of `Wire`. Length 0 or over `MAX_FRAME` (64 KiB) is an error, on
   both send and receive. A sender encodes first, so an oversized message sends nothing.
 - A body that stops partway is an error after `BODY_TIMEOUT` (10 s); a write stuck that long (peer not reading) after 8 s.

@@ -295,7 +295,11 @@ TRANSLATED = {"Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Gra
               "Shader Graphs/ScrollingCutOut", "NinjaKiwi/BTD6/Pool",
               # The texture alone, no colour and no fade: Bloonarius' roar (its material's colour has alpha 0: it drew nothing), and
               # Blastapopoulos' and Dreadbloon's flying rocks and dirt.
-              "NinjaKiwi/BTD6/UnlitWithDiffuseTransparent", "NinjaKiwi/BTD6/UnlitWithDiffuse"}
+              "NinjaKiwi/BTD6/UnlitWithDiffuseTransparent", "NinjaKiwi/BTD6/UnlitWithDiffuse",
+              # The ghost bloons over Lych's graveyard (the boss screen's scene).
+              "NinjaKiwi/BTD6/Ghost",
+              # The rocks Dreadbloon's drill throws up there.
+              "TwoTextureLerp"}
 # (RRBTD6_SHADERS: another folder for the translated shaders, for a test export that must not touch the game data.)
 SHADERS = os.environ.get("RRBTD6_SHADERS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local_extracted", "shaders")
 
@@ -468,7 +472,7 @@ def renderer(r, out_tex):
             if mo is not None:
                 mesh = mo.read()
                 out["mesh"] = mesh.m_Name
-                # Its geometry (pmesh_<name>.json beside effect.json: x y z u v, indices): each
+                # Its geometry (pmesh_<name>.json beside effect.json: x y z u v, then its normal, indices): each
                 # particle draws this mesh, not a quad (Wall of Fire's flames: a curved sheet).
                 if out["mode"] == 4:
                     from UnityPy.helpers.MeshHelper import MeshHandler
@@ -483,7 +487,10 @@ def renderer(r, out_tex):
                     fn = f"pmesh_{file_name(mesh.m_Name)}.json"
                     out_dir = os.path.dirname(out_tex)
                     os.makedirs(out_dir, exist_ok=True)
-                    json.dump({"v": [a + b for a, b in zip(v, uv)], "i": [int(i) for i in tris]}, open(os.path.join(out_dir, fn), "w"))
+                    nv = _flat(h.m_Normals, 3) if h.m_Normals else []
+                    if len(nv) != len(v):
+                        nv = [[]] * len(v)
+                    json.dump({"v": [list(a) + list(b) + list(c) for a, b, c in zip(v, uv, nv)], "i": [int(i) for i in tris]}, open(os.path.join(out_dir, fn), "w"))
                     out["mesh_file"] = fn
             else:
                 # Unity's built-in meshes ("unity default resources", not in any bundle).
