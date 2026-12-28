@@ -82,7 +82,7 @@ pub(crate) async fn unlist(listing:&Listing){
     }
 }
 
-#[cfg(test)]mod tests{
+#[cfg(test)]#[allow(clippy::items_after_test_module)]mod tests{
     use super::*;
     #[test]fn codes_are_read_however_they_are_typed_or_linked(){
         for text in ["K7QPM3XD","k7qp-m3xd"," K7QP M3XD ","rrbtd6://join/K7QPM3XD","https://rusttd6.com/join/k7qpm3xd/","https://rusttd6.com/join?K7QP-M3XD"]{assert_eq!(normalize(text).as_deref(),Some("K7QPM3XD"),"{text}");}
