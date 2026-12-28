@@ -439,6 +439,10 @@ fn name(text:&str)->String{
     if n.trim().is_empty(){"Player".into()}else{n}
 }
 
+/// The room's state goes to everyone as one message: what would make it too long for that isn't taken.
+pub(crate) const ROOM_TOO_LARGE:&str="The room's mods, rules and player profiles are too large together for co-op. Use fewer mods.";
+/// Room for what else goes along (a match's start, a new player, a key) in that message.
+const ROOM_BYTES:usize=MAX_FRAME-4096;
 /// Pure room rules. Connections supply the sender slot; the payload cannot impersonate a host.
 struct State{room:Room}
 impl State{
@@ -453,27 +457,35 @@ impl State{
         self.room.players.push(Player{slot:slot as u8,name:name(player),ready:false,connected:true,profile:Default::default(),endpoint,key_hash});
         self.room.revision+=1;Ok(slot as u8)
     }
+    /// Puts `room` in place of this one, if everyone can still be sent it.
+    fn put(&mut self,mut room:Room)->Result<(),String>{
+        let mods=std::mem::take(&mut room.mods);
+        let size=serde_json::to_vec(&room).map_or(usize::MAX,|v|v.len()).saturating_add(mods::wire_size(&mods));
+        if size>ROOM_BYTES{return Err(ROOM_TOO_LARGE.into());}
+        room.mods=mods;room.revision+=1;self.room=room;Ok(())
+    }
     fn leave(&mut self,slot:u8){self.room.players.retain(|p|p.slot!=slot);self.room.revision+=1;}
     fn settings(&mut self,slot:u8,settings:Settings)->Result<(),String>{
         if slot!=0{return Err("Only the host can change the room".into());}
         if !settings.valid(){return Err("Invalid room settings".into());}
         if settings.custom_mode.as_ref().is_some_and(|id|!mods::mode_ids(&self.room.mods).contains(id)){return Err("Selected mode is not provided by the room mods".into());}
         if self.room.players.iter().any(|p|settings.closed[p.slot as usize]){return Err("A connected player's slot cannot be closed".into());}
-        if self.room.settings!=settings{self.room.settings=settings;for p in &mut self.room.players{p.ready=false;}self.room.revision+=1;}
+        if self.room.settings!=settings{let mut room=Room{settings,..self.room.clone()};for p in &mut room.players{p.ready=false;}return self.put(room);}
         Ok(())
     }
     fn mods(&mut self,slot:u8,mods:Vec<ModPackage>)->Result<(),String>{
         if slot!=0{return Err("Only the host can select room mods".into());}
         mods::validate(&mods)?;
         if self.room.mods!=mods{
-            if self.room.settings.custom_mode.as_ref().is_some_and(|id|!mods::mode_ids(&mods).contains(id)){self.room.settings.custom_mode=None;self.room.settings.mode=0;}
-            self.room.mods=mods;for p in &mut self.room.players{p.ready=false;}self.room.revision+=1;}
+            let mut room=Room{mods,..self.room.clone()};
+            if room.settings.custom_mode.as_ref().is_some_and(|id|!mods::mode_ids(&room.mods).contains(id)){room.settings.custom_mode=None;room.settings.mode=0;}
+            for p in &mut room.players{p.ready=false;}return self.put(room);}
         Ok(())
     }
     fn profile(&mut self,slot:u8,profile:PlayerProfile)->Result<(),String>{
         if !profile.valid(){return Err("Invalid player profile".into());}
-        let p=self.room.players.iter_mut().find(|p|p.slot==slot).ok_or("Player has left")?;
-        if p.profile!=profile{p.profile=profile;self.room.revision+=1;}Ok(())
+        let i=self.room.players.iter().position(|p|p.slot==slot).ok_or("Player has left")?;
+        if self.room.players[i].profile!=profile{let mut room=self.room.clone();room.players[i].profile=profile;return self.put(room);}Ok(())
     }
     fn ready(&mut self,slot:u8,ready:bool)->Result<(),String>{
         let p=self.room.players.iter_mut().find(|p|p.slot==slot).ok_or("Player has left")?;
@@ -583,6 +595,17 @@ impl State{
         s.profile(0,with).unwrap();
         assert!(s.profile(0,PlayerProfile{avatar_pic:"../../x".into(),..Default::default()}).is_err());
         assert!(s.profile(0,PlayerProfile{banner_pic:d.to_uppercase(),..Default::default()}).is_err());
+    }
+    /// Rules, mods and profiles that don't fit one message together are refused, the room staying as it was.
+    #[test]fn a_room_too_large_for_a_message_is_refused(){
+        let mut s=State::new(Settings::default(),"Host").unwrap();for _ in 1..4{s.join("Guest").unwrap();}
+        let long=PlayerProfile{knowledge:vec!["x".repeat(64);512],..Default::default()};
+        s.profile(1,long.clone()).unwrap();let before=s.room.clone();
+        assert_eq!(s.profile(2,long).unwrap_err(),ROOM_TOO_LARGE);
+        let challenge=Challenge{mod_settings:(0..32).map(|m|(format!("mod-{m}"),(0..64).map(|k|(format!("{k}-{}","y".repeat(50)),0.123)).collect())).collect(),..Default::default()};
+        assert_eq!(s.settings(0,Settings{challenge:Some(challenge),..Default::default()}).unwrap_err(),ROOM_TOO_LARGE);
+        assert_eq!(s.room,before);
+        assert!(transport::encode(&Wire::Room(s.room)).is_ok());
     }
     #[test]fn invalid_and_occupied_slot_settings_are_rejected(){
         let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();

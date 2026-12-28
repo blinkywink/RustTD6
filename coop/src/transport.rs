@@ -547,7 +547,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 Some(Command::Mods(mods))=>{if flow.start.is_some(){emit(events,Event::Error("Match mods are locked".into()));}else if let Err(e)=state.mods(me,mods){emit(events,Event::Error(e));}},
                 Some(Command::Settings(settings))=>{if flow.start.is_some(){emit(events,Event::Error("Match settings are locked".into()));}else if let Err(e)=state.settings(me,settings){emit(events,Event::Error(e));}},
                 Some(Command::Ready(ready))=>{if flow.start.is_none(){state.ready(me,ready)?;}},
-                Some(Command::Profile(profile))=>{if flow.start.is_none(){let _=state.profile(me,profile);}},
+                Some(Command::Profile(profile))=>{if flow.start.is_none()&&let Err(e)=state.profile(me,profile)&&e==ROOM_TOO_LARGE{emit(events,Event::Error(e));}},
                 Some(Command::PublicProfile(data))=>{
                     if data.len()<=MAX_PUBLIC_PROFILE&&public.get(&me)!=Some(&data){
                         for peer in &peers{let _=peer.tx.try_send(Wire::PublicProfile{slot:me,data:data.clone()});}
@@ -699,7 +699,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                     if let Some(peer)=peers.iter().find(|p|p.slot==slot&&p.generation==id){
                         match message{
                             Wire::Ready(ready)=>{if flow.start.is_none(){let _=state.ready(slot,ready);}},
-                            Wire::Profile(profile)=>{if flow.start.is_none(){let _=state.profile(slot,profile);}},
+                            Wire::Profile(profile)=>{if flow.start.is_none()&&let Err(e)=state.profile(slot,profile)&&e==ROOM_TOO_LARGE{let _=peer.tx.try_send(Wire::Reject(e));}},
                             Wire::PublicProfile{data,..}=>{
                                 if data.len()<=MAX_PUBLIC_PROFILE&&public.get(&slot)!=Some(&data){
                                     for p in &peers{let _=p.tx.try_send(Wire::PublicProfile{slot,data:data.clone()});}
@@ -828,7 +828,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             let candidates:Vec<(u8,Invite)>=start.room.players.iter().filter(|p|p.slot!=me&&!flow.slots_left(p.slot))
                 .filter_map(|p|Some((p.slot,Invite{endpoint:p.endpoint.parse().ok()?,token:token.clone()}))).collect();
             let hello=Wire::Rejoin{version:options.protocol(),token:token.clone(),identity:options.identity.clone(),slot:me,key:own_key.clone(),
-                next_frame:published as u64+1,acks:Vec::new(),ahead:history[published.saturating_sub(IN_FLIGHT)..published].to_vec(),frames:Some(frames_hash(&history[..published])),host:true,build:Some(options.build.clone())};
+                next_frame:published as u64+1,acks:Vec::new(),ahead:last_frames(&history[..published]),frames:Some(frames_hash(&history[..published])),host:true,build:Some(options.build.clone())};
             probe=Some(tokio::spawn(find_host(endpoint.clone(),candidates,hello,me)));
         }
         // Flush deferred host advances as soon as in-flight acknowledgements free capacity.
@@ -917,6 +917,17 @@ fn frames_hash(frames:&[Frame])->[u8;32]{
     let mut h=blake3::Hasher::new();
     for f in frames{h.update(&serde_json::to_vec(f).unwrap_or_default());}
     *h.finalize().as_bytes()
+}
+
+/// The last frames of `history`, for a new host that may lack some (Wire::Rejoin::ahead): IN_FLIGHT of them, or as
+/// many as leave room for the rest of the message.
+fn last_frames(history:&[Frame])->Vec<Frame>{
+    let mut room=MAX_FRAME*3/4;
+    let n=history.iter().rev().take(IN_FLIGHT).take_while(|f|{
+        let size=serde_json::to_vec(f).map_or(MAX_FRAME,|v|v.len()+1);
+        let fits=size<=room;room=room.saturating_sub(size);fits
+    }).count();
+    history[history.len()-n..].to_vec()
 }
 
 /// Tries each player's address for one hosting this match (a host that lost every player).
@@ -1550,7 +1561,7 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                     let next=successor.filter(|&s|s!=st.slot&&host_gone&&(st.host_left||attempt%2==0)).map(|s|{asked+=1;st.host_to_ask(s,asked)}).and_then(|s|st.invite_of(s,&invite.token).map(|i|(i,s)));
                     let (target,target_slot)=next.unwrap_or_else(||(invite.clone(),st.host));
                     // A new host may lack the last frames the old one sent: this player's go along.
-                    let ahead=if target_slot!=st.host{st.history[st.history.len().saturating_sub(IN_FLIGHT)..].to_vec()}else{Vec::new()};
+                    let ahead=if target_slot!=st.host{last_frames(&st.history)}else{Vec::new()};
                     acked=st.acks.back().map_or(0,|a|a.0);
                     let rejoin=Wire::Rejoin{version:options.protocol(),token:invite.token.clone(),identity:options.identity.clone(),slot:st.slot,key:st.key.clone(),
                         next_frame:st.next_frame,acks:st.acks.iter().copied().collect(),ahead,frames:(!st.history.is_empty()).then(||frames_hash(&st.history)),host:false,build:Some(options.build.clone())};
@@ -2597,6 +2608,48 @@ mod tests{
         play(&mut seats,2,60,"reconnecting after burst",|s|s[1].reconnected&&s.iter().all(|p|p.frames>=at+30));
         assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
         same_frames(&mut seats);
+    }
+
+    /// What a mod sends for a player at its busiest, in every frame: the frames reach everyone, and when the host
+    /// goes, so does the message a player comes to the next host with.
+    #[test]
+    fn a_match_full_of_mod_messages_plays_on_and_changes_hosts(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        let messages=|n:u64|(0..ModMessage::MAX_BATCH as u64).map(|k|{
+            // (Bytes that don't compress.)
+            let bytes=(0..8u64).flat_map(|i|*blake3::hash(&(n*1000+k*10+i).to_le_bytes()).as_bytes()).collect();ModMessage{to:"mod:script".into(),bytes}
+        }).collect();
+        let mut sent=1;
+        let mut burst=|seats:&mut [Seat],n:u64|for _ in 0..n{sent+=1;
+            for s in seats.iter(){s.send(Command::Input{sequence:sent,action:Action::ModInput{events:Vec::new(),dropped:0,look:None,messages:messages(sent*4+s.slot as u64)}});}};
+        burst(&mut seats,40);
+        let at=seats[0].frames;
+        play(&mut seats,3,40,"all of it played",|s|s.iter().any(|p|p.ended.is_some()||p.reconnecting>0)||s.iter().all(|p|p.frames>=at+60&&(0..3).all(|slot|p.seen.contains(&(slot,41)))));
+        assert!(seats.iter().all(|s|s.ended.is_none()&&s.reconnecting==0),"{:?}",seats.iter().map(|s|(s.reconnecting,&s.ended)).collect::<Vec<_>>());
+        burst(&mut seats,20);
+        play(&mut seats,3,20,"in the middle of more",|s|s.iter().all(|p|p.seen.contains(&(0,46))));
+        seats[0].client=None;
+        let at=seats[1..].iter().map(|s|s.frames).max().unwrap();
+        play(&mut seats[1..],3,50,"the next host's match",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=at+20));
+        assert!(seats[1..].iter().all(|s|s.ended.is_none()),"{:?}",seats[1..].iter().map(|s|&s.ended).collect::<Vec<_>>());
+        same_frames(&mut seats[1..]);
+    }
+    /// Lobby profiles as long as a profile may be: the room's message no longer fitted, and everyone was thrown out
+    /// of it. The one that doesn't fit is out, with the reason.
+    #[test]
+    fn a_profile_too_long_for_the_room_costs_only_its_own_player_the_seat(){
+        let mut seats=table(4);seats[0].first_host=false;
+        play(&mut seats,9,20,"everyone in",|s|s.iter().skip(1).all(|p|p.slot>0)&&s[0].room.as_ref().is_some_and(|r|r.players.len()==4));
+        let long=|c:&str|PlayerProfile{hero:"Quincy".into(),knowledge:vec![c.repeat(64);512],..Default::default()};
+        seats[1].send(Command::Profile(long("a")));
+        play(&mut seats,9,20,"the first of them",|s|s[3].room.as_ref().is_some_and(|r|r.players.iter().any(|p|!p.profile.knowledge.is_empty())));
+        seats[2].send(Command::Profile(long("b")));
+        play(&mut seats,9,20,"the second",|s|s.iter().any(|p|p.ended.is_some()));
+        assert_eq!(seats[2].ended.as_deref(),Some(ROOM_TOO_LARGE));
+        std::thread::sleep(Duration::from_millis(300));
+        play(&mut seats,9,5,"the others still there",|s|s[0].room.as_ref().is_some_and(|r|r.players.len()>=3));
+        assert!([0,1,3].iter().all(|&i|seats[i].ended.is_none()),"{:?}",seats.iter().map(|s|&s.ended).collect::<Vec<_>>());
     }
 
     #[test]
