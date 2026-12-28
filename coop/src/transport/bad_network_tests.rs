@@ -144,9 +144,9 @@ fn the_hosts_mods_arrive(){each(|n|{
 fn a_player_on_another_version_is_told_so(){
     let net=net(2,ROUGH);let (mut host,invite)=Seat::host_as(net.options(0,"Host"));
     let mut other=net.options(1,"Other");other.protocol=VERSION+1;
-    let mut seats=vec![Seat::new(Client::join(other,Invite::parse(&invite).unwrap()),false)];
+    let mut guest=Seat::new(Client::join(other,Invite::parse(&invite).unwrap()),false);
     let end=Instant::now()+Duration::from_secs(30);
-    while seats[0].ended.is_none()&&Instant::now()<end{host.step(99);seats[0].step(99);std::thread::sleep(Duration::from_millis(5));}
-    assert!(seats[0].ended.as_ref().is_some_and(|e|e.contains("Both players need the same version")),"{:?}",seats[0].ended);
+    while guest.ended.is_none()&&Instant::now()<end{host.step(99);guest.step(99);std::thread::sleep(Duration::from_millis(5));}
+    assert!(guest.ended.as_ref().is_some_and(|e|e.contains("Both players need the same version")),"{:?}",guest.ended);
     assert!(host.room().is_none_or(|r|r.players.len()==1));
 }
