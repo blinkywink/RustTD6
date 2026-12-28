@@ -8195,13 +8195,16 @@ dreadbloon_elite_t2, phayze_elite_t2, bloonarius_desperado_005. From P-DOTROUND 
   It changes no recording; fg_hard_protecttheyacht rt 128200 stays as it was. See open-issues.md.
 - P-LINEFROZEN (2026-12-27, `RRBTD6_NO_LINEFROZEN`, VERIFIED-DECOMP LineProjectileEmission.Emit 58.2 @0x180f35860, Tower.get_IsStunned @0x180d190b0): Glacial Trail's freeze
   counts for P-LINESTUNNED too. fg_chimps_glacialtrail (a Ray of Doom, not a Mortar as the older note says). Replayed 2026-12-27 (cd65 / cd66, 6,836 + 49): off -> on newly matches it, none newly differs.
+- P-ROTLISTANY (2026-12-27, `RRBTD6_NO_ROTLISTANY`, VERIFIED-DECOMP RotateToTarget.Process 58.2 @0x18110d630): a tower turns during a throw while any weapon on its
+  RotateToTarget's list is in its throw, not only when the latest to throw is on it. exam_open/exam_a_008 rt 27503, a Skywarden upgraded to 0-2-0. Not replayed yet.
+  Open: UpdatedModel (@0x18110da70) sets updateWeapons, so the list is read anew after an upgrade; P-ROTLIST (a new weapon stays off it) may be too strict.
 - P-CRITUPGRADE (2026-12-27, `RRBTD6_NO_CRITUPGRADE`, VERIFIED-DECOMP CritMultiplier.Initialise 58.2 @0x180f966a0): an upgrade that gives a weapon of the same name a crit (Dart Monkey
   x-x-3 to x-x-4) draws Next(lower, upper + 1) as it is bought. Ours drew it at the next throw, so every draw in between was one behind.
-  exam_open/exam_a_022 rt 178151 (seen as a Spike Factory's pick 0.12 off at 178160). Not replayed yet.
+  exam_open/exam_a_022 rt 178151 (seen as a Spike Factory's pick 0.12 off at 178160). The cuts of 022 and 021 match whole (cd70).
 - P-GUNBASE (2026-12-27, `RRBTD6_NO_GUNBASE`, VERIFIED-DECOMP RotateToPointer.SetRotation 58.2 @0x18110b8a0): P-GUNDISPLAY's gun is kept as its angle less Tower.Rotation, and that is
   the one the tower had when an upgrade gave it a gun of its own (Dartling x-x-1, 5-x-x), not 0: while it turns the sum rounds. One float step in one shot
   of many thousands, then another bloon popped. exam_open/exam_a_005 rt 54623, exam_a_001 rt 65389, exam_a_036 rt 98504: worked out offline with
-  Windows' own atan2f, sinf and cosf, 005 gives the game's 177.00734. The cuts of 005 and 001 match whole (cd69), 036 but for an older cash difference. Full lists not replayed yet.
+  Windows' own atan2f, sinf and cosf, 005 gives the game's 177.00734. The cuts of 005 and 001 match whole (cd69), 036 but for an older cash difference. With P-CRITUPGRADE (cd70, b971d1901): 1,197 unit tests pass; 6,836 + 49 + 146 recordings, none newly differs; off to on, cmb3073 (_zz_left_1227) newly matches.
 - P-GUNDISPLAY (2026-12-27, `RRBTD6_NO_GUNDISPLAY`, VERIFIED-DECOMP RotateToPointer.SetRotation 58.2 @0x18110b8a0): an attack with a DisplayModel of its own (Dartling
   Gunner 5-x-x, x-x-1 to x-x-5; `own_display`, in the data since step 173) turns only that gun, whatever rotateTower says. On a tower that something else turns
   (Geared's wheels) the shot's angle is the tower's rotation + the gun's own fixed angle. fg_chimps_geared: matches whole now.
@@ -8306,8 +8309,7 @@ dreadbloon_elite_t2, phayze_elite_t2, bloonarius_desperado_005. From P-DOTROUND 
   icicle and gets a new one with its next model (at once if the hit pops it). exam_a_014 rt 125612. Not replayed yet.
 - P-CTAPLACED (2026-12-27, `RRBTD6_NO_CTAPLACED`; VERIFIED-DECOMP CallToArms.Activate 58.2 @0x18114cca0): Call to Arms reaches the towers there are as it is used, none
   placed while it lasts. exam_a_038 rt 128846. Not replayed yet.
-- P-PLACEDTRACKLIST (harness, 2026-12-27, `RRBTD6_NO_PLACEDTRACKLIST`; VERIFIED-DECOMP TrackTargetSupplier.Process 58.2 @0x1811347d0): the recorder gives a placement and an upgrade of the
-  next frame one number; the tower made its track points in between, and again after the upgrade. exam_a_032 rt 77062. Not replayed yet.
+- P-PLACEDTRACKLIST: withdrawn 2026-12-27; exam_a_032 rt 77062 is P-IDLETRACKLIST (a list made between rounds, made again by the Spike Factory's own round-start buff).
 - P-STRIPTRANCE (2026-12-27, `RRBTD6_NO_STRIPTRANCE`; as P-STRIPCARRY, MermonkeyTrance.Initialise 58.2 @0x1812fd300): a bloon whose Trance is over, stripped and popped by the
   Bloonscrapper, has a new Trance without a tower: it and its copies go back to their track point first. exam_a_014 rt 190216. Not replayed yet.
 - P-AUTOROUNDBOSS (2026-12-27, harness, `RRBTD6_NO_AUTOROUNDBOSS`): the next round's boss is out at the end of the frame between rounds. exam_a_037 matches; also exam_a_025 rt 104447.
@@ -8331,3 +8333,113 @@ upgrade on. bucc_upgrades_r30 rt 592 / 608, exam_a_029 rt 25068; its next differ
 1418 Skywarden / Buccaneer recordings with upgrades: 1392 match with both on and with both off, no name changes sides.
 OPEN: x_chain_skywarden differs either way from rt 553 on, but has more differing bloon frames with P-BURSTFRESH on
 (1045, off 621; weapon 0 throws 93, off 94, game 95). Look at this one first if P-BURSTFRESH comes into doubt.
+- P-LINEFILLRIFLE (2026-12-27, `RRBTD6_NO_LINEFILLRIFLE`; VERIFIED-DECOMP as P-LINEFILL, CollisionGrid.Fill 58.2 @0x182abf670, GetInLine @0x182abfb70): a placed tower's line
+  (Desperado's rifle, Sniper) reads this frame's grid as the Ray of Doom does, not the pass's cells of the frame before; it also puts equal distances in the grid's order.
+  exam_a_050 rt 67602 (Blue 41328, blown 19 back the frame before): matches; exam_a_000 rt 166676.
+- P-ROUNDFLUSHGRID (2026-12-27, `RRBTD6_NO_ROUNDFLUSHGRID`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0): the grid was filled before the Spawner's round-end flush, so the next
+  pass goes by the factory's order from before it, as after the flush each second. exam_a_026 rt 87293.
+- P-PSIOLDWEAPON (2026-12-27, `RRBTD6_NO_PSIOLDWEAPON`; as P-PSIOLDBLOON, each Weapon a process of its own): whether Psi's hold loses its first frame goes by the age of the weapon that
+  throws, not of Psi. exam_a_026 rt 87294: her third weapon, got with the level at the round's end, holds Pink 94475 for 45 frames, her 144 others 44.
+- P-STRIPRAWZONE (2026-12-27, `RRBTD6_NO_STRIPRAWZONE`; as P-STRIPRAW, AddToScrapper.Collide 58.2 @0x180fa9490): a bloon the Bloonscrapper strips has no zone's slow either until its zones or
+  slows change. exam_a_058 rt 93364 (Obyn's Totem).
+- P-SNATCHDEADSPOT (2026-12-27, `RRBTD6_NO_SNATCHDEADSPOT`; SnatchBloon 58.2 @0x1810f87c0): a bloon the bird's own grab destroys goes from the claws, where a shot flying at it then
+  arrives. exam_a_003 rt 69749.
+- P-WINDTRANCESAME (2026-12-27, `RRBTD6_NO_WINDTRANCESAME`; as P-WINDTRANCE): Wind and Trance put on in the same frame act in the order they were put on. exam_a_048 rt 79318.
+- P-UNMADEGHOST (2026-12-27, `RRBTD6_NO_UNMADEGHOST`; as P-UNMADELAYER): a layer popped straight through gives its object's place in the grid back too, so the next bloon really made in it is
+  met there. exam_a_011 rt 116318.
+- P-CAMOSLOT (2026-12-27, `RRBTD6_NO_CAMOSLOT`; OverrideCamoDetection.Initialise @0x180d4fcf0, FirstUpdate @0x180d4fbd0): a tower's own camo sight is a mutator of its list from its first
+  frame, so later ones go in ahead of it. cov_boss_vortex_elite_t3, TM lines (Super Monkey 2-0-5).
+- P-HELDLIST (2026-12-27, `RRBTD6_NO_HELDLIST`; VERIFIED-DECOMP TrackTargetSupplier.Process 58.2 @0x1811347d0): a track attack's points are made in the frame between two rounds too, only the
+  throw waits for the round. exam_a_000 rt 170826 (Ninja 0-3-2 bought there: shuffled again in the next frame for Shinobi Tactics).
+- P-PSISPLASHTURN (2026-12-27, `RRBTD6_NO_PSISPLASHTURN`; VERIFIED-RECORDING on P-PSIOLDBLOON's process order): the extra frame of a Psi hold on a bloon older than her weapon is only for
+  her shot's own hit, in her turn; a splash hits in the collision pass, before the bloon's turn. exam_a_026 rt 87294-87322.
+- P-FARMPATH (2026-12-27, OFF by default, `RRBTD6_FARMPATH=1`; VERIFIED-RECORDING, FollowPath.ProcessFrame 58.2 @0x180fe3810): cash on its own path (a Wall of Trees') isn't moved by a Banana Farmer's pull until
+  the path is over, only paid within its collect range. exam_a_058 rt 106950.
+- P-FARMPATH (2026-12-27, `RRBTD6_NO_FARMPATH`; VERIFIED-DECOMP Pickup.Process 58.2 @0x180ff5180, FollowPath.ProcessFrame @0x180fe3810, as P-PICKUPTRAVEL): cash on its own path (a Wall of
+  Trees') isn't moved by the player's cursor until the path is over, only paid within 10 of it. exam_a_058 rt 106950. The first form (abc96dacc) did this to a Banana Farmer's pull instead, which was
+  wrong: StartFarmerPickup ends the FollowPath, and that recording has no Banana Farmer.
+- P-TRANCEOLDSHOT (2026-12-27, `RRBTD6_NO_TRANCEOLDSHOT`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0, P-PROCESSORDER): an expiring shot made before its Target's Trance was put on goes off
+  before the Trance moves the bloon, so the copies are made at the place of the frame before. exam_a_003 rt 94137.
+- P-SHOVEAFTERMOVE (2026-12-27, `RRBTD6_NO_SHOVEAFTERMOVE`; VERIFIED-DECOMP Simulation.Simulate 58.2 @0x180bf99d0, as P-REDEPLOYAFTERMOVE): a MoabShoveZone an upgrade brought acts after its
+  Heli's own move of the frame, so it reaches from there. exam_a_041 rt 99392 (42.12 before the move, 41.92 after, reach 42).
+- P-LEADMOABREACH (2026-12-27, `RRBTD6_NO_LEADMOABREACH`; VERIFIED-DECOMP GetGlobalBest 58.2 @0x18131a3e0, as P-SHOVELEADMOAB): the leader a drone or a Heli's new weapon looks for first is, if
+  MOAB-class, also in reach by its circles. exam_a_030 rt 163414.
+
+### DONE The nearly full exam games: young attacks, birds, list turns (2026-12-27, sim-types, build 0aa8c8943)
+Replayed on the Mac, data 178, before the merge: 54 exam_a games (exam_a_013 and exam_a_057 newly match, 021 and 032 differ later), and 7,037 standing recordings against
+the builds before (7 newly match: cov_boss_phayze_elite_t4, bloonarius_t4, dreadbloon_t4, dreadbloon_elite_t5, vortex_elite_t5, x_buff_monkeyace, cov_mk_05). None newly differ.
+- P-YOUNGSHRED (`RRBTD6_NO_YOUNGSHRED`), P-ROTLISTANY (`RRBTD6_NO_ROTLISTANY`), P-SWARMUNSEEN (`RRBTD6_NO_SWARMUNSEEN`), P-IMPOPCOST (`RRBTD6_NO_IMPOPCOST`): see their comments in game.rs.
+- P-OFFSETSNEW: not for a gun that had offsets already; on by default.
+- P-RECPADRAISED (harness, `RRBTD6_NO_RECPADRAISED`).
+- P-VOLLEYPLANE (`RRBTD6_NO_VOLLEYPLANE`): the volley of an Attack an upgrade brought goes on after its plane's move. exam_a_057 rt 43944.
+- P-SUPPORTRENEWED (`RRBTD6_NO_SUPPORTRENEWED`): a normal upgrade renews the tower's support zones. exam_a_059 rt 93847.
+- P-ABILLISTTURN (`RRBTD6_NO_ABILLISTTURN`): an ability's late track point list comes before the towers placed after it. exam_a_013 rt 58877: matches.
+- P-SIBRELEASED (`RRBTD6_NO_SIBRELEASED`, as P-SNATCHSIB): the copy of a snatched bloon is its path's leader again as its MoveWithAirUnit goes. exam_a_012 rt 86729.
+- P-GROWSNATCHED (`RRBTD6_NO_GROWSNATCHED`; MoveWithAirUnit.SetAirUnit 58.2 @0x180ffddd0): a younger Grow Blocker tests a just snatched bloon where the bird has it. exam_a_036
+  rt 119650 STILL differs: without effect there as written.
+- P-FORTFIRST (`RRBTD6_NO_FORTFIRST`; RemoveBloonModifiers.Collide 58.2 @0x180ffb6a0, collisionPass -1): a shot that strips Fortified has no bonus against it any more. exam_a_057 rt 93108: matches.
+- P-IDLETRACKLIST (`RRBTD6_NO_IDLETRACKLIST`; TrackTargetSupplier.Process 58.2 @0x1811347d0 asks for no round): a tower placed between rounds makes its track points in its first
+  Process, not as the round starts. exam_a_021 rt 176976, exam_a_032 rt 77062.
+
+### Exam games with a hero, hand-over 14 (2026-12-27)
+Entity.AddBehaviorsOrUpdateModels (58.2 @0x1812735f0) pairs behaviours by name and appends what it can't pair: that order explains most of these.
+- P-PAUSELISTS (Simulation.Simulate 58.2 @0x180bf99d0, TargetTrack.Initialise @0x1811325b0, TrackTargetSupplier.Process @0x1811347d0): the round's track lists are
+  made as the next round starts, after those of what was placed or upgraded in the pause. exam_a_007 rt 76708, 80556; exam_a_024 rt 65473. OFF by default (breaks exam_a_050 rt 82865), RRBTD6_PAUSELISTS=1.
+- P-MORPHWORNLEVEL (MorphTower.TowerUpgrade / TowerUpgraded @0x181176bd0 / @0x181177040): a level gained while DanD's form is worn. exam_a_010 rt 37855.
+- P-MORPHDELAYLIST (MorphTower.PauseTower @0x180e40ff0): a list due in Transform's delay waits for the newer towers. exam_a_010 rt 58243.
+- P-PLANEUPFIRST: a Monkey Ace's upgrade and its plane's turn. exam_a_039 rt 151, exam_a_018 rt 98779.
+- P-PLANEVOLLEY (EmissionOverTime.Process @0x180f2a9f0): the later bombs of such an attack's volley come after the plane's move too. exam_a_039 rt 161. RRBTD6_NO_PLANEVOLLEY.
+- P-LEVELUPSUPPORT (Support.Initialise @0x1810cfbc0, as P-UPSUPPORTNEXT): a Support a hero's level brings reaches the towers a frame later. exam_a_039 rt 1434. RRBTD6_NO_LEVELUPSUPPORT.
+- P-YOUNGROUTESEG (Path.Process @0x1812af4b0, as P-SEEKROUTESEG): a look behind the bloons' move finds one just routed on its old path's segment. exam_a_009 rt 77575 (with P-YOUNGSNATCHED). RRBTD6_NO_YOUNGROUTESEG.
+- P-UPPLACEDFIRST (process list order, Simulation.Simulate @0x180bf99d0): a tower placed between the same two frames is older than the weapon of an upgrade after it. exam_a_029 rt 55316 (with P-YOUNGINSTANT). RRBTD6_NO_UPPLACEDFIRST.
+- P-YOUNGCLEARED (RotateToTarget.ApplyRotation @0x18110ce60, Weapon.Emit @0x180f40350): an upgrade's weapon whose Target is already let go doesn't turn the tower and its shot has no target. exam_a_004 rt 43587. RRBTD6_NO_YOUNGCLEARED.
+- P-SUBCOPYPET (CreateTower @0x180e1f3d0, as P-SUBCOPYRANGE): also the drone a level gives Etienne later has a Skywarden's + 3 twice. exam_a_033 rt 52346. RRBTD6_NO_SUBCOPYPET.
+- P-BOUNCELASTOFF (Instant.SetTarget @0x180fe8060, Target.GetPosition @0x180d063e0): a bullet's bounce onto a bloon popped that frame keeps the old Target's offset. exam_a_055 rt 212738. RRBTD6_NO_BOUNCELASTOFF.
+- P-LEAPLEVEL (LeapingSword.Land @0x18116e610): the zone of Sauda's landing is the level's she has then. exam_a_029 rt 44277.
+- P-WEAPONFRESH (DamageBasedAttackSpeed.Process @0x1810457c0): a Skywarden's weapon renamed by x-2-x is newer than its stacks. exam_a_040 rt 32773, x_chain_skywarden rt 1931.
+- P-RANDPOSLEVEL: a hero's level shuffles RandomPosition's spots at once. exam_a_055 rt 70954, exam_a_045 rt 48996 (Brickell's level 7).
+- P-ROUTECHILDSEG (Path.Process @0x1812af4b0): a bloon popped right after it changed paths is still filed on the old one. exam_a_009 rt 67424.
+- P-ATTACKTURNHIT (Emission.GetDirection @0x180f2e790, as P-ATTACKTURN): what a hit makes goes by the attack's rotation before the platform's turn. exam_a_027 rt 77025.
+- P-COSTTWICE (GlobalCostModModel.Mutate @0x181121130): Impoppable's 8% and 12% are cut to whole numbers one by one: six upgrades are 5 cheaper (Dart Monkey, Beast
+  Handler, Skywarden). exam_a_033 rt 2491, exam_a_018 rt 13530.
+- P-IGNWIND (2026-12-27, `RRBTD6_NO_IGNWIND`; VERIFIED-DECOMP SortedListLite.Add 58.2 @0x1825c0700, as P-WINDSLOT): a map-wide zone's BlackResist / WhiteResist goes into the list with the bloon's
+  Wind counted. exam_a_000 rt 175223 (BM lines), seen at 175266.
+- P-SNATCHGROWZONE (2026-12-27, `RRBTD6_NO_SNATCHGROWZONE`; VERIFIED-DECOMP SnatchBloon 58.2 @0x1810f87c0, P-PROCESSORDER): in the frame of the snatch a Grow Blocker newer than the bird looks at the
+  bloon where the claws have put it. exam_a_026 rt 90303 (GrowBlock 6 frames, not 5; grows at 90380).
+- P-BOUNCEOFFCACHE (2026-12-27, `RRBTD6_NO_BOUNCEOFFCACHE`; VERIFIED-DECOMP Instant.SetTarget 58.2 @0x180fe8060, Target.GetPosition @0x180d063e0): the last place an instant shot remembers of the Target
+  it bounces to has the Target's offset in it. exam_a_011 rt 138666 (a MOAB's front circle, 11).
+- P-YOUNGNONE (2026-12-27, `RRBTD6_NO_YOUNGNONE`; VERIFIED-DECOMP Attack.FindTarget 58.2 @0x1810d8c00, as P-YOUNGHELD): an empty search by a Heli's new weapon drops the attack's Target, so the
+  heli turns to the other attack's next frame. exam_a_030 rt 172100 (AT lines), seen at 172101.
+- P-UCAVCOPYRANGE (2026-12-27, `RRBTD6_NO_UCAVCOPYRANGE`; VERIFIED-RECORDING, ATR lines; narrows P-SUBCOPYRANGE): Etienne's level 20 UCAV has a Skywarden's + 3 range once, as his other UCAVs.
+  cov_boss_blastapopoulos_t2 rt 3698.
+- P-BEASTKEPT (2026-12-27, `RRBTD6_NO_BEASTKEPT`; VERIFIED-DECOMP BeastHandlerLeash.UpdatedModel @0x180d02300): a handler's upgrade keeps its beasts' Attacks and Weapons, their last throw
+  and their places in the process list, as P-DRONEKEPT does for drones. exam_a_003 rt 124167.
+- P-TICKKIDWIND (2026-12-27, `RRBTD6_NO_TICKKIDWIND`; follows from P-WINDGROWCOPY and P-TICKKIDSEQ): copies whose places are dealt out anew keep their MoveWithWind newer than their Grow.
+  exam_a_000 rt 189555.
+- P-HELDGROWZONE (2026-12-27, `RRBTD6_NO_HELDGROWZONE`; follows from P-PROCESSORDER and MoveWithAirUnit.Process, P-SEEKHELD): a Grow Blocker looks at a bloon in a bird's claws where the last
+  frame left it (the snatch itself is seen at once, P-SNATCHGROWZONE). exam_a_026 rt 90380.
+- P-BREWPARENT (2026-12-27, `RRBTD6_NO_BREWPARENT`; VERIFIED-DECOMP AcidicMixture.ProjectilesCreated 58.2 @0x180f8df30, BerserkerBrew @0x180f90080): a sub-tower's shot uses up its parent's
+  brew. Done for the Trance Totem only (it has its Mermonkey's mutators every frame); OPEN for others made with a copy of their parent's brew (Sentries). exam_a_048 rt 98669.
+- P-VISLANDED (2026-12-27, `RRBTD6_NO_VISLANDED`; VERIFIED-DECOMP Attack.GetVisibleTargets 58.2 @0x1810d7db0, GetVisibleTarget @0x1810d7a40 -> Targetting.GetTargets @0x18131ac50): a bloon
+  let go since this frame's Path.Process (bird, wind, trance, boss's throw) isn't counted by Standoff nor by the distance bonus. exam_a_003 rt 129743 (first difference 129807).
+- P-POPTICKQUEUED (2026-12-27, `RRBTD6_NO_POPTICKQUEUED`; VERIFIED-DECOMP Bloon.Damage 58.2 @0x1812ef7f0, ExecuteDamageTask @0x1812f1020): replaces P-POPTICKORDER. A damage dealt while the
+  bloon takes one waits in its task list, so the last tick of a DamageOverTime that goes with its MOAB has only the bonuses left after the pop. exam_a_011 rt 163349 (59, not 58).
+- P-HEROABILORDER (2026-12-27, `RRBTD6_NO_HEROABILORDER`; VERIFIED-DECOMP as P-KEPTABILORDER, Entity.AddBehaviorsOrUpdateModels): a hero's level keeps what he had in its place in the
+  weapon list and puts the new ability's attack behind. exam_a_058 (weapon numbers 2 / 3 only).
+
+### Exam games with a hero, hand-over 15 (2026-12-27)
+Each has a switch RRBTD6_NO_<NAME>.
+- P-YOUNGSNATCHED (MoveWithAirUnit.Attatched 58.2 @0x1813591d0 counts offTrackCount up, not GyrfalconPattern.SnatchBloon @0x1810f87c0): a bloon a Gyrfalcon takes in
+  this frame is not yet off the track for a newer weapon's fresh search; the older weapons' pick stays the Target. exam_a_009 rt 77575, 80892.
+- P-YOUNGINSTANT (InstantDamageEmission.Emit @0x180c61020, as P-BIRDINSTANTFIRST): an older tower's instant hit lands before a newer weapon looks. exam_a_029 rt 55316. The second look goes by the
+  segments' lists (Targetting.GetGlobalBest @0x18131a3e0: the leader kept is the one just gone), as P-YOUNGBRACKET.
+- P-LEAKMULTTAGS (LeakDamageMultiplier.CheckMutator @0x18116c360, its FilterWithTagsModel: Moabs, Lead, Purple): Magic Barrier halves nothing for a Lead or a
+  Purple. exam_a_027 rt 44334, 46830.
+- P-ALTEMISSION (AlternateProjectile.GetEmission @0x180f8e2f0 / UpdatedModel @0x180f8e8b0): the emission made at its first throw stays when a level changes the
+  model: DanDMonke level 13 keeps two punches until level 18. exam_a_027 rt 172009. New when a morph begins or ends (dand_l10_t60 rt 1853).
+- P-CAMOZONEBORN (CamoBlockZone.UpdatedModel @0x181030b30, InitZone @0x1810307c0): an upgrade makes a Skywarden's zone anew, behind the towers placed before it.
+  exam_a_039 rt 10673. Not done: a buff that changes the Skywarden's model does the same.
+- P-CHILLLASTFRAME (Mutable.ProcessMute @0x181276ef0): a chill is gone before the hits of the step it ends in. exam_a_004 rt 63438.
+- P-ATTACKTURNHIT now needs a turn made in the same step (cov_boss_bloonarius_elite_t4 rt 404).
+- P-TAUNTNOBARRIER (OFF, `RRBTD6_TAUNTNOBARRIER=1`; seen only in a recording): Magic Barrier halves nothing for a taunted bloon either. exam_a_027 rt 80142, 102103,
+  155825. Bloon.Leaked @0x1812f2f80 doesn't explain it.

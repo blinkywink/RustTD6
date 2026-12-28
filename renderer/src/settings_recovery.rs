@@ -59,6 +59,10 @@ pub fn write(path: &Path, settings: &Value) -> std::io::Result<()> {
     if !settings.is_object() {
         return Err(std::io::Error::other("settings must be a JSON object"));
     }
+    // (There, but it can't be opened just now: `settings` was made without it, and would lose the rest.)
+    if let Err(e) = std::fs::read(path) && e.kind() != std::io::ErrorKind::NotFound {
+        return Err(e);
+    }
     replace(path, &temporary(path), settings.to_string().as_bytes())
 }
 

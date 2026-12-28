@@ -135,6 +135,10 @@ pub fn mismatch(host:&Build,guest:Option<&Build>)->String{
         return format!("You're on RustTD6 {}, the host is on RustTD6 {}. Both players need the same version: {fix}",shown(&guest.app),shown(&host.app));
     }
     if guest.commit!=host.commit{
+        // (A build that isn't a release, such as a mod's own copy: no update brings the two together.)
+        if guest.commit.starts_with("dev-")||host.commit.starts_with("dev-"){
+            return format!("You and the host have different copies of RustTD6 {}. Both players need the very same program: get the host's copy, or host with a copy you both have.",shown(&host.app));
+        }
         return format!("You and the host have different builds of RustTD6 {}. Both players need the released build: {UPDATE_HINT} (the host too).",shown(&host.app));
     }
     if guest.platform!=host.platform&&!any_platform(){
@@ -220,6 +224,7 @@ fn newer(a:&str,b:&str)->bool{
         let m=mismatch(&host,Some(&build("0.826","58.0")));assert!(m.contains("the host should")&&!m.contains(UPDATE_HINT),"{m}");
         assert!(!mismatch(&host,Some(&build("0.825","57.1"))).contains(UPDATE_HINT));
         assert!(mismatch(&host,Some(&build("0.825","57.1"))).contains("BTD6 57.1, the host's is from BTD6 58.0"));
+        assert!(mismatch(&host,Some(&Build{commit:"dev-abc".into(),..host.clone()})).contains("the very same program"));
         assert!(mismatch(&host,Some(&Build{commit:"x".into(),..host.clone()})).contains("different builds"));
         assert!(mismatch(&host,Some(&Build{platform:"macos-aarch64".into(),..host.clone()})).contains("You're on macOS (aarch64), the host is on Windows (x86_64)"));
         assert!(mismatch(&host,Some(&host)).contains("game data differs"));

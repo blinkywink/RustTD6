@@ -1380,12 +1380,6 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 if let Some(w) = g.towers.iter().filter(|t| t.sub.is_none()).nth(n - 1) {
                     late_ids.push((w.id, k));
                 }
-                // (P-PLACEDTRACKLIST.)
-                if upgrades.iter().any(|u| u.0 == k && u.2 == fi) {
-                    if let Some((t, _)) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(n - 1) {
-                        g.placed_track_lists(t);
-                    }
-                }
             }
         }
         // SimRecorder's `# ability N`: every ability, cooldown ignored, between recorded frames
@@ -1660,7 +1654,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 if n.len() == 5 && at >= n[0] && at <= n[1] {
                     let near = |q: [f32; 2]| (q[0] - n[2]).dhypot(-q[1] - n[3]) <= n[4];
                     for p in g.projectiles.iter().filter(|p| near(p.pos)) {
-                        eprintln!("DBGNEAR rt {at} shot {} {} at {:.3} {:.3} z {} rot {:?} pierce {} left {} camo {} target {:?} seek {:?} born {}", p.uid, p.spec.pid, p.pos[0], -p.pos[1], p.z, p.grot, p.pierce, p.frames_left, p.camo, p.target, p.seek, p.born);
+                        eprintln!("DBGNEAR rt {at} shot {} {} at {:.3} {:.3} z {} rot {:?} pierce {} left {} camo {} target {:?} seek {:?} born {} slow {:?} of {:?}", p.uid, p.spec.pid, p.pos[0], -p.pos[1], p.z, p.grot, p.pierce, p.frames_left, p.camo, p.target, p.seek, p.born, p.slow, p.spec.slowdown);
                     }
                     for b in g.bloons.iter().filter(|b| near(b.pos)) {
                         let fx: Vec<&str> = b.effects.iter().map(|e| &*e.id).collect();
@@ -2377,6 +2371,18 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 let shot = (1, bits(x), bits(y));
                 if id.starts_with("Bloonscrapper") && !pc.contains(&shot) {
                     if let Some(i) = pg.iter().position(|q| *q == shot) {
+                        pg.remove(i);
+                    }
+                }
+            }
+        }
+        // P-RECPADRAISED (harness, P-RECPADPLANE on raised ground): the same for a plane or Heli whose tower stands higher than 0, at its tower's
+        // spot in the game's first frame. exam_open/exam_a_013 rt 36778 (a Heli at 245), exam_a_057 rt 38342 (an Ace at 55). RRBTD6_NO_RECPADRAISED.
+        if !env_flag!("RRBTD6_NO_RECPADRAISED") {
+            for &(k, _) in late.iter().filter(|l| l.1 == fi + 1 && !refused.contains(&l.0)) {
+                let plane = (2, bits(towers[k].1), bits(towers[k].2));
+                if !pc.contains(&plane) {
+                    if let Some(i) = pg.iter().position(|q| *q == plane) {
                         pg.remove(i);
                     }
                 }

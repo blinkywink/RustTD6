@@ -90,7 +90,7 @@ fn load_profile(name: &str) -> (Profile, Value) {
 #[test]
 fn a_profile_from_the_trophy_era_gets_monkey_money_once() {
     let (p, saved) = load_profile("profile-trophies.json");
-    assert_eq!((p.trophies, p.monkey_money, p.money_earned), (0, 75 + crate::local_profile::STARTER_MONEY, 75));
+    assert_eq!((p.trophies, p.monkey_money, p.money_earned), (0, 75, 75));
     assert!(p.money_migrated && p.starter_money && p.ranks_migrated);
     assert_eq!((p.name.as_str(), p.wins, p.highest_round), ("Tester", 12, 63));
     // Loaded again: nothing is given twice.

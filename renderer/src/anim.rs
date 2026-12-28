@@ -151,6 +151,11 @@ impl Shaders {
         }
     }
 
+    /// The outlines' depth alone.
+    pub(crate) fn outline_depth(&self) -> &Material {
+        &self.outline_depth[0]
+    }
+
     /// `for_cull`'s body material for vertices that carry their outline's colour: the body's own is white.
     fn white(&self, cull: CullFace) -> &Material {
         &self.white[match cull { CullFace::Nothing => 0, CullFace::Front => 1, CullFace::Back => 2 }]
@@ -1550,6 +1555,11 @@ impl AnimModel {
         // (No clip: nothing to pose it with; drawing indexed clip 0.)
         if clips.is_empty() {
             eprintln!("model {}: no clips", dir.display());
+            return None;
+        }
+        // (A clip of no frames plays one, which may be past the last.)
+        if clips.iter().any(|c| (c.offset + c.frames) as u64 > frame_count) {
+            eprintln!("model {}: a clip has no frames", dir.display());
             return None;
         }
         // ("shadow": the first alone, exports before "shadows".)

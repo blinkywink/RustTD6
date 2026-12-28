@@ -21,7 +21,7 @@
 //!   SOAK_BOSS    a boss event in the match, as single-player starts one: family:rounds, e.g.
 //!                Bloonarius:40,80,100 (every client the same; the room itself has no boss mode yet)
 //!   SOAK_STILL   frames without a new round before the client fails (default 3000): a standing match
-//!                proves nothing      SOAK_SLOW   a rejoined player's extra milliseconds per frame
+//!                proves nothing      SOAK_MOD  host: a mod.json the room has     SOAK_SLOW   a rejoined player's extra milliseconds per frame
 //!   SOAK_HERO    shifts which hero each player takes  SOAK_LIVES  host: starting lives (a room mod)
 //!   SOAK_PLATFORM the build's platform for the join check (default "soak-any": every system joins
 //!                every other, the cross-platform case the soak exists to test)
@@ -178,10 +178,16 @@ fn run()->Result<(),String>{
                     if hosting&&!started{
                         if room.players.len()==players_wanted&&!configured{
                             let set:Vec<String>=[("cash","SOAK_CASH"),("lives","SOAK_LIVES")].iter().filter_map(|(k,e)|env(e).map(|v|format!(r#"{{"op":"set","path":"/modes/Medium/{k}","value":{v}}}"#))).collect();
+                            let mut mods=Vec::new();
+                            // SOAK_MOD: a built mod.json the room has (a mod without art files).
+                            if let Some(path)=env("SOAK_MOD"){let value:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).map_err(|e|format!("{path}: {e}"))?).map_err(|e|e.to_string())?;
+                                // (Compact, as the lobby sends it.)
+                                mods.push(rrbtd6_coop::ModPackage::new(value.to_string())?);}
                             if !set.is_empty(){
                                 let body=format!(r#"{{"api_version":1,"id":"soak-cash","name":"Soak cash","version":"1","content":[{}]}}"#,set.join(","));
-                                client.send(Command::Mods(vec![rrbtd6_coop::ModPackage::new(body)?]))?;
+                                mods.push(rrbtd6_coop::ModPackage::new(body)?);
                             }
+                            if !mods.is_empty(){client.send(Command::Mods(mods))?;}
                             configured=true;
                         }
                         if configured&&room.players.len()==players_wanted&&room.players.iter().filter(|p|p.slot!=me).all(|p|p.ready){

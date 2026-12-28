@@ -971,7 +971,8 @@ struct SysDef {
     /// Drawn with this translated shader instead of the particle material (`Renderer::shader_file`).
     fx: Option<Rc<crate::fx::Fx>>,
     /// The particle mesh (local x y z, uv; triangle indices) when it isn't a quad.
-    pmesh: Option<Rc<(Vec<(Vec3, Vec2)>, Vec<u16>)>>,
+    /// Vertices (position, uv, the mesh's own normal or zero) and triangles.
+    pmesh: Option<Rc<(Vec<(Vec3, Vec2, Vec3)>, Vec<u16>)>>,
     /// The trail material's texture, blend and tint (TrailModule).
     trail: Option<(Texture2D, Blend, [f32; 4])>,
 }
@@ -1348,9 +1349,9 @@ impl EffectDef {
             let pmesh = if ren.mode == 4 {
                 ren.mesh_file.as_ref().and_then(|f| {
                     let m: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(f)).ok()?).ok()?;
-                    let verts: Vec<(Vec3, Vec2)> = m["v"].as_array()?.iter().filter_map(|v| {
+                    let verts: Vec<(Vec3, Vec2, Vec3)> = m["v"].as_array()?.iter().filter_map(|v| {
                         let f: Vec<f32> = v.as_array()?.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
-                        (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], f[4])))
+                        (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], f[4]), if f.len() >= 8 { vec3(f[5], f[6], f[7]) } else { Vec3::ZERO }))
                     }).collect();
                     let idx: Vec<u16> = m["i"].as_array()?.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect();
                     (!idx.is_empty() && verts.len() < 4000).then(|| Rc::new((verts, idx)))
@@ -1653,6 +1654,8 @@ impl NodeColors {
 }
 
 /// DisplayCategory values (ushort enum, OFFICIAL_MODS.md): the ones the clone tells apart.
+/// Most untagged effects (explosions, pops) at once in a mod's larger world.
+const CROWD_BURSTS: usize = 150;
 pub const CAT_NONE: u16 = 0;
 pub const CAT_DEFAULT: u16 = 1;
 pub const CAT_TOWER: u16 = 4;
@@ -3255,6 +3258,12 @@ impl Particles {
     /// Plays effects/<name> at Unity position `at`, scaled by `scale`. False if it isn't exported.
     pub fn spawn(&mut self, name: &str, at: [f32; 3], scale: f32) -> bool {
         let Some(def) = self.def(name) else { return false };
+        // (A mod's larger world, hundreds of monkeys firing: the oldest burst gives way to a new one.)
+        if crate::game::world::scale() != 1.0 && self.live.iter().filter(|i| i.tag.is_none()).count() >= CROWD_BURSTS {
+            if let Some(k) = self.live.iter().position(|i| i.tag.is_none() && i.cat != CAT_NONE) {
+                self.live.remove(k);
+            }
+        }
         let mut inst = Instance::new(def, Vec3::from_array(at), scale, &mut self.rng);
         // RRBTD6_NO_FIRSTLOAD: a restarted scene's first attack has its effects at once.
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -3859,6 +3868,12 @@ impl Particles {
         self.back_pass = false;
     }
 
+    /// Draws everything of a scene without bloons (home, the boss screen): both passes, one after the other.
+    pub fn draw_scene(&mut self, right: Vec3, up: Vec3, px_per_unit: f32, view_h: f32) {
+        self.draw_back(right, up, px_per_unit, view_h);
+        self.draw(right, up, px_per_unit, view_h);
+    }
+
     /// Draws the front pass's effects of the sorting layers under `layer` not drawn yet this frame, for what stands on that layer to
     /// cover them (Unity sorts every transparent renderer together: a True Sun God's blasts, layer 14, lie over explosions, 5).
     /// `key`: `shot_key` or `layer_key` (real vqd_Blastapopoulos 1029: in layer 14 the sun god's newer blasts over the temple's arcane ones).
@@ -4341,7 +4356,7 @@ impl Particles {
                     // the Quad would be.
                     if let (4, Some(pm)) = (sd.ren.mode, &sd.pmesh) {
                         let base = self.verts.len() as u16;
-                        for (q, uvq) in pm.0.iter() {
+                        for (q, uvq, n) in pm.0.iter() {
                             let (x, y, z) = (q.x * size.x, q.y * size.y, q.z * size.x);
                             let w = place(vec3(x, y, z));
                             if self.dump.is_some() {
@@ -4354,7 +4369,12 @@ impl Particles {
                                 let b = mesh_local.get_or_insert((l, l));
                                 *b = (b.0.min(l), b.1.max(l));
                             }
-                            self.verts.push(Vertex { position: cg + w, uv: vec2(u0 + (u1 - u0) * uvq.x, v1 - (v1 - v0) * uvq.y), color: c, normal: nrm });
+                            // (A shader of the game's own reads the mesh's normal, in Unity's axes: the rim of Lych's ghost bloons.)
+                            let normal = if *n != Vec3::ZERO && sd.fx.is_some() && sd.ren.uv_extra.is_empty() {
+                                let g = place(*n).normalize_or_zero();
+                                vec4(g.x, g.y, -g.z, 0.0)
+                            } else { nrm };
+                            self.verts.push(Vertex { position: cg + w, uv: vec2(u0 + (u1 - u0) * uvq.x, v1 - (v1 - v0) * uvq.y), color: c, normal });
                         }
                         self.idx.extend(pm.1.iter().map(|&i| base + i));
                         if self.idx.len() >= 4800 - pm.1.len() {
