@@ -1741,17 +1741,22 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
     // (A room's large manifests are asked for before the session sees its message: manifests.rs.)
     let (ask_tx,mut asks)=channel::channel::<Wire>(64);
     let receiver=async{
-        let mut ask=Vec::new();
-        for ready in gate.ready(&mut ask)?{tx.send(ready).await.map_err(error)?;}
+        let mut ask=Vec::new();let mut ready=gate.ready(&mut ask)?;
         let mut tick=tokio::time::interval(Duration::from_millis(250));
         loop{
+            while !ready.is_empty(){
+                let large=ready.last().is_some_and(manifests::filled_in);
+                for w in std::mem::take(&mut ready){tx.send(w).await.map_err(error)?;}
+                // (One room with large manifests at a time: the next once this one is taken.)
+                if large{drop(tx.reserve_many(tx.max_capacity()).await.map_err(error)?);ready=gate.ready(&mut ask)?;}
+            }
             for w in ask.drain(..){ask_tx.send(w).await.map_err(error)?;}
             let next=read(recv);tokio::pin!(next);
             let message=loop{tokio::select!{
                 m=&mut next=>break m?,
                 _=tick.tick()=>for w in gate.retry()?{ask_tx.send(w).await.map_err(error)?;},
             }};
-            for ready in gate.push(message,&mut ask,events)?{tx.send(ready).await.map_err(error)?;}
+            ready=gate.push(message,&mut ask,events)?;
         }
         #[allow(unreachable_code)]Ok::<(),String>(())
     };

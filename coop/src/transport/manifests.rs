@@ -10,6 +10,8 @@ pub(crate) const BROKE_OFF:&str="The connection broke while the host's mods were
 const MOST_HELD:usize=8192;
 /// How long a join waits for the host's next message while downloading.
 const SILENT:Duration=Duration::from_secs(45);
+/// Manifests kept, a few rooms' (and at most two rooms' size: fill).
+const MOST_KEPT:usize=64;
 
 fn room_of(w:&mut Wire)->Option<&mut Room>{
     match w{Wire::Welcome{room,..}|Wire::Room(room)=>Some(room),Wire::Prepare(start)=>Some(&mut start.room),_=>None}
@@ -22,6 +24,12 @@ pub(crate) fn left_out(message:&Wire)->Option<Wire>{
     let mut out=message.clone();
     room_of(&mut out)?.mods=held;
     Some(out)
+}
+
+/// Whether a message carries more manifests than it had on the wire: up to 16 MiB for a few hundred bytes.
+pub(crate) fn filled_in(message:&Wire)->bool{
+    let room=match message{Wire::Welcome{room,..}|Wire::Room(room)=>room,Wire::Prepare(start)=>&start.room,_=>return false};
+    room.mods.iter().map(|m|m.manifest.len()).sum::<usize>()>mods::INLINE_MANIFESTS
 }
 
 pub(crate) struct Gate{
@@ -61,12 +69,15 @@ impl Gate{
     }
     /// The oldest message still held: what the host sent while `complete` was downloading.
     pub(crate) fn take(&mut self)->Option<Wire>{self.held.pop_front()}
-    /// The held messages that need nothing more.
+    /// The held messages that need nothing more, up to the first with large manifests: whoever takes that one
+    /// asks again once it is dealt with (small messages can stand for far more than the memory holds).
     pub(crate) fn ready(&mut self,ask:&mut Vec<Wire>)->Result<Vec<Wire>,String>{
         let mut out=Vec::new();
         while let Some(mut message)=self.held.pop_front(){
             if let Some(room)=room_of(&mut message)&&!self.fill(room)?{self.held.push_front(message);break;}
+            let large=filled_in(&message);
             out.push(message);
+            if large{break;}
         }
         ask.extend(self.fetch.requests());
         Ok(out)
@@ -94,6 +105,10 @@ impl Gate{
             if bytes.len() as u64!=m.size{return Err("A mod file didn't match its listed size".into());}
             m.manifest=String::from_utf8(bytes.to_vec()).map_err(|_|"Invalid room mod JSON")?;
             m.size=0;
+        }
+        // (Kept for a host that goes back to its last mods, not for one that goes on choosing new ones.)
+        if self.have.len()>MOST_KEPT||self.have.values().map(|b|b.len()).sum::<usize>()>2*mods::MAX_MANIFESTS{
+            self.have.retain(|digest,_|room.mods.iter().any(|m|m.digest==*digest));
         }
         Ok(true)
     }
@@ -202,6 +217,101 @@ mod tests{
         let room=Room{revision:1,settings:Settings::default(),players:Vec::new(),mods};
         let bytes=encode(&Wire::Room(room)).unwrap();
         assert!(bytes.len()<4096,"{}",bytes.len());
+    }
+    fn room(revision:u64,list:&[ModPackage])->Room{Room{revision,settings:Settings::default(),players:Vec::new(),mods:mods::stripped(list).unwrap()}}
+    /// Answers what the gate asks for as a host does, until it has all it wants. What came out.
+    fn answered(gate:&mut Gate,ask:&mut Vec<Wire>,events:&SyncSender<Event>,list:&[ModPackage])->Vec<Wire>{
+        use base64::Engine as _;
+        let mut out=Vec::new();
+        while !ask.is_empty(){for w in std::mem::take(ask){
+            let Wire::AssetRequest{digest,offset}=w else{panic!()};
+            let bytes=list.iter().find(|m|m.digest==digest).unwrap().manifest.as_bytes();
+            let part=&bytes[offset as usize..bytes.len().min(offset as usize+mods::ASSET_CHUNK)];
+            let data=base64::engine::general_purpose::STANDARD.encode(part);
+            out.extend(gate.push(Wire::AssetChunk{digest,offset,data},ask,events).unwrap());
+            gate.fetch.window.clear();ask.extend(gate.fetch.requests());
+        }}
+        out
+    }
+    fn carried(messages:&[Wire])->usize{messages.iter().map(|w|match w{Wire::Room(r)=>r.mods.iter().map(|m|m.manifest.len()).sum(),_=>0}).sum()}
+    /// A changed host that goes on choosing new mods: the guest kept every mod.json it ever got.
+    #[test]
+    fn a_host_choosing_new_mods_for_ever_fills_no_memory(){
+        let (events,_heard)=std::sync::mpsc::sync_channel(1);
+        let mut gate=Gate::new(None);let mut ask=Vec::new();
+        for n in 0..24{
+            let list=[made_up(&format!("mod-{n}"),mods::MAX_MANIFEST)];
+            let mut out=gate.push(Wire::Room(room(n,&list)),&mut ask,&events).unwrap();
+            out.extend(answered(&mut gate,&mut ask,&events,&list));
+            assert!(matches!(&out[..],[Wire::Room(r)] if r.mods==list),"mod {n} arrives");
+            let kept=gate.have.values().map(|b|b.len()).sum::<usize>();
+            assert!(kept<=2*mods::MAX_MANIFESTS,"{kept} bytes kept after {n} changes");
+        }
+        // Small ones too, however many.
+        for n in 0..500{
+            let list=[made_up(&format!("small-{n}"),mods::INLINE_MANIFESTS+1)];
+            gate.push(Wire::Room(room(100+n,&list)),&mut ask,&events).unwrap();answered(&mut gate,&mut ask,&events,&list);
+            assert!(gate.have.len()<=64,"{} kept",gate.have.len());
+        }
+    }
+    /// A changed host's room messages are small, each stands for up to 16 MiB of mods: those that waited for
+    /// one download all came out at once, filled in.
+    #[test]
+    fn many_rooms_waiting_for_one_download_come_out_one_at_a_time(){
+        let (events,_heard)=std::sync::mpsc::sync_channel(1);
+        let mut gate=Gate::new(None);let mut ask=Vec::new();
+        let list=[made_up("huge",1<<20)];
+        for n in 0..100{assert!(gate.push(Wire::Room(room(n,&list)),&mut ask,&events).unwrap().is_empty());}
+        let mut out=answered(&mut gate,&mut ask,&events,&list);
+        for n in 0..100{
+            assert!(carried(&out)<=1<<20,"{} bytes at once",carried(&out));
+            assert!(matches!(&out[..],[Wire::Room(r)] if r.revision==n),"in order");
+            out=gate.ready(&mut ask).unwrap();
+        }
+        assert!(out.is_empty()&&gate.held.is_empty());
+    }
+    /// The same through a guest's session: every room reaches the game, in order, with its mods, and what the
+    /// host sent after them too.
+    #[tokio::test]
+    async fn rooms_that_waited_for_a_download_all_reach_the_game(){
+        use super::super::hardening::{dropped,guest_state,session};
+        let list=vec![made_up("large",200_000)];
+        let mut st=guest_state(super::super::hardening::room(2),1,false);
+        let first=st.room.revision;
+        let rooms:Vec<Room>=(1..=80).map(|n|{let mut r=st.room.clone();r.revision=first+n;r.mods=list.clone();r}).collect();
+        let (sent,manifest)=(rooms.clone(),list[0].manifest.clone());
+        let (end,events,_)=session(&mut st,&mut Fetch::default(),move|io|async move{
+            use base64::Engine as _;
+            let (mut r,mut w)=tokio::io::split(io);
+            for room in sent{write(&mut w,&Wire::Room(room)).await.unwrap();}
+            let mut left=manifest.len().div_ceil(mods::ASSET_CHUNK);
+            while left>0{if let Wire::AssetRequest{digest,offset}=read(&mut r).await.unwrap(){
+                let part=&manifest.as_bytes()[offset as usize..manifest.len().min(offset as usize+mods::ASSET_CHUNK)];
+                let data=base64::engine::general_purpose::STANDARD.encode(part);
+                write(&mut w,&Wire::AssetChunk{digest,offset,data}).await.unwrap();left-=1;
+            }}
+            write(&mut w,&Wire::Bye).await.unwrap();
+            while read(&mut r).await.is_ok(){}
+        }).await;
+        dropped(end);
+        let got:Vec<Room>=events.into_iter().filter_map(|e|if let Event::Room(r)=e{Some(r)}else{None}).collect();
+        assert_eq!(got.iter().map(|r|r.revision).collect::<Vec<_>>(),rooms.iter().map(|r|r.revision).collect::<Vec<_>>());
+        assert!(got.iter().all(|r|r.mods==list));
+    }
+    /// An honest host trying things: other mods, more, none, and the first ones again.
+    #[test]
+    fn a_host_changing_its_mods_several_times_is_followed(){
+        let (host,invite)=Seat::host();
+        let mut seats=[host,Seat::join(&invite,"Guest")];
+        play(&mut seats,3,30,"the room",|s|s[1].room().is_some()&&s[0].room().is_some_and(|r|r.players.len()==2));
+        let (a,b,c)=(made_up("first",60_000),made_up("second",900_000),made_up("third",30_000));
+        for list in [vec![a.clone()],vec![b.clone()],vec![a.clone(),b,c.clone()],vec![],vec![c]]{
+            seats[0].send(Command::Mods(list.clone()));
+            play(&mut seats,3,30,"the new mods",|s|same(&s[1],&list));
+        }
+        // (The seats ready up when the room changes.)
+        let last=[a];seats[0].send(Command::Mods(last.to_vec()));
+        play(&mut seats,2,60,"the match",|s|same(&s[1],&last)&&s.iter().all(|p|p.frames()>=20));
     }
     #[test]
     fn a_connection_lost_half_way_is_said(){
