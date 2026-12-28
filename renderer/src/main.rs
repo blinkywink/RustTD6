@@ -3501,7 +3501,7 @@ const VINE_END_FRAMES: i32 = 23;
             // (Test: RRBTD6_AUTOTEST + RRBTD6_COOP_TEST_REFUSED=<frame>: the match stops there as a
             // closed seat would stop it, for the Disconnected popup.)
             let refused=autotest.is_some()&&std::env::var("RRBTD6_COOP_TEST_REFUSED").ok().and_then(|v|v.parse::<u32>().ok()).is_some_and(|f|frames==f);
-            if let Err(error)=runtime.update(&mut game,&mut front,get_frame_time()).and_then(|r|if refused{Err("Your co-op position was closed in your last game, unable to rejoin.".to_owned())}else{Ok(r)}){
+            if let Err(error)=runtime.caught(&mut game,|r,g|r.update(g,&mut front,get_frame_time())).and_then(|r|if refused{Err("Your co-op position was closed in your last game, unable to rejoin.".to_owned())}else{Ok(r)}){
                 // (Out of the match without leaving it: no goodbye, the ticket kept for Rejoin.)
                 // (A closed seat can't be rejoined: its ticket goes, and the popup gives the reason.)
                 if rrbtd6_coop::seat_closed(&error){frontend::FrontEnd::coop_forget_rejoin(&root);}
