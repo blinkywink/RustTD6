@@ -721,7 +721,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                                 }
                                 // A listed picture this host doesn't have yet (its owner's still on the way): empty, ask again later.
                                 else if pictured{let _=peer.tx.try_send(Wire::AssetChunk{digest,offset:0,data:String::new()});}
-                                else{let _=peer.tx.try_send(Wire::Reject("That mod file isn't in this room".into()));}
+                                else if listed{let _=peer.tx.try_send(Wire::Reject("The host doesn't have one of the room's mod files any more. Ask them to pick the mods again.".into()));}
+                                // (Any other was asked for before the host changed the mods: the new room is on its way.)
                             },
                             // A guest's custom picture, answering this host's request.
                             Wire::AssetChunk{digest,offset,data}=>{
@@ -1212,6 +1213,14 @@ impl Fetch{
     /// Adds room files to download (each once).
     fn add(&mut self,files:Vec<AssetFile>,room:&Room){
         for f in files{if room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!self.queue.iter().any(|q|q.digest==f.digest)&&!self.active.as_ref().is_some_and(|a|a.file.digest==f.digest){self.total=self.total.saturating_add(f.size);self.queue.push(f);}}
+    }
+    /// The host changed the room's mods: files no longer in it aren't waited for.
+    fn keep(&mut self,room:&Room){
+        let listed=|f:&AssetFile|room.mods.iter().flat_map(|m|m.files()).any(|g|g==f);
+        let gone=|f:&AssetFile,total:&mut u64|{let gone=!listed(f);if gone{*total=total.saturating_sub(f.size);}gone};
+        let total=&mut self.total;
+        self.queue.retain(|f|!gone(f,total));
+        if self.active.as_ref().is_some_and(|a|gone(&a.file,total)){self.active=None;}
     }
     /// Builds the next chunk requests (up to four outstanding, at most 8 requests per 250 ms window).
     fn requests(&mut self)->Vec<Wire>{
@@ -1838,7 +1847,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
         message=inbox.recv()=>{heard=Instant::now();match message{
             Some(Wire::Room(room))=>{
                 if st.prepared||!room.valid()||room.revision<st.room.revision{return Err("Invalid room update".into());}
-                st.room=room.clone();emit(events,Event::Room(room));
+                st.room=room.clone();fetch.keep(&room);emit(events,Event::Room(room));
             },
             // (The match's own start again, after a rebase's rejoin from frame 1: nothing new.)
             Some(Wire::Prepare(setup)) if st.prepared&&st.start.as_ref()==Some(&setup)=>{},
@@ -1973,6 +1982,8 @@ mod tests{
         /// kept meanwhile, and the frames of the states loaded. A host's answer to the request: how many
         /// bytes its state has, and 1 for one that is another game's.
         waits:bool,kept:Vec<Frame>,states:Vec<u64>,state_size:usize,state_wrong:bool,
+        /// The files it has downloaded (their digests).
+        fetched:Vec<String>,
     }
     impl Seat{
         fn new(client:Client,first_host:bool)->Self{Self{client:Some(client),first_host,hosting:first_host,..Self::new_empty()}}
@@ -1981,7 +1992,7 @@ mod tests{
             let first_host=false;
             Self{client:None,first_host,rejoined:false,hosting:first_host,slot:0,loaded:[7;32],mods:false,frames:0,digest:[7;32],ticket:None,room:None,prepared:None,running:false,
                 set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None,
-                lie:None,lying:false,resyncs:Vec::new(),downloaded:0,burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
+                lie:None,lying:false,resyncs:Vec::new(),downloaded:0,fetched:Vec::new(),burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
         }
         /// The process dies: no goodbye.
         pub(super) fn client_gone(&mut self){self.client.take().unwrap().suspend();}
@@ -2017,6 +2028,7 @@ mod tests{
             let Some(client)=&self.client else{return};
             for event in client.poll().collect::<Vec<_>>(){match event{
                 Event::AssetProgress{done,..}=>self.downloaded=done,
+                Event::Asset{digest,..}=>self.fetched.push(digest),
                 Event::Joined{slot}=>self.slot=slot,
                 Event::Room(room)=>{
                     if self.first_host&&!self.started{
@@ -2161,6 +2173,36 @@ mod tests{
             play(&mut seats,2,10,"the host hearing of it",|s|s[0].ended.is_some());
             assert!(seats[0].ended.as_ref().unwrap().contains("tried to join"),"{:?}",seats[0].ended);
         }
+    }
+
+    /// The host picks other mods while a guest downloads the first ones: the guest was told "That mod file isn't
+    /// in this room", which put it out of the room.
+    #[test]
+    fn the_host_changing_the_mods_during_a_download_keeps_the_guest_in_the_room(){
+        let art=|id:&str,files:u8|{
+            let mut store=AssetStore::new();
+            let listed=(0..files).map(|n|{
+                let bytes:Vec<u8>=(0..400_000u32).map(|k|(k>>(k%3*8)) as u8^n^id.len() as u8).collect();
+                let digest=blake3::hash(&bytes).to_hex().to_string();store.insert(digest.clone(),Arc::new(bytes));
+                AssetFile{path:format!("assets/a/{n}.bin"),size:400_000,digest}
+            }).collect();
+            (ModPackage::with_assets(format!(r#"{{"api_version":1,"id":"{id}","name":"Made up","version":"1"}}"#),listed).unwrap(),store)
+        };
+        let ((first,first_files),(second,second_files))=(art("first",8),art("second",2));
+        let (mut host,invite)=Seat::host();host.first_host=false;
+        let mut seats=[host,Seat::join(&invite,"Guest")];
+        let picks=|seats:&mut [Seat],m:&ModPackage,store:AssetStore|{
+            seats[0].send(Command::Assets(store));seats[0].send(Command::Mods(vec![m.clone()]));
+            play(seats,9,20,"the mods",|s|s[1].room.as_ref().is_some_and(|r|r.mods.first()==Some(m)));
+            seats[1].send(Command::Fetch(m.assets.clone()));
+        };
+        picks(&mut seats,&first,first_files);
+        play(&mut seats,9,20,"some of it",|s|s[1].downloaded>400_000);
+        let had=seats[1].downloaded;
+        picks(&mut seats,&second,second_files);
+        // (Before a file no longer sent is given up, ASSET_STALL.)
+        play(&mut seats,9,8,"the other mods",|s|s[1].ended.is_some()||s[1].fetched.iter().filter(|d|second.assets.iter().any(|a|a.digest==**d)).count()==2);
+        assert_eq!(seats[1].ended,None);assert!(had<3_200_000,"the first download was under way");
     }
 
     /// A player one protocol version behind (VERSION 33 here means a 32 peer), on an older release:
