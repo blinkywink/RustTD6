@@ -22,7 +22,7 @@ real picture exists so far.
 | Victory | 2026-12-23 (uip2, rewards page) | 2026-12-23 | stats page and summary (END_REOPEN) match; the empty Rewards box now shown as in VictoryScreen.Open |
 | Defeat | 2026-12-23 (uip2) | 2026-12-23 | matches with END_LEAKS=Red:1,Ceramic:104; Continue $200 vs Free is the profile (free continue used) |
 | Round-end cash | none | no | - |
-| Boss victory (BossVictoryUI) | 2026-12-22 | 2026-12-22 | none seen (title, card, god-ray, Next) |
+| Boss victory (BossVictoryUI) | 2026-12-27 (event mode: Phayze, Phayze elite, Lych) | 2026-12-27 | title, card, portraits match; a won challenge has the BossChallenge skull panel and no loot (BossVictoryScreen.Open, isEventMode off; from the code, no real picture of it); an event game's Rewards box is left out (DEVIATIONS) |
 | Boss defeat (BossDefeatUI) | 2026-12-22 (5 s: title only) | 2026-12-23 | title matches; card / buttons not in the real 5 s frame. Round, price and Retry From Round were the prefab defaults until 84a28f93c; a co-op boss loss opens it too |
 | Co-op victory, co-op boss victory | none | no | ours drawn by autotest only (`RRBTD6_MENU=coop_victory`, `RRBTD6_COOP_ME`, `RRBTD6_COOP_NAME`, `RRBTD6_END_REOPEN` for the freeplay page): a 30-letter name breaks at the character as TMP does (fixed 2026-12-23) |
 | Settings (+ sub-pages) | 2026-12-22 (main page) | no | - |

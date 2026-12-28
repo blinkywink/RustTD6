@@ -12,7 +12,7 @@ Sub, Buccaneer; bosses = bosses, Spike Factory, Farm.
 | Recording | pos | state | bloon | What is known | Suspected owner |
 |---|---|---|---|---|---|
 | blastapopoulos_elite_t2 | 1904 | 1907 | 2082 | 1904 the game's Overheat comes 1 to 3 frames before ours; tried and parked, open-issues.md (3083) | bosses (parked) |
-| blastapopoulos_t2 | 3698 | 4407 | 4407 | Etienne's drones after the boss's stun (earlier note); not followed further | heroes |
+| blastapopoulos_t2 | 3698 | 4407 | 4407 | 3698 P-UCAVCOPYRANGE (his level 20 UCAV had + 3 range twice), replay pending; 4407 a Green popped a frame later in ours, not looked at | bosses |
 | blastapopoulos_t3 | 4931 | - | - | 4931 one float step in a shot's place (6.082751 / 6.0827513), 110 frames; looks like lych_t5's kind, shooter not checked | bosses |
 | blastapopoulos_t4 | 125 | 1104 | 1104 | 125 parked in open-issues.md | modes (parked) |
 | blastapopoulos_elite_t5 | 4331 | 4331 | - | 4331 a shot the Ace's Carpet Bomb ends or leaves (projectile pool order), parked in open-issues.md; the cash at 1888 is P-SYPHON (off) | bosses (parked) |
@@ -23,7 +23,7 @@ Sub, Buccaneer; bosses = bosses, Spike Factory, Farm.
 | dreadbloon_elite_t4 | 2697 | 2697 | 2697 | 2697 a new Purple popped by Carpet of Spikes in the frame it is made; one sample, parked in open-issues.md | bosses (parked) |
 | lych_elite_t5 | 3901 | 3621 | 3901 | 3621 state, 3901 the rest; not followed (the earlier note, Sauda's Sword Charge at 976, is solved or no longer first) | open |
 | vortex_elite_t1 | 2813 | 2961 | 2961 | 2813 Obyn; suspected: his late level lists at the end of the attack pass. Not tested | heroes |
-| vortex_elite_t3 | 4900 | - | - | 4900, the only frame: a Super Monkey 2-0-5's shot lives 37 frames, ours 36: the Skywarden's + 3 range must stand before Thunder Charge's speed in the mutator list. Tried: Biohack, Tower.OnPlace, the supporter's suspension. Next: the real list (TM lines, recording queued 2026-12-27); open-issues.md | bosses |
+| vortex_elite_t3 | - | - | - | matches since P-CAMOSLOT (2026-12-27) | done |
 | lych_t5 | 1752 | - | - | 1752 one float step in a Sentry's shot angle, by Sentry (r, or tower + (r - tower)). Tried: P-ATAN2F, quarter and whole turns, the last throw's angle; open-issues.md | bosses |
 | vortex_t4 | 3718 | 4575 | 4575 | 3718 Silas. Tried: his Ice Wall list at 4175 (parked, next DBGSIGPARTS 4174 / 4175); open-issues.md | knowledge (parked) |
 | vortex_t5 | 2772 | 2773 | 2777 | 2772 a Sentry's pulse; P-SENTRYPULSE is off by default | bosses |

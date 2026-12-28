@@ -1,0 +1,474 @@
+//! The army-war example mod (tools/mod_examples/army-war) on made-up data: it loads, every squad stands,
+//! upgrades and sells, and the balance run measures how far simple strategies get with it.
+use super::army_tests::{add_hero, data, def, game_of, tower};
+use super::*;
+use serde_json::{Value, json};
+
+/// The example's squads and how many stand in each by its Bigger path.
+const SQUADS: [(&str, [usize; 6]); 7] = [
+    ("army-war-infantry", [12, 15, 16, 17, 19, 20]), ("army-war-artillery", [8, 9, 11, 12, 14, 16]), ("army-war-air-force", [5, 6, 8, 9, 11, 12]),
+    ("army-war-navy", [7, 9, 10, 12, 13, 15]), ("army-war-mages", [10, 12, 13, 15, 17, 19]), ("army-war-city", [5, 6, 7, 9, 10, 12]),
+    ("army-war-lucky-dip", [14, 16, 18, 20, 22, 24]),
+];
+/// Made-up data with every tower the example mod's squads are made of.
+fn made_up() -> Value {
+    let mut d = data();
+    for (id, cost, kind, set) in [("MonkeyAce", 800, "wide", 2), ("HeliPilot", 1500, "straight", 2), ("MonkeySub", 325, "straight", 2), ("MonkeyBuccaneer", 500, "wide", 2),
+        ("WizardMonkey", 375, "wide", 4), ("Druid", 400, "straight", 4), ("IceMonkey", 500, "splash", 1), ("MonkeyVillage", 1200, "", 8), ("Alchemist", 550, "splash", 4), ("BananaFarm", 1250, "", 8), ("NinjaMonkey", 400, "straight", 4), ("SniperMonkey", 350, "straight", 2), ("TackShooter", 260, "wide", 1),
+        ("Skywarden", 205, "straight", 2), ("Mermonkey", 300, "straight", 4), ("EngineerMonkey", 350, "straight", 8), ("SpikeFactory", 1000, "", 8)] {
+        tower(&mut d, id, cost, kind, set);
+    }
+    for id in ["MonkeySub", "MonkeyBuccaneer"] { d["towers"][id]["areas"] = json!([1]); }
+    d["towers"]["Mermonkey"]["areas"] = json!([1, 2]);
+    for (_, t) in d["tower_tiers"]["MonkeyVillage"]["tiers"].as_object_mut().unwrap() {
+        t["range"] = json!(40);
+        t["supports"] = json!([{"id": "Drums", "kind": "rate", "mult": 0.85, "add": 0.0, "global": false, "self": false, "stacks": 1}]);
+    }
+    for id in ["Bloonarius1", "Lych1", "Vortex2", "Blastapopoulos3", "Phayze4", "Bloonarius5"] {
+        d["bloons"][id] = json!({"speed": 1.0, "maxHealth": 1000, "radius": 30, "leakDamage": 0, "layer_number": 1, "isMoab": true, "isBoss": true, "children": []});
+    }
+    d["map"]["areas"] = json!([{"type": 1, "id": 1, "points": [[-150, 78], [-20, 78], [-20, 114], [-150, 114]]}]);
+    d["shop"] = d["towers"].as_object().unwrap().iter().map(|(k, v)| json!({"id": k, "cost": v["cost"], "set": 1, "hero": false, "icon": null})).collect();
+    add_hero(&mut d);
+    d
+}
+/// That with the example mod (tools/mod_examples/army-war) on.
+fn army_war() -> Value {
+    serde_json::from_str(&with_army_war(&made_up().to_string(), "")).unwrap()
+}
+/// Game data with the example mod on, some of its settings changed ("squad_price=150,map_size=3").
+fn with_army_war(game: &str, settings: &str) -> String {
+    // (ARMY_MANIFEST: another mod.json, for trying numbers without building this again.)
+    if let Ok(v) = std::env::var("ARMY_MANIFEST") { return with_manifest(game, settings, &std::fs::read(v).unwrap()); }
+    with_manifest(game, settings, include_bytes!("../../../tools/mod_examples/army-war/mod.json"))
+}
+fn with_manifest(game: &str, settings: &str, manifest: &[u8]) -> String {
+    let m = crate::modding::Manifest::parse(manifest).unwrap();
+    let mut values = m.default_values();
+    for (name, v) in settings.split(',').filter_map(|s| s.split_once('=')) { values.insert(name.trim().into(), v.trim().parse().unwrap()); }
+    crate::modding::content::compile(game, &[&m.with_settings(&values).unwrap()]).unwrap()
+}
+
+/// Two players: a squad is its buyer's (the price theirs, its members' pops theirs, the other
+/// can't upgrade or sell it), and stays so through a state saved and loaded.
+#[test]
+fn a_squad_is_its_buyers() {
+    use crate::coop_game::Replica;
+    use rrbtd6_coop::{Action, Frame, Input};
+    let mut g = game_of(army_war());
+    g.cash = 2e9;
+    let mut r = Replica::new(vec![0, 1]).unwrap();
+    r.prepare(&mut g).unwrap();
+    let at = [400.0, 300.0];
+    let at = (0..400).map(|k| [at[0] + (k % 20) as f32 * 40.0, at[1] + (k / 20) as f32 * 40.0]).find(|&p| {
+        let def = g.tower_defs.iter().position(|(id, _)| id == "army-war-infantry").unwrap();
+        g.can_place(def, p)
+    }).expect("room for a squad");
+    let (mut frame, mut sent) = (0u64, [0u64; 2]);
+    let mut act = |g: &mut crate::game::Game, r: &mut Replica, slot: u8, action: Action| {
+        frame += 1;
+        sent[slot as usize] += 1;
+        r.apply(g, &Frame { number: frame, actions: vec![Input { slot, sequence: sent[slot as usize], action }] }).unwrap()
+    };
+    let money = |g: &crate::game::Game| g.coop_wallets.as_ref().unwrap().balances;
+    let before = money(&g);
+    assert_eq!(act(&mut g, &mut r, 1, Action::Place { kind: "army-war-infantry".into(), at }), vec![true]);
+    let id = g.towers.iter().find(|t| t.sub.is_none()).unwrap().id;
+    let paid = before[1] - money(&g)[1];
+    assert!(paid > 0.0 && money(&g)[0] == before[0], "the buyer pays alone: {paid}");
+    assert!(g.squad_members(id).count() > 1);
+    for m in g.squad_members(id).collect::<Vec<_>>() {
+        assert_eq!(g.mod_tower_player(g.towers[m].id), 1, "a member is its squad's owner's");
+    }
+    assert_eq!(act(&mut g, &mut r, 0, Action::Upgrade { tower: id, path: 0 }), vec![false], "not the other player's to upgrade");
+    assert_eq!(act(&mut g, &mut r, 0, Action::Sell { tower: id }), vec![false], "nor to sell");
+    assert_eq!(act(&mut g, &mut r, 1, Action::Upgrade { tower: id, path: 0 }), vec![true]);
+    let (zero, one) = (money(&g)[0], money(&g)[1]);
+    assert_eq!(act(&mut g, &mut r, 1, Action::Sell { tower: id }), vec![true]);
+    assert!(money(&g)[1] > one && money(&g)[0] == zero, "the refund is the owner's");
+    assert_eq!(g.towers.len(), 0, "the whole squad goes");
+    // A leaver's squad passes to who stays, its members with it; the match still counts two.
+    assert_eq!(act(&mut g, &mut r, 1, Action::Place { kind: "army-war-infantry".into(), at }), vec![true]);
+    let id = g.towers.iter().find(|t| t.sub.is_none()).unwrap().id;
+    assert_eq!(act(&mut g, &mut r, 1, Action::Leave), vec![true]);
+    for m in g.squad_members(id).collect::<Vec<_>>() {
+        assert_eq!(g.mod_tower_player(g.towers[m].id), 0);
+    }
+    assert_eq!(act(&mut g, &mut r, 0, Action::Sell { tower: id }), vec![true]);
+    assert_eq!(g.match_players(), 2);
+}
+
+/// The mod as a co-op room takes it: within the room's limits.
+#[test]
+fn a_room_takes_army_war() {
+    let dir = std::env::temp_dir().join(format!("rrbtd6-army-room-{}", std::process::id()));
+    let folder = dir.join("mods").join("army-war");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mod.json"), include_str!("../../../tools/mod_examples/army-war/mod.json")).unwrap();
+    // (A room's mods are checked against the host's game data.)
+    std::fs::create_dir_all(dir.join("local_extracted").join("game")).unwrap();
+    std::fs::write(dir.join("local_extracted").join("game").join("game.json"), made_up().to_string()).unwrap();
+    let packages = crate::modding::room_packages(&dir.join("local_extracted"), &["army-war".to_owned()]);
+    std::fs::remove_dir_all(&dir).ok();
+    let packages = packages.unwrap();
+    assert_eq!(packages.len(), 1);
+    rrbtd6_coop::mods::validate(&packages).unwrap();
+}
+
+/// The example mod, as its folder has it, on made-up data that has every tower it names: it loads,
+/// each squad stands and upgrades to the top of each path, and it plays rounds.
+#[test]
+fn the_army_war_example_plays() {
+    let mut g = game_of(army_war());
+    assert_eq!(world::scale(), 4.0);
+    assert_eq!(g.shop.iter().map(|s| s.id.as_str()).take(8).collect::<Vec<_>>(), [&["Quincy"], &SQUADS.map(|s| s.0)[..]].concat());
+    assert!(g.shop[8..].iter().any(|s| s.id == "DartMonkey" && s.cost == 200.0), "the single towers stay below at their own price");
+    g.cash = 1e9;
+    // (The hero, at a fifth of its price: two hundred per cent, shared by ten.)
+    let hero = def(&g, "Quincy");
+    assert_eq!(g.tower_defs[hero].1.cost as f64, 110.0);
+    assert!(g.place(hero, [560.0, 420.0]));
+    let hero = g.towers[0].id;
+    g.step();
+    assert!(g.upgrade(0, 0));
+    g.sell(g.towers.iter().position(|t| t.id == hero).unwrap());
+    g.step();
+    let mut names = Vec::new();
+    for (k, (id, crowd)) in SQUADS.iter().enumerate() {
+        let i = def(&g, id);
+        for path in 0..3 {
+            // (Boats and subs only stand on the made-up map's lake.)
+            let at = if *id == "army-war-navy" { [-470.0 + 120.0 * path as f32, 380.0] } else { [-450.0 + 150.0 * k as f32, 220.0 - 120.0 * path as f32] };
+            let at = (0..200).map(|n| [at[0] + (n % 20) as f32 * 6.0, at[1] - (n / 20) as f32 * 6.0]).find(|&p| g.can_place(i, p)).unwrap_or_else(|| panic!("no room for {id}"));
+            assert!(g.place(i, at), "{id}");
+            if *id == "army-war-navy" { assert!(!g.can_place(i, [-590.0, 380.0]), "half of it would stand ashore"); }
+            let id = g.towers.iter().rev().find(|t| t.sub.is_none()).unwrap().id;
+            g.step();
+            let count = |g: &Game| g.squad_members(id).count();
+            assert_eq!(count(&g), crowd[0], "{}", names.len());
+            for tier in 1..=5 {
+                let t = g.towers.iter().position(|t| t.id == id).unwrap();
+                let (name, cost) = g.next_upgrade(t, path).expect("an upgrade");
+                assert!(cost > 0.0, "{name} costs {cost}");
+                let anchor = g.towers[t].id;
+                let stood = |g: &Game| g.squad_members(anchor).map(|m| g.towers[m].pos.map(f32::to_bits)).collect::<std::collections::BTreeSet<_>>();
+                let before = stood(&g);
+                assert!(g.upgrade(t, path), "{name}");
+                names.push(name);
+                g.step();
+                // (An upgrade moves nobody.)
+                // (But those the upgrade takes away: some special units replace two.)
+                let now = stood(&g);
+                assert!(before.difference(&now).count() <= before.len().saturating_sub(now.len()), "{anchor} {path} {tier}");
+                if path == 0 { assert_eq!(count(&g), crowd[tier]); } else { assert!(count(&g) >= crowd[0]); }
+            }
+            let t = g.towers.iter().position(|t| t.id == id).unwrap();
+            g.sell(t);
+            g.step();
+            assert!(g.towers.is_empty());
+        }
+    }
+    assert_eq!(names.len(), 105);
+    // A lucky dip is another mix each time, the same for the hand and the placed one, and most of it stays through an upgrade.
+    let i = def(&g, "army-war-lucky-dip");
+    let mix = |g: &Game, id: u64| g.squad_members(id).map(|m| g.towers[m].def).collect::<Vec<_>>();
+    let mut seen = Vec::new();
+    for k in 0..3 {
+        let at = [-450.0 + 150.0 * k as f32, 220.0];
+        let hand: Vec<usize> = g.in_hand(i, at).iter().map(|m| m.0).collect();
+        assert!(g.place(i, at));
+        g.step();
+        let id = g.towers.iter().rev().find(|t| t.sub.is_none()).unwrap().id;
+        assert_eq!(mix(&g, id), hand);
+        seen.push(hand);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2]);
+}
+
+/// A saved game brings every member of a squad back where it stood, upgraded in any order.
+#[test]
+fn a_saved_squad_stands_as_it_did() {
+    let mut g = game_of(army_war());
+    g.cash = 1e9;
+    let i = def(&g, "army-war-infantry");
+    assert!(g.place(i, [-200.0, 220.0]));
+    g.step();
+    for path in [0, 1, 0, 0, 2] { let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap(); assert!(g.upgrade(t, path)); g.step(); }
+    let stood = |g: &Game| g.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| s.spec.squad)).map(|t| (t.def, t.pos.map(f32::to_bits))).collect::<std::collections::BTreeSet<_>>();
+    let was = stood(&g);
+    let save: crate::game::squads::SquadsSave = serde_json::from_str(&serde_json::to_string(&g.squads_save().unwrap()).unwrap()).unwrap();
+    let mut h = game_of(army_war());
+    h.cash = 1e9;
+    assert!(h.place(i, [-200.0, 220.0]));
+    for path in [2, 0, 0, 0, 1] { assert!(h.upgrade(0, path)); }
+    h.towers[0].id = g.towers.iter().find(|t| t.sub.is_none()).unwrap().id;
+    h.next_id = g.next_id;
+    h.squads_restore(&save);
+    h.step();
+    assert_eq!(stood(&h), was);
+}
+
+/// Army monkeys count for a Paragon: their tier 5s, and they leave their squad for it for good.
+#[test]
+fn a_paragon_takes_army_monkeys() {
+    let mut g = game_of(army_war());
+    g.cash = 1e12;
+    let i = def(&g, "army-war-infantry");
+    assert!(g.place(i, [-200.0, 220.0]));
+    g.step();
+    for _ in 0..5 { let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap(); assert!(g.upgrade(t, 1)); g.step(); }
+    let dart = def(&g, "DartMonkey");
+    let darts = |g: &Game| g.towers.iter().filter(|t| t.def == dart && t.sub.is_some()).count();
+    assert!(darts(&g) > 0);
+    let squad = g.paragon_sacrifices(dart).len();
+    assert_eq!(squad, darts(&g));
+    // Those that leave don't come back with the next upgrade.
+    let gone: Vec<u64> = g.paragon_sacrifices(dart).into_iter().map(|o| g.towers[o].id).collect();
+    g.squads_lose(&gone);
+    g.towers.retain(|t| !gone.contains(&t.id));
+    let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap();
+    assert!(g.upgrade(t, 0));
+    g.step();
+    // (Only those the upgrade brought in.)
+    assert!(darts(&g) < squad);
+}
+
+/// How far a simple player gets: buys `towers` in turn at good spots by the track, then two upgrades a
+/// tower in `paths` order, whenever the next thing is affordable. Rounds are sent back to back.
+/// Returns the round it fell in (or `last`), and the slowest step in milliseconds.
+fn play(d: Value, towers: &[&str], paths: [usize; 3], last: usize) -> (usize, f64, usize, f64) {
+    let mut g = game_of(d);
+    let defs: Vec<usize> = towers.iter().map(|t| def(&g, t)).collect();
+    // Where the most track is in reach: the squares of a grid, best first.
+    let spots = |g: &Game, def: usize| {
+        let reach = g.tower_defs[def].1.range.min(120.0 * world::scale());
+        let track: Vec<[f32; 2]> = { let t = &g.tracks[g.tracks.len() / 2]; (0..(t.length() / 8.0) as usize).map(|k| t.pos(k as f32 * 8.0)).collect() };
+        let mut v: Vec<(usize, [f32; 2])> = Vec::new();
+        for i in 0..64 {
+            for j in 0..48 {
+                let p = [(i as f32 / 63.0 - 0.5) * 1.9 * world::x(), (j as f32 / 47.0 - 0.5) * 1.9 * world::z()];
+                let near = track.iter().filter(|q| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) < reach * reach).count();
+                if near > 0 { v.push((near, p)); }
+            }
+        }
+        v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1[0].total_cmp(&b.1[0])).then(a.1[1].total_cmp(&b.1[1])));
+        v
+    };
+    let spots: Vec<Vec<(usize, [f32; 2])>> = defs.iter().map(|&d| spots(&g, d)).collect();
+    let (mut bought, mut upgrades, mut slowest) = (0usize, 0usize, 0.0f64);
+    let mut steps = 0u64;
+    while (g.round as usize) < last && !g.game_over {
+        if !g.round_active { g.start_round(); }
+        if steps % 30 == 0 {
+            // (Up to three purchases at a time.)
+            for _ in 0..3 {
+                let mine: Vec<usize> = (0..g.towers.len()).filter(|&t| g.towers[t].sub.is_none()).collect();
+                let next = (upgrades < bought * 2).then(|| {
+                    let mut c: Vec<(u32, usize, usize)> = mine.iter().filter_map(|&t| paths.iter().find(|&&p| g.next_upgrade(t, p).is_some())
+                        .map(|&p| (g.towers[t].tiers.iter().map(|&x| x as u32).sum(), t, p))).collect();
+                    c.sort();
+                    c.first().copied()
+                }).flatten();
+                if let Some((_, t, p)) = next {
+                    if !g.upgrade(t, p) { break; }
+                    upgrades += 1;
+                } else {
+                    let k = bought % defs.len();
+                    if g.cash < g.tower_defs[defs[k]].1.cost as f64 { break; }
+                    let Some(&(_, at)) = spots[k].iter().find(|s| g.can_place(defs[k], s.1)) else { upgrades = 0; break };
+                    if !g.place(defs[k], at) { break; }
+                    bought += 1;
+                }
+            }
+        }
+        let t = std::time::Instant::now();
+        g.step();
+        slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+        g.sfx.clear();
+        g.place_fx.clear();
+        g.removed.clear();
+        steps += 1;
+        if steps > 1_500_000 { break; }
+    }
+    (g.round as usize, g.lives / if world::scale() > 1.0 { 20.0 } else { 1.0 }, g.towers.len(), slowest)
+}
+
+/// The balance run: what simple strategies reach in the normal game and in the army war, on the same
+/// data. With the game's data on this computer it plays the real towers and rounds, else made-up
+/// ones, which only show whether the mode as a whole is easier or harder than the game it is made from.
+#[test]
+#[ignore = "minutes long; cargo test --profile game army_balance -- --ignored --nocapture"]
+fn army_balance() {
+    let real = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).ok();
+    let rounds = std::env::var("ARMY_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    // (The mod's settings for the run: ARMY_SET="squad_price=150,map_size=3".)
+    let settings = std::env::var("ARMY_SET").unwrap_or_default();
+    let only = std::env::var("ARMY_ONLY").unwrap_or_default();
+    let plain = real.clone().unwrap_or_else(|| made_up().to_string());
+    let mut army = with_army_war(&plain, &settings);
+    // (ARMY_MANIFEST: another mod.json, for trying numbers without building this again.)
+    if let Ok(v) = std::env::var("ARMY_MANIFEST") { army = with_manifest(&plain, &settings, &std::fs::read(v).unwrap()); }
+    eprintln!("BALANCE on {} data, {rounds} rounds {settings}", if real.is_some() { "the game's" } else { "made-up" });
+    let plans: [(&str, &[&str], &[&str], [usize; 3]); 11] = [
+        ("infantry, stronger first", &["DartMonkey", "BoomerangMonkey"], &["army-war-infantry"], [1, 0, 2]),
+        ("infantry, bigger first", &["DartMonkey", "BoomerangMonkey"], &["army-war-infantry"], [0, 1, 2]),
+        ("artillery, stronger first", &["BombShooter", "MortarMonkey"], &["army-war-artillery"], [1, 0, 2]),
+        ("mages, stronger first", &["WizardMonkey", "Druid", "IceMonkey"], &["army-war-mages"], [1, 0, 2]),
+        ("infantry and artillery", &["DartMonkey", "BombShooter", "BoomerangMonkey"], &["army-war-infantry", "army-war-artillery"], [1, 0, 2]),
+        ("air force, stronger first", &["MonkeyAce", "HeliPilot"], &["army-war-air-force"], [1, 0, 2]),
+        ("city, stronger first", &["SpikeFactory", "EngineerMonkey"], &["army-war-city"], [1, 0, 2]),
+        ("lucky dip, stronger first", &["DartMonkey", "BombShooter", "WizardMonkey"], &["army-war-lucky-dip"], [1, 0, 2]),
+        ("infantry and air force", &["DartMonkey", "MonkeyAce"], &["army-war-infantry", "army-war-air-force"], [1, 0, 2]),
+        ("infantry and mages", &["DartMonkey", "WizardMonkey"], &["army-war-infantry", "army-war-mages"], [1, 0, 2]),
+        ("a bit of everything", &["DartMonkey", "BombShooter", "WizardMonkey", "MonkeyVillage", "MonkeyAce"],
+            &["army-war-infantry", "army-war-artillery", "army-war-mages", "army-war-city", "army-war-air-force"], [1, 0, 2]),
+    ];
+    std::thread::scope(|s| {
+        for (name, one, many, paths) in plans.iter().filter(|p| p.0.contains(&only)) {
+            let (plain, army) = (&plain, &army);
+            s.spawn(move || {
+                let normal = [2, 0, 1];
+                let a = if std::env::var("ARMY_NORMAL").is_ok_and(|v| v == "0") { (0, 0.0, 0, 0.0) } else { play(serde_json::from_str(plain).unwrap(), one, normal, rounds) };
+                let b = play(serde_json::from_str(army).unwrap(), many, *paths, rounds);
+                eprintln!("BALANCE {name}: normal game round {} ({:.0} lives, {} towers); army war round {} ({:.0} lives' worth, {} monkeys, slowest step {:.1} ms)", a.0, a.1, a.2, b.0, b.1, b.2, b.3);
+            });
+        }
+    });
+}
+
+/// With the game's data on this computer: every squad in every state has ground between its members, and each round
+/// boss walks in, takes its hits and lets the round end.
+#[test]
+#[ignore = "needs the game's data; cargo test --profile game army_on_real -- --ignored --nocapture"]
+fn army_on_real_data() {
+    let real = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
+    let army: Value = serde_json::from_str(&with_army_war(&real, "")).unwrap();
+    let g = game_of(army.clone());
+    let mut tight = Vec::new();
+    for (id, _) in SQUADS {
+        let squad = g.tower_tiers[def(&g, id)].as_ref().unwrap().squad.clone().unwrap();
+        for key in squad.costs.keys() {
+            let b = key.as_bytes();
+            let t = [b[0] - b'0', b[1] - b'0', b[2] - b'0'];
+            for look in 0..8u64 {
+                let v = squad.line_up(t, look.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let r: Vec<f32> = v.iter().map(|m| g.tower_defs[def(&g, m.tower)].1.radius).collect();
+                let least = (0..v.len()).flat_map(|i| (0..i).map(move |j| (i, j)))
+                    .map(|(i, j)| ((v[i].at[0] - v[j].at[0]).powi(2) + (v[i].at[1] - v[j].at[1]).powi(2)).sqrt() - r[i] - r[j]).fold(f32::INFINITY, f32::min);
+                tight.push((least, id, key.clone(), v.len()));
+            }
+        }
+    }
+    tight.sort_by(|a, b| a.0.total_cmp(&b.0));
+    eprintln!("ARMY least ground between two: {:?}", &tight[..5]);
+    assert!(tight[0].0 > 0.0);
+    // (Bosses: alone in their round, a tower's worth of damage a second.)
+    let bosses: Vec<(usize, String)> = army["rounds"].as_array().unwrap().iter().enumerate().flat_map(|(r, v)| v.as_array().unwrap().iter()
+        .filter(|x| army["bloons"][x["bloon"].as_str().unwrap()]["isBoss"] == true).map(move |x| (r, x["bloon"].as_str().unwrap().to_owned()))).collect();
+    assert_eq!(bosses.len(), 6);
+    for (_, id) in bosses {
+        let mut d = army.clone();
+        d["rounds"][0] = json!([{"bloon": id, "count": 1, "start": 0.0, "duration": 0.0}]);
+        d["endless"] = json!(false);
+        let mut g = game_of(d);
+        g.start_round();
+        let (mut first, mut far) = (None, 0.0f32);
+        for _ in 0..60 * 60 { g.step(); if let Some(b) = g.bloons.first() { first.get_or_insert(b.dist); far = far.max(b.dist); } }
+        let b = &g.bloons[0];
+        eprintln!("ARMY {id}: health {} seen at {first:?}, a minute later {far} of {}", b.hp, g.tracks[b.path as usize].length());
+        assert!(far > first.unwrap() + 300.0);
+        while !g.bloons.is_empty() && !g.game_over { g.step(); }
+        assert!(g.game_over, "{id} got through and the game goes on");
+    }
+}
+
+/// The mod switched on and off again in one session: the game after it is the game before it.
+#[test]
+fn a_normal_game_after_army_war_is_as_before() {
+    let run = || {
+        let mut g = game_of(made_up());
+        g.cash = 1e6;
+        let i = def(&g, "NinjaMonkey");
+        assert!(g.place(i, [-20.0, 22.0]));
+        for _ in 0..600 { g.step(); }
+        (g.lives, g.cash, g.bloons.len(), g.towers.len(), world::scale())
+    };
+    let before = run();
+    let mut a = game_of(army_war());
+    a.step();
+    assert_eq!(world::scale(), 4.0);
+    drop(a);
+    assert_eq!(run(), before);
+    assert_eq!(before.4, 1.0);
+}
+
+/// A single-player match with squads is saved, written, opened and restored.
+#[test]
+fn a_match_with_squads_is_saved_and_loaded() {
+    use crate::saved_games;
+    let mut g = game_of(army_war());
+    g.cash = 2e9;
+    let def = g.tower_defs.iter().position(|(id, _)| id == "army-war-infantry").unwrap();
+    let mut squads = 0;
+    for k in 0..4000 {
+        if squads == 40 { break; }
+        let p = [200.0 + (k % 60) as f32 * 40.0, 200.0 + (k / 60) as f32 * 40.0];
+        if g.can_place(def, p) && g.place(def, p) { squads += 1; }
+    }
+    for _ in 0..30 { g.step(); }
+    let towers = g.towers.len();
+    assert!(squads > 3 && towers > squads * 2, "{squads} squads, {towers} towers");
+    let save = saved_games::snapshot(&g, "test", "Medium", None, "fp");
+    let root = crate::save_file::tests::folder("army");
+    let began = std::time::Instant::now();
+    saved_games::write_as(&root, "army", &save).unwrap();
+    let wrote = began.elapsed();
+    let back = saved_games::open(&root, "army").unwrap().unwrap();
+    println!("ARMY SAVE {squads} squads {towers} towers {} KiB written in {wrote:?}", std::fs::metadata(saved_games::dir(&root).join("army.json")).unwrap().len() / 1024);
+    let mut c = game_of(army_war());
+    saved_games::restore(&mut c, &back).unwrap();
+    println!("ARMY RESTORED {} towers", c.towers.len());
+    for _ in 0..30 { c.step(); }
+    assert_eq!(c.towers.len(), towers);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A boss in a mod's round (no boss event) gets the boss's 3D display and health bar, in the game and after its state is read back.
+#[test]
+fn a_boss_in_a_mods_round_has_its_model_and_bar() {
+    let root = std::env::temp_dir().join(format!("rrbtd6-wave-boss-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("game")).unwrap();
+    std::fs::write(root.join("game/bosses.json"), r#"{"Lych1": {"family": "Lych", "elite": false, "tier": 1, "model": "boss_lych1", "health": 1, "speed": 1.0, "radius": 30.0, "behaviors": []}}"#).unwrap();
+    let dressed = |rounds: Value| {
+        let mut made = made_up();
+        made["rounds"] = rounds;
+        let mut d: crate::data::GameData = serde_json::from_value(made).unwrap();
+        crate::boss_event::dress_wave_bosses(&root, &mut d);
+        let b = &d.bloons["Lych1"];
+        (b.model.clone(), b.bar.as_ref().map(|x| (x.family.clone(), x.tier)))
+    };
+    assert_eq!(dressed(json!([])), (None, None), "no round sends it");
+    assert_eq!(dressed(json!([[{"bloon": "Lych1", "count": 1, "start": 0.0, "duration": 0.0}]])), (Some("boss_lych1".into()), Some(("Lych".into(), 1))));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The bar is there for every boss alive (two here), also in a game that was saved and loaded.
+#[test]
+fn wave_bosses_have_their_bars_after_a_load() {
+    let mut d = made_up();
+    for (id, family) in [("Lych1", "Lych"), ("Bloonarius1", "Bloonarius")] {
+        d["bloons"][id]["bar"] = json!({"family": family, "elite": false, "tier": 1, "skulls": []});
+    }
+    let mut g = game_of(d.clone());
+    assert!(g.debug_spawn("Lych1", 1, 0.0) && g.debug_spawn("Bloonarius1", 1, 0.0));
+    g.step();
+    let shown = |g: &Game| g.wave_bosses().iter().map(|(hp, max, b)| (*hp, *max, b.family.clone())).collect::<Vec<_>>();
+    assert_eq!(shown(&g), [(1000, 1000, "Lych".to_owned()), (1000, 1000, "Bloonarius".to_owned())]);
+    let save = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+    let mut c = game_of(d);
+    crate::saved_games::restore(&mut c, &save).unwrap();
+    // (A save is a won round's end and holds no bloons: the bosses that come after it have their bars.)
+    assert!(c.debug_spawn("Lych1", 1, 0.0) && c.debug_spawn("Bloonarius1", 1, 0.0));
+    c.step();
+    assert_eq!(shown(&c), shown(&g));
+}

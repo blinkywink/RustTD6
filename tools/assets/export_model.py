@@ -527,6 +527,8 @@ vcolors = []
 # The outline of a prefab's opaque parts, in hull.bin (f32 per vertex: normal x y z in Unity world space, r g b, width in
 # world units); a part's "hull" is its first vertex there.
 vhulls = []
+# Parts with a translated shader have their outline too (Phayze's 3DMoabOutline): the boss screen's scenes.
+SHADED_HULLS = False
 
 
 def hull(mt, sh, colors, extras, af):
@@ -915,7 +917,7 @@ def add_renderer(r_obj, root_tr=None):
                 nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
                 extra["noff"] = sum(len(x) for x in vnormals)
                 vnormals.append(nrm[used].astype(np.float32))
-        elif MODE == "prefab" and h.m_Normals:
+        if MODE == "prefab" and h.m_Normals and ("shader_file" not in extra or SHADED_HULLS):
             vc = np.array(h.m_Colors, dtype=np.float64).reshape(-1, 4)[used] if h.m_Colors else np.ones((len(used), 4))
             past = [resolve(af, x) for x in r["m_Materials"][len(tris):]] if sub is tris[-1] else []
             hl = hull(mt, sh, vc, [x for x in past if x is not None and x.type.name == "Material"], af)

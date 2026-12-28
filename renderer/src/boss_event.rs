@@ -73,7 +73,7 @@ impl BossStart {
 
 /// The boss state of a match with this boss.
 pub fn set_up(root: &std::path::Path, b: &rrbtd6_coop::ChallengeBoss) -> crate::game::BossGame {
-    crate::game::BossGame { ranked: b.challenge && b.ranked, scoring: b.scoring, ..boss_game(root, &b.family, b.elite, b.rounds.clone()) }
+    crate::game::BossGame { challenge: b.challenge, ranked: b.challenge && b.ranked, scoring: b.scoring, ..boss_game(root, &b.family, b.elite, b.rounds.clone()) }
 }
 
 /// The family of an event's `bossType` ("bloonarius" -> "Bloonarius").
@@ -255,6 +255,28 @@ mod tests {
         assert!(from_rules(root, &rules).is_none(), "a boss RustTD6 doesn't have");
         rules.boss.as_mut().unwrap().family = "NotABoss".into();
         assert!(from_rules(root, &rules).is_none());
+    }
+}
+
+/// A mod's rounds may send bosses in a match that is no boss event, where nothing gives them their 3D display or a health
+/// bar (the event's BossGame does both): they get them here, from the same tiers. Their behaviours stay the mod's.
+/// The game's own rounds send no boss, so without such a mod this changes nothing.
+pub fn dress_wave_bosses(root: &std::path::Path, d: &mut crate::data::GameData) {
+    let mut sent: std::collections::HashSet<String> = d.rounds.iter().chain(d.round_sets.values().flatten()).flatten()
+        .filter(|g| d.bloons.get(&g.bloon).is_some_and(|b| b.is_boss))
+        .map(|g| g.bloon.clone()).collect();
+    // (A mod's script may send any of them.)
+    if !d.mod_scripts.is_empty() {
+        sent.extend(d.bloons.iter().filter(|b| b.1.is_boss).map(|b| b.0.clone()));
+    }
+    let tiers = if sent.is_empty() { return } else { crate::boss_logic::load(root) };
+    for id in sent {
+        let (Some(b), Some(t)) = (d.bloons.get_mut(&id), tiers.get(&id)) else { continue };
+        b.model = Some(t.model.clone());
+        // (Not the base MOAB's damage states: a boss's are animation states.)
+        b.damage_models.clear();
+        let skulls = t.health_triggers().iter().find_map(|h| h.skull_values()).map(<[f32]>::to_vec).unwrap_or_default();
+        b.bar = Some(crate::data::BossBar { family: t.family.clone(), elite: t.elite, tier: t.tier as u8, skulls });
     }
 }
 

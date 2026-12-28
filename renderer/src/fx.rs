@@ -28,6 +28,8 @@ pub struct FxShader {
     /// (material texture property, sampler slot)
     textures: Vec<(String, usize)>,
     texture_defaults: Value,
+    /// Drawn with `through_alpha`.
+    own_alpha: bool,
     /// Drawn after the opaque map (Unity's Transparent queue or no depth write).
     pub transparent: bool,
     pub queue: i32,
@@ -68,10 +70,11 @@ fn cbs(v: &Value) -> Vec<Cb> {
 /// blends the alpha too (the Shader Graphs' and URP's keep it at 1), so where it covers a share `a` the picture's alpha is a * a + 1 - a and
 /// everything there comes out that much darker. Drawn here in one go: (a c + (1 - a) behind) * that. Real vq_Bloonarius, the entrance's fog
 /// (Cloud02): 820 patches of 25 to 80 % cover, its colour 0.51 to 0.61 of ours, within 0.005 of this. (Exact over solid ground; where two
-/// such things overlap, to a few parts in a hundred.)
+/// such things overlap, to a few parts in a hundred.) The boss screen's scene isn't laid over black that way (`plain_alpha`).
 fn through_alpha(fs: &str) -> Option<String> {
     let at = fs.rfind("fragColor = o0;")?;
-    Some(format!("{}vec4 c1 = clamp(o0, 0.0, 1.0);\n    float f1 = c1.a * c1.a + 1.0 - c1.a;\n    fragColor = vec4(c1.rgb * c1.a * f1, 1.0 - f1 * (1.0 - c1.a));{}", &fs[..at], &fs[at + 15..]))
+    let main = fs.find("void main()").filter(|m| *m < at)?;
+    Some(format!("{}uniform float u_plain;\n{}vec4 c1 = clamp(o0, 0.0, 1.0);\n    float f1 = c1.a * c1.a + 1.0 - c1.a;\n    f1 = mix(f1, 1.0, u_plain);\n    fragColor = vec4(c1.rgb * c1.a * f1, 1.0 - f1 * (1.0 - c1.a));{}", &fs[..main], &fs[main..at], &fs[at + 15..]))
 }
 
 fn factor(m: u64) -> BlendFactor {
@@ -143,6 +146,8 @@ impl FxShader {
         for c in vs.iter().chain(&fs) {
             uniforms.push(UniformDesc::new(&c.uniform, UniformType::Float4).array(c.regs));
         }
+        if dark.is_some() { uniforms.push(UniformDesc::new("u_plain", UniformType::Float1)); }
+        let own_alpha = dark.is_some();
         let mat = load_material(
             ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: match &dark { Some(d) => d, None => j["fs"].as_str()? } },
             MaterialParams {
@@ -164,7 +169,7 @@ impl FxShader {
                 return None;
             }
         };
-        Some(FxShader { texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
+        Some(FxShader { own_alpha, texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
     }
 }
 
@@ -180,6 +185,16 @@ struct CamGlobals {
 
 thread_local! {
     static CAMERA: std::cell::Cell<CamGlobals> = std::cell::Cell::new(CamGlobals { view: Mat4::IDENTITY, pos: Vec3::ZERO, ortho: [1.0, 1.0, 0.0, 1.0] });
+}
+
+thread_local! {
+    static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While true, what blends its own alpha is drawn as a plain blend: the boss screen's scenes, whose fog and ghosts the real screen shows
+/// undarkened (VERIFIED-PICTURE: Blastapopoulos, Lych; a match's stay as `through_alpha` says).
+pub fn plain_alpha(on: bool) {
+    PLAIN.with(|p| p.set(on));
 }
 
 /// Sets the camera globals from the 3D camera (GL space, render3d::gl: z negated).
@@ -360,6 +375,8 @@ impl Fx {
                     "_ProjectionParams" => put(regs, *off, &[1.0, 0.1, 2000.0, 1.0 / 2000.0]),
                     "_WorldSpaceCameraPos" => put(regs, *off, &cam.pos.to_array()),
                     "unity_OrthoParams" => put(regs, *off, &cam.ortho),
+                    // (No light in these scenes: URP's default direction. At zero the clouds under Vortex lost their bright side.)
+                    "_MainLightPosition" => put(regs, *off, &[0.0, 0.0, 1.0, 0.0]),
                     _ => {}
                 }
             }
@@ -373,6 +390,7 @@ impl Fx {
             }
             sh.mat.set_uniform_array(&c.uniform, &regs[..]);
         }
+        if sh.own_alpha { sh.mat.set_uniform("u_plain", if PLAIN.with(|p| p.get()) { 1.0f32 } else { 0.0 }); }
         for (name, tx) in &self.textures {
             sh.mat.set_texture(name, tx.clone());
         }

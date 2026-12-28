@@ -1774,6 +1774,7 @@ STEP_VERSIONS["pending_models"] += 1  # their places in sorting.json
 STEP_VERSIONS["social"] += 1
 # Boss Challenge's records: the number-of-players icons (ui/boss_ui/CoopBest<n>Player.png).
 STEP_VERSIONS["social"] += 1
+STEP_VERSIONS["social"] += 1  # the boss scenes' fog, outlines, rocks and ghosts
 
 
 def drop_old_game_exports(c):

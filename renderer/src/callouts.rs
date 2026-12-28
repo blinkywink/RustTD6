@@ -188,7 +188,7 @@ pub fn coop_pick(players: &[(u8, CoopSession)], difficulty: &str, seed: i32) -> 
 }
 
 /// System.Random with a seed, as the game's mscorlib has it (Knuth's subtractive generator).
-#[derive(Clone, Debug, rrbtd6_snap::Snap)]
+#[derive(Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
 pub struct DotNetRandom {
     seeds: [i32; 56],
     inext: usize,

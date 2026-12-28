@@ -693,7 +693,7 @@ impl Menus {
         let mut boss_victory = scene(&dir.join("BossVictoryUI.json"));
         if let Some(v) = boss_victory.as_mut() {
             // The boss event's online parts: its leaderboard (scores, button, loading wheel),
-            // rewards and their claimed banner; the boss challenge panel (a challenge's boss).
+            // rewards and their claimed banner; the boss challenge panel until a challenge is won.
             for n in ["LeaderboardsGroup", "Buttons/LeaderboardBtn", "LoadingImg", "Rewards", "ClaimedBanner", "BossChallenge"] {
                 v.set_active(&format!("{BOSS_VICTORY}/Container/FreeplayBackground/{n}"), false);
             }
@@ -1127,6 +1127,13 @@ impl Hud {
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
             n.set_sprite(&format!("{vroot}/Container/BossIcon"), portrait);
             n.set_text(&format!("{vroot}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+            // lootObjects on in the event's game only; defeatedBossChallengeObj (the skull and its banner, the same words) otherwise.
+            for l in ["LootPile (1)", "LootPile (2)"] {
+                n.set_active(&format!("{vroot}/Container/LootPile/{l}"), !bg.challenge);
+            }
+            let panel = format!("{vroot}/Container/FreeplayBackground/BossChallenge");
+            n.set_active(&panel, bg.challenge);
+            n.set_text(&format!("{panel}/DefeatGroup/Banner/Text"), &text("BossDefeated").replace("{0}", &bg.family));
             show_boss_scores(n, &format!("{vroot}/Container/FreeplayBackground/LeaderboardsGroup"), self.menus.boss_shown.as_ref().filter(|_| bg.ranked));
         }
         if won && !boss {

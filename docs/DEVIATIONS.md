@@ -181,13 +181,15 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
   Double Cash and Fast Track. No tutorial required. Monkey XP only shows how much you use a tower
   (2026-10-31, owner's decision).
 - **Monkey Money** is earned as in the game's amounts, but **never spent**: prices show "Free". You
-  start with 5,000. No trophies.
+  start with 0. No trophies.
 - **Monkey Knowledge:** all of it, each item can be switched off with its tick. It applies in
   single player except CHIMPS (2026-12-18). The RustTD6 Utility cheats mod is gone.
 - **Powers:** buying is free and adds one; using one takes it.
 - **Trophy Store:** nothing is priced, limited or hidden.
 - **Insta Monkeys:** one collected is there for good: placing it doesn't use it up, so the menu in a
   match shows no count (2026-12-26, owner). Earning them, their rules and the modes without them are BTD6's.
+  A tower's panel opening on the right closes the list of Insta Monkeys there, and the list opening closes the
+  panel, so they never lie over each other (2026-12-27, owner; BTD6's own order isn't known yet).
 - **Custom profile picture and banner** from your own image file (2026-12-16, owner's request).
   Co-op players see them.
 - **Profile stats:** Overall Stats only (no Main Game / Rogue / Frontier list).

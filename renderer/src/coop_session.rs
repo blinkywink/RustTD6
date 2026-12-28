@@ -105,6 +105,7 @@ impl Session{
     fn options(root:&Path)->Options{
         let mut options=Options::new(crate::local_profile::get(root).name,"rrbtd6-private-coop-1");
         options.build=Self::build(root);
+        options.mods_dir=Some(crate::modding::directory(root));
         // What the simulation loads (hashed canonically on the worker: rrbtd6_coop::identity).
         for name in ["game.json","powers.json","bosses.json","boss_minions.json","anim_curves.json","coop_areas.json"]{options.identity_files.push(root.join("game").join(name));}
         options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();options
