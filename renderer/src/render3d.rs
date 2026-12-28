@@ -1131,13 +1131,35 @@ impl Model {
     /// The outline's meshes placed as `draw_posed` places the parts (`moves` by its tweens).
     /// The shown parts' outlines as they stand (a boss screen's scene: boss_world.rs), seen along
     /// `forward`.
-    pub fn draw_scene_hulls(&self, mat: &Material, forward: Vec3) {
+    fn draw_scene_hulls(&self, mat: &Material, forward: Vec3) {
         gl_use_material(mat);
         mat.set_uniform("Forward", forward);
         for (i, m) in &self.hulls {
             if !self.hidden[*i] { draw_geometry(&m.vertices, &m.indices, None); }
         }
         gl_use_default_material();
+    }
+
+    /// Draws a scene whose bodies have outlines, in the game's order: the solid backdrop, the outlines, the bodies over them (its
+    /// stencil test: only the silhouette's band shows, none between Phayze's two pods), the outlines' depth, then what is see-through.
+    pub fn draw_outlined_scene(&mut self, shaders: &crate::anim::Shaders, forward: Vec3, time: f32) {
+        let was = self.hidden.clone();
+        let see_through = |m: &Self, i: usize| m.blend.get(i).is_some_and(|&b| b > 0) || m.fx[i].as_ref().is_some_and(|f| f.shader.transparent);
+        let mut bodies = vec![false; was.len()];
+        self.hulls.iter().for_each(|h| bodies[h.0] = true);
+        let mut pass = |m: &mut Self, of: &dyn Fn(&Self, usize) -> bool| {
+            for i in 0..was.len() {
+                let on = !was[i] && of(m, i);
+                m.hidden[i] = !on;
+            }
+            m.draw_with_time(time);
+            m.hidden.clone_from(&was);
+        };
+        pass(self, &|m, i| !bodies[i] && !see_through(m, i));
+        self.draw_scene_hulls(&shaders.outline, forward);
+        pass(self, &|m, i| bodies[i] && !see_through(m, i));
+        self.draw_scene_hulls(shaders.outline_depth(), forward);
+        pass(self, &|m, i| see_through(m, i));
     }
 
     fn draw_hulls(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, moves: &[Option<Mat4>]) {

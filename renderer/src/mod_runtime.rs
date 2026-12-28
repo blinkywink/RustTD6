@@ -648,9 +648,7 @@ fn sha256(b:&[u8])->String{
 /// so when the file isn't there the folder whose manifest has that id is used.
 pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
     let read_in=|folder:&str,file:&str,digest:&str,max:usize|{
-        let path=mods.join(folder).join(file);
-        std::fs::metadata(&path).ok().filter(|m|m.len()<=max as u64)
-            .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(digest))
+        crate::modding::read_own(&mods.join(folder),file,max as u64).filter(|b|sha256(b).eq_ignore_ascii_case(digest))
     };
     // (Scanned once, and only if some module isn't under its id.)
     let catalog=std::cell::OnceCell::new();
@@ -879,7 +877,9 @@ impl Runtime {
                 .then(||Dynamic::from(format!("Used this step's {RHAI_STEP_OPS} operations (its hooks share them)")))
         });
         for d in defs {
-            let body=if d.module.is_empty()&&d.bytes.is_empty(){
+            let body=if !d.module.is_empty()&&d.bytes.is_empty(){
+                Err(format!("{} is missing or isn't the file mod.json was made with (its digest differs)",d.module))
+            }else if d.module.is_empty()&&d.bytes.is_empty(){
                 e.compile(&d.source).map_err(|e|e.to_string()).map(|ast|{
                     let events:BTreeSet<String>=ast.iter_functions().filter(|f|f.params.len()==1).map(|f|f.name.to_owned()).collect();
                     if d.api>=2&&!d.present.bytes.is_empty(){frame_modules.push((d.id.clone(),d.present.bytes.clone()));}
@@ -1857,6 +1857,7 @@ mod tests_safety {
         for (id,src,says) in [
             ("throws","fn on_tick(ctx) { throw \"boom\"; }","boom"),
             ("loops","fn on_tick(ctx) { loop {} }","Ran too long: over 30000 operations in one call"),
+            ("searches","fn on_tick(ctx) { let a = []; a.pad(8000, 1); loop { a.index_of(2); } }","Used this step's 100000 operations"),
             ("recurses","fn f(n) { f(n + 1) } fn on_tick(ctx) { f(0) }","Called itself too deeply"),
             ("long-string","fn on_tick(ctx) { let s = \"x\"; loop { s += s; } }","Length of string too large (strings are at most 8192 bytes"),
             ("big-array","fn on_tick(ctx) { let a = []; a.pad(100000000, 0); [] }","Size of array/BLOB too large"),

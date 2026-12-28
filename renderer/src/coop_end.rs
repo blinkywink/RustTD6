@@ -181,6 +181,10 @@ impl Hud {
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();
             n.set_sprite(&format!("{screen}/Container/BossIcon"), portrait);
             n.set_text(&format!("{screen}/Container/Ribbon/Body"), &text("BossDefeated").replace("{0}", &bg.family));
+            // (lootObjects: the event's game only.)
+            for l in ["LootPile (1)", "LootPile (2)"] {
+                n.set_active(&format!("{screen}/Container/LootPile/{l}"), !bg.challenge);
+            }
             crate::menus::show_boss_scores(n, &format!("{screen}/Container/FreeplayBackground/LeaderboardsGroup"), self.menus.boss_shown.as_ref().filter(|_| bg.ranked));
         }
         let stats_page = matches!(clip, "CoopStatsIn" | "CoopStatsOut");

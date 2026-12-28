@@ -234,6 +234,8 @@ loops, recursion, huge strings, arrays, maps and state, malformed commands, a bu
 stopped with a toast saying why while a second mod and the match go on, and two co-op games stay in step. Not seen in
 the game:
 
+- [ ] Turn on a mod whose `mod.json` sets `/rounds/0/0/count` to 4000000000 and start a match: a toast says "Mods not
+      applied: <its name>: ..." and stays long enough to read once the map shows; the match plays without mods.
 - [ ] Put a Rhai mod with `fn on_tick(ctx) { loop {} }` next to a normal mod and start a match: a toast says
       "Mod script ... stopped in on_tick: Ran too long ...", the other mod keeps working, nothing freezes.
 - [ ] A mod whose hook runs into a crash in the game's own code (none known): the toast says "The game failed while
