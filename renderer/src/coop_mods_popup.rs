@@ -263,6 +263,28 @@ mod tests {
         }
     }
 
+    /// The host's art is checked like a mod's own (modding::own_art_names): a model that names a picture
+    /// elsewhere on this computer isn't saved.
+    #[test]
+    fn room_art_that_names_files_outside_its_folder_is_refused() {
+        let root = std::env::temp_dir().join(format!("rrbtd6-room-names-{}", std::process::id()));
+        let folder = crate::modding::directory(&root.join("data")).join("example");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(super::ROOM_MARK), "").unwrap();
+        let save = |bytes: &[u8]| {
+            let mut m = rrbtd6_coop::ModPackage::new(r#"{"api_version":1,"id":"example","name":"Example","version":"1"}"#.into()).unwrap();
+            let digest = rrbtd6_coop::pictures::digest(bytes);
+            m.assets.push(rrbtd6_coop::AssetFile { path: "assets/robot/meta.json".into(), size: bytes.len() as u64, digest: digest.clone() });
+            ModsPopup::save(&root.join("data"), &[m], &digest, bytes)
+        };
+        let e = save(br#"{"parts":[{"texture":"../../../../secret.png"}]}"#).unwrap_err();
+        assert!(e.contains("example") && e.contains("outside its folder"), "{e}");
+        assert!(!folder.join("assets/robot/meta.json").exists());
+        save(br#"{"parts":[{"texture":"body.png"}]}"#).unwrap();
+        assert!(folder.join("assets/robot/meta.json").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A PNG header (and padding) of this size.
     fn png(w: u32, h: u32, len: usize) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();

@@ -2803,6 +2803,16 @@ pub async fn verify_prefetch(root:&Path){
             assert!(bits(&both)==bits(&hull2),"shared pose {k}");
         }
     }
+    /// A clip of no frames plays one: at the end of the animation that was the frame after the last.
+    #[test]fn a_clip_of_no_frames_at_the_end_shows_the_last_frame(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-empty-clip-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();
+        let clip=|name:&str,offset:u32,frames:u32|serde_json::json!({"name":name,"offset":offset,"frames":frames,"fps":30,"loop":false,"duration":1});
+        let meta=serde_json::json!({"vertex_count":3,"quant":{"min":[0,0,0],"max":[1,1,1]},"parts":[],"anims":[clip("idle",0,2),clip("empty",2,0)]});
+        for (file,bytes) in [("meta.json",meta.to_string().into_bytes()),("verts.bin",vec![0;24]),("idx.bin",vec![]),("anim_q.bin",vec![0;60])]{std::fs::write(dir.join(file),bytes).unwrap();}
+        let st=AnimModel::stage(&dir).expect("still loads");
+        assert_eq!(st.clips.iter().map(|c|(c.offset,c.frames)).collect::<Vec<_>>(),[(0,2),(1,1)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]fn frames_in_use_stay_and_old_ones_go_when_room_runs_out(){
         assert_eq!(frame_age_limit(&[10,10,10,10,10],100),5);
         assert_eq!(frame_age_limit(&[10,10,10,10,10],45),4);

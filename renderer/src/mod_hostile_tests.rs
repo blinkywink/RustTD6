@@ -208,7 +208,7 @@ fn a_models_files_cannot_ask_for_all_the_memory() {
     for f in ["verts.bin", "idx.bin"] { std::fs::write(model.join(f), b"").unwrap(); }
     let staged = |what: &'static str| { let m = model.clone(); in_time(what, move || crate::anim::AnimModel::stage(&m).is_some()) };
     // skin.bin's header: vertices, slots, frames, weights each, then the size it unpacks to.
-    for [verts, slots, frames, k] in [[u32::MAX, 1, u32::MAX, 1], [1, 1000, u32::MAX, 1], [0, 0, u32::MAX, 1], [100_000, u32::MAX, 1, 1]] {
+    for [verts, slots, frames, k] in [[u32::MAX, 1, u32::MAX, 1], [1, 1000, u32::MAX, 1], [0, 0, u32::MAX, 1], [100_000, u32::MAX, 1, 1], [100_000, 1, 1, u32::MAX]] {
         let size = u64::from(verts) * 24 + u64::from(verts) * u64::from(k) * 6 + u64::from(frames).saturating_mul(u64::from(slots) * 48);
         let mut b = b"RRSKIN01".to_vec();
         for v in [verts, slots, frames, k] { b.extend(v.to_le_bytes()); }
@@ -223,13 +223,6 @@ fn a_models_files_cannot_ask_for_all_the_memory() {
     std::fs::write(model.join("anim_q.bin"), b"").unwrap();
     std::fs::write(model.join("meta.json"), meta(3, 0)).unwrap();
     assert!(!staged("no frames"));
-    // One at the end of an animation that has some doesn't stop the model loading.
-    std::fs::write(model.join("anim_q.bin"), [0u8; 3 * 10 * 2]).unwrap();
-    let mut m: Value = serde_json::from_str(&meta(3, 2)).unwrap();
-    m["anims"].as_array_mut().unwrap().push(json!({"name": "empty", "offset": 2, "frames": 0, "fps": 30, "loop": false, "duration": 0}));
-    std::fs::write(model.join("verts.bin"), [0u8; 3 * 8]).unwrap();
-    std::fs::write(model.join("meta.json"), m.to_string()).unwrap();
-    assert!(staged("an empty clip at the end"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
