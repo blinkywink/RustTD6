@@ -16,7 +16,10 @@ pub fn wire(bytes:&[u8]){
 }
 
 /// A match frame and an input from a peer: decoded, then checked as the host and guests check them.
+/// A list of messages, each with the slot that says it (null: the host): a whole match of them, in any
+/// order, repeated or late (transport::play_out).
 pub fn frame(bytes:&[u8]){
+    if let Ok(messages)=serde_json::from_slice(bytes){transport::play_out(messages);}
     if let Ok(frame)=serde_json::from_slice::<Frame>(bytes){
         for input in &frame.actions{let _=input.action.valid();}
     }
@@ -67,7 +70,8 @@ mod tests{
     #[test]fn the_entry_points_take_odd_inputs(){
         let deep=format!("{}{}","[".repeat(5000),"]".repeat(5000));
         for input in [&b""[..],b"{}",b"null",b"\xff\xfe",deep.as_bytes(),br#"{"Frame":{"number":18446744073709551615,"actions":[]}}"#,
-            b"RR1-x-y",b"ABCD-EFGH",br#"{"invite":"RR1-","slot":255,"key":"","secret":"zz"}"#,br#"[{"id":"a","version":"1","digest":"","manifest":"{}"}]"#]{
+            b"RR1-x-y",b"ABCD-EFGH",br#"[[1,{"Input":{"sequence":1,"action":"StartRound"}}],[1,{"Input":{"sequence":1,"action":"StartRound"}}],[9,{"Ack":{"frame":0,"digest":[0]}}],[null,"Bye"]]"#,
+            br#"{"invite":"RR1-","slot":255,"key":"","secret":"zz"}"#,br#"[{"id":"a","version":"1","digest":"","manifest":"{}"}]"#]{
             wire(input);frame(input);invite(input);mods(input);challenge(input);
         }
     }

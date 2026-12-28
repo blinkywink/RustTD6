@@ -89,7 +89,8 @@ pub fn validate(mods:&[ModPackage])->Result<(),String>{
         if m.assets.iter().any(|f|!paths.insert(&f.path)){return Err("Duplicate room mod art file".into());}
         let mut paths=HashSet::new();
         if m.images.iter().any(|f|!paths.insert(&f.path)){return Err("Duplicate room mod picture".into());}
-        if m.id.is_empty()||m.id.len()>64||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
+        // (An id is a folder's name in mods/: "..", a trailing dot or a Windows device name would be another place.)
+        if m.id.is_empty()||m.id.len()>64||m.id.ends_with('.')||windows_device(&m.id)||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
             ||m.version.is_empty()||m.version.len()>32||!ids.insert(&m.id){return Err("Invalid or duplicate room mod".into());}
         if blake3::hash(m.manifest.as_bytes()).to_hex().as_str()!=m.digest{return Err("Room mod hash mismatch".into());}
         let v:serde_json::Value=serde_json::from_str(&m.manifest).map_err(|_|"Invalid room mod JSON")?;
@@ -116,6 +117,14 @@ mod tests{
         let mut bad=p.clone();bad.manifest.push(' ');assert!(validate(&[bad]).is_err());
         let mut bad=p;bad.id="../../file".into();assert!(validate(&[bad]).is_err());
         assert!(ModPackage::new("x".repeat(25*1024)).is_err());
+    }
+    /// A mod's ID names its folder: one that leads elsewhere is refused.
+    #[test]
+    fn ids_that_are_not_plain_folder_names_are_refused(){
+        for id in ["..",".","...","mod.","con","nul.x","com1"]{
+            assert!(ModPackage::new(format!(r#"{{"api_version":1,"id":"{id}","name":"Example","version":"1"}}"#)).is_err(),"{id}");
+        }
+        for id in ["a","my-mod","my.mod_2","console"]{ModPackage::new(format!(r#"{{"api_version":1,"id":"{id}","name":"Example","version":"1"}}"#)).unwrap();}
     }
     /// Listed art sizes that overflow a u64 sum are refused (they wrapped past the cap before).
     #[test]

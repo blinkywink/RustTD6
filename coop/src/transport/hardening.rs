@@ -7,7 +7,7 @@ use crate::match_flow::{HELD_INPUTS,INPUTS_PER_PLAYER};
 use proptest::prelude::*;
 
 fn block_on<F:std::future::Future>(f:F)->F::Output{tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(f)}
-fn room(players:usize)->Room{
+pub(super) fn room(players:usize)->Room{
     let mut s=State::new(Settings::default(),"Host").unwrap();
     for i in 1..players{s.join(&format!("Guest {i}")).unwrap();}
     for p in 0..players as u8{s.ready(p,true).unwrap();}
@@ -18,13 +18,13 @@ fn running(room:&Room)->(match_flow::Flow,MatchStart){
     for p in &room.players{f.loaded(p.slot,[7;32]).unwrap();}
     assert!(f.running);(f,start)
 }
-fn guest_state(room:Room,slot:u8,running:bool)->GuestState{
+pub(super) fn guest_state(room:Room,slot:u8,running:bool)->GuestState{
     GuestState{room,slot,key:String::new(),prepared:running,running,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:false,acks:VecDeque::new(),unconfirmed:VecDeque::new(),
         start:None,history:Vec::new(),away:Vec::new(),left:[false;MAX_PLAYERS],host:0,host_left:false,
         ticket:Ticket{invite:String::new(),slot,key:String::new(),secret:String::new(),hosts:Vec::new(),direct:Vec::new()},early:Default::default(),public:Default::default(),host_has:0,input_sent:0,restarting:false}
 }
 /// A small deterministic shuffle (tests only: nothing here feeds a simulation).
-fn shuffle<T>(items:&mut [T],seed:&mut u64){
+pub(super) fn shuffle<T>(items:&mut [T],seed:&mut u64){
     for i in (1..items.len()).rev(){
         *seed^=*seed<<13;*seed^=*seed>>7;*seed^=*seed<<17;
         items.swap(i,(*seed%(i as u64+1)) as usize);
@@ -75,7 +75,7 @@ fn every_action()->Vec<Action>{
 }
 /// One of every wire message (the match fails to compile when a new kind is added, until it is
 /// added here too).
-fn every_message()->Vec<Wire>{
+pub(super) fn every_message()->Vec<Wire>{
     let room=room(2);
     let build=Some(Build{app:"0.870".into(),btd6:"58.0".into(),..Default::default()});
     let frame=Frame{number:3,actions:vec![Input{slot:1,sequence:4,action:Action::StartRound}]};
@@ -428,7 +428,7 @@ const C:usize=mods::ASSET_CHUNK;
 
 /// Runs a guest's session against `host` (which gets the host's end of the pipe) until the
 /// session ends: how, its events, and how long it took.
-async fn session<F,Fut>(st:&mut GuestState,fetch:&mut Fetch,host:F)->(SessionEnd,Vec<Event>,Duration)
+pub(super) async fn session<F,Fut>(st:&mut GuestState,fetch:&mut Fetch,host:F)->(SessionEnd,Vec<Event>,Duration)
 where F:FnOnce(tokio::io::DuplexStream)->Fut,Fut:std::future::Future<Output=()>+Send+'static{
     let (guest_end,host_end)=tokio::io::duplex(1<<20);
     let task=tokio::spawn(host(host_end));
@@ -440,7 +440,7 @@ where F:FnOnce(tokio::io::DuplexStream)->Fut,Fut:std::future::Future<Output=()>+
     (end,rx.try_iter().collect(),started.elapsed())
 }
 /// A host that reads everything and says `script`, then nothing more (the connection kept open).
-fn says(script:Vec<Wire>)->impl FnOnce(tokio::io::DuplexStream)->std::pin::Pin<Box<dyn std::future::Future<Output=()>+Send>>{
+pub(super) fn says(script:Vec<Wire>)->impl FnOnce(tokio::io::DuplexStream)->std::pin::Pin<Box<dyn std::future::Future<Output=()>+Send>>{
     move|io|Box::pin(async move{
         let (mut r,mut w)=tokio::io::split(io);
         for m in script{write(&mut w,&m).await.unwrap();}
@@ -448,7 +448,7 @@ fn says(script:Vec<Wire>)->impl FnOnce(tokio::io::DuplexStream)->std::pin::Pin<B
         std::future::pending::<()>().await;
     })
 }
-fn dropped(end:SessionEnd)->String{match end{SessionEnd::Dropped(why)=>why,SessionEnd::Left=>panic!("left")}}
+pub(super) fn dropped(end:SessionEnd)->String{match end{SessionEnd::Dropped(why)=>why,SessionEnd::Left=>panic!("left")}}
 
 #[tokio::test(start_paused=true)]
 async fn a_host_gone_silent_before_the_match_is_noticed(){
