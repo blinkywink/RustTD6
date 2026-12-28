@@ -210,6 +210,7 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
     tests::LOCAL.add_endpoint_info(endpoint.addr());
     // (A rejoin check has no one to say goodbye to: it stops at once.)
     let grace=!matches!(role,Role::Check(..));
+    #[cfg(not(test))]
     let hosting=matches!(role,Role::Host(_));
     // Whether this game has reached a relay (host_check can tell a dead network of its own).
     let relayed=AtomicBool::new(false);
@@ -1309,7 +1310,7 @@ impl GuestState{
     /// hosted, and one who still had it as away asked the next one until it was out (2026-12-26).
     fn host_to_ask(&self,expected:u8,nth:u32)->u8{
         let others:Vec<u8>=self.start.iter().flat_map(|s|&s.room.players).map(|p|p.slot).filter(|&s|s!=self.slot&&s!=self.host&&s!=expected&&!self.left[s as usize]).collect();
-        if nth%3!=0||others.is_empty(){expected}else{others[(nth/3-1) as usize%others.len()]}
+        if !nth.is_multiple_of(3)||others.is_empty(){expected}else{others[(nth/3-1) as usize%others.len()]}
     }
     /// Player `slot`'s room, as an invite (a new host's address).
     fn invite_of(&self,slot:u8,token:&str)->Option<Invite>{
@@ -1461,7 +1462,6 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                     }
                     let mut candidates:Vec<u8>=st.room.players.iter().map(|p|p.slot).filter(|&s|s!=st.host).collect();
                     candidates.sort_unstable();
-                    let mut back=None;
                     // Every lower player in turn, over and over: not all have the same list (the last
                     // news of who left reached only some), so one may be waiting for a player this
                     // one knows is gone, or be hosting already while this one tries another. This one
@@ -1469,7 +1469,7 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                     candidates.retain(|&s|s<st.slot);
                     let since=Instant::now();let mut attempt=0;
                     let wait=if candidates.is_empty(){Duration::ZERO}else{LOBBY_RETURN*(st.slot as u32).saturating_sub(1)};
-                    'candidates:loop{
+                    let (c,s,r,target,room)='candidates:loop{
                         if since.elapsed()>=wait{return take_over_room(endpoint,options,st,invite.token.clone(),commands,events);}
                         for &slot in &candidates{
                         let Some(target)=st.room.players.iter().find(|p|p.slot==slot).and_then(|p|p.endpoint.parse().ok()).map(|endpoint|Invite{endpoint,token:invite.token.clone()}) else{continue};
@@ -1478,15 +1478,14 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
                             attempt+=1;emit(events,Event::Reconnecting(attempt));
                             let Some(opened)=drain_lobby(&mut commands,open(endpoint,&target,&rejoin,4)).await else{return Ok(Next::Done);};
                             match opened{
-                                Ok((c,s,r,Wire::Welcome{version,slot:mine,room,..})) if version==options.protocol()&&mine==st.slot&&room.valid()=>{back=Some((c,s,r,target,room));break 'candidates;},
+                                Ok((c,s,r,Wire::Welcome{version,slot:mine,room,..})) if version==options.protocol()&&mine==st.slot&&room.valid()=>break 'candidates (c,s,r,target,room),
                                 // (It took the room over and this player isn't in it.)
                                 Ok((_,_,_,Wire::Reject(why)))=>{emit(events,Event::Disconnected(explain_refusal(why)));return Ok(Next::Done);},
                                 _=>{},
                             }
                         }
                         if drain_lobby(&mut commands,tokio::time::sleep(Duration::from_secs(1))).await.is_none(){return Ok(Next::Done);}
-                    }
-                    let Some((c,s,r,target,room))=back else{emit(events,Event::Disconnected(reason));return Ok(Next::Done);};
+                    };
                     (conn,send,recv)=(c,s,r);invite=target;
                     st.public.remove(&st.host);
                     st.ticket.invite=invite.encode();st.room=room.clone();
@@ -1778,7 +1777,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
                 // (The host's addresses again now and then: they can change during a long match.)
                 let refresh=frame.number%600==0;
                 if let Err(e)=guest_frame(st,events,frame){if e==DIVERGED{rebase(st,events)?;return Ok(SessionEnd::Dropped(e));}return Err(e);}for w in st.next_inputs(){send!(w);}
-                if refresh{if let Some(endpoint)=endpoint{refresh_direct(endpoint,st,events).await;}}
+                if refresh&&let Some(endpoint)=endpoint{refresh_direct(endpoint,st,events).await;}
             },
             Some(Wire::Frames(packed))=>{for frame in unpack_frames(&packed)?{if let Err(e)=guest_frame(st,events,frame){if e==DIVERGED{rebase(st,events)?;return Ok(SessionEnd::Dropped(e));}return Err(e);}}for w in st.next_inputs(){send!(w);}},
             Some(Wire::Away(slots))=>{st.away=slots.clone();emit(events,Event::Away(slots));},
