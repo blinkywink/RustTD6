@@ -470,6 +470,10 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
     // Lost every player: looking for one who took the match over (and the test hook's outage).
     let mut was_connected=false;let mut probe:Option<tokio::task::JoinHandle<Result<Option<Found>,String>>>=None;
     let mut probed_at:Option<Instant>=None;let mut deaf_until:Option<Instant>=None;
+    // When this host's own game last asked for anything (it does ten times a second while it runs), and
+    // whether it has stood still for so long that the others go on without it. Until it moves again and has
+    // looked for their match: going on from where it stood would take that one back there.
+    let mut moved=Instant::now();let mut standing=false;
     let (incoming,mut inbox)=channel::channel(128);let mut tasks=tokio::task::JoinSet::new();
     let mut peers=Vec::<Peer>::new();let mut generation=0;
     let handshaking=Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -522,7 +526,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         let before=state.room.revision;
         let progress=flow.progress;
         tokio::select!{
-            command=commands.recv()=>match command{
+            command=async{let command=commands.recv().await;moved=Instant::now();command}=>match command{
                 Some(Command::Assets(assets))=>{store=assets;},
                 Some(Command::Fetch(_))=>{},
                 Some(Command::Pictures(more))=>{for (d,b) in more{if pictures::valid_digest(&d)&&pictures::valid_bytes(&b){pics.insert(d,b);}}},
@@ -566,7 +570,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 }},
                 // (Held just after a takeover, for the others to come back first, and for a while after
                 // losing every player.)
-                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost){match flow.advance()?{Some(frame)=>{send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);},None if flow.running=>{pending_advances=pending_advances.saturating_add(1).min(2);},_=>{}}}},
+                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost)&&!standing{match flow.advance()?{Some(frame)=>{send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);},None if flow.running=>{pending_advances=pending_advances.saturating_add(1).min(2);},_=>{}}}},
                 Some(Command::Loaded(digest))=>match game_message(&mut flow,me,Wire::Loaded(digest)){
                     Ok(Some(w))=>publish_match(&peers,events,w,&mut stalled)?,
                     Ok(None)=>{},
@@ -590,6 +594,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             },
             incoming_connection=endpoint.accept()=>{
                 let Some(connection)=incoming_connection else{break};
+                // (No answer at all: a refusal would tell them that this host is still there.)
+                if standing{connection.ignore();continue;}
                 // Bound unauthenticated handshake work as well as the room's player count.
                 // At most UNAUTHENTICATED connections still handshaking (so a few stalled ones can't
                 // keep players from joining or rejoining), and a bound on all of them.
@@ -650,7 +656,11 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             if !can_resume(&flow,me,slot,&key,&peer){break 'rejoin Err(YOU_WERE_REMOVED.into());}
                             // Two hosts that both lost everyone: the lower slot's match goes on.
                             debug!("rejoin from slot {slot}: next_frame {next_frame}, ahead {:?}, probing {probing}; here next {} history {}",ahead.first().map(|f|f.number)..ahead.last().map(|f|f.number+1),flow.next_frame(),history.len());
-                            if probing&&lost.is_some()&&slot<me{break 'rejoin Err(YIELD.into());}
+                            // (Not where it has only frames this one has too: its match would go back. Nor this
+                            // one's, while it holds its frames and the other has more.)
+                            let behind=frames.is_some()&&(next_frame as usize)<=history.len()&&history.get(..(next_frame as usize).saturating_sub(1)).map(frames_hash)==frames;
+                            let ahead_of_us=holding(&lost)&&next_frame as usize>history.len()+1;
+                            if probing&&lost.is_some()&&(ahead_of_us||slot<me&&!behind){break 'rejoin Err(YIELD.into());}
                             // Its frames must be this match's, every one: the last few alone say
                             // nothing where nobody did anything in them (soak 2026-12-22: let in on
                             // another game, then out of sync for good).
@@ -786,7 +796,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                     // Another host's match went on differently: this one stops (the Co-op screen
                     // rejoins that one, replaying it).
                     Ok(Err(reason))=>{tasks.abort_all();unlist(&mut listing,true).await;emit(events,Event::Disconnected(reason));return Ok(Next::Done);},
-                    _=>{},
+                    _=>if moved.elapsed()<Duration::from_secs(1){standing=false;},
                 }
             },
         }
@@ -815,6 +825,14 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 for slot in gone{public.remove(&slot);state.leave(slot);}
             }
         }
+        // This host's own game stands still though its connection works (a frozen window, a computer out of
+        // breath): nobody gets frames, and its answers to their pings kept them waiting for good. It lets them
+        // go, as a host whose network went: one of them hosts, and this one looks for that match and joins it.
+        if flow.running&&!standing&&!peers.is_empty()&&moved.elapsed()>GAME_STILL{
+            debug!("this game stands still: the others go on without it");
+            for p in std::mem::take(&mut peers){if !flow.is_away(p.slot)&&!flow.slots_left(p.slot){flow.set_away(p.slot)?;}}
+            tasks.abort_all();standing=true;
+        }
         // Alone with players still in the match: frames wait a while (ALONE_HOLD) and it looks for
         // one of them hosting it (they took it over while this host's network was out).
         let alone=flow.running&&peers.is_empty()&&flow.others_in_match();
@@ -832,7 +850,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             probe=Some(tokio::spawn(find_host(endpoint.clone(),candidates,hello,me)));
         }
         // Flush deferred host advances as soon as in-flight acknowledgements free capacity.
-        while pending_advances>0&&flow.running&&hold.is_none()&&!holding(&lost){
+        while pending_advances>0&&flow.running&&hold.is_none()&&!holding(&lost)&&!standing{
             let Some(frame)=flow.advance()? else{break};
             pending_advances-=1;send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);
         }
@@ -868,8 +886,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         if let Some((until,slots))=&hold&&(Instant::now()>=*until||slots.iter().all(|&s|!flow.is_away(s)||flow.slots_left(s))){hold=None;}
         if flow.waiting(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
-            let limit=if flow.running{30}else{45};
-            if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(limit)){
+            let limit=if flow.running{GAME_STILL}else{Duration::from_secs(45)};
+            if waiting_since.is_some_and(|t:Instant|t.elapsed()>limit){
                 // A player whose game stands still though its connection answers: away, as one that dropped. The
                 // match goes on, and it is back once it has played the frames it missed. (Soak 2026-12-26: a
                 // computer too busy to play ended the match for its host.)
@@ -1050,6 +1068,9 @@ const SILENT_AGAIN:Duration=Duration::from_secs(3);
 /// held, for a new state to reach it; after both the match goes on without it, as while it was gone.
 /// (An N100 at round 105 plays 5 frames a second: the 160 of a 6 s transfer took it 34 s. Soak heavy4.)
 const CATCH_UP_WAIT:[Duration;2]=if cfg!(test){[Duration::from_secs(3);2]}else{[Duration::from_secs(10),Duration::from_secs(20)]};
+/// A player whose game stands still this long, though its connection answers, is one whose connection
+/// dropped: a guest is away, a host hands the match over.
+const GAME_STILL:Duration=Duration::from_secs(30);
 /// Messages a guest holds past its full write queue before its connection counts as dropped.
 const GUEST_BACKLOG:usize=4096;
 /// Before the match: how long either side waits on a silent peer (both ping every second).
@@ -2455,6 +2476,39 @@ mod tests{
         let at=seats[0].frames;
         play(&mut seats,3,60,"playing on together",|s|s.iter().all(|p|p.frames>=at+50));
         assert!(seats.iter().all(|s|s.ended.is_none()&&s.reconnecting==0),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    /// The host's game freezes while its connection goes on answering: the others waited for its frames for good.
+    /// After as long as a guest gets (GAME_STILL) one of them hosts, and the old host comes back as a guest.
+    fn the_hosts_game_stands_still(players:usize,guests:&str){
+        let mut seats=table_of(players,guests);
+        play(&mut seats,players,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        let at=seats.iter().map(|s|s.frames).max().unwrap();
+        play(&mut seats[1..],players,70,"the others going on",|s|s.iter().all(|p|p.frames>=at+40));
+        let resyncs=seats[1..].iter().map(|s|s.resyncs.len()).sum::<usize>();
+        assert_eq!(resyncs,0,"their match didn't go back");
+        assert_eq!(seats[1..].iter().filter(|s|s.hosting).count(),1);
+        // Awake again.
+        let at=seats[1].frames;
+        play(&mut seats,players,40,"all of them together",|s|!s[0].hosting&&s.iter().all(|p|p.frames>=at+60));
+        assert!(seats.iter().all(|s|s.resyncs.is_empty()),"nobody's match went back");
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|&s.ended).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+    #[test]
+    fn a_host_whose_game_stands_still_hands_the_match_over(){
+        std::thread::scope(|s|for players in [2,3,4]{for guests in ["Guest",ONLINE]{s.spawn(move||the_hosts_game_stands_still(players,guests));}});
+    }
+    /// A pause shorter than that changes nothing.
+    #[test]
+    fn a_host_whose_game_pauses_for_a_while_goes_on_hosting(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+        let still=Instant::now();play(&mut seats[1..],3,40,"the pause",|_|still.elapsed()>Duration::from_secs(20));
+        let at=seats[0].frames;
+        play(&mut seats,3,20,"playing on",|s|s.iter().all(|p|p.frames>=at+40));
+        assert!(seats[0].hosting&&seats.iter().all(|s|s.ended.is_none()&&s.reconnecting==0));
         same_frames(&mut seats);
     }
 

@@ -322,6 +322,9 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
 - Tested over the relays: `--match --host-crash` (the host's process ends at frame 30; slot 1 takes
   over, the old host rejoins from its ticket and replays the match; 2, 3 and 4 players): 120 frames,
   matching checksums.
+- A host whose own game asks for no frame for 30 seconds (`GAME_STILL`, the limit guests have too: a frozen
+  window, a computer asleep) lets the others go, and they carry on as after a host crash. It hosts nothing
+  more until it has looked for their match; once its game moves again it joins that one as a guest.
 - A host whose network goes while its game stays open never splits the match in two:
   - Players silent for 5 seconds are away (players ping every second; a dropped connection isn't
     seen to close for a while).

@@ -2,6 +2,13 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Co-op: the host's game stands still (Claude, 2026-12-28)
+
+Tested in the cloud with players on real connections but no game:
+
+- [ ] Freeze the host's game for 40 seconds in a match (on Windows, suspend it in Resource Monitor): the others read "Waiting for the other players..." and then play on without it.
+- [ ] Let it run again: it joins their match and catches up.
+
 ## Controller 10: the right stick with a tower in hand (Claude, 2026-12-24)
 
 Tested in the cloud on made-up maps and towers:
