@@ -12,6 +12,10 @@ Tested in the cloud on made-up maps and towers:
 - [ ] No towers yet: nothing happens. Let go of the right stick only after A: the new tower stays selected.
 - [ ] Co-op: it hops beside a teammate's towers too.
 
+## Co-op: one seat in two windows (Claude, 2026-12-28)
+
+- [ ] Rejoin the same co-op match from two RustTD6 windows: the first one stops and says why, the second plays on.
+
 ## Controller 9: the D-pad goes to an upgrade, A buys it (Claude, 2026-12-24)
 
 Tested in the cloud with a made-up tower panel; the real one wasn't there to try:

@@ -244,7 +244,8 @@ others).
   back after closing the game, the match start (`Prepare`, `Running`), then the frames in batches of
   `REJOIN_BATCH`; live frames reach them once they have all of them. Their first acknowledgement of a
   frame still awaited (or of the latest) brings them back (FinishRejoining). A rejoin key also
-  replaces a connection the host hasn't seen drop yet.
+  replaces a connection the host hasn't seen drop yet. The replaced one is told so (`SEAT_TAKEN`) and
+  stays out, so two windows with the same ticket don't take the seat from each other for ever.
 - A dropped connection rejoins by itself (ConnectionSettings.reconnect: 20 attempts, a second apart):
   CoopReconnectMessage meanwhile, and inputs sent meanwhile arrive.
 - After closing the game: the rejoin ticket (invite, slot, key) is saved in the data folder

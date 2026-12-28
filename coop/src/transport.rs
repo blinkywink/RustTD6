@@ -667,6 +667,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // doesn't say goodbye): the key wins, and that one is let go.
                             // (Also one still catching up, so away: with two connections its frames were
                             // acknowledged twice, and the old one's end made it away again.)
+                            // (Told, for when it's a second game with the same ticket: both came back at once, again and
+                            // again, each taking the seat from the other. A game's own old connection is closed by then.)
+                            for p in peers.iter().filter(|p|p.slot==slot){let _=p.tx.try_send(Wire::Reject(SEAT_TAKEN.into()));}
                             peers.retain(|p|p.slot!=slot);
                             if !flow.is_away(slot){lost!(slot);}
                             generation+=1;
@@ -1791,6 +1794,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
             let _=result;
             // What came just before the connection closed still counts: a refusal, a goodbye.
             while let Ok(message)=inbox.try_recv(){match message{
+                Wire::Reject(e) if e==SEAT_TAKEN=>{emit(events,Event::Disconnected(e));return Ok(SessionEnd::Left);},
                 Wire::Reject(e)=>{if !st.running{refused=Some(e.clone());}emit(events,Event::Error(e));},
                 Wire::Bye if st.running=>st.host_left=true,
                 Wire::Bye=>refused=Some(ROOM_CLOSED.into()),
@@ -1887,6 +1891,8 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
             // ...or closed the room before it started.
             Some(Wire::Bye)=>return Ok(SessionEnd::Dropped(ROOM_CLOSED.into())),
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),
+            // (No reconnecting: that would take the seat back.)
+            Some(Wire::Reject(e)) if e==SEAT_TAKEN=>{emit(events,Event::Disconnected(e));return Ok(SessionEnd::Left);},
             Some(Wire::Reject(e))=>{if !st.running{refused=Some(e.clone());}emit(events,Event::Error(e));},
             // The host asking for this guest's own custom picture.
             Some(Wire::AssetRequest{digest,offset})=>{
@@ -2400,6 +2406,24 @@ mod tests{
         // It has every frame from the first, and the host knows its last input.
         assert_eq!(seats[1].resumed,Some(1));
         assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    /// The same player's ticket used by two games at once (RustTD6 opened twice): they took the seat from each
+    /// other a hundred times a second for as long as both ran. The last one has it, the other is told and stops.
+    #[test]
+    fn two_games_with_one_ticket_do_not_fight_over_the_seat(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.ticket.is_some()));
+        let ticket=seats[2].ticket.clone().unwrap();seats[2].client_gone();
+        play(&mut seats,3,30,"playing on without it",|s|s[0].away.last().is_some_and(|a|a==&[2]));
+        seats[2]=Seat::rejoin(ticket.clone(),"One");seats.push(Seat::rejoin(ticket,"Two"));
+        play(&mut seats,3,40,"one of them out",|s|s[2..].iter().any(|p|p.ended.is_some()));
+        let out=if seats[2].ended.is_some(){2}else{3};let first=seats.remove(out);
+        assert_eq!(first.ended.as_deref(),Some(SEAT_TAKEN));
+        let at=seats[0].frames;
+        play(&mut seats,3,40,"the three playing on",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=at+60));
+        assert!(seats.iter().all(|s|s.ended.is_none()&&s.reconnecting==0),"{:?}",seats.iter().map(|s|&s.ended).collect::<Vec<_>>());
         same_frames(&mut seats);
     }
 

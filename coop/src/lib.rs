@@ -323,6 +323,8 @@ pub(crate) const REJOIN_BATCH:usize=2000;
 pub(crate) const REJOIN_BYTES:usize=1<<20;
 /// The game's YouWereRemoved: the slot can't be rejoined (left, removed, or the match is over).
 pub(crate) const YOU_WERE_REMOVED:&str="Your co-op position was closed in your last game, unable to rejoin.";
+/// What a game is told whose seat another game of the same player has taken (the rejoin key came again).
+pub(crate) const SEAT_TAKEN:&str="You rejoined this match in another RustTD6 window, so this one stopped.";
 /// A stop that no Rejoin can undo: the seat is closed (YouWereRemoved) or the game fell out of sync
 /// and was dropped, so the player is told why and goes home (no Rejoin offer, the ticket goes).
 pub fn seat_closed(reason:&str)->bool{reason==YOU_WERE_REMOVED||reason.starts_with("Your game went out of sync with the match")}
