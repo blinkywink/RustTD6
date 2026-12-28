@@ -37,7 +37,7 @@ impl Hud {
         self.tsm.set_sprite(&format!("{b}/Icon"), icon.as_deref());
         self.tsm.set_img_color(&format!("{b}/Icon"), if ready { WHITE } else { Color::new(0.5, 0.5, 0.5, 1.0) });
         if let Some(i) = self.tsm.find_mut(&format!("{b}/CooldownEffect")).and_then(|n| n.img.as_mut()) {
-            i.fill_amount = if ready { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
+            i.fill_amount = if ready || g.off { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
         }
         self.tsm.set_interactable(b, ready && mine);
         // The button darkens while it can't be used (its animator's Disabled clip; colour measured

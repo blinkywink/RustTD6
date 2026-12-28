@@ -104,6 +104,37 @@ def states_of(root):
     return None
 
 
+def mark_bare(folder, root):
+    """meta.json "stencil": false on the parts whose material writes no stencil, so outlines show over them: NinjaKiwi/SimpleUnlitOutline's
+    outline pass (ref 1, GreaterEqual) stays off the 2 only that shader's body writes and the blimps' 3 (the Sniper Paragon's gun over its
+    own platform, whose material is a plain URP/Unlit)."""
+    names = {}
+    for go in all_gos(root):
+        for c in go["m_Component"]:
+            o = root.assets_file.objects.get(c["component"]["m_PathID"])
+            if o is None or o.type.name not in ("MeshRenderer", "SkinnedMeshRenderer"):
+                continue
+            worn = []
+            for ref in o.read_typetree()["m_Materials"]:
+                mat = resolve(root.assets_file, ref)
+                if mat is not None and mat.type.name == "Material":
+                    mt = mat.read_typetree()
+                    worn.append((mt["m_Name"], em.shader_name(mat, mt)))
+            # (A material past the first draws the whole mesh again: Phayze's 3DMoabStencil marks his body, whose own shader doesn't. Real
+            # vq5_Phayze 1500: a golden plane has no outline before him.)
+            marks = any((s or "").startswith("NinjaKiwi/BTD6/3DMoab") for _, s in worn)
+            for name, shader in worn:
+                names.setdefault(name, set()).add(not marks and shader is not None and shader != "NinjaKiwi/SimpleUnlitOutline")
+    bare = {n for n, v in names.items() if v == {True}}
+    path = folder / "meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    parts = [p for p in meta.get("parts", []) if p.get("material") in bare and p.get("stencil") is not False]
+    if parts:
+        for p in parts:
+            p["stencil"] = False
+        path.write_text(json.dumps(meta), encoding="utf-8")
+
+
 def animator_states(root):
     """A Beast Handler's beast: a plain Animator whose AnyState transitions jump on the int "State" (Weapon.SetAnimation through
     CycleAnimation: 2 to 4 are its three bites). State 0 the entry's clip, state n the clip value n jumps to."""
@@ -177,8 +208,10 @@ def main():
         for folder, cpath in items:
             try:
                 root = pi.root(env, cpath)
+                mark_bare(folder, root)
                 st = states_of(root)
-                if st is None and "Beast" in folder.name and "Projectile" not in folder.name and folder.parent.name in ("subtowers", "extra"):
+                if st is None and ("Beast" in folder.name and "Projectile" not in folder.name and folder.parent.name in ("subtowers", "extra")
+                                   or folder.name in ("SpiritTower", "SpiritTowerAggression")):
                     beast = animator_states(root)
                     if beast is not None:
                         (folder / "states.json").write_text(json.dumps(beast), encoding="utf-8")

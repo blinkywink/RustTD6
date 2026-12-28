@@ -158,6 +158,8 @@ def system(ps, out_tex, env):
     s = {"duration": t["lengthInSec"], "looping": bool(t["looping"]), "prewarm": bool(t["prewarm"]),
          "delay": curve(t["startDelay"]), "speed": t.get("simulationSpeed", 1.0),
          "space": t.get("moveWithTransform", 0), "scaling": t.get("scalingMode", 1)}
+    if not t.get("playOnAwake", True):
+        s["awake"] = False
     if t.get("useUnscaledTime"):
         s["unscaled"] = True
     im = t["InitialModule"]
@@ -536,6 +538,9 @@ def renderer(r, out_tex):
         out["shader"] = so.read().m_ParsedForm.m_Name if so else None
     except Exception:
         out["shader"] = None
+    cull = shader_cull(so, floats) if so is not None else 0
+    if cull:
+        out["cull"] = cull
     out.update(translated(mo, m, out.get("shader"), out_tex))
     # Blend: the material's _SrcBlend/_DstBlend (UnityEngine.Rendering.BlendMode: 1 One, 5 SrcAlpha,
     # 10 OneMinusSrcAlpha), else the legacy shader name.
@@ -558,9 +563,11 @@ def renderer(r, out_tex):
         "_BaseColor" in cols and out.get("shader") != "Shader Graphs/LegacyAlphaBlendedParticles")
     tint = cols.get("_BaseColor") if urp else (cols.get("_TintColor") or cols.get("_Color"))
     out["tint_x2"] = not urp and "_TintColor" in cols
-    # URP Particles/Unlit colour mode (0 multiply, 1 additive, ...) with the particle colour.
+    # URP Particles/Unlit colour mode with the particle colour: the material's keyword picks it (a stale
+    # _ColorMode without one multiplies). Subtractive and Difference (_BaseColorAddSubDiff -1) are used by none.
     if urp:
-        out["color_mode"] = int(floats.get("_ColorMode", 0))
+        kw = set(m.get("m_ValidKeywords") or []) | set((m.get("m_ShaderKeywords") or "").split())
+        out["color_mode"] = (1 if "_COLORADDSUBDIFF_ON" in kw else 3 if "_COLOROVERLAY_ON" in kw else 4 if "_COLORCOLOR_ON" in kw else 0)
     if tint:
         out["tint"] = [tint["r"], tint["g"], tint["b"], tint["a"]]
     for k, v in props.get("m_TexEnvs", []):
@@ -603,6 +610,23 @@ def shader_blend(so):
     except Exception:
         return None
     return None
+
+
+def shader_cull(so, floats):
+    """A material's Cull (0 off, 1 front, 2 back): its shader's first pass's, the material's own value where the pass reads a property."""
+    try:
+        pf = so.read().m_ParsedForm
+        for ss in pf.m_SubShaders:
+            for ps in ss.m_Passes:
+                c = ps.m_State.culling
+                name = str(getattr(c, "name", "") or "")
+                if name.startswith("_"):
+                    default = next((p.m_DefValue_0_ for p in pf.m_PropInfo.m_Props if p.m_Name == name), c.val)
+                    return int(floats.get(name, default))
+                return int(c.val)
+    except Exception as e:
+        print("shader_cull", e, file=sys.stderr)
+    return 0
 
 
 def trail_material(r, pp, out_tex):
@@ -992,7 +1016,8 @@ def export_tier_prefab(b, stem, p, tower, out):
     env = ENVS[b]
     root = container(env)[0][p["prefab"]].read()
     name = f"tier_{tower}_{stem}"
-    n = export_root(env, root, name, None, p["prefab"], parts=False)
+    # (Its sprites too: the Magus Perfectus' ground cloud and constellations, Corvus' eyes, Psi's candle rings, Benjamin's screens.)
+    n = export_root(env, root, name, None, p["prefab"], parts="look")
     if n:
         out[stem] = name
     else:
@@ -1405,7 +1430,7 @@ def text_node(t, tr, mr=None):
     g = t.get("m_fontColorGradient") or {}
     rt = tr.object_reader.read_typetree() if tr.object_reader.type.name == "RectTransform" else {}
     size = rt.get("m_SizeDelta", {"x": 0.0, "y": 0.0})
-    # (Its MeshRenderer's place among the effects and shots.)
+    # (Its MeshRenderer's place among the effects and shots, its node's SortingGroup's if it has one.)
     r = mr.object_reader.read_typetree() if mr is not None else None
     return {"text": t.get("m_text", ""), "size": t.get("m_fontSize", 36.0), "color": col(t["m_fontColor"]),
             "gradient": [col(g[k]) for k in ("topLeft", "topRight", "bottomLeft", "bottomRight")] if t.get("m_enableVertexGradient") and g else None,
@@ -1695,6 +1720,16 @@ def animator_clip(an, out_tex=None):
             fade = ex.get("m_TransitionDuration", 0.0) * (1.0 if ex.get("m_HasFixedDuration", True) else smp["len"])
             if fade > 0.0:
                 smp["fade"] = fade
+        # The transitions it leaves by while the int parameter Equals a value: {value: [next state, crossfade s]}.
+        when = {}
+        for t in (t["data"] for t in st["m_TransitionConstantArray"]):
+            conds = t["m_ConditionConstantArray"]
+            if len(conds) == 1 and conds[0]["data"]["m_ConditionMode"] == 6 and not t.get("m_HasExitTime"):
+                d = t["m_DestinationState"]
+                fade = t.get("m_TransitionDuration", 0.0) * (1.0 if t.get("m_HasFixedDuration", True) else smp["len"])
+                when.setdefault(str(int(conds[0]["data"]["m_EventThreshold"])), [entry if d >= 30000 else d, max(fade, 0.0)])
+        if when:
+            smp["when"] = when
         states.append(smp)
     if entry >= len(states) or states[entry] is None:
         return None
@@ -1799,8 +1834,22 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
         sr = next((c for c in cs if c.object_reader.type.name == "SpriteRenderer"), None)
         mf = next((c for c in cs if c.object_reader.type.name == "MeshFilter"), None)
         mr = next((c for c in cs if c.object_reader.type.name == "MeshRenderer"), None)
+        # A Unity SortingGroup on the node: what is under it sorts against everything else by the group's layer and order ('Immune':
+        # its text on Default, its group on OverlayEffects), among itself by its own.
+        sg = next((c for c in cs if c.object_reader.type.name == "SortingGroup"), None)
+        sg = sg if sg is not None and sg.object_reader.read_typetree().get("m_Enabled", 1) else None
+        if sg is not None:
+            g = sg.object_reader.read_typetree()
+            node["group"] = [g.get("m_SortingLayer", 0), g.get("m_SortingOrder", 0)]
+        # (The Bloonscrapper's jet flames: some on Default in a group of layer 5.)
+        up = idx
+        while up is not None and "group" not in systems[up]:
+            up = systems[up]["parent"]
+        if up is not None and node.get("renderer"):
+            node["renderer"]["layer"] = systems[up]["group"][0]
         try:
-            if sr is not None and parts:
+            # (A look's round shadow is the model's: shadow.png.)
+            if sr is not None and parts and not (parts == "look" and "radialshadow" in go.m_Name.lower()):
                 sn = sprite_node(sr, os.path.join(out_dir, "tex"))
                 if sn:
                     node["sprite"] = sn
@@ -1814,9 +1863,12 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                 if tn == "MonoBehaviour":
                     sc = c.m_Script.read().m_ClassName if c.m_Script and c.m_Script.path_id else ""
                     if parts is True and sc in ("TextMeshPro", "NK_TextMeshPro"):
-                        node["text"] = text_node(c.object_reader.read_typetree(), tr, mr)
+                        node["text"] = text_node(c.object_reader.read_typetree(), tr, sg if sg is not None else mr)
                     if sc == "OffsetTowardsCamera":
-                        node["toward_camera"] = c.object_reader.read_typetree().get("offset", 0.0)
+                        # (One switched off never moves its node: the MAD's rockets' SmokeTrail lies on the ground.)
+                        t = c.object_reader.read_typetree()
+                        if t.get("m_Enabled", 1):
+                            node["toward_camera"] = t.get("offset", 0.0)
                     if sc == "FullScreenEffectLayout":
                         t = c.object_reader.read_typetree()
                         cfg = t.get("config") or {}

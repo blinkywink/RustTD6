@@ -276,6 +276,11 @@ def main():
         return [bool(b["f"].get("randomRotation")) for b in behaviors
                 if b and (b["type"] == kind or b["type"].endswith("_" + kind)) for _ in fx_list([b], kind)]
 
+    def fx_life(behaviors, kind):
+        """Per fx_list entry of this type: the lifespan its behaviour gives it when the effect is its own assetId (0: its EffectModel's)."""
+        return [0.0 if deref(b["f"].get("effectModel")) else max(b["f"].get("lifespan") or 0.0, 0.0) for b in behaviors
+                if b and (b["type"] == kind or b["type"].endswith("_" + kind)) for _ in fx_list([b], kind)]
+
     EJECT_FX = ("EjectEffectModel", "AlternatingEjectEffectModel", "EjectEffectWithOffsetsModel")
 
     def eject_rules(behaviors):
@@ -321,6 +326,9 @@ def main():
             return [n, em["f"].get("scale", 1.0) or 1.0] if n else None
         out = {"start": one("effectAtStartModel"), "end": one("effectAtEndModel"), "hit": one("effectAtCollision"),
                "max_hits": f.get("maxCollisionEffects", 0)}
+        # The end / start effect is one object that each shot moves, gone this many steps + 1 after the last (Process @0x180f37590).
+        if out["start"] or out["end"]:
+            out["end_frames"] = f.get("effectAtEndRateFrames") or 0
         # displayPath: the beam itself, stretched to the line's length / displayLength, for displayLifetime seconds.
         beam = prefab_name((deref(f.get("displayPath")) or {"f": {}})["f"].get("assetPath"))
         if beam and f.get("displayLength"):
@@ -803,6 +811,7 @@ def main():
             if hm and depth < 3:
                 haunt_spec = {"bonus": hm.get("bonusEnergyDamage", 0.0), "mana_per_rbe": hm.get("manaPerRbe", 0),
                                 "explosion": projectile(deref(hm.get("projectileOnDestroyModel")), depth + 1),
+                                "fx": blazing_one(hm.get("effectModel")),
                                 "emission": emission(deref(hm.get("singleEmissionModel")))}
         for s in pb.get("AddBehaviorToBloonModel", []):
             sf = s["f"]
@@ -1220,7 +1229,8 @@ def main():
             "rounds": age.get("rounds", 0),
             "rebound": bool(pb.get("MapBorderReboundModel")),
             "rebound_clear": bool(pb.get("MapBorderReboundModel") and pb["MapBorderReboundModel"][0]["f"].get("clearCollidedWith")),
-            # ProjectileBlockerCollisionReboundModel: bounces off blocker areas' edges.
+            "rebound_turns": bool(pb.get("MapBorderReboundModel") and pb["MapBorderReboundModel"][0]["f"].get("changeRotation")),
+            # ProjectileBlockerCollisionReboundModel: bounces off blocker areas' edges (changeRotation: none in 58.2).
             "blocker_rebound": next(({"clear": b["f"].get("clearCollidedWith", False)} for b in pb.get("ProjectileBlockerCollisionReboundModel", [])), None),
             # BloonSlapModel (Pat Fusty 10+): its mutator (get_Mutator @0x1811c0ef0) a knockback with
             # heavyMultiplier / lightMultiplier for lifespanFrames; BloonSlap.Collide (@0x180c882b0)
@@ -1337,6 +1347,8 @@ def main():
             "expire_fx": fx_list(items(f["behaviors"]), "CreateEffectOnExpireModel"),
             **{key: t for key, kind in (("fraction_turned", "CreateEffectOnExhaustFractionModel"), ("exhaust_turned", "CreateEffectOnExhaustedModel"), ("expire_turned", "CreateEffectOnExpireModel"))
                if any(t := fx_turned(items(f["behaviors"]), kind))},
+            **{key: t for key, kind in (("exhaust_life", "CreateEffectOnExhaustedModel"), ("expire_life", "CreateEffectOnExpireModel"))
+               if any(t := fx_life(items(f["behaviors"]), kind))},
             # ProjectileCreateEffectOnEmitModel: an effect where it's emitted. Display only.
             "emit_fx": fx_list(items(f["behaviors"]), "ProjectileCreateEffectOnEmitModel"),
             # CreateLightningEffectModel (Druid lightning): a bolt (one of displayPaths, display GUIDs)
@@ -1732,6 +1744,9 @@ def main():
         if pb.get("DelayBloonChildrenSpawningModel"):
             df = pb["DelayBloonChildrenSpawningModel"][0]["f"]
             out["squeeze_frames"] = df.get("lifespanFrames") or int(df.get("lifespan", 0.0) * 60)
+            band = fx_list(pb.get("BigSqueezeFortifiedEffectModel") or [], "BigSqueezeFortifiedEffectModel")
+            if band:
+                out["squeeze_fx"] = band[0]
         # SyncProjectileMovementToTowerModel (Corvus's Spirit's body): Process (VERIFIED-DECOMP
         # @0x180ce0f90) puts it on its tower's position, TruncateVector3(1).
         if pb.get("SyncProjectileMovementToTowerModel"):
@@ -1831,7 +1846,7 @@ def main():
                            for x in pb.get("PsiEffectModel", [])), None)
         # (PsiBloonBehavior.OnDestroy @0x181005390: projectileOnBloonDestroyModel through
         # emissionOnBloonDestroy at the bloon, before its Damage: Psi 10+'s DestructiveResonance.)
-        out["psi_destroy"] = next(({"projectile": projectile(deref(x["f"]["projectileOnBloonDestroyModel"]), depth + 1),
+        out["psi_destroy"] = next(({"fx": blazing_one(x["f"].get("effectOnBloonDestroyModel")), "projectile": projectile(deref(x["f"]["projectileOnBloonDestroyModel"]), depth + 1),
                                     "emission": emission(deref(x["f"].get("emissionOnBloonDestroy")))}
                                    for x in pb.get("PsiEffectModel", []) if deref(x["f"].get("projectileOnBloonDestroyModel")) and depth < 3), None)
         # PsiPsionicScreamModel (Psi 20's Psionic Scream): PsiPsionicScream.Collide (VERIFIED-DECOMP
@@ -1894,6 +1909,10 @@ def main():
             cf = pb["CreateProjectilesInAreaModel"][0]["f"]
             out["area_spawn"] = {"interval": cf.get("intervalFrames", 1), "range": cf.get("range", 0.0),
                                  "initial": cf.get("initialDelayFrames", 0), "max": cf.get("maxProjectileCount", 0),
+                                 # CheckEffectsAndProjectile (58.2 @0x180fce3c0): effectBeforeProjectileModel -delayBeforeEffectFrames frames ahead of
+                                 # each projectile at its spot, effectAtProjectileModel with it.
+                                 "fx": blazing_one(cf.get("effectAtProjectileModel")), "before_fx": blazing_one(cf.get("effectBeforeProjectileModel")),
+                                 "before": -cf.get("delayBeforeEffectFrames", 0),
                                  "projectile": projectile(deref(cf["projectileModel"]), depth + 1),
                                  "emission": emission(deref(cf.get("emissionModel")))}
         if depth < 3 and pb.get("CreateProjectileOnIntervalModel"):
@@ -1996,7 +2015,9 @@ def main():
             # target-only one inherits the expiring projectile's target.
             out["on_exhaust"] += [{"projectile": projectile(deref(ce["f"]["projectile"]), depth + 1),
                                    "emission": emission(deref(ce["f"].get("emission"))), "expire": True,
-                                   "use_target": bool(ce["f"].get("useTargetPosition")), **at_path(ce)}
+                                   "use_target": bool(ce["f"].get("useTargetPosition")),
+                                   # useRotation: it lies as the expired one did (supply crates, Brickell's sea mines).
+                                   **({"use_rotation": True} if ce["f"].get("useRotation") else {}), **at_path(ce)}
                                   for ce in pb.get("CreateProjectileOnExpireModel", []) if deref(ce["f"].get("projectile"))]
             # DestroyWhenCollidingWithModel (DanDMonke's net trap): after collisionCount contacts
             # it goes, firing subProjectile (as pierce running out).
@@ -2005,6 +2026,7 @@ def main():
                 if cf.get("collisionCount"):
                     # (Counts the bloons in its hit list, not hits: recording dand_l04_r20 rt 145.)
                     out["destroy_count"] = int(cf["collisionCount"])
+                    out["destroy_fx"] = blazing_one(cf.get("effect"))
                 if deref(cf.get("subProjectile")):
                     out["on_exhaust"] += [{"projectile": projectile(deref(cf["subProjectile"]), depth + 1),
                                            "emission": emission(deref(cf.get("projectileEmission"))),
@@ -2371,6 +2393,7 @@ def main():
             ms = [m["f"] for m in items(f.get("throwMarkerOffsetModels")) if m]
             return {"kind": "Single", "count": 1,
                     "closest": [[m.get("ejectX", 0.0), m.get("ejectY", 0.0), m.get("ejectZ", 0.0), m.get("rotation", 0.0)] for m in ms],
+                    "closest_fx": blazing_one(f.get("effectModel")), "closest_anim": f.get("animationOriginState", -1),
                     "with_tower": bool(f.get("rotateProjectileWithTower", False))}
         # SingleEmissionAtTrackExitModel (DanDMonke's Magic Barrier / Quick Thinking): one shot at
         # each track exit, distanceFromEdge back along the path from its leak point.
@@ -2645,7 +2668,7 @@ def main():
                         # plane's bombs go at their target: recording super_400 rt 252).
                         alternate = {"interval": x["f"]["interval"], "projectile": projectile(deref(x["f"]["projectile"])),
                                      "emission": emission(deref(x["f"].get("emissionModel")) or deref(w["f"].get("emission"))),
-                                     "priority": int(x["f"].get("priority", 0) or 0)}
+                                     "priority": int(x["f"].get("priority", 0) or 0), "anim": int(x["f"].get("alternateAnimation", -1))}
                         alternates.append(alternate)
                     if x and x["type"] == "RandomAngleOffsetModel":
                         spread = max(abs(x["f"].get("minOffset", 0)), abs(x["f"].get("maxOffset", 0)))
@@ -2756,7 +2779,10 @@ def main():
                                 # originState): emissionCount % states + originState + 1 per emission.
                                 "anim_state": w["f"].get("animation", 0),
                                 "alt_anim": next(([x["f"].get("states", 0), x["f"].get("originState", 0)] for x in items(w["f"].get("behaviors"))
-                                                  if x and x["type"] == "AlternateAnimationModel"), None),
+                                                  if x and x["type"] == "AlternateAnimationModel"),
+                                                 # EjectAnimation.ProjectilesCreated (58.2 @0x180f993b0): its one state each emission.
+                                                 next(([1, x["f"]["animationState"] - 1] for x in items(w["f"].get("behaviors"))
+                                                       if x and x["type"] == "EjectAnimationModel" and x["f"].get("animationState", 0) >= 1), None)),
                                          # RateBasedAnimationOffsetModel (Dartling 0-0-4 guns): (baseRate, offset).
                                          "rate_anim_offset": next(([x["f"].get("baseRate", 1.0), x["f"].get("offset", 0.0)] for x in items(w["f"].get("behaviors")) if x and x["type"] == "RateBasedAnimationOffsetModel"), None),
                                 # fireBetweenRounds (weapon clock is Simulation.time, not roundTime),
@@ -2858,14 +2884,14 @@ def main():
                                                      if x and x["type"] == "EmitFromSharedTowersModel" and x["f"].get("isUsingSharedRange")), []),
                                 # SwapProjectileModel's projectile B and its eject (emitBoth: Flight Boost),
                                 # ChangeProjectilePerEmitModel / DuplicateProjectilePerEmitModel (Rosalia).
-                                "swap_b": next(({"proj": projectile(deref(x["f"]["projectileModelB"])),
+                                "swap_b": next(({"anim": x["f"].get("projectileAAnimation", 0), "proj": projectile(deref(x["f"]["projectileModelB"])),
                                                  "eject": [x["f"].get("ejectXForB", 0.0), x["f"].get("ejectYForB", 0.0), x["f"].get("ejectZForB", 0.0)]}
                                                 for x in items(w["f"].get("behaviors")) if x and x["type"] == "SwapProjectileModel"), None),
-                                "change_emit": next(({"every": x["f"].get("forProjectileCount", 1),
+                                "change_emit": next(({"anims": [x["f"].get("animationState", 0), x["f"].get("animationStateBeforeChangedProjectile", 0)], "every": x["f"].get("forProjectileCount", 1), "fx": blazing_one(x["f"].get("effectBeforeChangedProjectileModel")),
                                                       "orig": (deref(x["f"]["originalProjectileModel"]) or {"f": {}})["f"].get("id"),
                                                       "proj": projectile(deref(x["f"]["changedProjectileModel"]))}
                                                      for x in items(w["f"].get("behaviors")) if x and x["type"] == "ChangeProjectilePerEmitModel"), None),
-                                "dup_emit": next(({"every": x["f"].get("forProjectileCount", 1), "extra": x["f"].get("additionalProjectiles", 0),
+                                "dup_emit": next(({"anims": [x["f"].get("animationState", 0), x["f"].get("animationStateBeforeChangedProjectile", 0)], "every": x["f"].get("forProjectileCount", 1), "fx": blazing_one(x["f"].get("effectBeforeDuplicatedProjectileModel")), "extra": x["f"].get("additionalProjectiles", 0),
                                                    "angle": x["f"].get("angleOffset", 0.0),
                                                    "orig": (deref(x["f"]["originalProjectileModel"]) or {"f": {}})["f"].get("id")}
                                                   for x in items(w["f"].get("behaviors")) if x and x["type"] == "DuplicateProjectilePerEmitModel"), None),
@@ -3141,6 +3167,7 @@ def main():
             return [str(i) for i in (v or []) if isinstance(i, str)]
 
         def ability(b):
+            shot_display = None
             """AbilityModel: ActivateAttackModel attacks (on for `lifespan` seconds, or one volley
             when isOneShot) and TurboModel (attack rate x multiplier for `lifespan`)."""
             bf = b["f"]
@@ -3157,7 +3184,11 @@ def main():
                    # AbilityModel.livesCost (Sacrificial Totem: 10; recording ezili_l10_r40 rt 400).
                    "lives_cost": bf.get("livesCost", 0) or 0,
                    # AbilityModel.animation: the display's animation state (Ability.Activate 58.2 @0x1811248c0).
-                   "anim_state": bf.get("animation", 0) or 0,
+                   # Not when it holds an attack of its own (Entity.GetBehavior<Attack>, what ActivateAttack puts there): that one's weapons
+                   # animate; alwaysSetAnimationState does it all the same. animateOnMainAttackDisplay: on the display of the tower's first attack.
+                   "anim_state": (bf.get("animation", 0) or 0) if bf.get("animateOnMainAttackDisplay") or bf.get("alwaysSetAnimationState")
+                   or not any(x and x.get("type", "").startswith("ActivateAttack") for x in (deref(y) for y in items(bf.get("behaviors")))) else 0,
+                   "anim_main": bool(bf.get("animateOnMainAttackDisplay")),
                    # LeakDamageMultiplierModel (DanD's Magic Barrier, activateOnPreLeak): the leak that
                    # set it off costs x multiplier (LeakDamageMultiplier.CheckMutator @0x180e37900).
                    "leak_mult": next((x["f"].get("multiplier", 0.0) for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "LeakDamageMultiplierModel"), 0.0),
@@ -3250,11 +3281,27 @@ def main():
                    "toggle_fx": next(([prefab_name((deref(x["f"].get("effectActiveModel")) or {"f": {}})["f"].get("assetId")),
                                        prefab_name((deref(x["f"].get("effectNotActiveModel")) or {"f": {}})["f"].get("assetId"))]
                                       for x in items(bf.get("behaviors")) if x and x["type"] == "ToggleEffectWhileAbilityActiveModel"), None),
-                   # CreateEffectOnAbilityModel: the prefab played on the tower as it's used, [name, scale].
+                   # ArtilleryCommandModel.otherTowerEffectModel, played on every tower it reaches (AddEffectToTower 58.2 @0x181149430).
+                   "artillery_fx": next((blazing_one(x["f"].get("otherTowerEffectModel")) for x in items(bf.get("behaviors")) if x and x["type"] == "ArtilleryCommandModel"), None),
+                   # FlightBoostAbilityModel's two effects, on the workshop and on her, until it ends (Activate 58.2 @0x181167350).
+                   "flight_fx": next(([blazing_one(x["f"].get("effectDuringWorkshopModel")), blazing_one(x["f"].get("effectDuringHeroModel"))]
+                                      for x in items(bf.get("behaviors")) if x and x["type"] == "FlightBoostAbilityModel"), None),
+                   # MagicBarrierDisplayModel (its states 0 cooldown, 1 waiting, 2 active are the same on every level). Display only.
+                   "barrier": next(([prefab_name((deref(x["f"].get("displayAssetPath")) or {"f": {}})["f"].get("assetPath")), x["f"].get("distanceFromEndOfTrack", 0)]
+                                    for x in items(bf.get("behaviors")) if x and x["type"] == "MagicBarrierDisplayModel"), None),
+                   # CreateEffectOnAbilityModel: the prefab played on the tower as it's used, [name, scale]. One that goes with the ability's end
+                   # (destroyOnEnd: SpawnEffect 58.2 @0x1811578c0 gives it a DestroyOnAbilityEndModel) of an ability that is never active (one
+                   # shot of lifespan 0: Tsar Bomba, Ground Zero, Skeletor's stun) is never seen: no flash in the real va_MonkeyAce_050.
                    "fx": [[prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId")),
                            (deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("scale", 0.0)]
                           for x in items(bf.get("behaviors")) if x and x["type"] == "CreateEffectOnAbilityModel"
-                          and prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId"))]}
+                          and not (x["f"].get("destroyOnEnd") and any(y and y["type"] == "ActivateAttackModel" and y["f"].get("isOneShot")
+                                                                     and not y["f"].get("lifespan") for y in items(bf.get("behaviors"))))
+                          and prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId"))],
+                   # Those of them that go as the ability ends (DestroyOnAbilityEnd.Process 58.2 @0x181365ec0).
+                   "fx_ends": sorted({n for n in (prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId"))
+                                                  for x in items(bf.get("behaviors")) if x and x["type"] == "CreateEffectOnAbilityModel"
+                                                  and x["f"].get("destroyOnEnd")) if n})}
             for x in items(bf.get("behaviors")):
                 if not x:
                     continue
@@ -3370,7 +3417,7 @@ def main():
                         pj["create_tower"] = [dict(s, one_of_type=bool(seq.get("onlyAllowOneTowerPerType"))) for s in (sub_tower(s, None) for s in items(seq.get("towers"))) if s]
                         pj["create_at_target"] = pj["create_proj_rot"] = pj["create_parent_target"] = True
                         out["sentry_place"] = {"projectile": pj, "emission": emission(deref(w["f"].get("emission"))),
-                                               "displays": [prefab_name(s) for s in (deref(seq.get("projectileDisplays")) or [])],
+                                               "displays": [s or None for s in (deref(seq.get("projectileDisplays")) or [])],
                                                "icons": next(([sprite_ref(i) for i in (deref(y["f"].get("icons")) or [])]
                                                               for y in items(bf.get("behaviors")) if y and y["type"] == "CreateTowersInSequenceAbilityIconModel"), [])}
                 # CarpetBombAbilityModel (Ace Paragon, CarpetBombAbility.* 58.2 @0x18114d840).
@@ -3465,6 +3512,9 @@ def main():
                     out.setdefault("boosts", []).append({"frames": xf.get("lifespanFrames", 0),
                                                          "cpoep": [xf.get("countIncrease", 0), xf.get("targetCPOEPId") or ""]})
                 if x["type"] == "MutateProjectileOnAbilityModel":
+                    # (initialEffect on the tower: Activate 58.2 @0x181177c10.)
+                    if blazing_one(xf.get("initialEffect")):
+                        out["fx"].append(blazing_one(xf.get("initialEffect")))
                     pbm = deref(xf.get("projectileBehaviorModel"))
                     out.setdefault("boosts", []).append({
                         "frames": xf.get("lifespanFrames", 0), "damage": xf.get("damageIncrease", 0),
@@ -3485,7 +3535,14 @@ def main():
                     out["biohack"] = {"count": xf.get("affectedCount", 0), "damage": xf.get("damageIncrease", 0.0),
                                       "lifespan": xf.get("lifespan", 0.0),
                                       "filter": [s for s in (deref(xf.get("filterTowers")) or []) if isinstance(s, str)],
+                                      # effectModel on each tower it takes, DelayedShutoffModel.effectModel as each shuts off (display only).
+                                      "fx": blazing_one(xf.get("effectModel")), "shut_fx": blazing_one(dso["f"].get("effectModel")) if dso else None,
                                       "shutoff": (int(dso["f"].get("shutoffTime", 0.0) * 60) if dso else 2) if bhv else None}
+                # ChangeProjectileDisplayModel (Armor Piercing Shells; its Mutate 58.2 @0x1815d82a0): the look of its projectileModel's shots meanwhile.
+                if x["type"] == "ChangeProjectileDisplayModel":
+                    disp = next((v["f"].get("assetPath") for v in (deref(y) for y in xf.values() if isinstance(y, dict)) if v and v.get("type") == "AssetPathModel"), None)
+                    if disp:
+                        shot_display = {"display": disp, "display_id": (deref(xf.get("projectileModel")) or {"f": {}})["f"].get("id")}, xf.get("lifespan", 0.0) * 60
                 # LongArmOfLightModel (Adora): range x multiplier, projectile radius x
                 # projectileRadiusMultiplier, these immune properties, +damageIncrease.
                 if x["type"] == "LongArmOfLightModel":
@@ -3493,6 +3550,8 @@ def main():
                     out["range_up"] = {"frames": frames, "mult": xf.get("multiplier", 0.0), "add": 0.0}
                     out.setdefault("boosts", []).append({"frames": frames, "immune": xf.get("immuneBloonProperties", 0),
                                                          "damage": xf.get("damageIncrease", 0),
+                                                         # Mutate gives every ProjectileModel this display (RedSolarSpark; visual).
+                                                         "display": (deref(xf.get("projectileDisplay")) or {"f": {}})["f"].get("assetPath") or None,
                                                          "radius_mult": xf.get("projectileRadiusMultiplier", 1.0),
                                                          "adora_mult": xf.get("multiplier", 0.0),
                                                          # Mutate also scales every ProjectileModel's pierce (+0x3c).
@@ -3508,7 +3567,10 @@ def main():
                                       "missiles": dm.get("numOfMissiles", 0), "duration_frames": xf.get("durationFrames", 0)}
                 # PlaceProjectileAtModel (Mega Mine): the projectile at a picked point after `delay`.
                 if x["type"] == "PlaceProjectileAtModel" and deref(xf.get("projectileModel")):
-                    out["place_at"] = {"projectile": projectile(deref(xf["projectileModel"])), "delay": xf.get("delay", 0.0)}
+                    # (Activate 58.2 @0x181181710: effectAtTowerModel at the tower + effectAtTowerPos turned with it, effectAtLocationModel.)
+                    out["place_at"] = {"projectile": projectile(deref(xf["projectileModel"])), "delay": xf.get("delay", 0.0),
+                                       "fx": blazing_one(xf.get("effectAtLocationModel")), "tower_fx": blazing_one(xf.get("effectAtTowerModel")),
+                                       "tower_off": [xf.get("effectAtTowerPosX", 0.0), xf.get("effectAtTowerPosY", 0.0), xf.get("effectAtTowerPosZ", 0.0)]}
                 # BrickellFreezeMinesAbilityBuffModel (Blast Chain): Activate (@0x180e19130) adds its
                 # BrickellFreezeMinesMutator (Mutate @0x181273f80: BrickellFreezeOtherMinesModel
                 # freezeDuration x multiplier, the SeaMineSeeking TravelStrait speed x
@@ -3525,11 +3587,17 @@ def main():
                     f60 = lambda v: int(struct.unpack("<f", struct.pack("<f", struct.unpack("<f", struct.pack("<f", v))[0] * 60.0))[0])
                     out["track_charge"] = {"projectile": projectile(deref(xf["projectileModel"])),
                                            "initial": f60(xf.get("initialDelay", 0.0)), "end": f60(xf.get("endDelay", 0.0)),
+                                           # (On the tower as endDelay starts: Process 58.2 @0x181191e00.)
+                                           "end_fx": blazing_one(xf.get("effectAtEndModel")),
                                            "iterations": xf.get("iterations", 1)}
                 if x["type"] == "LeapingSwordModel" and deref(xf.get("impactProjectileModel")):
                     dot = deref(xf.get("dotProjectileModel"))
                     out["leap"] = {"projectile": projectile(deref(xf["impactProjectileModel"])),
                                    "dot": projectile(dot) if dot else None,
+                                   "finish_fx": int(xf.get("finishingEffectDelay", 0.0) * 60),
+                                   # effectAtTarget where she will land (StartJumpTo 58.2 @0x18116f3b0), impactEffectModel as she does (Land
+                                   # @0x18116e610), finishingEffectModel on the tower (CreateFinishingEffect @0x18116d290).
+                                   "fx": [blazing_one(xf.get(k)) for k in ("effectAtTarget", "impactEffectModel", "finishingEffectModel")],
                                    # LeapingSwordModel.ctor (@0x181287670): xFrames = (int)(x * 60f), in f32.
                                    "land": int(struct.unpack("<f", struct.pack("<f", struct.unpack("<f", struct.pack("<f", xf.get("landDelay", 0.0)))[0] * 60.0))[0]),
                                    "finish": int(struct.unpack("<f", struct.pack("<f", struct.unpack("<f", struct.pack("<f", xf.get("timeUntilFinish", 0.0)))[0] * 60.0))[0])}
@@ -3558,6 +3626,9 @@ def main():
                     # (Redeploy.GetCustomInputData @0x180e522c0: RedeployCIData.helperMsg is the
                     # model's helperMessageLocsKey.)
                     out["darkshift"] = {"radius": 0.0, "restrict": False, "helper": xf.get("helperMessageLocsKey") or ""}
+                    # (Redeploy.SpawnRedeployEffect @0x181188cf0: on the tower it takes, as it starts.)
+                    if (em := deref(xf.get("effectOnRedeploy"))) and prefab_name(em["f"].get("assetId")):
+                        out["darkshift"]["out_fx"] = [prefab_name(em["f"]["assetId"]), em["f"].get("scale", 1.0) or 1.0]
                 # BloodSacrificeModel (Adora): BloodSacrifice.Activate (58.2 @0x18114aea0) and
                 # BloodSacrificeMutator.Mutate (@0x1815d5030) read these.
                 if x["type"] == "BloodSacrificeModel":
@@ -3583,7 +3654,8 @@ def main():
                                         # RepositionTowerInput.EnterInputMode's ring (its prefab; display only).
                                         "zone_fx": prefab_name(((deref(xf.get("placementZoneAsset")) or {}).get("f") or {}).get("assetPath")),
                                         "out_fx": blazing_one(xf.get("disappearEffectModel")),
-                                        "in_fx": blazing_one(xf.get("reappearEffectModel"))}
+                                        "in_fx": blazing_one(xf.get("reappearEffectModel")),
+                                        "fx_z": xf.get("yOffset", 0.0)}
                     # EndDarkshift (VERIFIED-DECOMP 58.2 @0x1811594f0): with createProjectileOnFinish
                     # and projectileEmission, the emission makes it at the tower's new spot (DanD's
                     # LeapingSmash Explosion, P-DARKSHIFTFINISH).
@@ -3632,13 +3704,17 @@ def main():
                     dm = deref(ds.get("droneModel"))
                     sp = sub_tower(dm, None)
                     if sp:
-                        out.setdefault("create_tower", []).extend([dict(sp, lifespan=xf.get("duration", 0.0), drone=drone_spec(ds, dm))] * int(ds.get("count", 1)))
+                        out.setdefault("create_tower", []).extend([dict(sp, lifespan=xf.get("duration", 0.0), drone=drone_spec(ds, dm),
+                                                                      # (At each drone: DroneSupport.SpawnDrones 58.2 @0x18104b2f0.)
+                                                                      spawn_fx=blazing_one(ds.get("effectAtSpawn")))] * int(ds.get("count", 1)))
                 # UCAV.Activate (VERIFIED-DECOMP @0x180e7bab0) makes the UCAV in place of the UAV
                 # (PathMovement.Copy, the UAV destroyed); Deactivate (@0x180e7c190) the reverse.
                 if x["type"] == "UCAVModel":
                     sp = sub_tower(deref(xf.get("ucavTowerModel")), None)
                     if sp:
-                        out.setdefault("create_tower", []).append(dict(sp, lifespan=xf.get("duration", 0.0), ucav=True))
+                        out.setdefault("create_tower", []).append(dict(sp, lifespan=xf.get("duration", 0.0), ucav=True,
+                                                                          # (At the unit as it goes: UCAV.Deactivate 58.2 @0x1811a21c0.)
+                                                                          end_fx=blazing_one(xf.get("effectAtTowerEndModel"))))
                 # AbilityCreateTowerModel (Summon Phoenix): a temporary sub-tower.
                 if x["type"] == "AbilityCreateTowerModel":
                     sp = sub_tower(deref(xf.get("towerModel")), None)
@@ -3659,7 +3735,11 @@ def main():
                 # (Unlink); AmbushTechModel.radius (Ambush Tech's zone).
                 if x["type"] == "TechBotLinkModel":
                     out["tech_link"] = {"max": xf.get("linkedTowerMax", 1), "ambush": bool(xf.get("ambushTechActive")),
-                                        "zone": bool(xf.get("zoneActive")), "in_radius": bool(xf.get("activateInRadius"))}
+                                        "zone": bool(xf.get("zoneActive")), "in_radius": bool(xf.get("activateInRadius")),
+                                        # (Display only, TryActivateLinkedAbility @0x181199cf0, UpdateTravelEffect @0x18119aca0.)
+                                        "fx": [prefab_name(em["f"].get("assetId")) if (em := deref(xf.get(k))) else None
+                                               for k in ("activatedTowerAbilityEffectModel", "travelEffectModel")],
+                                        "travel_speed": xf.get("travelEffectSpeed", 0.0)}
                 # HideAbilityModel.hideAbility: HideAbility.ShowInAbilityMenu (@0x181169ae0) false.
                 if x["type"] == "HideAbilityModel":
                     out["hidden"] = bool(xf.get("hideAbility"))
@@ -3768,7 +3848,14 @@ def main():
                 # lifespan (-1: for good).
                 if x["type"] == "MorphTowerModel" and xf.get("mutateSelf") and deref(xf.get("towerModel")):
                     st = deref(xf["towerModel"])
+                    # (effectDuringMorphDelay on the tower: MorphTower.Activate 58.2 @0x181173be0.)
+                    if blazing_one(xf.get("effectDuringMorphDelay")):
+                        out["fx"].append(blazing_one(xf.get("effectDuringMorphDelay")))
                     out["morph_self"] = {"tier": tier(st), "delay": int(round(xf.get("morphDelay", 0.0) * 60)),
+                                         # (FinishActivation 58.2 @0x181174510.)
+                                         "fx": blazing_one(xf.get("effectModel")),
+                                         # (Gone with the wait: real va_DanDMonke_l20.)
+                                         "during": (blazing_one(xf.get("effectDuringMorphDelay")) or [None])[0],
                                          "lifespan": xf.get("lifespan", -1.0), "display": prefab_name(st["f"].get("display")),
                                          # LinkedAbilityCooldowns: [ability, the one whose cooldown it takes] (MorphTowerModel.
                                          # UpdateMutatorAndSaveAbilityData @0x1815e43f0).
@@ -3919,6 +4006,9 @@ def main():
                         if xf.get("immuneBloonProperties", 0):
                             raise SystemExit("replaceImmuneBloonProperties with a non-zero mask: not modelled")
                         out["supports"].append(dict(out["supports"][-1], kind="immune", mult=0.0, add=0.0, id=(xf.get("mutatorId") or x["type"]) + ":immune"))
+            # (Beside the ability's other change of the same length: the shells' damage type.)
+            if shot_display:
+                next(b for b in out["boosts"] if abs(b["frames"] - shot_display[1]) < 1.5).update(shot_display[0])
             return out
 
         for b in items(f["behaviors"]):
@@ -3961,7 +4051,9 @@ def main():
             # (UpdateGraveyardFillThreshold @0x180d37d30: at AvailableMana / max >= rateBonusThreshold the
             # paragon gets RateSupportMutator(rateMultplierAmount), @0x18121bc70.)
             magus = {"max": int(mgm.get("maxManaStoredInGraveyard", 0)), "states": states,
-                     "rate_threshold": mgm.get("rateBonusThreshold", 0.0), "rate_mult": mgm.get("rateMultplierAmount", 1.0)}
+                     "rate_threshold": mgm.get("rateBonusThreshold", 0.0), "rate_mult": mgm.get("rateMultplierAmount", 1.0),
+                     # phoenixDisabledPrefabs: the Dark Phoenix's look while the paragon generates mana, by display level.
+                     "off": [prefab_name(p if isinstance(p, str) else p["f"].get("assetPath")) for p in items(mgm.get("phoenixDisabledPrefabs")) if p]}
         mopolis = next((b["f"] for b in items(f["behaviors"]) if b and b["type"] == "MonkeyopolisModel"), None)
         mopolis_out = None
         if mopolis:
@@ -4206,7 +4298,7 @@ def main():
                                        "movementForceEnd", "slowdownRadiusMax", "slowdownRadiusMinSquared",
                                        "slowdownRadiusMin", "minVelocityCapScale", "pursuitDistance", "groupingOffset",
                                        "jumpUpTimeFrames", "jumpDownTimeFrames", "jumpSpeedScale",
-                                       "noTargetSlowdownDistance", "noTargetVelocityScale")}}
+                                       "noTargetSlowdownDistance", "noTargetVelocityScale", "tiltAngle")}}
                 elif fm:
                     # STAND-IN P-FIGHTER: FighterMovementModel (Aircraft Carrier planes) steers
                     # at maxSpeed with no slow-down, turning at most turningSpeed rad per frame
@@ -4228,7 +4320,7 @@ def main():
                            "heli": {k: hm.get(k, 0.0) for k in ("maxSpeed", "rotationSpeed", "strafeDistanceSquared",
                                     "otherHeliRepulsionRange", "movementForceStart", "movementForceEnd",
                                     "otherHeliRepulsonForce", "slowdownRadiusMax", "slowdownRadiusMin",
-                                    "slowdownRadiusMinSquared", "minVelocityCapScale")}}
+                                    "slowdownRadiusMinSquared", "minVelocityCapScale", "tiltAngle")}}
                 elif pm:
                     air = {"display": prefab_name(b["f"].get("display")), "speed": pm["speed"],
                            "catch_up": pm.get("catchUpSpeed", 0.0), "patterns": [],
@@ -4633,6 +4725,10 @@ def main():
                 "range_links": [[prefab_name(b["f"].get("displayPath")), b["f"].get("displayRadius", 0.0)]
                                 for b in items(f["behaviors"]) if b and b["type"] == "LinkDisplayScaleToTowerRangeModel"
                                 and prefab_name(b["f"].get("displayPath")) and b["f"].get("displayRadius")],
+                # (UpdateScale 58.2 @0x1810623f0: scale 0 while the attack of hideIfAttackPausedId is paused.)
+                "range_hide": [[prefab_name(b["f"].get("displayPath")), b["f"].get("hideIfAttackPausedId")]
+                               for b in items(f["behaviors"]) if b and b["type"] == "LinkDisplayScaleToTowerRangeModel"
+                               and prefab_name(b["f"].get("displayPath")) and b["f"].get("hideIfAttackPausedId")],
                 # Corvus's passives: AttunementModel (Attunement.Process -> CorvusManager.ActivateAttunement,
                 # VERIFIED-DECOMP @0x180faf000) and SpiritualWillModel (SpiritualWill.Process @0x180fc2260).
                 "corvus": next(({"attune": next(([a["f"].get("maxSpeedMultiplier", 1.0), a["f"].get("maxDamageMultiplier", 1.0)]
@@ -5050,6 +5146,9 @@ def main():
                 "tsm_theme": f.get("towerSelectionMenuThemeId") or "Default",
                 # TowerModel.portrait: the upgrade panel's portrait (TSMThemeDefault.TowerInfoChanged).
                 "portrait": sprite_ref(f.get("portrait")),
+                # AdoraSunGodTransformationModel (display only): effectModel, upgradeAnimation, portraitRef.
+                **{"sun_god_look": {"fx": prefab_name(em["f"].get("assetId")), "anim": b["f"].get("upgradeAnimation", 0), "portrait": sprite_ref(b["f"].get("portraitRef"))}
+                   for b in items(f["behaviors"]) if b and b["type"] == "AdoraSunGodTransformationModel" for em in [deref(b["f"].get("effectModel"))] if em},
                 # TowerModel.instaIcon: the Insta Monkey collection's icon (InstaTowerDisplay.Init
                 # @0x180bdea20 loads GetTower(id, a, b, c).instaIcon).
                 "insta_icon": sprite_ref(f.get("instaIcon")),
@@ -5097,7 +5196,11 @@ def main():
         for b in items((tobj or {"f": {}})["f"].get("behaviors")):
             if b and b["type"] == "DroneIdleModel":
                 out.update({"out_frames": fr(b["f"].get("outOfRangeRepositionTime")), "idle_min": fr(b["f"].get("idleRepositionTimeMin")),
-                            "idle_max": fr(b["f"].get("idleRepositionTimeMax"))})
+                            "idle_max": fr(b["f"].get("idleRepositionTimeMax")),
+                            # The light it carries by its target type, red while it ignores targets (DroneIdle.UpdateLight 58.2
+                            # @0x181049fd0). Display only.
+                            "lights": [prefab_name((deref(b["f"].get(k + "Light")) or {"f": {}})["f"].get("display"))
+                                       for k in ("blue", "green", "purple", "yellow", "red")]})
             if b and b["type"] in ("AttackAirUnitModel", "AttackModel"):
                 for x in items(b["f"].get("behaviors")):
                     if x and x["type"] == "PursuitSettingCustomModel":
@@ -5118,12 +5221,15 @@ def main():
         """CorvusContinuousSpellModel / CorvusInstantSpellModel behaviours (Corvus 58.2, game_data 79):
         what CorvusManager and each spell's Cast / ToggleOn read. Zero fields are left out by the decode."""
         out = []
+        ends = {b["f"].get("spellType", 0): b["f"] for b in bs if b and b["type"] == "CorvusOnSpellEndEffectsModel"}
         for b in bs:
             if not b or b["type"] not in SPELL_TYPES or b["type"] in ("CorvusSpellProjectileModel", "CorvusOnSpellEndEffectsModel"):
                 continue
             x = b["f"]
 
-            def fx(k):
+            end = ends.get(x.get("spellType", 0), {})
+
+            def fx(k, x=x):
                 e = deref(x.get(k))
                 return [prefab_name(e["f"].get("assetId")), e["f"].get("lifespan", 0.0)] if e and prefab_name(e["f"].get("assetId")) else None
 
@@ -5150,6 +5256,8 @@ def main():
                   "corvus_anim": x.get("corvusAnimationState", 0), "spirit_anim": x.get("spiritAnimationState", 0),
                   "corvus_fx": fx("corvusEffectModel"), "spirit_fx": fx("spiritEffectModel"),
                   "corvus_during_fx": fx("effectDuringCorvusModel"), "spirit_during_fx": fx("effectDuringSpiritModel"),
+                  "corvus_end_fx": fx("effectOnCorvusModel", end), "spirit_end_fx": fx("effectOnSpiritModel", end),
+                  "corvus_end_anim": end.get("stateOnCorvus", 0), "spirit_end_anim": end.get("stateOnSpirit", 0),
                   "swap": prefab_name(x.get("displaySwap") or x.get("withEchoSwap")) if x.get("displaySwap") or x.get("withEchoSwap") else None,
                   "sound": snd(x.get("soundModel"))}
             out.append({k: v for k, v in sp.items() if v not in (None, 0, 0.0, "", False) or k in ("id", "cost")})
@@ -6036,11 +6144,27 @@ def main():
         # EffectModel.lifespan by effect prefab: how long the display factory's object is in use (particles.rs Factory). The commonest where
         # an effect has several (29 of 537).
         lives = {}
+        named = {prefab_name(r["f"].get("assetId")) for r in objs.values() if r["type"] == "EffectModel"}
         for r in objs.values():
             if r["type"] == "EffectModel" and prefab_name(r["f"].get("assetId")):
                 by = lives.setdefault(prefab_name(r["f"]["assetId"]), {})
                 by[r["f"].get("lifespan", 0.0)] = by.get(r["f"].get("lifespan", 0.0), 0) + 1
+        # (An effect that only behaviours name, by an assetId and a lifespan of their own: burnt out walls' 6 s, CashUp's 1.)
+        for r in objs.values():
+            n = r["type"] != "EffectModel" and isinstance(r.get("f"), dict) and isinstance(r["f"].get("assetId"), str) and prefab_name(r["f"]["assetId"])
+            if n and n not in named and (r["f"].get("lifespan") or 0.0) > 0.0:
+                by = lives.setdefault(n, {})
+                by[r["f"]["lifespan"]] = by.get(r["f"]["lifespan"], 0) + 1
         json.dump({n: max(sorted(by), key=by.get) for n, by in sorted(lives.items())}, open(os.path.join(root, "game", "effect_lives.json"), "w"), indent=0)
+        # EffectModel.fullscreen (1: before the scene's camera; 2: in the world like 0, real va_BombShooter_005's Bomb Blitz under Objects at
+        # yaw 180) and useCenterPosition (at the map's middle, not at the tower) by effect prefab, where all its models agree
+        # (all do but two power effects, which powers.json has).
+        flags = {}
+        for r in objs.values():
+            if r["type"] == "EffectModel" and prefab_name(r["f"].get("assetId")):
+                flags.setdefault(prefab_name(r["f"]["assetId"]), set()).add((r["f"].get("fullscreen") == 1, bool(r["f"].get("useCenterPosition"))))
+        json.dump({"full": sorted(n for n, s in flags.items() if s == {(True, True)}), "centre": sorted(n for n, s in flags.items() if s == {(False, True)})},
+                  open(os.path.join(root, "game", "effect_places.json"), "w"), indent=0)
     gp = os.path.join(root, "game", os.environ.get("RRBTD6_GAME_JSON") or "game.json")
     # (A new variant file keeps them from game.json.)
     src = gp if os.path.exists(gp) else os.path.join(root, "game", "game.json")

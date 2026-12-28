@@ -553,8 +553,10 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 if frames.len() == 1 {
                     first_air.push([f[2].parse().unwrap(), -f[3].parse::<f32>().unwrap()]);
                 }
-                // (3: height 0, so set down and not flown yet; see P-RECPADPLANE.)
-                places.last_mut().unwrap().push((if f[4] == "0" { 3 } else { 2 }, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
+                // (3: at its pad's height, still, so set down and not flown yet; see P-RECPADPLANE. Flown once, it is at 250. On raised
+                // ground the pad is higher: exam_a_046 rt 83824, 22.)
+                let pad = f[4] == "0" || f[4] != "250" && f.len() > 7 && f[5..8].iter().all(|v| *v == "0");
+                places.last_mut().unwrap().push((if pad { 3 } else { 2 }, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
             }
             Some("CM") if !frames.is_empty() && f.len() >= 3 => {
                 *manas.last_mut().unwrap() = f[2].parse().ok();
@@ -924,7 +926,10 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             g.area_of.insert(id, 0);
         }
         if forced.contains(&ti) || rt_forced || (forced.is_empty() && !env_flag!("RRBTD6_NO_PROBEFORCED") && probe_forced.as_ref().is_some_and(|v| v.contains(&ti))) {
-            g.towers[t].z_fixed = Some(0.0);
+            // (P-FORCEDZ, harness: at the height the recorder read, `# placedarea k id 4294967295 null z`: tier 5 boss scene
+            // vq5_Blastapopoulos, a forced Sun God on the trees at 100, its blasts at 153 beside the others' 53. RRBTD6_NO_FORCEDZ: at 0.)
+            let z = if placed_z.len() == towers.len() && placed_z[ti].is_finite() && !env_flag!("RRBTD6_NO_FORCEDZ") { placed_z[ti] } else { 0.0 };
+            g.towers[t].z_fixed = Some(z);
             // (TowerManager.CreateTower with areaPlacedOn invalid: on no area, so no area buffs;
             // recording map_features_suspect/map_ancientportal_herozones_r40, the forced Quincy in
             // hero zone B throws first at rt 151, unbuffed.)
@@ -1417,6 +1422,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 if path < 3 && upgrades.iter().filter(|u| u.2 + 3 > at && u.2 < at + 3).count() == 1 && low.is_finite() && !env_flag!("RRBTD6_NO_RECREFUSED")
                     && g.next_upgrade(t, path).zip(before).is_some_and(|((_, cost), b): (_, f64)| b - low < cost as f64 * 0.5)
                     && !g.sandbox
+                    // P-RECREFUSEDSALE (harness): not beside a sale, whose money hides the price. Recording exam_open/exam_a_032 rt 82286: the
+                    // Engineer sold and the Spike Factory's 3-0-2 bought in one frame. RRBTD6_NO_RECREFUSEDSALE.
+                    && (env_flag!("RRBTD6_NO_RECREFUSEDSALE") || !sells_in.iter().any(|x| x.1 + 1 >= at && x.1 < at + 3))
                 {
                     if verbose {
                         eprintln!("    upgrade tower {k} path {path} at frame {fi}: refused, recorded cash {before:?} -> {after:?}");
@@ -1434,9 +1442,12 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 // P-RECNOTREFUSED (harness): recordings of 2026-12-23 (before the game's own answer was read) also write an upgrade as refused
                 // that went through a frame later. It did when the recording's own cash falls by its cost over this frame and the two
                 // after. Recordings cmb0959 rt 1847 (Heli 0-1-1's bottom path, 10001904 -> 10001524), cmb0927 rt 1291. RRBTD6_NO_RECNOTREFUSED.
+                // P-REFUSEDPAID (harness): less what the frame's other upgrades took. Recording exam_a_046 rt 30489: 541 -> 216, one of
+                // two 325s bought. RRBTD6_NO_REFUSEDPAID.
+                let spent = if env_flag!("RRBTD6_NO_REFUSEDPAID") { 0.0 } else { paid };
                 if n >= upgrades.len() {
                     let bought = path < 3 && !env_flag!("RRBTD6_NO_RECNOTREFUSED")
-                        && g.next_upgrade(t, path).zip(before).is_some_and(|((_, cost), b): (_, f64)| b - low >= cost as f64 * 0.95 && b - low <= cost as f64 * 1.05);
+                        && g.next_upgrade(t, path).zip(before).is_some_and(|((_, cost), b): (_, f64)| b - low - spent >= cost as f64 * 0.95 && b - low - spent <= cost as f64 * 1.05);
                     if verbose {
                         eprintln!("    upgrade tower {k} path {path} at frame {fi}: written as refused, bought {bought}");
                     }

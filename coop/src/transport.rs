@@ -1418,8 +1418,11 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
     let candidates=possible_hosts(endpoint,&invite,ticket.as_ref());
     let mut opened=Err(UNREACHABLE.to_owned());
     // Only a hosting player accepts connections, and after the host is gone the takeover takes a
-    // while: a rejoin with several possible hosts goes round them until one answers (a minute).
-    let deadline=tokio::time::Instant::now()+Duration::from_secs(if ticket.is_some()&&candidates.len()>1{60}else{0});
+    // while: a rejoin goes round the possible hosts until one answers (a minute). One candidate
+    // too: the one other player may not host yet, and what reached it meanwhile is all let in at
+    // once when it does, more than UNAUTHENTICATED, so the rest are refused (2026-12-28, the
+    // night soak: "the server refused to accept a new connection").
+    let deadline=tokio::time::Instant::now()+Duration::from_secs(if ticket.is_some(){60}else{0});
     'rounds: loop{
         for c in &candidates{
             // (Short tries while going round: a player not hosting never answers, and the new host
@@ -1427,7 +1430,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
             match open(endpoint,c,&hello,if candidates.len()>1{4}else{25}).await{Ok(v)=>{opened=Ok((c.clone(),v));break 'rounds;},Err(e)=>opened=Err(e)}
         }
         if tokio::time::Instant::now()>=deadline{break;}
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(if candidates.len()>1{250}else{1000})).await;
     }
     let (invite,(conn,mut send,mut recv,mut welcome))=opened?;
     let mut gate=manifests::Gate::new(options.mods_dir.clone());
@@ -1446,7 +1449,9 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
         }
     };
     if st.rejoined{
-        match tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??{
+        // (With mods to download, the Resume has come already, behind the Welcome.)
+        let next=match gate.take(){Some(message)=>message,None=>tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??};
+        match next{
             // The game's own inputs carry on from the last one the host has.
             Wire::Resume{sequence}=>{st.resumed(sequence);emit(events,Event::Resumed{sequence});},
             _=>return Err("Invalid rejoin response".into()),
@@ -1954,7 +1959,7 @@ mod tests{
         /// Bytes of manifests this seat has downloaded.
         pub(super) downloaded:u64,
         pub(super) client:Option<Client>,first_host:bool,rejoined:bool,hosting:bool,pub(super) slot:u8,pub(super) loaded:[u8;32],mods:bool,
-        pub(super) frames:u64,digest:[u8;32],ticket:Option<Ticket>,pub(super) room:Option<Room>,pub(super) prepared:Option<MatchStart>,pub(super) running:bool,
+        pub(super) frames:u64,digest:[u8;32],pub(super) ticket:Option<Ticket>,pub(super) room:Option<Room>,pub(super) prepared:Option<MatchStart>,pub(super) running:bool,
         set:bool,ready:bool,pub(super) started:bool,advance:Instant,
         reconnecting:u32,reconnected:bool,away:Vec<Vec<u8>>,resumed:Option<u64>,took_over:bool,seen:Vec<(u8,u64)>,pub(super) ended:Option<String>,
         /// Loading takes this long (the match's start, and when it came).
@@ -1996,7 +2001,7 @@ mod tests{
             }
         }
         pub(super) fn join(invite:&str,name:&str)->Self{Self::new(Client::join(options(name),Invite::parse(invite).unwrap()),false)}
-        fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
+        pub(super) fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
         pub(super) fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
         /// The digest acknowledged: the real one, or a wrong one while out of sync.
         fn acked(&self)->[u8;32]{let mut d=self.digest;if self.lying{d[0]^=0xff;}d}
@@ -2526,6 +2531,53 @@ mod tests{
         assert!(!seats[0].hosting);
         assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
         same_frames(&mut seats);
+    }
+
+    /// The host's game crashes and is back before the guest has taken over (2026-12-28, the night
+    /// soak): there is one other player to ask, who doesn't host yet.
+    #[test]
+    fn a_crashed_host_back_before_the_takeover_still_rejoins(){
+        for players in ["Guest",ONLINE]{
+            let mut seats=table_of(2,players);
+            play(&mut seats,2,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+            let ticket=seats[0].ticket.clone().expect("the host's rejoin ticket");
+            seats[0].client.take().unwrap().suspend();
+            seats[0]=Seat::rejoin(ticket,"Host");
+            let at=seats[1].frames;
+            play(&mut seats,2,90,"the old host rejoining",|s|s[0].ended.is_some()||s[0].running&&s.iter().all(|p|p.frames>=at+10));
+            assert!(seats.iter().all(|s|s.ended.is_none()),"{players}: {:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+            same_frames(&mut seats);
+        }
+    }
+
+    /// Connections that reached the guest while it didn't host are let in all at once when it
+    /// takes over, and a rejoin behind them is refused: it tries again (2026-12-28, night soak).
+    #[test]
+    fn a_rejoin_refused_by_a_new_host_tries_again(){
+        let mut seats=table(2);
+        play(&mut seats,2,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+        let ticket=seats[0].ticket.clone().expect("the host's rejoin ticket");
+        let guest:iroh::EndpointId=ticket.hosts[1].parse().expect("the guest's id");
+        let strays=std::thread::spawn(move||{
+            let runtime=tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            runtime.block_on(async{
+                let mut tasks=tokio::task::JoinSet::new();
+                for _ in 0..3*UNAUTHENTICATED{
+                    let endpoint=Endpoint::builder(presets::Minimal).relay_mode(iroh::RelayMode::Disabled).address_lookup(LOCAL.clone()).bind().await.unwrap();
+                    // Connected, and then silent: each holds its place until the host gives up on it.
+                    tasks.spawn(async move{let conn=endpoint.connect(guest,ALPN).await;tokio::time::sleep(Duration::from_secs(40)).await;drop(conn);});
+                }
+                tokio::time::sleep(Duration::from_secs(45)).await;
+            });
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        seats[0].client.take().unwrap().suspend();
+        seats[0]=Seat::rejoin(ticket,"Host");
+        let at=seats[1].frames;
+        play(&mut seats,2,90,"the old host rejoining",|s|s[0].ended.is_some()||s[0].running&&s.iter().all(|p|p.frames>=at+10));
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+        drop(strays);
     }
 
     #[test]

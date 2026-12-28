@@ -165,6 +165,12 @@ impl Skin {
     }
     pub fn size(&self)->(usize,usize){(self.nv,self.frames)}
     pub fn bytes(&self)->usize{self.rest.len()*24+self.links.len()*8+self.matrices.len()*4+self.rows.len()*4}
+    /// The z axis of the transform a rigid part's vertex hangs from in `frame`, its scale in it.
+    pub fn z_axis(&self,frame:usize,vertex:usize)->Option<[f32;3]> {
+        let at=self.links.get(vertex*self.k)?.0 as usize;
+        let m=self.matrices.get(*self.rows.get(frame)? as usize*self.stride+at..)?.get(..12)?;
+        Some([m[2],m[6],m[10]])
+    }
     /// Frames that look the same have the same number.
     pub fn row(&self,frame:usize)->u32{self.rows[frame]}
     /// A row's vertices in order: quantized position and normal, as `decode_skin` writes them.

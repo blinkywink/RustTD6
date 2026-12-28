@@ -730,6 +730,9 @@ def ingame_ui(c):
         # GameMessageManager's Animators (the HelperMessage slide, HintMessage controller).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/GameMessageManager.prefab",
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
+        # The ability bar's Animators (its drop-in, the arrow's hide and flip).
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/AbilitiesPanel.prefab",
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         # The boss bar's Animators (heat, armour edges, heals) and its skull marker's.
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/BossUi.prefab",
          "root:AbilityMarker=BossAbilityMarker", {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
@@ -868,7 +871,9 @@ def particles(c):
     game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
     names = {"UpgradeEffect", "UpgradeEffectTier5", "HeroUpgradeEffect", "HeroUpgradeEffectLv20", "SellEffect",
              # (The Alchemist brews' glow and bubbles on the brewed tower, spawned by name in main.rs.)
-             "BeserkerBrewBuff", "AcidicMixtureBubbleBuff"}
+             "BeserkerBrewBuff", "AcidicMixtureBubbleBuff",
+             # (Monkey Knowledge: BankDepositsModModel.displayPath, EmergencyUnlockModel.buffDisplayPath.)
+             "CashDeposit", "EmergencyUnlockBuff"}
 
     def visit(value):
         if isinstance(value, dict):
@@ -1746,6 +1751,7 @@ STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 175)  # 175 (reserv
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 178)  # 178 (reserved with next_step.sh): Final Strike's countdown text and sounds, the lightning bolts' lengths, the temple's cash texts; 177: Eclipse of Fimbulwinter's night (display only)
 STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 10)  # 10: Final Strike's countdown and launch sounds (the loop above brought it to 9)
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 176)  # 176 (reserved with next_step.sh): abilities' vine_rupture (Monkey Knowledge)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 180)  # 180 (reserved with next_step.sh): effects of abilities and shots that were never shown; 179: effect_places.json (fullscreen and centred effects)
 # Effects' sprites at their full rect size (98 effects). (The step stood at 29: the loop above "audio" adds one next_step.sh doesn't see.)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 30)  # 30 (reserved with next_step.sh)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 31)  # 31 (reserved with next_step.sh): meshes in effects with the game's own shaders (Ray of Doom's arcs)
@@ -1765,15 +1771,25 @@ STEP_VERSIONS["bloon_models"] += 1  # boss_export 5: the material curves of Bloo
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 34)  # 34 (reserved with next_step.sh): the bosses' map effects (AmbientMapFx, TrackFx)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 35)  # 35 (reserved with next_step.sh): the scripted animators' resetOnEnable
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 36)  # 36 (reserved with next_step.sh): m_AnchoredPosition in effect clips
+STEP_VERSIONS["finish"] = max(STEP_VERSIONS["finish"], 25)  # 25 (reserved with next_step.sh): FireStorm's constant buffers (dxbc_glsl.fit_slots)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 9)  # 9 (reserved with next_step.sh): Corvus's Spirit, which clip each spell's state plays; which parts of a model write no stencil (meta.json "stencil")
+STEP_VERSIONS["tower_models"] += 1  # the Dark Phoenix's switched-off displays (magus.off)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 37)  # 37 (reserved with next_step.sh): and their smoke (sub_MagusPerfectusPhoenixOffLvl<n>)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 38)  # 38 (reserved with next_step.sh): materials' cull (Droplets, IceShard: stretched quads that face away are not drawn); systems without Play On Awake ("awake": Bomb Blitz' blasts with no smoke).
+STEP_VERSIONS["pending_models"] += 1  # the Wizard Paragon's look while Arcane Metamorphosis is on (WingsMagusPerfectusLvl1-5, models/extra)
+STEP_VERSIONS["bloon_models"] += 1  # Long Arm of Light's red beams (build_display_plan.py takes them from game.json)
 STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 14)  # 14 (reserved with next_step.sh): the boss bar's Animators and immunity badges
 STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 15)  # 15 (reserved with next_step.sh): graphics masks leave alone (m_Maskable 0)
 STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 16)  # 16 (reserved with next_step.sh): BlackBars, the wood around the UI rect
+STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 17)  # 17 (reserved with next_step.sh): the ability bar's Animators
 STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 16)  # 16: the 48 displays no tower plans (lightning bolts of the Druid, Skywarden, Geraldo, Corvus and Dan D; Spikeageddon's balls; the Spike Factory paragon's small spikes)
 STEP_VERSIONS["pending_models"] += 1  # their places in sorting.json
 # The boss screen's 3D scenes (models/boss_worlds, effects/world_*) and titles (ui/prefabs/<Boss>Title.json).
 STEP_VERSIONS["social"] += 1
 # Boss Challenge's records: the number-of-players icons (ui/boss_ui/CoopBest<n>Player.png).
 STEP_VERSIONS["social"] += 1
+STEP_VERSIONS["languages"] += 1  # the fonts' own letter spacing (normalSpacingOffset)
+STEP_VERSIONS["gpu_assets"] = max(STEP_VERSIONS["gpu_assets"], 16)  # 16 (reserved with next_step.sh): tweens.json by each part's path (blimp overlays, raised blimps, potions had none), models/extra too
 STEP_VERSIONS["social"] += 1  # the boss scenes' fog, outlines, rocks and ghosts
 
 

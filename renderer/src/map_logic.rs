@@ -2169,7 +2169,17 @@ impl Game {
             });
             if near {
                 self.towers[a].sun_god = true;
+                self.sun_god_shown(a);
             }
+        }
+    }
+
+    /// AdoraSunGodTransformation.Transform's looks (@0x18100c3e0): the new model in its upgradeAnimation, effectModel at her place.
+    pub(crate) fn sun_god_shown(&mut self, t: usize) {
+        let Some(look) = self.tier(t).and_then(|tr| tr.sun_god_look.clone()) else { return };
+        self.towers[t].show = Some((format!("@state{}", look.anim), crate::anim::NEW_DISPLAY));
+        if let Some(fx) = look.fx {
+            self.place_fx.push((self.towers[t].pos, fx, 1.0));
         }
     }
 
@@ -2843,6 +2853,7 @@ impl Game {
                     }
                 }
             }
+            self.temples_on_terrain();
             // Map.DestroyArea (VERIFIED-DECOMP @0x180f55750): every tower placed on the area is checked with
             // Map.CanPlace where it stands; one that can't stay is sold (TowerManager.SellTower), the others
             // take the area under them now. HYPOTHESIS P-AREASELL: only sub-towers here (Ezili's Sacrificial
@@ -3088,6 +3099,23 @@ impl Game {
         let at = base + area_insert_index(&self.areas[base..], area.height);
         self.areas.insert(at, area);
         self.logic_rebuild_blockers();
+        self.temples_on_terrain();
+    }
+
+    /// VERIFIED-DECOMP P-TEMPLEZ: KeepTowerZAtTerrainHeight.OnAreasChanged (58.2 @0x181060d90, on Map.OnAreasChanged), a behaviour of the
+    /// ten Super Monkey 4-x-x and 5-x-x models alone: Position.z = Map.GetTerrainHeight there (passing over isInputBlocking areas) as any
+    /// area comes or goes. Recording and pictures vq5_Blastapopoulos: a True Sun God stands and shoots 100 higher while one of the boss's
+    /// rocks covers its middle (1110 to 1800 and three times more). RRBTD6_NO_TEMPLEZ.
+    fn temples_on_terrain(&mut self) {
+        if env_flag!("RRBTD6_NO_TEMPLEZ") {
+            return;
+        }
+        for t in 0..self.towers.len() {
+            if self.towers[t].sub.is_none() && self.towers[t].paragon.is_none() && self.tier(t).is_some_and(|x| x.temple.is_some()) {
+                let z = self.terrain_height(self.towers[t].pos, true);
+                (self.towers[t].z_fixed, self.towers[t].z_area) = (None, Some(z));
+            }
+        }
     }
 
     /// Map.CreateArea -> InsertArea.
@@ -3133,6 +3161,7 @@ impl Game {
         self.areas.insert(at, area);
         self.random_pos_areas_changed();
         self.logic_rebuild_blockers();
+        self.temples_on_terrain();
     }
 
     /// Map.CreateBlockers / DestroyArea: the blockers of the areas on the map now.

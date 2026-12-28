@@ -184,6 +184,8 @@ def sub_prefabs(v, out):
     if isinstance(v, dict):
         for s in (v.get("create_tower") or []) + (v.get("pets") or []):
             out.update(n for n in (s.get("base"), s.get("model")) if n)
+        # (The Wizard Paragon's Dark Phoenix, switched off.)
+        out.update(n for n in (v.get("magus") or {}).get("off") or [] if n)
         for x in v.values():
             sub_prefabs(x, out)
     elif isinstance(v, list):
@@ -263,6 +265,9 @@ for t in TOWERS:
             # Comanche Defense's mini Comanches.
             if isinstance(v.get("comanche"), dict):
                 out.add(((v["comanche"].get("tower", {}).get("tier") or {}).get("air") or {}).get("display"))
+            # A drone's lights.
+            if isinstance(v.get("drone"), dict):
+                out.update(v["drone"].get("lights") or [])
             for x in v.values():
                 sub_air(x, out)
         elif isinstance(v, list):

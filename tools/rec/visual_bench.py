@@ -129,6 +129,19 @@ def moments(rec):
 SPIN = {"vb_HeliPilot_000": "-32", "vb_HeliPilot_005": "60,-15", "vb_HeliPilot_050": "9,-12", "vb_HeliPilot_500": "-30"}
 
 
+def real_clock(fx):
+    """"step seconds,...": the capture's wall clock at its pictures (VT), for what runs on unscaled time."""
+    out = []
+    if os.path.exists(fx):
+        with open(fx, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("VT "):
+                    a = line.split()
+                    if len(a) > 7 and (not out or int(a[-1]) > out[-1][0]):
+                        out.append((int(a[-1]), a[6]))
+    return ",".join(f"{s} {t}" for s, t in out)
+
+
 def shader_time(fx):
     """The real game's shader clock at step 0, for shaders that move with time. The recorder's visual_seed restarts _Time at 100 s on its first
     frame: the capture's first `VC` line has it (`VT`'s last column is the step). Without one, Time.time from the `VT` line."""
@@ -252,6 +265,18 @@ def fires(recs, dumps):
             w = min(max(usual, lo), hi)
             if w != usual and lo <= hi:
                 first_wait[key] = max(w, 0 if key == "Pop" else 1)
+        # (A fullscreen effect has no systems; its Animator's `VA` clock starts with it: Psi's scream.)
+        vt = None
+        for line in open(rec, errors="replace"):
+            p = line.split()
+            if p[:1] == ["VT"]:
+                vt = int(p[-1])
+            elif p[:1] == ["VA"] and "/Scene/" in p[1] and len(p) > 6 and float(p[6]) == 1:
+                n = p[1].split("/Scene/")[1].split("(Clone)")[0]
+                if n in first and n not in off and 0 <= vt - first[n][1] <= 40 and float(p[4]) < 1:
+                    w = vt - round(float(p[4]) * float(p[5]) * 60) - first[n][1]
+                    if first[n][0] not in first_wait and 0 <= w <= 6:
+                        first_wait[first[n][0]] = w
         # (A picture made with waits already keeps them.)
         waits = {k: w for k, w in first_waits(rec).items() if re.sub(r"^(proj|fx)_", "", k) in off or k.startswith("display:")} | first_wait
         for k, c in off.items():
@@ -282,9 +307,14 @@ def ours(recs, out, folder, exe):
                    RRBTD6_DECORATIONS="3", RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED="1", RRBTD6_VISUAL_START=str(start))
         if os.environ.get("VB_DUMP"):
             env["RRBTD6_FXDUMP"] = os.path.join(out, name + ".fx")
+        if os.path.exists(rec[:-4] + ".fx"):
+            env["RRBTD6_REAL_PLACES"] = os.path.abspath(rec[:-4] + ".fx")
         t0 = shader_time(rec[:-4] + ".fx")
         if t0 is not None:
             env["RRBTD6_SHADER_TIME"] = str(t0)
+        clock = real_clock(rec[:-4] + ".fx")
+        if clock:
+            env["RRBTD6_REAL_CLOCK"] = clock
         waits = first_waits(rec[:-4] + ".fx")
         if waits:
             env["RRBTD6_FIRST_WAITS"] = os.path.join(out, name + ".waits.json")

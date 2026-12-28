@@ -63,12 +63,25 @@ struct Play {
     edge: Option<(f32, f32)>,
     immune: (i32, f32),
     heat: Option<f32>,
+    /// The Lych's regrow icon: whether it is on, and since when.
+    regrow: Option<(bool, f32)>,
     /// Health last seen, since when the green pluses rise.
     health: i32,
     healed: Option<f32>,
     /// Since when each skull burns.
     burns: Vec<Option<f32>>,
     alive: bool,
+}
+
+/// The regrow icon's scale curve (BossUi.json, Regrow/On and /Disabled: keys of time, value and tangent).
+fn icon_scale(t: f32) -> f32 {
+    const K: [[f32; 3]; 3] = [[0.0, 0.0, 2.435_621], [0.387_984, 0.944_982, 1.262_758_7], [1.0, 1.0, 0.089_896_45]];
+    let t = t.clamp(0.0, 1.0);
+    let [a, b] = if t < K[1][0] { [K[0], K[1]] } else { [K[1], K[2]] };
+    let d = b[0] - a[0];
+    let u = (t - a[0]) / d;
+    let (u2, u3) = (u * u, u * u * u);
+    (2.0 * u3 - 3.0 * u2 + 1.0) * a[1] + (u3 - 2.0 * u2 + u) * d * a[2] + (3.0 * u2 - 2.0 * u3) * b[1] + (u3 - u2) * d * b[2]
 }
 
 /// A panel's slide Animator on its bool "VisibleState": the clip and the time into it; None: not (or no longer) on the screen.
@@ -82,7 +95,7 @@ fn slide(was: &mut Option<(bool, f32)>, open: bool, now: f32) -> Option<f32> {
 }
 
 /// Animator clips from a UI prefab's runtime export, their paths as `Node::find` wants them (without the prefab's root).
-fn clips(ui: &Path, name: &str, root: &str) -> Value {
+pub(crate) fn clips(ui: &Path, name: &str, root: &str) -> Value {
     let mut all: Value = std::fs::read_to_string(ui.join(format!("runtime/{name}.json"))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     for animator in all["animators"].as_array_mut().into_iter().flatten() {
         for clip in animator["clips"].as_array_mut().into_iter().flatten() {
@@ -194,7 +207,7 @@ impl BossHud {
                 *p = Play::default();
             }
             p.step = game.sim_elapsed;
-            p.clock += 1.0 / 60.0;
+            p.clock += crate::particles::real_clock_dt(p.step).unwrap_or(1.0 / 60.0);
         }
         let now = p.clock;
         let clips = &self.clips;
@@ -326,6 +339,11 @@ impl BossHud {
         let (shown, on) = regrow.unwrap_or_default();
         n.set_active(&format!("{OBJ}/HPBar/Regrow/On"), shown && on);
         n.set_active(&format!("{OBJ}/HPBar/Regrow/Disabled"), shown && !on);
+        // (Each comes with its CustomScaleAnimator, in half a second.)
+        p.regrow = shown.then(|| p.regrow.filter(|r| r.0 == on).unwrap_or((on, now)));
+        if let Some(x) = p.regrow.and_then(|(on, t)| Some((n.find_mut(&format!("{OBJ}/HPBar/Regrow/{}", if on { "On" } else { "Disabled" }))?, now - t))) {
+            x.0.rt.scale = macroquad::prelude::Vec2::splat(icon_scale(x.1 * 2.0));
+        }
         n.set_active(&format!("{OBJ}/BossImmunityObject"), immune != 0);
         let set = match immune { 1 => "Primary", 2 => "Military", 4 => "Magic", _ => "Support" };
         if immune != 0 {

@@ -1114,6 +1114,9 @@ pub struct Tier {
     /// range / displayRadius.
     #[serde(default)]
     pub range_links: Vec<(String, f32)>,
+    /// Its hideIfAttackPausedId: (prefab name, attack name): scale 0 while that attack is paused (Corvus' Malevolence).
+    #[serde(default)]
+    pub range_hide: Vec<(String, String)>,
     /// MagusPerfectusGraveyardStateManagerModel: max mana and each state's attack names.
     #[serde(default)]
     pub magus: Option<Magus>,
@@ -1461,6 +1464,9 @@ pub struct Tier {
     /// TowerModel.portrait: the upgrade panel's portrait sprite.
     #[serde(default)]
     pub portrait: String,
+    /// Adora's at level 20, once a True Sun God has transformed her.
+    #[serde(default)]
+    pub sun_god_look: Option<SunGodLook>,
     /// TowerModel.instaIcon: the Insta Monkey collection's icon (insta_collection.rs).
     #[serde(default)]
     pub insta_icon: String,
@@ -1561,6 +1567,18 @@ pub struct Support {
     /// (P-NOSUBRANGE).
     #[serde(default)]
     pub not_subs: bool,
+}
+
+impl Support {
+    /// Model.IsEqual, for what a rate, range or pierce support's mutator depends on (P-SUPPORTSAMEMODEL).
+    pub fn same_model(&self, o: &Support) -> bool {
+        self.kind == o.kind && self.mult == o.mult && self.add == o.add && self.id == o.id && self.global == o.global && self.radius == o.radius
+            && self.on_self == o.on_self && self.stacks == o.stacks && self.sets == o.sets && self.not_parent == o.not_parent && self.bases == o.bases
+            && self.skins == o.skins && self.area_types == o.area_types && self.area_only == o.area_only && self.heroes == o.heroes
+            && self.tier_cap == o.tier_cap && self.min_tiers == o.min_tiers && self.min_tiers_ids == o.min_tiers_ids && self.highest_tier == o.highest_tier
+            && self.icon == o.icon && self.buff_max == o.buff_max && self.lifespan == o.lifespan && self.range_life == o.range_life
+            && self.only_paragon == o.only_paragon && self.not_subs == o.not_subs
+    }
 }
 
 /// ParagonTowerModel's purchase effects: [effect, scale] of the investment orb (and its tier-5
@@ -2543,6 +2561,21 @@ pub struct TechLink {
     pub zone: bool,
     #[serde(default)]
     pub in_radius: bool,
+    /// activatedTowerAbilityEffectModel, travelEffectModel (display only).
+    #[serde(default)]
+    pub fx: Vec<Option<String>>,
+    /// travelEffectSpeed (a second).
+    #[serde(default)]
+    pub travel_speed: f32,
+}
+
+/// AdoraSunGodTransformationModel's looks (display only): effectModel, upgradeAnimation, portraitRef.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct SunGodLook {
+    pub fx: Option<String>,
+    pub anim: i32,
+    #[serde(default)]
+    pub portrait: String,
 }
 
 /// ExpireTowerAfterAbilityModel: rounds, timeFrames, useRoundTime, effectModel (prefab, scale).
@@ -2566,6 +2599,12 @@ pub struct ProjBoost {
     pub damage: f32,
     #[serde(default)]
     pub tag_mods: Vec<TagMod>,
+    /// LongArmOfLightModel.projectileDisplay: the look of every shot made meanwhile (display GUID).
+    #[serde(default)]
+    pub display: Option<String>,
+    /// ... or of the shots with this id only (ChangeProjectileDisplayModel, Armor Piercing Shells).
+    #[serde(default)]
+    pub display_id: Option<String>,
     /// Projectile radius multiplier (Long Arm of Light).
     #[serde(default = "one")]
     pub radius_mult: f32,
@@ -2628,6 +2667,14 @@ impl TrackTravel {
 pub struct PlaceAt {
     pub projectile: Proj,
     pub delay: f32,
+    /// effectAtLocationModel (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
+    /// effectAtTowerModel, at the tower + `tower_off` turned with it (display only).
+    #[serde(default)]
+    pub tower_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub tower_off: [f32; 3],
 }
 
 /// LeapingSwordModel (Sauda's Leaping Sword): the impact and DoT projectiles made where she lands,
@@ -2639,6 +2686,11 @@ pub struct Leap {
     pub dot: Option<Proj>,
     pub land: i64,
     pub finish: i64,
+    /// effectAtTarget, impactEffectModel, finishingEffectModel (display only), and the last one's delay in frames.
+    #[serde(default)]
+    pub fx: [Option<(String, f32)>; 3],
+    #[serde(default)]
+    pub finish_fx: i64,
 }
 
 /// SwordChargeModel (Sauda's Sword Charge; SwordCharge.Process @0x180e5bcc0): `projectile` made
@@ -2653,6 +2705,9 @@ pub struct SwordCharge {
     pub end: i64,
     #[serde(default = "one_u32")]
     pub iterations: u32,
+    /// effectAtEndModel (display only).
+    #[serde(default)]
+    pub end_fx: Option<(String, f32)>,
 }
 
 fn one_u32() -> u32 {
@@ -2671,6 +2726,12 @@ pub struct Biohack {
     /// BiohackModel.GetShutOffFrames, None when `behaviors` is empty (no BehaviorMutator).
     #[serde(default)]
     pub shutoff: Option<f32>,
+    /// effectModel, on each tower it takes (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
+    /// DelayedShutoffModel.effectModel, as each shuts off (display only).
+    #[serde(default)]
+    pub shut_fx: Option<(String, f32)>,
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -2818,6 +2879,9 @@ pub struct Alternate {
     /// AlternateProjectileModel.priority (with several on a weapon).
     #[serde(default)]
     pub priority: i32,
+    /// alternateAnimation: the state its throw sets instead (below 1 the weapon's). Display only.
+    #[serde(default)]
+    pub anim: i32,
 }
 
 /// A map's EmitProjectileAction projectile (game.json "map_projectiles").
@@ -2829,6 +2893,12 @@ pub struct MapProj {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Emission {
+    /// EmissionClosestOffsetModel.effectModel (display only).
+    #[serde(default)]
+    pub closest_fx: Option<(String, f32)>,
+    /// animationOriginState: the tower's state is this + the marker's place in the list (Brickell's ship, AttackLeft / AttackRight).
+    #[serde(default)]
+    pub closest_anim: i32,
     pub kind: String,
     /// SingleEmissionAtTowerModel: from the tower's own position, z 0, not the eject point.
     #[serde(default)]
@@ -2883,8 +2953,9 @@ pub struct Emission {
     /// EmissionWithOffsetsModel: launch points (as WeaponModel.eject) the shots take in turn.
     #[serde(default)]
     pub markers: Vec<[f32; 3]>,
-    /// EmissionWithOffsetsModel.randomRotationCone: each shot turned within this cone (degrees).
-    #[serde(default)]
+    /// EmissionWithOffsetsModel.randomRotationCone: each shot turned within this cone (degrees). Only that model has it:
+    /// -0.0 for any other (`Emission::with_offsets`).
+    #[serde(default = "no_cone")]
     pub cone: f32,
     /// EmissionWithOffsetsModel.rotateProjectileWithTower (Some(false): shots go at the Target); None: another emission.
     #[serde(default)]
@@ -2943,6 +3014,17 @@ pub struct Emission {
     /// ends, effectAtCollision on up to `max_hits` of the bloons it hit.
     #[serde(default)]
     pub line_fx: Option<LineEmitFx>,
+}
+
+fn no_cone() -> f32 {
+    -0.0
+}
+
+impl Emission {
+    /// An EmissionWithOffsets, whose own projectileCount picks the throw marker (it may have none, as a Sub 5-0-0's).
+    pub fn with_offsets(&self) -> bool {
+        self.cone.is_sign_positive()
+    }
 }
 
 fn one_u() -> u32 {
@@ -3068,6 +3150,9 @@ pub struct LineEmitFx {
     pub hit: Option<(String, f32)>,
     #[serde(default)]
     pub max_hits: i64,
+    /// effectAtEndRateFrames: how long the start / end effect outlasts the last shot (one step more).
+    #[serde(default)]
+    pub end_frames: Option<u32>,
     /// displayPath (prefab), displayLength, displayLifetime: the beam.
     #[serde(default)]
     pub beam_fx: Option<(String, f32, f32)>,
@@ -3173,10 +3258,16 @@ pub struct Exhaust {
     /// CreateProjectileOnExpireModel.useTargetPosition: made where the shot's target is.
     #[serde(default)]
     pub use_target: bool,
+    /// CreateProjectileOnExpireModel.useRotation: it takes the expired shot's Rotation (drawing only).
+    #[serde(default)]
+    pub use_rotation: bool,
     /// Runtime: the factory object (and aim offset) of a Target whose bloon is gone, looked up
     /// when the projectile is made: a child made this frame may have taken it over.
     #[serde(skip)]
     pub stale_target: Option<(u32, [f32; 2])>,
+    /// Runtime (P-EXPIREREUSED): the place among the effects' behaviours of a shot that expired: what later ones left is no Target.
+    #[serde(skip)]
+    pub stale_eff: Option<u64>,
     /// Runtime: the factory object of the shot's Target, its bloon gone (P-TARGETOBJ).
     #[serde(skip)]
     pub target_obj: Option<u32>,
@@ -3206,6 +3297,9 @@ pub struct Exhaust {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Contact {
+    /// PsiEffectModel.effectOnBloonDestroyModel (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
     /// CreateProjectileOnAbilityActivateModel.chance (> 0: one syncedRandom draw, fired when it is
     /// >= 1 - chance) and followTower.
     #[serde(default)]
@@ -3343,6 +3437,9 @@ pub struct Proj {
     /// the shot was that long (PatsBigSqueezeWind), then carried back to the track.
     #[serde(default)]
     pub squeeze_frames: Option<u64>,
+    /// BigSqueezeFortifiedEffectModel.effectModel: the metal band it takes off (display only).
+    #[serde(default)]
+    pub squeeze_fx: Option<(String, f32)>,
     /// AddCorvusManaModel.amountOnEmit (Some even when 0: it also gives the damage it does).
     #[serde(default)]
     pub mana: Option<i32>,
@@ -3554,6 +3651,9 @@ pub struct Proj {
     /// MapBorderReboundModel.clearCollidedWith: a bounce empties its hit list.
     #[serde(default)]
     pub rebound_clear: bool,
+    /// MapBorderReboundModel.changeRotation: a bounce turns its Rotation too (drawing only: the Mermonkey's ice balls).
+    #[serde(default)]
+    pub rebound_turns: bool,
     /// ProjectileBlockerCollisionReboundModel: bounces off blocker areas' edges.
     #[serde(default)]
     pub blocker_rebound: Option<BlockerRebound>,
@@ -3661,6 +3761,11 @@ pub struct Proj {
     pub exhaust_turned: Vec<bool>,
     #[serde(default)]
     pub expire_turned: Vec<bool>,
+    /// ... and the seconds it is kept, where the behaviour itself names the effect (0: the effect's own; display only).
+    #[serde(default)]
+    pub exhaust_life: Vec<f32>,
+    #[serde(default)]
+    pub expire_life: Vec<f32>,
     /// ProjectileCreateEffectOnEmitModel: effects where it's emitted (display only).
     #[serde(default)]
     pub emit_fx: Vec<(String, f32)>,
@@ -3699,6 +3804,9 @@ pub struct Proj {
     /// when a fourth bloon joins three in one window). 0: none.
     #[serde(default)]
     pub destroy_count: u32,
+    /// DestroyWhenCollidingWithModel.effect (display only).
+    #[serde(default)]
+    pub destroy_fx: Option<(String, f32)>,
     /// ClearHitBloonsWhenNoLongerCollidingModel: forgets bloons that stop touching it.
     #[serde(default)]
     pub clear_off: bool,
@@ -3959,6 +4067,13 @@ pub struct Proj {
     pub track_travel: Option<TrackTravel>,
 }
 
+impl Proj {
+    /// It bounces off the map's edges or obstacles.
+    pub fn rebounds(&self) -> bool {
+        self.rebound || self.blocker_rebound.is_some()
+    }
+}
+
 /// WallOfTreesModel (Obyn's Wall of Trees): WallOfTrees.EmitCash's cash projectiles.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct WallCash {
@@ -4000,6 +4115,13 @@ pub struct Night {
 }
 
 /// A temporary tower spawned by a projectile (Sentry): its own tier, gone after `lifespan` seconds.
+impl Ability {
+    /// What an upgrade knows it by: its model's name (`Tower::ability_added`).
+    pub fn added_as(&self) -> &String {
+        if self.model.is_empty() { &self.name } else { &self.model }
+    }
+}
+
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Ability {
@@ -4010,6 +4132,9 @@ pub struct Ability {
     /// none). Display only.
     #[serde(default)]
     pub anim_state: i32,
+    /// animateOnMainAttackDisplay: on the own display of the tower's first attack, nowhere without one. Display only.
+    #[serde(default)]
+    pub anim_main: bool,
     /// LeakDamageMultiplierModel.multiplier (Magic Barrier): the leak it went off for costs this
     /// much of its lives (0: none).
     #[serde(default)]
@@ -4031,9 +4156,21 @@ pub struct Ability {
     /// ToggleEffectWhileAbilityActiveModel: (effect while active, effect otherwise), display only.
     #[serde(default)]
     pub toggle_fx: Option<(Option<String>, Option<String>)>,
+    /// ArtilleryCommandModel.otherTowerEffectModel (display only).
+    #[serde(default)]
+    pub artillery_fx: Option<(String, f32)>,
+    /// FlightBoostAbilityModel's effects while it lasts: on the workshop, on her (display only).
+    #[serde(default)]
+    pub flight_fx: Option<[Option<(String, f32)>; 2]>,
+    /// MagicBarrierDisplayModel: its display and how far before each track's end it stands (display only).
+    #[serde(default)]
+    pub barrier: Option<(String, f32)>,
     /// CreateEffectOnAbilityModel: the effect prefabs played on the tower as it's used, (name, scale).
     #[serde(default)]
     pub fx: Vec<(String, f32)>,
+    /// Those of `fx` that go as the ability ends (CreateEffectOnAbilityModel.destroyOnEnd).
+    #[serde(default)]
+    pub fx_ends: Vec<String>,
     /// AbilityModel.activateOnRoundEnd: used by itself as each round ends.
     #[serde(default)]
     pub round_end: bool,
@@ -4493,6 +4630,12 @@ pub struct SilasRime {
 
 #[derive(Deserialize, rrbtd6_snap::Snap)]
 pub struct MorphSelf {
+    /// MorphTowerModel.effectModel, once it is done (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
+    /// effectDuringMorphDelay (one of the ability's `fx`): it goes with the wait.
+    #[serde(default)]
+    pub during: Option<String>,
     pub tier: std::sync::Arc<Tier>,
     /// morphDelayFrames.
     pub delay: i64,
@@ -4898,6 +5041,9 @@ pub struct HeliSpec {
     pub slowdownRadiusMin: f32,
     pub slowdownRadiusMinSquared: f32,
     pub minVelocityCapScale: f32,
+    /// How far it leans towards where it flies at full speed, in degrees (drawing only, `Game::flyer_lean`).
+    #[serde(default)]
+    pub tiltAngle: f32,
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -4988,6 +5134,9 @@ pub struct RosaliaSpec {
     pub jumpSpeedScale: f32,
     pub noTargetSlowdownDistance: f32,
     pub noTargetVelocityScale: f32,
+    /// How far it leans towards where it flies at full speed, in degrees (drawing only, `Game::flyer_lean`).
+    #[serde(default)]
+    pub tiltAngle: f32,
 }
 
 fn fighter_look() -> [f32; 6] {
@@ -5031,6 +5180,12 @@ pub struct AirPattern {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SubTowerSpec {
+    /// DroneSupportModel.effectAtSpawn, at each of the swarm's drones (display only).
+    #[serde(default)]
+    pub spawn_fx: Option<(String, f32)>,
+    /// UCAVModel.effectAtTowerEndModel, at the unit as it goes (display only).
+    #[serde(default)]
+    pub end_fx: Option<(String, f32)>,
     /// ParagonSacrificeBonusModel.bonus: Paragon power it adds when taken by the next Paragon
     /// bought (Geraldo's Paragon Power Totem).
     #[serde(default)]
@@ -5208,6 +5363,9 @@ pub struct Darkshift {
     pub out_fx: Option<(String, f32)>,
     #[serde(default)]
     pub in_fx: Option<(String, f32)>,
+    /// yOffset: how far above the tower both stand.
+    #[serde(default)]
+    pub fx_z: f32,
     /// createProjectileOnFinish, made by projectileEmission at the new spot (EndDarkshift,
     /// P-DARKSHIFTFINISH; DanD's LeapingSmash Explosion). None in an older game.json.
     #[serde(default)]
@@ -5322,6 +5480,11 @@ pub struct CorvusSpell {
     pub spirit_fx: Option<(String, f32)>,
     pub corvus_during_fx: Option<(String, f32)>,
     pub spirit_during_fx: Option<(String, f32)>,
+    /// CorvusOnSpellEndEffectsModel: what plays as it ends, and the animation states then.
+    pub corvus_end_fx: Option<(String, f32)>,
+    pub spirit_end_fx: Option<(String, f32)>,
+    pub corvus_end_anim: i32,
+    pub spirit_end_anim: i32,
     pub swap: Option<String>,
     pub sound: Option<String>,
 }
@@ -5347,6 +5510,9 @@ pub struct CleanseMore {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HauntSpec {
+    /// HauntModel.effectModel (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
     pub bonus: f32,
     #[serde(default)]
     pub mana_per_rbe: i32,
@@ -5356,12 +5522,21 @@ pub struct HauntSpec {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct SwapB {
+    /// projectileAAnimation (B's the same): the air unit's state at each shot. Display only.
+    #[serde(default)]
+    pub anim: i32,
     pub proj: Proj,
     pub eject: [f32; 3],
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ChangeEmit {
+    /// animationState, animationStateBeforeChangedProjectile: at the changed shot, at the one before it. Display only.
+    #[serde(default)]
+    pub anims: [i32; 2],
+    /// effectBeforeChangedProjectileModel, while the next shot is the changed one (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
     pub every: i32,
     pub orig: Option<String>,
     pub proj: Proj,
@@ -5369,6 +5544,12 @@ pub struct ChangeEmit {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct DupEmit {
+    /// animationState, animationStateBeforeChangedProjectile, as ChangeEmit's. Display only.
+    #[serde(default)]
+    pub anims: [i32; 2],
+    /// effectBeforeDuplicatedProjectileModel, while the next shot is the doubled one (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
     pub every: i32,
     pub extra: i32,
     pub angle: f32,
@@ -5389,6 +5570,14 @@ pub struct Kinetic {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct AreaSpawn {
+    /// effectAtProjectileModel (display only).
+    #[serde(default)]
+    pub fx: Option<(String, f32)>,
+    /// effectBeforeProjectileModel, `before` frames ahead of each at its spot (display only).
+    #[serde(default)]
+    pub before_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub before: i64,
     pub interval: i64,
     pub range: f32,
     pub initial: i64,
@@ -6416,6 +6605,9 @@ pub struct Magus {
     pub rate_threshold: f32,
     #[serde(default = "one_f32")]
     pub rate_mult: f32,
+    /// phoenixDisabledPrefabs: the Dark Phoenix's display while Generating, by display level (models/subtowers; display).
+    #[serde(default)]
+    pub off: Vec<Option<String>>,
 }
 
 /// SpawnZombieOnBloonDestroyedModel: graveyardManaCost, zombieProjectile, singleEmissionModel.
@@ -6623,6 +6815,9 @@ pub struct DroneSpec {
     pub in_parent: bool,
     #[serde(default)]
     pub parent_close: bool,
+    /// DroneIdleModel's light displays: for First, Last, Close, Strong, and while it ignores targets (display only).
+    #[serde(default)]
+    pub lights: Vec<Option<String>>,
 }
 
 #[cfg(test)]

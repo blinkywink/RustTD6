@@ -433,6 +433,30 @@ fn a_match_with_squads_is_saved_and_loaded() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// What a squad's members have made, an engineer's sentries, is back with a loaded game.
+#[test]
+fn a_saved_squads_sentries_come_back() {
+    use crate::saved_games;
+    let real = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
+    let army: Value = serde_json::from_str(&with_army_war(&real, "")).unwrap();
+    let mut g = game_of(army.clone());
+    g.cash = 1e9;
+    let i = def(&g, "army-war-city");
+    let at = (0..4000).map(|k| [-400.0 + (k % 60) as f32 * 14.0, -250.0 + (k / 60) as f32 * 14.0]).find(|&p| g.can_place(i, p)).unwrap();
+    assert!(g.place(i, at));
+    g.step();
+    for path in [0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2] { let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap(); g.upgrade(t, path); g.step(); }
+    g.start_round();
+    for _ in 0..900 { g.step(); }
+    let made = |g: &Game| g.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| !s.spec.squad && s.spec.name.starts_with("Sentry"))).count();
+    let was = made(&g);
+    assert!(was > 0);
+    let save = saved_games::snapshot(&g, "test", "Medium", None, "fp");
+    let mut h = game_of(army);
+    saved_games::restore(&mut h, &save).unwrap();
+    assert_eq!(made(&h), was);
+}
+
 /// A boss in a mod's round (no boss event) gets the boss's 3D display and health bar, in the game and after its state is read back.
 #[test]
 fn a_boss_in_a_mods_round_has_its_model_and_bar() {

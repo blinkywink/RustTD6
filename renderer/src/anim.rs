@@ -64,9 +64,28 @@ pub(crate) fn toon_fs() -> &'static str {
 /// The body material's pipeline for cull `c` (0 none, 1 front, 2 back; `Shaders`' order), shared
 /// with the `models` target's overrides.
 pub(crate) fn unlit_params(c: usize) -> MaterialParams {
+    body_params(c, true)
+}
+
+/// The game's stencil: a body writes 2 where it shows, an outline (ref 1, GreaterEqual) comes only where none does. Without a stencil
+/// buffer both tests pass.
+fn stencil(func: miniquad::CompareFunc, value: i32, pass_op: miniquad::StencilOp) -> Option<miniquad::StencilState> {
+    use miniquad::StencilOp::Keep;
+    let face = miniquad::StencilFaceState { fail_op: Keep, depth_fail_op: Keep, pass_op, test_func: func, test_ref: value, test_mask: 0xff, write_mask: 0xff };
+    Some(miniquad::StencilState { front: face, back: face })
+}
+
+/// `marks`: whether the body writes the stencil (`PosedMesh::bare` ones don't).
+fn body_params(c: usize, marks: bool) -> MaterialParams {
     let cull_face = [CullFace::Nothing, CullFace::Front, CullFace::Back][c.min(2)];
     MaterialParams {
-        pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face, ..Default::default() },
+        pipeline_params: PipelineParams {
+            depth_test: Comparison::LessOrEqual,
+            depth_write: true,
+            cull_face,
+            stencil_test: if marks { stencil(miniquad::CompareFunc::Always, 2, miniquad::StencilOp::Replace) } else { None },
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -103,6 +122,8 @@ pub fn set_outline_depth(on: bool) {
 pub struct Shaders {
     pub unlit: Material,
     white: [Material; 3],
+    /// The bodies that write no stencil.
+    bare: [Material; 3],
     pub outline: Material,
     /// The outlines' depth alone, a little behind the body, per cull (Nothing, Front, Back): the game's outline writes depth, so
     /// an effect behind the tower (the Inferno Ring's flames) stops at it.
@@ -117,12 +138,12 @@ impl Shaders {
     pub fn new() -> Self {
         let white_vs = toon_vs().replace("color = color0 / 255.0;", "color = vec4(1.0);");
         assert!(!white_vs.contains("color0 /"), "TOON_VS sets its colour another way");
-        let body = |cull_face, vertex: &str| load_material(
+        let body = |cull_face, vertex: &str, marks: bool| load_material(
             ShaderSource::Glsl { vertex, fragment: toon_fs() },
-            unlit_params(match cull_face { CullFace::Front => 1, CullFace::Back => 2, _ => 0 }),
+            body_params(match cull_face { CullFace::Front => 1, CullFace::Back => 2, _ => 0 }, marks),
         )
         .expect("unlit shader");
-        let unlit = |cull_face| body(cull_face, toon_vs());
+        let unlit = |cull_face| body(cull_face, toon_vs(), true);
         // Drawn before the model without writing depth: the model then covers it, which leaves
         // only the silhouette band (the game's stencil test).
         let depth_vs = OUTLINE_VS.replace("side * normal.w", "side * normal.w + Forward * 0.5");
@@ -134,6 +155,9 @@ impl Shaders {
                     depth_write: !color,
                     color_write: (color, color, color, color),
                     cull_face,
+                    // (The colour is covered by the bodies drawn after it; the depth comes last, so it needs the test: no outline over another
+                    // body, and so nothing there that the sun god's glow stops at. Real vqd_Phayze_1395, the golden plane's wing.)
+                    stencil_test: if color { None } else { stencil(miniquad::CompareFunc::GreaterOrEqual, 1, miniquad::StencilOp::Keep) },
                     ..Default::default()
                 },
                 uniforms: vec![UniformDesc::new("Forward", UniformType::Float3)],
@@ -143,7 +167,8 @@ impl Shaders {
         .expect("outline shader");
         Self {
             unlit: unlit(CullFace::Nothing),
-            white: [CullFace::Nothing, CullFace::Front, CullFace::Back].map(|c| body(c, &white_vs)),
+            white: [CullFace::Nothing, CullFace::Front, CullFace::Back].map(|c| body(c, &white_vs, true)),
+            bare: [CullFace::Nothing, CullFace::Front, CullFace::Back].map(|c| body(c, toon_vs(), false)),
             outline: outline(CullFace::Nothing, true),
             outline_depth: [CullFace::Nothing, CullFace::Front, CullFace::Back].map(|c| outline(c, false)),
             culled: [CullFace::Front, CullFace::Back].map(|c| (unlit(c), outline(c, true))),
@@ -224,6 +249,8 @@ pub struct Clip {
     /// picked by `weight`), "upgrade".
     pub role: String,
     pub weight: f32,
+    /// Moves nothing: what plays it stays in the pose it had.
+    pub empty: bool,
 }
 
 /// The idle a model shows (`idle_pose`): the clip, when it started, and whether an attack or a one-off
@@ -291,6 +318,8 @@ struct Part<T = Texture2D> {
     blink_only: bool,
     /// Which faces the part's shader culls (`cull_face`).
     cull: CullFace,
+    /// Its material writes no stencil (`PosedMesh::bare`).
+    bare: bool,
     /// A material drawn with the game's translated shader (meta "shader_file": Apex Plasma
     /// Master's lightning flipbook): the model dir and the part's meta, made into an Fx at upload.
     fx_spec: Option<std::sync::Arc<(std::path::PathBuf, serde_json::Value)>>,
@@ -424,6 +453,8 @@ pub struct PosedMesh{
     pub texture:Option<Texture2D>,
     /// Its part's cull (`cull_face`).
     pub cull:CullFace,
+    /// Its body writes no stencil: outlines show over it.
+    pub bare:bool,
     /// Its vertices are still being worked out (`meshes_later`): job and place in it.
     owed:Option<(u32,u32)>,
     /// An outline whose vertices also are its body's, and that body (which has none itself): the outline's `owed`.
@@ -1380,6 +1411,7 @@ impl AnimModel {
                 vout: p.vout,
                 blink_only: p.blink_only,
                 cull: p.cull,
+                bare: p.bare,
                 fx_spec: p.fx_spec,
                 spin: p.spin,
                 toggle: p.toggle,
@@ -1405,7 +1437,7 @@ impl AnimModel {
             parts.push(Part{
                 tex,
                 voff:p.voff,vcount:p.vcount,uv:p.uv,chunks:p.chunks,outline:p.outline,
-                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,fx_spec:p.fx_spec,spin:p.spin,toggle:p.toggle,index:p.index,
+                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,bare:p.bare,fx_spec:p.fx_spec,spin:p.spin,toggle:p.toggle,index:p.index,
             });budget.checkpoint().await;
         }
         let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s))).collect();
@@ -1531,6 +1563,7 @@ impl AnimModel {
                 outline_color,
                 vout: vout.into(),
                 cull: cull_face(&p["cull"]),
+                bare: p["stencil"].as_bool() == Some(false),
                 fx_spec,
                 spin: spins.get(&part_index).copied(),
                 toggle: toggles.get(&part_index).cloned(),
@@ -1550,6 +1583,7 @@ impl AnimModel {
                 place: a["role"] == "place",
                 role: a["role"].as_str().unwrap_or("").to_string(),
                 weight: a["weight"].as_f64().unwrap_or(0.0) as f32,
+                empty: a["empty"] == true,
             })
             .collect();
         // (No clip: nothing to pose it with; drawing indexed clip 0.)
@@ -1610,6 +1644,15 @@ impl AnimModel {
     }
 
     /// Whether the export has attach.bin (joints carrying particle systems).
+    /// Every part with NinjaKiwi/SimpleUnlitOutline's outline of this colour (0..255), full width.
+    pub fn with_outline(mut self, rgb: [u8; 3]) -> Self {
+        for p in &mut self.parts {
+            p.outline = 1.0;
+            p.vout = vec![([rgb[0], rgb[1], rgb[2], 255], 1.0); p.vcount].into();
+        }
+        self
+    }
+
     pub fn has_attach(&self) -> bool {
         self.attach.is_some()
     }
@@ -1754,7 +1797,12 @@ impl AnimModel {
     }
 
     /// How long an idle loop takes, in seconds: its length and one step; a clip a hair over whole steps (36.00002) one more, as `clip_steps`.
+    /// Only PlayableAnimator does that (a display with states): Unity's own Animators and PlayableAnimatorSimple loop at the clip's length
+    /// (real va_WizardMonkey_050: the Phoenix's wings a step further with each loop of 239 steps, the Lava Phoenix's every 240).
     fn loop_length(&self, c: usize) -> f32 {
+        if self.states.is_empty() {
+            return self.clips[c].duration;
+        }
         let d = self.clips[c].duration * 60.0;
         if (d - d.round()).abs() < 0.01 { self.clip_steps(c) as f32 / 60.0 } else { self.clips[c].duration + LOOP_STEP }
     }
@@ -1906,6 +1954,9 @@ impl AnimModel {
         if name == PLACE_CLIP {
             return self.clips.iter().position(|c| c.place);
         }
+        if let Some(n) = name.strip_prefix("@state").and_then(|n| n.parse().ok()) {
+            return self.state_clip(n);
+        }
         if name == UPGRADE_CLIP {
             // Psi has one per path stage (Upgrade_P1..P3); which plays when isn't known yet.
             let ups: Vec<usize> = (0..self.clips.len()).filter(|&c| self.clips[c].role == "upgrade").collect();
@@ -1927,8 +1978,22 @@ impl AnimModel {
         Some(tl.at(tl.intro.map(|i| self.clips[i].duration), self.clips[tl.last].duration, age, phase))
     }
 
+    /// `shown` (clip, time), or the pose before it (`held`) where that clip moves nothing.
+    pub fn held_pose(&self, shown: (usize, f32), held: &mut Option<(usize, f32)>) -> (usize, f32) {
+        if self.clips.get(shown.0).is_some_and(|c| c.empty) {
+            return held.filter(|h| h.0 < self.clips.len()).unwrap_or(shown);
+        }
+        *held = Some(shown);
+        shown
+    }
+
     pub fn clip_name(&self, c: usize) -> &str {
         &self.clips[c].name
+    }
+
+    /// A display that came `start` seconds into its tower's life idles from then on.
+    pub fn idle_since(&self, start: f32, tiers: [u8; 3]) -> IdlePick {
+        IdlePick { clip: self.idle_clip(), start, ..IdlePick::of(None, tiers) }
     }
 
     /// The idle to show and its time (MonkeyAnimationController, VERIFIED-DECOMP SelectIdleHighQuality
@@ -1973,6 +2038,10 @@ impl AnimModel {
             *pick = IdlePick { clip: idle, start: first_idle(now), busy: false, from: None, left: [0.0; 2], ..*pick };
         }
         loop {
+            // (A plain Animator's one-shot entry stays at its last frame: Obyn's totem, TotemEnter, real va_ObynGreenfoot_l20.)
+            if pick.from.is_none() && self.states.is_empty() && !self.clips[pick.clip].looping && !self.clips.iter().any(|c| c.role == "idle_variant" || c.role == "attack_idle") {
+                break;
+            }
             let mut end = pick.start + self.loop_length(pick.clip);
             if let Some((c, t)) = pick.from {
                 if now < t + IDLE_FADE {
@@ -2041,12 +2110,13 @@ impl AnimModel {
                     let n = if vs.is_empty() { p.vcount } else { vs.len() };
                     let mut mesh = |texture| {
                         out.push(take_pose_vertices(n));
-                        PosedMesh { vertices: Vec::new(), indices: idx.clone(), texture, cull: p.cull, owed: Some((job, out.len() as u32 - 1)), shared: None }
+                        PosedMesh { vertices: Vec::new(), indices: idx.clone(), texture, cull: p.cull, bare: p.bare, owed: Some((job, out.len() as u32 - 1)), shared: None }
                     };
-                    if share && p.outline > 0.0 {
+                    // (Not a bare one: it is drawn before its outline.)
+                    if share && !p.bare && p.outline > 0.0 {
                         let mut outline = mesh(None);
                         outline.shared = outline.owed;
-                        meshes.push(PosedMesh { vertices: Vec::new(), indices: idx.clone(), texture: p.tex.clone(), cull: p.cull, owed: None, shared: outline.owed });
+                        meshes.push(PosedMesh { vertices: Vec::new(), indices: idx.clone(), texture: p.tex.clone(), cull: p.cull, bare: p.bare, owed: None, shared: outline.owed });
                         outlines.push(outline);
                         continue;
                     }
@@ -2099,8 +2169,10 @@ impl AnimModel {
         let inner = self.inner.clone();
         let inner = inner.as_deref().map(|i| (i, i.pose(age, (clip.offset + f0, clip.offset + f1, u), other)));
         // A crossfade's other pose: its frame pair and weight.
+        let mut blend_at = None;
         let blend = self.blend.take().filter(|b| b.0 < self.clips.len() && b.2 > 0.0).map(|(bc, bt, w)| {
             let (g0, g1, bu) = self.frame_pair(bc, bt);
+            blend_at = Some((g0, g1, bu, w.min(1.0)));
             (data.frame(g0, self.nverts), data.frame(g1, self.nverts), bu, w.min(1.0))
         });
         // A boss's rig pose instead of the baked frames (positions and normals; which parts show, in which material).
@@ -2229,7 +2301,22 @@ impl AnimModel {
                     }
                 }
                 // Lych's dissolve cuts by the height in the body's own space, Phayze's pattern lies on it.
-                let object = rig.as_ref().filter(|_| fx.reads_object()).and_then(|(_, r, p)| p.object(r, part.index)).map(|m| {
+                // (The flags' wave: the real tags of vq5_Phayze 2730. A tower's needs no more of its transform than the axis it goes along.)
+                let own = match &rig {
+                    Some((_, r, p)) => if fx.reads_object() || fx.waves() { p.object(r, part.index) } else { None },
+                    None if fx.waves() && part.vcount > 0 => data.skin.as_ref().and_then(|s| {
+                        let mix = |f: usize, g: usize, u: f32| Some(Vec3::from_array(s.skin.z_axis(f, part.voff)?).lerp(Vec3::from_array(s.skin.z_axis(g, part.voff)?), u));
+                        let mut z = mix(clip.offset + f0, clip.offset + f1, u)?;
+                        if let Some((g0, g1, bu, w)) = blend_at {
+                            z = z.lerp(mix(g0, g1, bu)?, w);
+                        }
+                        let z = turned.map_or(z, |t| t.transform_vector3(z));
+                        let x = z.normalize_or_zero().any_orthonormal_vector();
+                        (z.length() > 1e-6).then(|| Mat4::from_cols(x.extend(0.0), z.normalize().cross(x).extend(0.0), z.extend(0.0), Vec4::W))
+                    }),
+                    None => None,
+                };
+                let object = own.map(|m| {
                     let place = |v: Vec3| {
                         let v = tilted([if mirror { -v.x } else { v.x }, v.y, v.z], scale);
                         let (x, z) = rot(v[0], v[2]);
@@ -2259,9 +2346,9 @@ impl AnimModel {
             for (vs, idx) in part.chunks.iter() {
                 let pick = |src:&mut Vec<Vertex>| if !reuse{if vs.is_empty(){src.clone()}else{vs.iter().map(|&v|src[v as usize]).collect()}}else if vs.is_empty(){std::mem::take(src)}else{let mut out=take_pose_vertices(vs.len());out.extend(vs.iter().map(|&v|src[v as usize]));out};
                 let has_outline=!outline_vertices.is_empty();
-                meshes.push(PosedMesh { vertices: pick(&mut vertices), indices: idx.clone(), texture: match swapped { Some(m) => self.rig_tex.get(m).cloned().flatten(), None => part.tex.clone() }, cull: cull_of(part.cull), owed: None, shared: None });
+                meshes.push(PosedMesh { vertices: pick(&mut vertices), indices: idx.clone(), texture: match swapped { Some(m) => self.rig_tex.get(m).cloned().flatten(), None => part.tex.clone() }, cull: cull_of(part.cull), bare: part.bare, owed: None, shared: None });
                 if has_outline {
-                    outlines.push(PosedMesh { vertices: pick(&mut outline_vertices), indices: idx.clone(), texture: None, cull: cull_of(part.cull), owed: None, shared: None });
+                    outlines.push(PosedMesh { vertices: pick(&mut outline_vertices), indices: idx.clone(), texture: None, cull: cull_of(part.cull), bare: part.bare, owed: None, shared: None });
                 }
             }
             if reuse{recycle_pose_vertices(vertices);recycle_pose_vertices(outline_vertices);}else{self.legacy_scratch=Some((vertices,outline_vertices));}
@@ -2291,8 +2378,7 @@ pub fn set_tint(rgb: Option<[u8; 3]>) {
 
 thread_local! {
     /// Translated-shader parts posed this frame (material, vertices, indices), for draw_fx.
-    /// Their outlines: the hulls' back faces, once the bodies are drawn (real vq_Phayze 1305: a band round the silhouette, over the
-    /// farther pod but not over the body). These shaders write no stencil.
+    /// Their outlines (Phayze's light grey one), drawn before the bodies.
     static FX_OUTLINES: std::cell::RefCell<Vec<(Vec<Vertex>, std::sync::Arc<[u16]>)>> = Default::default();
     static FX_QUEUE: std::cell::RefCell<Vec<FxItem>> = Default::default();
     static FX_LATE: std::cell::RefCell<Vec<FxItem>> = Default::default();
@@ -2327,22 +2413,30 @@ fn make_fx(spec: &(std::path::PathBuf, serde_json::Value)) -> Option<std::rc::Rc
 /// 3D camera: after the towers, since they're effects (additive lightning...).
 pub fn draw_fx(sh: &Shaders, time: f32) {
     let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
-    let items = FX_QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
-    for (fx, vertices, indices, object) in items {
+    let mut items = FX_QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    items.sort_by_key(|i| i.0.shader.transparent); // (Stable: solids first.)
+    // Their hulls first, so every body covers them, and the hulls' depth last (as `draw_meshes`): real vq_Phayze 1305 and vq5_Phayze 300, one
+    // band round both pods, over none of them, and the glue behind it stays behind.
+    let hulls = FX_OUTLINES.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    let draw_hulls = |mat: &Material| {
+        if !hulls.is_empty() {
+            gl_use_material(mat);
+            mat.set_uniform("Forward", sh.forward);
+            for (vertices, indices) in &hulls {
+                crate::render3d::draw_geometry(vertices, indices, None);
+            }
+            gl_use_default_material();
+        }
+    };
+    draw_hulls(sh.for_cull(CullFace::Nothing).1);
+    for (fx, mut vertices, indices, object) in items {
         fx.set_object(object);
+        if let Some(m) = object.filter(|_| fx.waves()) {
+            fx.to_object(&mut vertices, m);
+        }
         fx.draw(&Mesh { vertices, indices, texture: None }, vp, time);
     }
-    let hulls = FX_OUTLINES.with(|q| std::mem::take(&mut *q.borrow_mut()));
-    if !hulls.is_empty() {
-        // (OpenGL's back faces are the near ones here: `cull_face`.)
-        let mat = sh.for_cull(CullFace::Back).1;
-        gl_use_material(mat);
-        mat.set_uniform("Forward", sh.forward);
-        for (vertices, indices) in &hulls {
-            crate::render3d::draw_geometry(vertices, indices, None);
-        }
-        gl_use_default_material();
-    }
+    draw_hulls(&sh.outline_depth[0]);
 }
 
 /// Splits a part's triangles into draws within macroquad's batch size (see `Part::chunks`).
@@ -2410,6 +2504,29 @@ pub fn draw_meshes(sh: &Shaders, outlines: &[&[PosedMesh]], meshes: &[&[PosedMes
     // Where the outlines lie whose vertices their bodies use too.
     let mut places: std::collections::HashMap<(u32, u32), macroquad::MeshAt> = std::collections::HashMap::new();
     let next_call = || unsafe { get_internal_gl().quad_gl.next_call() };
+    let bodies = |bare: bool, places: &std::collections::HashMap<(u32, u32), macroquad::MeshAt>| for (c, cull) in CULLS.into_iter().enumerate() {
+        let (mut using, mut white) = (false, false);
+        for m in meshes.iter().flat_map(|x| x.iter()).filter(|m| m.cull == cull && m.bare == bare) {
+            if let Some(at) = m.shared.and_then(|s| places.get(&s)) {
+                if !white {
+                    gl_use_material(sh.white(cull));
+                    (using, white) = (false, true);
+                }
+                unsafe { get_internal_gl().quad_gl.mesh_again(at, m.texture.as_ref().map(|t| t.raw_miniquad_id())); }
+                continue;
+            }
+            if !using {
+                white = false;
+                // (A mod's `models` override in a match's world pass: mod_shaders.)
+                let ov = crate::mod_shaders::model_override(c);
+                gl_use_material(ov.as_ref().unwrap_or(if bare { &sh.bare[c] } else { sh.for_cull(cull).0 }));
+                using = true;
+            }
+            crate::render3d::draw_geometry(&m.vertices,&m.indices,m.texture.as_ref());
+        }
+    };
+    // (Bodies without the towers' stencil first: the outlines lie over them. Real va_SniperMonkey_paragon, the gun over its platform.)
+    bodies(true, &places);
     for (c, cull) in CULLS.into_iter().enumerate() {
         let mat = sh.for_cull(cull).1;
         let from = if again { next_call() } else { 0 };
@@ -2425,27 +2542,7 @@ pub fn draw_meshes(sh: &Shaders, outlines: &[&[PosedMesh]], meshes: &[&[PosedMes
         }
         if again { calls[c] = from..next_call(); }
     }
-    for (c, cull) in CULLS.into_iter().enumerate() {
-        let (mut using, mut white) = (false, false);
-        for m in meshes.iter().flat_map(|x| x.iter()).filter(|m| m.cull == cull) {
-            if let Some(at) = m.shared.and_then(|s| places.get(&s)) {
-                if !white {
-                    gl_use_material(sh.white(cull));
-                    (using, white) = (false, true);
-                }
-                unsafe { get_internal_gl().quad_gl.mesh_again(at, m.texture.as_ref().map(|t| t.raw_miniquad_id())); }
-                continue;
-            }
-            if !using {
-                white = false;
-                // (A mod's `models` override in a match's world pass: mod_shaders.)
-                let ov = crate::mod_shaders::model_override(c);
-                gl_use_material(ov.as_ref().unwrap_or(sh.for_cull(cull).0));
-                using = true;
-            }
-            crate::render3d::draw_geometry(&m.vertices,&m.indices,m.texture.as_ref());
-        }
-    }
+    bodies(false, &places);
     if again {
         for (calls, mat) in calls.into_iter().zip(&sh.outline_depth).filter(|(c, _)| !c.is_empty()) {
             gl_use_material(mat);
@@ -2673,7 +2770,7 @@ pub async fn verify_prefetch(root:&Path){
     #[test]fn posed_buffers_reuse_storage_only_after_mesh_drop(){
         POSE_POOL.with(|p|*p.borrow_mut()=PosePool::default());
         let vertices=take_pose_vertices(128);let pointer=vertices.as_ptr();
-        let mesh=PosedMesh{vertices,indices:std::sync::Arc::from([0,1,2]),texture:None,cull:CullFace::Nothing, owed: None, shared: None };
+        let mesh=PosedMesh{vertices,indices:std::sync::Arc::from([0,1,2]),texture:None,cull:CullFace::Nothing, bare: false, owed: None, shared: None };
         let other=take_pose_vertices(128);assert_ne!(pointer,other.as_ptr());
         drop(mesh);let reused=take_pose_vertices(128);assert_eq!(pointer,reused.as_ptr());assert!(reused.is_empty());
         recycle_pose_vertices(reused);recycle_pose_vertices(other);

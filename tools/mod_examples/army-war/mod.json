@@ -2291,7 +2291,7 @@
           {
             "round": 60,
             "bloon": "Vortex2",
-            "health": 1.5,
+            "health": 4.0,
             "speed": 0.25
           },
           {
@@ -2379,7 +2379,7 @@
       "min": 50,
       "max": 2000,
       "step": 50,
-      "default": 200,
+      "default": 300,
       "label": "Bloon toughness (%)",
       "description": "The health of ceramics and blimps, of the normal game's. Bosses have their own."
     },

@@ -437,7 +437,7 @@ impl Node {
                         fill_radial: c["m_FillOrigin"].as_i64().map(|o| (o, c.get("m_FillClockwise").map(b).unwrap_or(true))),
                         ppum: f(&c["m_PixelsPerUnitMultiplier"], 1.0).max(0.01),
                         enabled,
-                        gray: false,
+                        gray: c["material"].as_str() == Some("GrayscaleUI"),
                         unresolved: c["sprite"].as_str().is_some_and(|s| s.starts_with('?')),
                     })
                 }
@@ -464,7 +464,8 @@ impl Node {
                         style: c.get("mat").filter(|m| m.is_object()).map(TmpStyle::from_json).unwrap_or_default(),
                         bold: c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0,
                         case: c["m_fontStyle"].as_i64().unwrap_or(0) & 24,
-                        spacing: f(&c["m_characterSpacing"], 0.0),
+                        // (A bold text also gets its font's boldSpacing: 7 in every one of the game's fonts.)
+                        spacing: f(&c["m_characterSpacing"], 0.0) + if c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0 { 7.0 } else { 0.0 },
                         wrap: c["m_TextWrappingMode"].as_i64().map(|m| m != 0).unwrap_or_else(|| b(&c["m_enableWordWrapping"])),
                         enabled,
                     })

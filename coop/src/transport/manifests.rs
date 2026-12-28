@@ -59,6 +59,8 @@ impl Gate{
         }
         self.ready(ask)
     }
+    /// The oldest message still held: what the host sent while `complete` was downloading.
+    pub(crate) fn take(&mut self)->Option<Wire>{self.held.pop_front()}
     /// The held messages that need nothing more.
     pub(crate) fn ready(&mut self,ask:&mut Vec<Wire>)->Result<Vec<Wire>,String>{
         let mut out=Vec::new();
@@ -211,6 +213,25 @@ mod tests{
         seats[0].client_gone();
         play(&mut seats[1..],3,90,"the guest told",|s|s[0].ended().is_some());
         assert_eq!(seats[1].ended(),Some(BROKE_OFF));
+    }
+    /// A game closed and started again has none of the room's mods: the host's Resume comes while
+    /// they download, and is read from what was held (2026-12-28, the night soak's Army War).
+    #[test]
+    fn a_rejoin_that_has_to_download_the_mods_resumes(){
+        let mods=vec![made_up("army",300_000)];
+        let (host,invite)=Seat::host();
+        host.send(Command::Mods(mods.clone()));
+        let mut seats=[host,Seat::join(&invite,"Guest")];
+        play(&mut seats,2,60,"the match",|s|s.iter().all(|p|p.frames()>=20));
+        let ticket=seats[1].ticket.clone().expect("a rejoin ticket");
+        // (Its game is gone before it starts again: one identity, one connection.)
+        let old=seats[1].client.take().unwrap();let gone=old.finished.clone();old.suspend();
+        while !gone.load(std::sync::atomic::Ordering::Acquire){std::thread::sleep(std::time::Duration::from_millis(10));}
+        seats[1]=Seat::rejoin(ticket,"Guest");
+        let at=seats[0].frames();
+        play(&mut seats,2,60,"rejoining",|s|s[1].ended().is_some()||s[1].frames()>=at+10);
+        assert_eq!(seats[1].ended(),None);
+        assert!(same(&seats[1],&mods));
     }
     #[test]
     fn a_mod_the_guest_already_has_is_not_downloaded(){

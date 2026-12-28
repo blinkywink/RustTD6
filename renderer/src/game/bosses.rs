@@ -924,7 +924,7 @@ impl Game {
             Some(m["portalExpiryEffect"]["assetId"].as_str()?.to_string())
         });
         if let Some(fx) = fx {
-            self.end_effects(at, 2.0, &[(fx, 1.0)], &[]);
+            self.end_effects(at, 2.0, &[(fx, 1.0)], &[], &[]);
         }
     }
 
@@ -2801,6 +2801,11 @@ impl Game {
                 if let Some(g) = p.grot.as_mut().filter(|_| !keeps) {
                     *g -= (a / std::f64::consts::PI) as f32 * 180.0;
                 }
+                // (The drawn angle turns by the same: real vqd_Vortex, two Juggernaut balls 155.4 and 145 degrees on, while the damped
+                // Direction is 4 and 8 degrees off that.)
+                if let Some(h) = p.look_h0.as_mut().filter(|_| !keeps) {
+                    *h -= a as f32;
+                }
                 // P-REFLECTTHENBLOCK: the turned shot's own Process comes after the boss's, its move and then its
                 // ProjectileBlockerCollisionRebound (58.2 @0x180ff6fd0) with it: off a blocker that move crosses it bounces in the same
                 // frame. Recording cov_bosses/cov_boss_vortex_t3 rt 404: Juggernaut 11898, reflected toward (-137.86, -89.14), ends at
@@ -3359,6 +3364,15 @@ impl Game {
         self.hit_fx.extend(fxs);
     }
 
+    /// IncreasePierceConsumption.PreCollision's end (VERIFIED-DECOMP 58.2 @0x181353e30): its fullDepletionEffectModel on the bloon for each
+    /// shot it leaves 1 pierce (the tombstones' dust, one per shot spent on them).
+    pub(super) fn boss_pierce_spent_fx(&mut self, i: usize) {
+        let Some(m) = self.boss_game.as_ref().and_then(|b| b.minions.get(&self.names[self.bloons[i].kind])) else { return };
+        let Some(e) = m.behaviors.iter().find(|b| b["type"] == "IncreasePierceConsumptionModel").map(|b| &b["fullDepletionEffectModel"]) else { return };
+        let Some(fx) = e["assetId"].as_str().filter(|s| !s.is_empty()) else { return };
+        self.hit_fx.push((self.bloons[i].pos, 20.0, fx.to_string(), e["scale"].as_f64().unwrap_or(1.0) as f32));
+    }
+
     /// SpawnTombstoneBloonsAction.SpawnBloon (VERIFIED-DECOMP 58.2 @0x181331f90): a copy of
     /// childModel, maxHealth (int) its healthOverrides entry by baseId when above 0, speed = speed
     /// x speedMod + speed; on the tombstone's path at its distance + spawnDistAhead by Bloon.SetPath
@@ -3696,7 +3710,7 @@ impl Game {
         for (mut proj, owner) in bombs {
             self.effect_proj_buff(&mut proj, owner);
             let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
-            let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+            let single = Emission { closest_anim: 0, closest_fx: None, track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
             let (at, layer, start) = (self.bloons[i].pos, self.bloons[i].layer, self.projectiles.len());
             // (Its place in the process list: P-PROJPLACE.)
             let was = std::mem::replace(&mut self.emit_place, place);

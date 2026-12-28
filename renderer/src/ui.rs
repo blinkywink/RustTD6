@@ -259,11 +259,14 @@ fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> Glyphs {
     for (k, (_, meta)) in chain.iter().enumerate() {
         let scale = point / (meta["point_size"].as_f64().unwrap_or(point as f64) as f32).max(1e-3);
         let pad = meta["padding"].as_f64().unwrap_or(0.0) as f32;
+        // (TMP_Text.CalculatePreferredValues @0x183da4b70: every letter's own font adds its normalSpacingOffset,
+        // in hundredths of the text's size; Luckiest Guy has 1.2.)
+        let offset = meta["spacing"].as_f64().unwrap_or(0.0) as f32 * 0.01 * point;
         let Some(table) = meta["glyphs"].as_object() else { continue };
         for (key, g) in table {
             let Some(c) = key.parse::<u32>().ok().and_then(char::from_u32) else { continue };
             let f = |i: usize| g[i].as_f64().unwrap_or(0.0) as f32;
-            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale, tex: k, scale, pad });
+            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale + offset, tex: k, scale, pad });
         }
     }
     for (form, letter) in crate::lang::presentation_bases() {
@@ -325,8 +328,14 @@ impl SdfFont {
         })
     }
 
+    /// A text's character spacing in font units: TMP's is in hundredths of the size.
+    fn spacing(&self, spacing: f32) -> f32 {
+        spacing * 0.01 * self.point
+    }
+
     /// Width of one line in font units (multiply by size / point).
     pub fn line_width(&self, text: &str, spacing: f32) -> f32 {
+        let spacing = self.spacing(spacing);
         text.chars().map(|c| if c == WORDMARK_CHAR { self.wordmark_size().x + spacing } else { self.glyphs.get(&c).map_or(0.0, |g| g.advance + spacing) }).sum()
     }
 
@@ -535,7 +544,8 @@ impl Fonts {
         // The material's gradient scale (padding + 1) is for the Latin atlases (padding 5); another
         // language's font keeps its own spread (its folder's same-named material, padding 7-8 for CJK titles / Arabic).
         let gradient_scale = s.gradient_scale * (f.padding + 1.0) / 6.0;
-        let scale = k * dpi * gradient_scale;
+        // (The shader's scale is 1 / length(pixelSize), and a pixel's size is 1/2 on both axes there: the root of 2.)
+        let scale = k * dpi * gradient_scale * std::f32::consts::SQRT_2;
         let weight = ((if b.bold { s.weight_bold } else { s.weight_normal }) / 4.0 + s.face_dilate) * s.ratio_a * 0.5;
         let bias = (0.5 - weight) + 0.5 / scale;
         let outline = s.outline_width * s.ratio_a * scale;
@@ -626,7 +636,7 @@ impl Fonts {
                     gl_use_default_material();
                     draw_texture_ex(&self.wordmark, pen, baseline - cap / 2.0 - size.y / 2.0, Color::new(1.0, 1.0, 1.0, b.color.a), DrawTextureParams { dest_size: Some(size), ..Default::default() });
                     gl_use_material(mat);
-                    pen += size.x + b.spacing * k;
+                    pen += size.x + f.spacing(b.spacing) * k;
                     continue;
                 }
                 let Some(g) = f.glyphs.get(&c) else { continue };
@@ -679,7 +689,7 @@ impl Fonts {
                         });
                     }
                 }
-                pen += (g.advance + b.spacing) * k;
+                pen += (g.advance + f.spacing(b.spacing)) * k;
             }
         }
         flush(&mut run);

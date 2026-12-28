@@ -95,11 +95,19 @@ def main():
     if args[:1] == ["--game"]:
         AA = Path(args[1]) / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64"
         args = args[2:]
-    folders = [f for f in sorted((OUT / "models" / "projectiles").iterdir()) if (f / "meta.json").exists()]
+    # (models/extra: a Paragon's shots at their higher looks, boss minions.)
+    folders = [f for d in ("projectiles", "extra") if (OUT / "models" / d).is_dir()
+               for f in sorted((OUT / "models" / d).iterdir()) if (f / "meta.json").exists()]
     paths = json.loads((OUT / "all_container_paths.json").read_text(encoding="utf-8"))
     by_bundle = defaultdict(list)
+    # (The prefab a model was exported from, by its display plan: several prefabs share a name, BomberAce has two.)
+    planned = {}
+    for plan in sorted((OUT / "display_plans").glob("*.json")):
+        for x in json.loads(plan.read_text(encoding="utf-8"))["projectiles"].values():
+            planned.setdefault(x["name"], x["prefab"])
     for f in folders:
         cand = sorted(p for p in paths if p.endswith("/" + f.name + ".prefab"))
+        cand.sort(key=lambda p: p != planned.get(f.name))
         if cand:
             by_bundle[paths[cand[0]]].append((f, cand[0]))
     mono = [str(p) for p in (AA / "Full").glob("*monoscripts*.bundle")]
@@ -125,13 +133,14 @@ def main():
             # Renderers in hierarchy order with their ancestor objects; tweens by target object.
             renderers, tweens = [], defaultdict(dict)
 
-            def walk(go, ancestors):
+            def walk(go, ancestors, path):
                 here = ancestors + [pid(go)]
+                path = path + [go.m_Name]
                 for c in go.m_Component:
                     ptr = c.component if hasattr(c, "component") else c
                     t = ptr.type.name
                     if t in ("MeshRenderer", "SkinnedMeshRenderer"):
-                        renderers.append((go.m_Name, here))
+                        renderers.append((go.m_Name, here, "/".join(path)))
                     elif t == "MonoBehaviour":
                         try:
                             name = ptr.read().m_Script.read().m_ClassName
@@ -146,14 +155,25 @@ def main():
                             if a:
                                 tweens[pid(go)]["rot"] = a
                 for ch in go.m_Transform.read().m_Children:
-                    walk(ch.read().m_GameObject.read(), here)
+                    walk(ch.read().m_GameObject.read(), here, path)
 
-            walk(root, [])
+            walk(root, [], [])
             if not tweens:
                 continue
-            parts = [p["name"] for p in json.loads((f / "meta.json").read_text(encoding="utf-8"))["parts"]]
-            j, index = 0, []
-            for name in parts:
+            meta = json.loads((f / "meta.json").read_text(encoding="utf-8"))["parts"]
+            parts = [p["name"] for p in meta]
+            # (By each part's path: a model's parts needn't stand in the prefab's order, UnpoppedPhoenixZomg's propellers come first.
+            # Several of one path in the prefab's order; a part without a path by the order of all.)
+            by_path = defaultdict(list)
+            for i, x in enumerate(renderers):
+                by_path[x[2]].append(i)
+            index = [next(iter(by_path[p["path"]][k:k + 1]), None) if "path" in p else None
+                     for i, p in enumerate(meta) for k in [sum(q.get("path") == p.get("path") for q in meta[:i])]]
+            whole = None not in index
+            j = 0
+            if not whole:
+                index = []
+            for name in parts if not whole else []:
                 while j < len(renderers) and renderers[j][0] != name:
                     j += 1
                 if j == len(renderers):

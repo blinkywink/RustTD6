@@ -10,7 +10,7 @@ Purpose: our particles drawn exactly as the real game's for the same seed and th
   seeded with the system's `randomSeed` when it (re)starts (0x180f6b4f0). Particles are made in blocks of 4: a block of 1 to 4 new particles uses one draw per property, lane i for particle i.
 - The emission module owns a one-lane generator, same seed. `useAutoRandomSeed`: a new seed from the engine's global generator at each restart.
 - Values over a particle's life: a fresh generator each time, seeded with `particle.randomSeed + constant`:
-  start speed 0x96aa4de3, flip rotation 0xff2bb1a4, force 0x12460f3b, speed limit 0x13371337, texture sheet 0x56b3dbb0 (its random row 0xaf502044), colour 0x591bc05c, rotation 0x6aed452e, size 0x8d2c8431,
+  start speed 0x96aa4de3, flip rotation 0xff2bb1a4, force 0x12460f3b, speed limit 0x13371337, texture sheet start 0x56b3dbb0, frame over time 0x13740583, random row 0xaf502044 (start and frame are shares of the sheet: `frac(start + frame) x n`), colour 0x591bc05c, rotation 0x6aed452e, size 0x8d2c8431,
   gravity 0xe2b7c3c3, velocity 0xe0fbd834, its speed modifier 0xba821f34, size by speed 0xf3857f6f, lifetime by emitter speed / inherit velocity / sub-emitters: the system's own seed + the particle's.
 
 ## One frame (0x180f75430)
@@ -68,3 +68,34 @@ Embers 0.025 off after 10 steps), 4 without data. With the two exported (particl
 
 Tools: `SimRecorder` `visual_seed`, `lab_*` (tools/mod/README.md) write the engine's own particles per step to check against.
 - A mesh particle's pivot counts in shares of the mesh's extent: a Quad's z does nothing (Sniper's muzzle flash stood 2 px off).
+
+## Stretched billboards and the speed limit (2026-12-27)
+- Render mode 1: 0x18153c5b0 (from 0x1815348f0), the quad itself 0x18154ca80. With `P` the particle and `v` its whole velocity in the camera's axes:
+  tail `E = P - v * (size.y * lengthScale / |v| + velocityScale)`, side = the x, y part of `E x P`, normalised, times half of size.x. Corners and texture:
+  P+side (0,1), E+side (1,1), E-side (1,0), P-side (0,0): U runs from the particle back. Rotation and pivot do nothing (without freeform stretching).
+- `P` is measured from the camera's own place, and the game's Scene camera stands at the world's origin (recorder `C Scene 5 .. 0 0 0`, size 100.459), amid the map.
+  So a quad's front depends on which side of the camera's plane its particle is, and a material with Cull 2 is hidden behind it. Only `Droplets` (145 systems) and
+  `IceShard` cull; the Lych's SoulBurst (230 high) never shows in the game, and showed as blue blobs in ours.
+- Limit Velocity over Lifetime brakes the whole velocity (own + over lifetime + orbital and radial), and the particle's own velocity takes the difference
+  (SoulBurst seed 4255743009 after 4 steps: .816, computed .81).
+
+## Emitters under OffsetTowardsCamera lag a frame (2026-12-28)
+
+Unity updates particles in PreLateUpdate, before the scripts' LateUpdate. A world-space system whose node (or one above) has OffsetTowardsCamera (its LateUpdate sets localPosition = Inverse(parent rotation) x the offset) therefore emits where the turn of this frame has swung the old offset: 30 x sin 6 degrees = 3.1 units for a circling GoldenHomingMissile (real vq5_Lych 1500, 2100, 2880; straight flights exact, vq5_Phayze 1440, 1860). In a new copy no LateUpdate has run yet: its prewarmed puffs lie at the prefab's own place (real vqd_Lych 270: height 53, not 105). A reused copy starts from the offset of its last use, not modelled (its first 18 steps).
+
+## Effect texts: a step late, sorted with the particles (2026-12-28)
+
+The rise of CashUp and the other texts (TextFloatUp) is a legacy Animation: it stands at its start in the display's first step, so one step behind the display's age, in new and used copies alike (real vq5_Phayze 2700, 2730, 2760: every "+$200" 2 to 3 px lower). Texts sort among the particles of the same layer and order by render queue, then distance to the camera (ground z x -0.5, height x 0.866), the newer one on top only in a tie: the star burst of a pickup further up the screen lies under a text, its own over it (2760). `Particles::draw_under_text`.
+
+## unlit/Flag waves along the object's z axis (2026-12-28)
+
+The flag shader moves a vertex by sin(_Frequency (u - _Speed t)) u^_Stiffness _Amplitude along the object's own z. Our vertices reach it posed in the world, so everything waved along the world's z: Phayze's tags up to 5 px off (real vq5_Phayze 2670, 2700, 2730). Now `Fx::waves`: a boss part takes its rig matrix, a tower or prop part (Psi's capes and candles, the Ascended Shadow's scarves, the trophy flags, the Pontoon) the z axis of its slot matrix in skin.bin (`Skin::z_axis`). OPEN: the static ones of maps, whose meta.json has no axis (map_coveredgarden, map_encrypted, map_ravine, map_shipcapture, and boss_worlds/Phayze).
+
+## Smaller rules found with the boss and tower scenes (2026-12-28)
+
+- **Sub-emitters** (playback 0x180f67ec0 to 0x180f68820): the child's shape is turned by the parent's particle.
+- **Prewarm** places procedural systems' particles in blocks of four.
+- **Animator clock:** normalized time is an f32; keys near a loop's end can come a frame late by it.
+- **Play On Awake off** and no script that plays it: the system never shows. A disabled OffsetTowardsCamera (m_Enabled 0) never moves its node.
+- **TrailRenderer** alignment 1 (TransformZ) faces the node's own z axis.
+- **Flipbook keys:** start frame 0x56b3dbb0, frame over time 0x13740583, random row 0xaf502044.

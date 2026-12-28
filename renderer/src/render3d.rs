@@ -98,6 +98,8 @@ pub(crate) fn sprite_params(additive: bool) -> MaterialParams {
             } else {
                 BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))
             }),
+            // (A solid picture stays solid: `draw_night` reads its alpha.)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, if additive { BlendFactor::One } else { BlendFactor::OneMinusValue(BlendValue::SourceAlpha) })),
             ..Default::default()
         },
         ..Default::default()
@@ -1076,6 +1078,12 @@ impl Model {
         self.transparent_order.is_empty() && self.blend.iter().all(|b| *b == 0) && self.fx.iter().all(Option::is_none)
     }
 
+    /// Every part, the see-through ones with a translated shader after the solid ones (the white ripples of Rogue Wave's ice balls lie round the
+    /// solid water).
+    fn solids_first(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.parts.len()).filter(|i| !self.transparent_order.contains(i)).chain(self.transparent_order.iter().copied())
+    }
+
     /// The heading of a display `seconds` old whose root turns by itself (`root_turn`).
     pub fn root_heading(&self, seconds: f32) -> Option<f32> {
         self.root_turn.map(|[rate, from]| std::f32::consts::FRAC_PI_2 - (rate * seconds + from).to_radians())
@@ -1103,7 +1111,8 @@ impl Model {
         }
         self.draw_hulls(pos, yaw, scratch, &moves);
         let (s, c) = yaw.sin_cos();
-        for (i, m) in self.parts.iter().enumerate() {
+        for i in self.solids_first() {
+            let m = &self.parts[i];
             let mv = moves[i];
             scratch.clear();
             scratch.extend(m.vertices.iter().map(|vx| {
@@ -1193,7 +1202,8 @@ impl Model {
     pub fn draw_at_with(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, instance: bool) {
         self.draw_hulls(pos, yaw, scratch, &[]);
         let (s, c) = yaw.sin_cos();
-        for (i, m) in self.parts.iter().enumerate() {
+        for i in self.solids_first() {
+            let m = &self.parts[i];
             // The GPU places the part (macroquad's instanced draw call, kept in its place in the
             // draw order and merged with the next draw of the same part): no per-vertex work or
             // upload on the CPU. A part with the game's translated shader keeps the CPU path.
@@ -1725,6 +1735,11 @@ impl ScaledAbout {
             return Self(false);
         }
         let m = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(k)) * Mat4::from_translation(-at);
+        Self::with(m)
+    }
+
+    /// Draws until dropped through `m` (GL space).
+    pub fn with(m: Mat4) -> Self {
         unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
         Self(true)
     }
@@ -1932,7 +1947,8 @@ void main() {
 }"#;
 
 /// The game's "Night" full-screen pass (material NightTime, its shader's code read from the game: saturation 0.3 of 1, times the tint, mixed
-/// in by the intensity). Drawn over the world and under the HUD, as its pass event 550 is.
+/// in by the intensity times the picture's own alpha, which only what blends its alpha as it does its colour lowers: `fx::own_alpha`).
+/// Drawn over the world and under the HUD, as its pass event 550 is. Its result is solid, so nothing is laid over black afterwards.
 const NIGHT_FS: &str = r#"#version 100
 precision highp float;
 varying lowp vec2 uv;
@@ -1940,9 +1956,10 @@ varying lowp vec4 color;
 uniform sampler2D Texture;
 uniform vec4 Night;
 void main() {
-    vec3 c = texture2D(Texture, uv).rgb;
+    vec4 t = texture2D(Texture, uv);
+    vec3 c = t.rgb;
     float l = dot(c, vec3(0.212672904, 0.715152204, 0.0721750036));
-    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a), 1.0);
+    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a * t.a), 1.0);
 }"#;
 
 /// `draw_scaled` through the Night pass.

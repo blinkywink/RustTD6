@@ -577,6 +577,29 @@ def cb_layout(pass_, prog, names):
     return out, tex, loose
 
 
+def fit_slots(lay, regs, vertex):
+    """`lay` of a program without recorded bindings (cb_layout's declaration order), each buffer moved to the slot whose declared registers
+    (`regs`, the compiled code's own) hold it. The FireStorm shader's vertex program lists UnityPerFrame alone, though its code has two
+    buffers: cb0[4] and cb1[21] with unity_MatrixVP at register 17. Left at slot 0, no camera reached it and nothing of it was drawn
+    (Gwendolin's Firestorm rings, the Dark Phoenix's explosion). A vertex buffer of 4 registers nobody lists is UnityPerDraw's
+    unity_ObjectToWorld, as in GodRay and Lightning. A full list keeps its order (it may name fields the code doesn't read)."""
+    if len(lay) >= len(regs):
+        return lay
+    def need(c):
+        ends = [o + 4 * max(d, 1) for _, o, d in c["vectors"]] + [o + 64 for _, o in c["matrices"]]
+        return (max(ends, default=0) + 15) // 16
+    free, out = dict(regs), []
+    for c in lay:
+        fits = [s for s in sorted(free) if need(c) <= free[s]]
+        slot = c["slot"] if c["slot"] in fits or not fits else fits[0]
+        free.pop(slot, None)
+        out.append(dict(c, slot=slot))
+    for s in sorted(free) if vertex else ():
+        if free[s] == 4:
+            out.append({"name": "UnityPerDraw", "slot": s, "size": 64, "vectors": [], "matrices": [["unity_ObjectToWorld", 0]]})
+    return out
+
+
 def stream_variant(vs):
     """The vertex shader with TEXCOORD0.zw taken from normal.xy (where particles.rs puts the custom vertex streams) and its own
     normal input zeroed: the <shader>_uvzw.json files."""
@@ -610,6 +633,10 @@ def translate(shader_obj, keywords=()):
         names = {v: k for k, v in p["m_NameIndices"]}
         vlay, vtex, _ = cb_layout(p, "progVertex", names)
         flay, tex, _ = cb_layout(p, "progFragment", names)
+        if not p["progVertex"]["m_CommonParameters"]["m_ConstantBufferBindings"]:
+            vlay = fit_slots(vlay, vcb, True)
+        if not p["progFragment"]["m_CommonParameters"]["m_ConstantBufferBindings"]:
+            flay = fit_slots(flay, fcb, False)
         vsamplers = {int(x) for x in re.findall(r"^uniform sampler2D t(\d+);", vs_src, re.M)}
         tex = [x for x in tex if x[1] in samplers]
         # (The vertex program numbers its textures apart from the fragment program's: they follow them.)

@@ -413,6 +413,7 @@ def animated_jobs():
     anim/none, so it isn't tried again."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from export_animated_batch import complete
+    from export_cache import NO_CHAIN
     jobs = []
     for name in sorted(done):
         out = os.path.join(ROOT, name)
@@ -425,7 +426,11 @@ def animated_jobs():
             parts = json.load(open(os.path.join(out, "meta.json"))).get("parts")
         except (OSError, ValueError):
             continue
-        if not parts or os.path.exists(os.path.join(anim, "none")) or complete(anim):
+        try:
+            tried = open(os.path.join(anim, "none"), encoding="utf-8").read() == NO_CHAIN
+        except OSError:
+            tried = False
+        if not parts or tried or complete(anim):
             continue
         prefab = next(p["prefab"] for p in plan.values() if p["name"] == name)
         if prefab in index:

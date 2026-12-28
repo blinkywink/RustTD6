@@ -34,7 +34,7 @@ AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWi
 sys.path.insert(0, os.path.dirname(__file__))
 sys.argv = [sys.argv[0], GAME, OUT, "prefab", BUNDLE]  # reuse helpers from export_model
 import export_model as em  # noqa: E402
-from export_cache import PrefabIndex, ClipCopies
+from export_cache import NO_CHAIN, PrefabIndex, ClipCopies
 
 _prefabs = PrefabIndex()
 _clips = ClipCopies()
@@ -135,6 +135,25 @@ def single_bone_indices(mesh_obj, n):
     rows = raw[start[s]:start[s] + stride[s] * n].reshape(n, stride[s])
     size = sizes[c["format"]]
     return rows[:, c["offset"]:c["offset"] + size].copy().view(dt).reshape(n).astype(np.int64)
+
+
+def placed_chain(af, go):
+    """What a projectile display with a MonkeyAnimationController plays on its own, as state_chain: its placement clip, then its idle
+    (state 0). Real va_ObynGreenfoot_l20: the Wall of Trees grows for 60 steps (WallofTreesPlacement), then WallofTreesIdle."""
+    for c in go["m_Component"]:
+        mb = af.objects.get(c["component"]["m_PathID"])
+        if mb is None or mb.type.name != "MonoBehaviour":
+            continue
+        t = mb.read_typetree()
+        if "placementConfigs" not in t or not t.get("animationStates"):
+            continue
+        clips = [em.resolve(af, x["animationClip"]) for x in t["placementConfigs"][:1] + t["animationStates"][:1]]
+        clips = [x for x in clips if x is not None]
+        # (A clip has ended a step after its last frame, as in the renderer's `loop_length`.)
+        length = clips and max(clips[0].read_typetree()["m_MuscleClip"]["m_StopTime"] - clips[0].read_typetree()["m_MuscleClip"]["m_StartTime"], 1.0 / 60)
+        leave = {"m_ExitTime": 1.0 + 1.0 / 60 / length, "m_TransitionDuration": 0.0} if clips else None
+        return [{"clip": x, "speed": 1.0, "leave": leave if i + 1 < len(clips) else None} for i, x in enumerate(clips)] or None
+    return None
 
 
 class StaticClip:
@@ -582,9 +601,9 @@ def main():
     if os.environ.get("RRBTD6_ANIM_TIMELINE"):
         root_tid = order[0]
         T[root_tid]["p"], T[root_tid]["q"] = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)
-        chain = em.state_chain(af, T[a_tid]["go"]) if animator else None
+        chain = (em.state_chain(af, T[a_tid]["go"]) or placed_chain(af, T[a_tid]["go"])) if animator else None
         if not chain:
-            Path(OUT, "none").write_text("no Animator state chain\n", encoding="utf-8")
+            Path(OUT, "none").write_text(NO_CHAIN, encoding="utf-8")
             Path(OUT, "meta.json").unlink(missing_ok=True)
             print("no Animator state chain: nothing to bake")
             return
@@ -1035,7 +1054,13 @@ def main():
     # Some have two (a Juggernaut: the monkey's round one and the machine's square one): "shadows" has them all, "shadow" the first.
     shadow, shadows = None, []
     for tid in order:
-        if "Shadow" not in T[tid]["name"] or not T[tid]["active"]:
+        if "Shadow" not in T[tid]["name"]:
+            continue
+        # (Nor one under a switched-off node: SilasIceWall keeps an Ezili's totem, off, with its shadow.)
+        up = tid
+        while up is not None and T[up]["active"]:
+            up = T[up]["parent"]
+        if up is not None:
             continue
         sr = comp(T[tid]["go"], "SpriteRenderer")
         if sr is None:
@@ -1125,6 +1150,9 @@ def main():
                     f.write(np.c_[pos[used], nor[used]].astype(np.float32).tobytes())
             anims.append({"name": c.name, "frames": nframes, "fps": FPS, "loop": c.loop,
                           "duration": dur, "events": c.events, "offset": off})
+            # (A clip that moves nothing leaves the pose as it was: the Mega Massive Munitions Factory's Ability2.)
+            if type(c) is Clip and not c.bindings:
+                anims[-1]["empty"] = True
             if getattr(c, "role", None):
                 anims[-1]["role"] = c.role
                 if getattr(c, "weight", None) is not None:

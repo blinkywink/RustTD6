@@ -2299,8 +2299,7 @@ First differences on builds 3cbbe1c41 / 07364f862, data 145, unless another buil
   that the game still has. The order in one frame: at 3452 Psi's BaseProjectile 15030 hits as it is thrown and its Splash 15042 is made at once, before the Mortar 3-0-1's shell ends (Explosion 15051, Stun, Shockwave);
   the clone makes that Splash after them (uid 1047 after 1044 to 1046), so it hits last. To do: make what an instant shot leaves on its hit within the tower's own turn (DBGDMG=1 at 3453..3454 shows it).
 - `cov_knowledge/cov_mkcash_05..07`: need game/mk files of their masks (not in data 148; `mk_subset.py build`). 05 rt 11242 on Geared: Quincy on the turning gear throws at Blue 4257 a frame before the clone does,
-  which is 53.5 away (range 50 + 8), so probably its line of sight as the gear turns; RRBTD6_NO_LOSOFFSIGN / MARKERHEIGHT / THROWCACHEZ change nothing. 06 rt 7057: the Cash Drop crate is pulled to about
-  (-28.7, 29.0), where no tower stands: the recording PC's own cursor (Pickup.UpdateInputCursorLocation), so that part can't match.
+  which is 53.5 away (range 50 + 8), so probably its line of sight as the gear turns; RRBTD6_NO_LOSOFFSIGN / MARKERHEIGHT / THROWCACHEZ change nothing. (06 rt 7057, the Cash Drop's crate: P-POWERPICKAGE.)
 - (Solved 2026-12-26: P-CHIMPSNOBONUS.) `_toplevel/rt_0554` rt 2261 (CHIMPS): a Buccaneer 2-0-4 beside a 2-0-5 pays nothing at the round's end, the clone the 20 of cashPerRoundPerFavouredTrades.
 - `_toplevel/rt_0181` rt 1061: the Phoenix of a Wizard 0-4-1 throws at Blue 8905 in the frame an older Gyrfalcon snatches it: the game's shot goes for its
   spot in the claws, ours for the one on the track. `fly_birds` runs after every tower's throws; the game goes by age (the process list).
@@ -2974,7 +2973,7 @@ the place depends on how many mutators the tower has. It needs one ordered list 
   Or something older stands behind the range on that tower, as the one without an id on cov_boss_vortex_elite_t1's Skywarden (HYPOTHESIS; both games have a Ninja 1-5-0): count / 2
   then puts the speed behind the range. CAUSE FOUND 2026-12-27, a repeat recording with `towermuts`: rt 4433 the Super Monkey has
   [SkyWarden:RangeSupport, Biohack-Delay, ThunderAbilityRicochet, ThunderAbilityDamage, ThunderAbilitySpeed, Biohack-Damage, Camo_Override], all of priority 1. `Camo_Override`, always there,
-  stands behind the range; ours doesn't have it in `mutator_list`. Rule not written: next, which tower gives Camo_Override and when it goes on. Lists: tm_cov_boss_vortex_elite_t3.txt in the side-session notes.
+  stands behind the range; ours doesn't have it in `mutator_list`. Rule not written: next, which tower gives Camo_Override and when it goes on. ANSWER 2026-12-27: the Super Monkey itself, x-x-2 and up (OverrideCamoDetection.FirstUpdate 58.2 @0x18107f870, in its first Process, for good). Lists: tm_cov_boss_vortex_elite_t3.txt in the side-session notes.
 
 ### cov_bosses, left after 2026-12-26
 
@@ -3054,7 +3053,7 @@ the place depends on how many mutators the tower has. It needs one ordered list 
   - cov_boss_dreadbloon_t5 rt 1917 (Druid Paragon) and cov_boss_bloonarius_elite_t5 rt 1229 (Druid 0-0-5): a bloon enters the far Spirit of the Forest zone (BM line) in the frame its ring grows, ours a frame later,
     so its first tick (160; a Ceramic whole) is late too. As P-ZONERINGFIRST, but RRBTD6_ZONERINGFIRST=1, with ZONECHARGE=1 or ZONESTAMP=1, changes neither. In dreadbloon_t5 the zones are made again at 1907,
     the frame after Primordial Wrath (one frame without the mutator), in ours not. For the Druid's session.
-  - cov_late_r121 rt 4140: it is Rosalia's shot, not the Phoenix's. After her boost, with only tranced MOABs in reach, she turns to the next one a frame earlier than ours (RM lines, from rt 4108: Bloon 91721 to 102173). Reach 50 + 21: the game asks with the tranced MOABs already moved that frame (91721 at x 28.86, 71.19 away), ours before their move, though the trance (3884) is newer than she is and her boost ended at 3593. Parked 2026-12-27: why her turn comes later isn't known.
+  - cov_late_r121 rt 4140: it is Rosalia's shot, not the Phoenix's. After her boost, with only tranced MOABs in reach, she turns to the next one a frame earlier than ours (RM lines, from rt 4108: Bloon 91721 to 102173). Reach 50 + 21: the game asks with the tranced MOABs already moved that frame (91721 at x 28.86, 71.19 away), ours before their move, though the trance (3884) is newer than she is and her boost ended at 3593. Parked 2026-12-27: why her turn comes later isn't known. Also cov_mkcash_01 rt 35462 (2026-12-28): standing at (-92, -78), throw due, only tranced Blue 21568 in reach (25.3 away since long before); the game shoots at it that frame along its spot before the move (38.4264), ours a frame later. No off-track / trance switch changes it.
   - more_combo1/cmb0758 rt 3193 (left, a pooling accident of the game): Total Transformation morphs the Super Monkey 0-2-3, its Darkshift ability goes, and Darkshift.OnDestroy (58.2 @0x18115a500)
     destroys `appearEffect`, kept since the shift of 2389; that object has been used again and is now dart 12143. Needs the game's whole object pool. (XS lines name the caller: tools/il2cpp/who.py.)
   - cov_boss_vortex_t5 rt 2413: Corvus' spirit (MainProjectile 653388) damages two Ceramics that ours leaves. For the heroes.
@@ -3253,7 +3252,7 @@ the place depends on how many mutators the tower has. It needs one ordered list 
   not the ten from 161.04 on. Ours hits the 1st, 2nd, 3rd, 5th, 9th: that fits the distance they were blown back TO, not the one they were placed at.
   P-SPACEDFLAG (cell_dist set in the placing loop) changed nothing; not found out whether the copies miss that code or the hit asks
   another branch of `bloon_nontarget_now` than P-SETPATHFLAG's. Next: print processed / wind_direct / wind_seg / cell_dist of the sixteen there.
-- P-SLOWWINTER stays off until the game's code shows it (sky_205_village_r102 matches with it). Look for the proof.
+- P-SLOWWINTER: done, on beside Villages alone (2026-12-27, sim-fixes-done.md).
 - rt_0530 rt 1209 is P-WINDDOTTURN (sim-bosses has it).
 - Tried and taken out: P-LTPAYSEQ (druid_250_t60 rt 1065 still differs, rt_0657 newly differed).
 - Open: rt_0226__tcrec against rt_0226 (the same scenario, two real runs differ; not looked at); fg_chimps_ravine rt 1 (track arrows).
@@ -3269,13 +3268,55 @@ the place depends on how many mutators the tower has. It needs one ordered list 
 ## exam_a, graded games of sim-types' group (2026-12-27, branch claude/sim-types-fg)
 Cut to just past the first difference (recordings are plain lines; stop at the F line after it), each replays in a minute or two and shows the same difference.
 - 005, 001, 036 (rt 54623, 65389, 98504): P-GUNBASE. With it the cuts of 005 and 001 match whole; 036's positions match, its cash is still 5 off from rt 34604
+  (game 1195, ours 1190; not looked at).
+- 022 (rt 178161), 021 (rt 88454): P-CRITUPGRADE, a Dart Monkey bought x-x-4, `Next(10, 11)` at the upgrade. Not replayed yet; 021 only by its draw at 88444.
+- 008 rt 27503, open: Skywarden 6415 at (-28, 56), throw begun 27497, shots out at 27502. The game's W rotation goes on following Red 9157 through the throw
+  (-133.7355 at 27499, -133.67091 at 27502, the shot's angle); ours stays at the throw's start, -133.82344. Next: why ours doesn't turn during this throw
+  when earlier ones match.
+- 012 rt 86735, open: not the Glue Gunner's own fault. Its target, Yellow 76526, is at 483.09155 on the path at rt 86728, ours at 483.25497, so it turns to
+  166.391, not 166.447. The replay's bloon check doesn't report 0.16. Next: the first frame where that bloon's distance differs.
+
+- Churchill's shell with its target gone, exam_a_047 rt 155137: it leaves 0.5 degrees short of the turret (one step of the hull). Ruled out: a lag of the attack behind the
+  hull (rt 42337, target dead at 42327, hull still until the shot's own frame: no lag; rt 29446: none seen, the hull turned in both frames). What is
+  different at 155137: the dead Target's Bloon object was taken again (AT 667213 -> 0 at 155129, the hull's first step, -> 669259 at 155132); aiming at it once
+  more at 155129 gives the angle. Next: what Attack.HasValidTarget (58.2 @0x1810d80f0) says of an object just taken from the pool. (Read 2026-12-27: valid = not destroyed and the
+  object's Id (+0x14) still the one kept with frameTarget (+0xf0), so a taken object isn't; the AT line has 0 there. Open: what aims it that once.)
+
   (game 1195, ours 1190): the Beast Handler's Gyrfalcon, bought at Impoppable (F 34633: 1420 to 1195), is 225 in the game, 230 in ours (190 x 1.2 = 228, rounded to 5).
   Its Horned Owl at 39883 is 1030 in both. No other line of that frame gives cash. 225 needs a base of 189 or less, or a small discount. Next: the same purchase in another
   Impoppable recording, and the game's own price (UpgradeModel cost against our 190).
 - 022 (rt 178161), 021 (rt 88454): P-CRITUPGRADE, a Dart Monkey bought x-x-4, `Next(10, 11)` at the upgrade. The cuts of both match whole.
 - 008 (rt 27503): P-ROTLISTANY, a Skywarden upgraded to 0-2-0. Not replayed yet.
-- 012 rt 86735, cause known, a Beast Handler bird (0-0-3) lead, so sim-modes': at rt 86729 the Glue Gunner throws at Yellow 76526, ours at 74791 (12622), a little further
-  on the same segment 69. The bird held Pink 76929 (13135), further still, for one frame: "OT 76929 1" at 86727 only, on the track again at 86728 without a step, walking at 86729. So the
-  game's Path.Process files the Pink at 86729: it is the path's best, it is glued already, and the segment's first listed wins (76526). Ours still has the Pink off
-  the track when lead_snap is taken at 86729 (no DBGCAND line for it from 86727 to 86729), so 74791 becomes the leader. Next: the frame a bird that lets go
-  at once ends its hold (held_end).
+- 012 rt 86735: solved by P-SIBRELEASED.
+
+### Exam games, what sim-types left open (2026-12-27)
+- Next first differences on c43074834 (2026-12-27, not looked into unless said):
+  - exam_a_012 rt 201801 (one shot's place); rt 202490: Ceramic 727252 takes 1 from AirburstSplit 727216 at 202489 (58 to 57), ours is at 56.
+  - exam_a_036 rt 203478: a shot at (-15.837, -8.828), ours (-15.852, -9.767); rt 212567: ours has Red, White, White too many.
+  - exam_a_059 rt 155311: seven Pinks at other distances, then cash 0.2 apart at 155314.
+  - exam_a_058: every frame matches, only the throws of tower 1's weapons 2 and 3 are swapped (84 / 75 and 3 / 13). Perhaps P-LEVELABILORDER, not replayed.
+- exam_a_008 rt 65804 (45 min, parked): Permafrost stays on Black 47459, popped by three layers. Its object has [Permafrost 2, Freeze 2] left from rt 64725 by the same Ice Monkey 5549;
+  ours takes the Permafrost off. The game's entry must belong to another mutator object (the Ice Monkey was upgraded at 63389) or another pooled bloon object.
+- exam_a_056 rt 117918: the WindlashArrows of Skywarden 7801 (3-1-x since rt 115353, beside Etienne, ATR 63.8) fly 6 frames, to 67.5, not 5 (loaded maxDistance 56.25; 0.0859 s x 1.1 = 5.67
+  frames, so one x 1.1 fits). All 28 from there on. Ruled out: knowledge (none), RangeSupport's Mutate alone (58.2 @0x18107af30 lengthens the attack's first TravelStrait
+  descendant, the main shot, by the model dump), Etienne's range as such (cov_pair_030's 3-2-0 and cmb1869's 4-1-0 beside him: 5 frames). New here: upgraded to it during the game.
+
+## Exam games with a hero, left open after hand-over 18
+
+- (Solved: exam_a_024 rt 72695 P-MIBLIST, exam_a_007 rt 137722 P-WEAPONTURN, exam_a_009 rt 118793 P-VAGRANTPUTOFF.)
+- exam_a_024 rt 75964: Yellow 129491 on a wind, Totem's and a Scrapper's slow on it, x 1 ulp off (-106.951645); the first real difference is a MOAB at 102197.
+- exam_a_007 rt 156968: ours sends a Ball Lightning bolt at held Red 472282 (Trance), 51 away; the game's ball 471921 sends none.
+- exam_a_009 rt 125478: the Heli (81588) turns to its new target 309752 at once in the game (heading 170.64 -> 146.17), so its two
+  darts start elsewhere; ours not traced yet.
+- (Solved: exam_a_055 rt 237445, P-INSTANTALLGRID.)
+- exam_a_024 rt 72695 (seen 72713): Obyn's new level gives three 12-point lists, then the Village's 2-3-0 (new: Village:DamageType,
+  Village:DdtDamageModifier) two more; ours makes none for it. The Totem's attack has no DamageModel, so why its list is made again
+  too isn't clear (game: 60 draws, ours 36).
+- exam_a_007 rt 137722: the Druid 4-2-0's tornado goes out at heading -59.07 (Ceramic 217086), ours near -164. The game has no target
+  in 137721 (its last one, 217710, died), ours takes 217086 a frame earlier.
+- exam_a_009 rt 118793: not looked at yet. exam_a_055 rt 237445: the Wall of Fire misses four children made in the same pass; the
+  grid holds them (`DBGFILT missed`: fresh, no cell), so it is the pass, not the grid.
+- Sauda's swing at a stunned MOAB, exam_a_053 rt 184148 (ours 184149): 27 off MoabFortified 478469, ours 7: the shared flag of Stun:Weak (P-SLOWAFFECTED)
+  is on in the game. Ours turns it off at 184143, when the Mortar's blast meets that MOAB last. Ruled out: Arctic Wind as part of the
+  model (P-SLOWZONECHAIN; the Reds' models behind it were met at 180512 and 184143). Between the two: Zebra 492440 stunned (60 and 84 frames) and popped to
+  Red at 184146, Pinks 492667 / 676 / 685 at 184147, Zebra 492450 at 184148.

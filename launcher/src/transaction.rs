@@ -24,8 +24,15 @@ pub fn lock(dir: &Path) -> Result<fs::File> {
         .truncate(false)
         .open(dir.join(".launcher.lock"))?;
     file.try_lock()
-        .map_err(|e| format!("Another launcher is installing or extracting in this folder: {e}"))?;
+        .map_err(lock_error)?;
     Ok(file)
+}
+
+fn lock_error(e: fs::TryLockError) -> String {
+    match e {
+        fs::TryLockError::WouldBlock => format!("Another launcher is installing or extracting in this folder: {e}"),
+        fs::TryLockError::Error(e) => format!("RustTD6's folder can't be used on this drive ({e}). Move it to a folder on your main drive"),
+    }
 }
 
 pub fn pending(dir: &Path) -> bool {
@@ -463,6 +470,15 @@ mod tests {
         install(&dir).unwrap();
         check(&dir, "new", false);
         assert!(dir.join("rrbtd6-launcher.exe").is_file());
+    }
+
+    /// A drive that can't lock files (some network folders) isn't another launcher: that one is left to
+    /// carry on and this one just closes, so the player would see nothing at all.
+    #[test]
+    fn a_drive_without_file_locks_is_not_taken_for_another_launcher() {
+        let refused = lock_error(fs::TryLockError::Error(io::Error::from(io::ErrorKind::Unsupported)));
+        assert!(!refused.contains("Another launcher"), "{refused}");
+        assert!(lock_error(fs::TryLockError::WouldBlock).contains("Another launcher is installing"));
     }
 
     #[test]

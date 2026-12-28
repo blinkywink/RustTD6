@@ -214,6 +214,10 @@ impl Game {
         }
         self.tower_ability_used(h, &a);
         let Some(tp) = self.towers.get(target).map(|x| x.pos) else { return true };
+        // (Redeploy.StartRedeploy @0x181188ea0: SpawnRedeployEffect first, whatever the drop point.)
+        if let Some((fx, k)) = a.darkshift.as_ref().and_then(|d| d.out_fx.clone()) {
+            self.place_fx.push((tp, fx, k));
+        }
         if self.area_at_point(p).is_none() {
             return true;
         }
@@ -489,6 +493,7 @@ impl Game {
         tw.area_on = area_on;
         tw.redeploying = false;
         self.towers[h].hover_carry = None;
+        self.placed_again(c);
     }
 
     /// MakeshiftAreaAcidicMixtureSupport.OnRoundStart (VERIFIED-DECOMP @0x181069000,
@@ -722,7 +727,7 @@ impl Game {
 
     /// One projectile where it is made (TrackPower.CreateProjectile's; also `mod_spawn`'s).
     pub(crate) fn single_emission() -> Emission {
-        Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()}
+        Emission { closest_anim: 0, closest_fx: None, track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()}
     }
 
     /// DamageAll.Activate (@0x180f31f00): Bloon.Damage(amount) on every bloon in the factory
@@ -1038,6 +1043,38 @@ impl Game {
             }
             self.tech_try_activate(tb, lt, &a.name, force);
         }
+        self.tech_trail_step(tb, lt);
+    }
+
+    /// The travel effect of Tech Bot `id`.
+    pub fn tech_trail_fx(&self, id: u64) -> Option<Option<String>> {
+        let t = self.towers.iter().position(|t| t.id == id)?;
+        self.tech_link_of(t)?.tech_link?.fx.get(1).cloned()
+    }
+
+    /// TechBotLink.UpdateTravelEffect (VERIFIED-DECOMP 58.2 @0x18119aca0, display only), for each linked tower it goes through: the trail an
+    /// activation left at the Tech Bot flies to the tower's place, and stays there 0.2 s once it is a step away.
+    fn tech_trail_step(&mut self, tb: usize, lt: usize) {
+        let id = self.towers[tb].id;
+        let Some(k) = self.tech_trails.iter().position(|x| x.0 == id) else { return };
+        let to = self.towers[lt].air.as_ref().map_or(self.towers[lt].pos, |a| a.pos);
+        let step = self.tech_link_of(tb).and_then(|a| a.tech_link).map_or(0.0, |l| l.travel_speed) / 60.0;
+        let (_, _, at, left) = &mut self.tech_trails[k];
+        if let Some(l) = left {
+            *l -= 1.0 / 60.0;
+            *at = to;
+            if *l <= 0.0 {
+                self.tech_trails.remove(k);
+            }
+            return;
+        }
+        let d = [to[0] - at[0], to[1] - at[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if len < step {
+            (*at, *left) = (to, Some(0.2));
+        } else {
+            *at = [at[0] + d[0] / len * step, at[1] + d[1] / len * step];
+        }
     }
 
     /// TechBotLink.TryActivateLinkedAbility (VERIFIED-DECOMP @0x181199cf0): Ability.IsReady (or
@@ -1059,7 +1096,19 @@ impl Game {
             self.tech_activated(tb, lt, name);
         }
         let lt = self.towers.iter().position(|x| x.id == self.towers[lt].id).unwrap_or(lt);
-        self.ability_on_tower_ex(lt, name, force)
+        let done = self.ability_on_tower_ex(lt, name, force);
+        // (After Ability.Activate: activatedTowerAbilityEffect at the Tech Bot, then a new travel effect there in the old one's place.)
+        if let Some(l) = self.tech_link_of(tb).and_then(|a| a.tech_link) {
+            let (id, p, now) = (self.towers[tb].id, self.towers[tb].pos, self.sim_elapsed);
+            if let Some(Some(fx)) = l.fx.first() {
+                self.place_fx.push((p, fx.clone(), 1.0));
+            }
+            if l.fx.get(1).is_some_and(|f| f.is_some()) {
+                self.tech_trails.retain(|x| x.0 != id);
+                self.tech_trails.push((id, now, p, None));
+            }
+        }
+        done
     }
 
     /// TechLinkTriggerUnlinkedAbility.LinkDuplicateTowers (VERIFIED-DECOMP @0x18119ed10 /

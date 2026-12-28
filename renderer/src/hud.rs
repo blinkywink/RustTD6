@@ -288,6 +288,7 @@ pub struct Hud {
     ability_button: Option<Node>,
     /// The AbilityMenu's VisibleState 1: the abilities slid away by its arrow button.
     abilities_hidden: bool,
+    ability_slide: AbilitySlide,
     paragon_portraits: HashMap<String, String>,
     pub(crate) sandbox: crate::sandbox::SandboxUi,
     /// Named Monkeys: each tower's key, the panel's name banner and the SetNamePopup.
@@ -365,6 +366,59 @@ pub(crate) fn wheel_notches() -> f32 {
 /// StatsSlideInFromLeft (0.167 s); StatsSlideInFromRight snaps back to the first value.
 const STATS_SLIDE: [f32; 11] = [22.0, 225.6, 429.2, 632.8, 836.4, 1040.0, 1034.2, 1019.5, 999.7, 978.6, 960.0];
 const STATS_SLIDE_LEN: f32 = 0.1667;
+
+/// AbilitiesPanel's Animators (ui/runtime/AbilitiesPanel.json). As the bar appears both the panel and the row of buttons in it play
+/// AbilityPanelShow (AbilityPanelHide backwards): the panel on the real clock, the row on the game's (real vb_HeliPilot_050's `VA` lines); the
+/// arrow plays the row's Hide and Show and its own flip.
+struct AbilitySlide {
+    /// The clips of the panel, of the row of buttons, and of the arrow, by the ratio's prefix.
+    clips: [serde_json::Value; 3],
+    /// Seconds since the bar appeared, on the real clock.
+    shown: Option<f32>,
+    /// Seconds the row and the arrow have been in their state, on the game's clock.
+    turned: f32,
+    step: u64,
+}
+
+impl AbilitySlide {
+    fn load(prefabs: &Path) -> Self {
+        let all = prefabs.parent().map(|ui| boss_hud::clips(ui, "AbilitiesPanel", "AbilitiesPanel")).unwrap_or_default();
+        let of = |end: &str| {
+            let list: Vec<_> = all["animators"].as_array().into_iter().flatten().filter(|a| a["path"].as_str().is_some_and(|p| p.ends_with(end))).cloned().collect();
+            serde_json::json!({ "animators": list })
+        };
+        let mut panel = of("16:9/Abilities");
+        if let (Some(l), Some(more)) = (panel["animators"].as_array_mut(), of("Panel/Abilities4:3")["animators"].as_array()) {
+            l.extend(more.iter().cloned());
+        }
+        Self { clips: [panel, of("/AbilitiesContainer"), of("/AbilitiesButton/Image")], shown: None, turned: 1.0, step: 0 }
+    }
+
+    /// The clocks at this picture: `on` while there are abilities.
+    fn run(&mut self, on: bool, step: u64) {
+        let steps = step.saturating_sub(self.step);
+        self.step = step;
+        if !on {
+            self.shown = None;
+        } else if let Some(t) = self.shown.as_mut() {
+            *t += crate::particles::real_clock_dt(step).map_or_else(get_frame_time, |dt| if steps > 0 { dt } else { 0.0 });
+            self.turned += steps as f32 / 60.0;
+        } else {
+            (self.shown, self.turned) = (Some(1.0 / 60.0), 1.0 / 60.0);
+        }
+    }
+
+    fn pose(&self, panel: &mut Node, hidden: bool, four_three: bool) {
+        let suffix = if four_three { "4_3" } else { "" };
+        let mut play = |k: usize, controller: &str, clip: &str, long: f32, t: f32, back: bool| {
+            crate::frontend::apply_animation(panel, &self.clips[k], controller, clip, Some(if back { (long - t).max(0.0) } else { t }));
+        };
+        let (c, clip) = (format!("AbilityPanel{suffix}"), format!("AbilityPanelHide{suffix}"));
+        play(0, &c, &clip, 0.25, self.shown.unwrap_or(1.0), true);
+        play(1, &c, &clip, 0.25, self.turned, !hidden);
+        play(2, "AbilityButton", "AbilityButtonFlip", 0.1, self.turned, !hidden);
+    }
+}
 
 fn stats_slide_x(t: f32) -> f32 {
     let f = (t / STATS_SLIDE_LEN).clamp(0.0, 1.0) * (STATS_SLIDE.len() - 1) as f32;
@@ -715,6 +769,7 @@ impl Hud {
             }),
             ability_button: Node::load(&dir.join("StackedAbilityButton.json")),
             abilities_hidden: false,
+            ability_slide: AbilitySlide::load(&dir),
             paragon_portraits,
             sandbox,temple,support,geraldo,spellbook,
         })
@@ -905,7 +960,11 @@ impl Hud {
         if let Some(n) = panel.find_mut(&format!("{arrow}/Image")) {
             n.rt.rot = if self.abilities_hidden { 180.0 } else { 0.0 };
         }
-        panel.set_active(&format!("{shifter}/AbilitiesContainer"), !self.abilities_hidden);
+        self.ability_slide.run(panel.active, game.sim_elapsed as u64);
+        self.ability_slide.pose(&mut panel, self.abilities_hidden, l.bottom);
+        // (Once away, and for data from before these Animators at once.)
+        let known = self.ability_slide.clips[1]["animators"].as_array().is_some_and(|a| !a.is_empty());
+        panel.set_active(&format!("{shifter}/AbilitiesContainer"), !self.abilities_hidden || known && self.ability_slide.turned < 0.25);
         let mut buttons = Vec::with_capacity(groups.len());
         for (i, g) in groups.iter().enumerate() {
             let mut b = tpl.clone();
@@ -915,7 +974,7 @@ impl Hud {
             b.set_sprite("Icon", icon.as_deref());
             b.set_img_color("Icon", if ready { WHITE } else { Color::new(0.5, 0.5, 0.5, 1.0) });
             if let Some(img) = b.find_mut("CooldownEffect").and_then(|n| n.img.as_mut()) {
-                img.fill_amount = if ready { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
+                img.fill_amount = if ready || g.off { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
             }
             b.set_interactable("", ready);
             // ActiveEffect follows AbilityToSimulation.IsActive, the MaxGraveyardPip the Wizard
@@ -951,6 +1010,7 @@ impl Hud {
             }
             if panel.clicked(&arrow) {
                 self.abilities_hidden = !self.abilities_hidden;
+                self.ability_slide.turned = 0.0;
             }
             for (i, g) in groups.iter().enumerate() {
                 let path = format!("{row}/B{i}");
@@ -2005,8 +2065,10 @@ impl Hud {
             // TSMThemeDefault.TowerInfoChanged loads TowerModel.portrait; a few exported files are
             // named differently from it ("000-Wizard" is 000-WizardMonkey.png), so the guesses follow.
             let model_portrait = game.tier(t).map(|x| x.portrait.clone()).filter(|p| !p.is_empty());
+            let god = game.tier(t).filter(|_| tw.sun_god).and_then(|x| x.sun_god_look.as_ref()).map(|l| l.portrait.clone()).filter(|p| !p.is_empty());
             let portrait = paragon_portrait
                 .into_iter()
+                .chain(god)
                 .chain(model_portrait)
                 .chain(hero_portrait)
                 .chain([format!("{key}-{name}"), format!("{key}-{}{}", name.get(..1).unwrap_or(""), name.get(1..).unwrap_or("").to_lowercase())])

@@ -1,4 +1,8 @@
 """Reuse immutable prefab lookups within one bounded exporter process."""
+# What a projectile's anim/none says; export_projectiles.py tries those that say anything else again.
+NO_CHAIN = "no Animator state chain, nor a MonkeyAnimationController\n"
+
+
 class PrefabIndex:
     def __init__(self):
         self.bundles = {}

@@ -1937,7 +1937,9 @@ pub(crate) fn monkey_star_info(
     let mut key = [b'0'; 3];
     key[top] = b'0' + t.tiers[top].min(5);
     let key_str = std::str::from_utf8(&key).unwrap_or("000");
+    let god = game.tier_of(t).filter(|_| t.sun_god).and_then(|x| x.sun_god_look.as_ref()).map(|l| l.portrait.clone()).filter(|p| sprites.get(p).is_some());
     let icon = paragon_portrait
+        .or(god)
         .or(hero_portrait)
         .or(model_portrait)
         .or_else(|| portrait_name(sprites, id, key_str, None))

@@ -55,6 +55,7 @@ pub fn tint_title_bar() {
         unsafe extern "system" {
             fn CreateIcon(instance: *mut c_void, width: i32, height: i32, planes: u8, bits: u8, and_bits: *const u8, xor_bits: *const u8) -> *mut c_void;
             fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+            fn EnableWindow(hwnd: *mut c_void, on: i32) -> i32;
         }
         #[link(name = "dwmapi")]
         unsafe extern "system" {
@@ -63,6 +64,10 @@ pub fn tint_title_bar() {
         let hwnd = macroquad::miniquad::window::raw_hwnd() as *mut c_void;
         if hwnd.is_null() {
             return;
+        }
+        // (A picture test, RRBTD6_VISUAL_START, takes no input: a stray click picked a tower in one.)
+        if std::env::var_os("RRBTD6_VISUAL_START").is_some() {
+            unsafe { EnableWindow(hwnd, 0) };
         }
         // COLORREF is 0x00BBGGRR. DWMWA_CAPTION_COLOR 35, DWMWA_TEXT_COLOR 36, DWMWA_BORDER_COLOR 34.
         let set = |attribute: u32, color: u32| unsafe { DwmSetWindowAttribute(hwnd, attribute, &color as *const u32 as *const c_void, 4) };

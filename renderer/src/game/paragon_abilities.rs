@@ -16,6 +16,8 @@ pub struct State {
     /// CreateSequencedTypedTowerCurrentIndex's currentIndex.
     pub sentry_at: Option<[f32; 2]>,
     pub sentry_next: u32,
+    /// The Tower.Rotation that throw left (display only: its legs').
+    pub hull_rot: Option<f32>,
     /// Weapon.fractionalPierce of the ability's weapon (P-SENTRYPLACEFRAC).
     pub sentry_frac: f32,
     /// SniperParagonAbilityWeaponBehavior while its shot charges or is about to leave.
@@ -38,8 +40,6 @@ pub struct State {
     obyned: bool,
     /// The MutatorCashGen is in `model` too (P-WRATHZONE).
     cashless: bool,
-    /// The tower's last ability animation (display): the state and Simulation.time it was set.
-    pub anim: Option<(i32, u64)>,
     /// IncreaseAttackSpeedWhileAttacking: currentStack and framesUntilReset.
     pub stack: i32,
     pub stack_frames: i32,
@@ -125,7 +125,7 @@ pub struct CarpetBomber {
     /// True: one of the strafing run's (bombersToAnimate). False: the drop from the Ace as the ability
     /// starts, an effect that stays where it was made (SpawnDropBomber -> Simulation.SpawnEffect).
     pub flying: bool,
-    /// Frames since it was made (a drop only; 0 in the run).
+    /// Frames since it was made.
     pub age: u64,
 }
 
@@ -637,6 +637,16 @@ impl Game {
     /// (int)(base x damageIncreasePerSecondPercentage / 60) a frame; from minimumShootingDelay on the charge ends as the
     /// Target is gone (another taken), is maximumPercentageThroughMapBeforeFiring along, has been charged at for over
     /// maximumShotingDelay, would be popped whole, or is a boss whose next skull the damage reaches.
+    /// The weapon that charges and its target's place, while it has one. Display only.
+    pub(super) fn single_out_aim(&self, t: usize) -> Option<(&crate::data::Weapon, [f32; 2])> {
+        let tw = &self.towers[t];
+        tw.pab.single_out.as_ref()?;
+        let at = &tw.temp.iter().find(|x| x.until)?.attack;
+        let held = tw.rot_held.get(&at.model_name)?.0;
+        let b = self.bloons.iter().find(|b| b.id == held && b.hp > 0)?;
+        Some((at.weapons.iter().find(|w| w.single_out.is_some())?, b.pos))
+    }
+
     pub(super) fn single_out_process(&mut self, t: usize) {
         let Some(at) = self.towers[t].temp.iter().find(|x| x.until).map(|x| x.attack.clone()) else {
             self.towers[t].pab.single_out = None;
@@ -730,6 +740,13 @@ impl Game {
         let rot = RAD2DEG * crt_atan2(to[0] - from[0], up_from(to[1], from[1]));
         let throw_rt = self.round_clock;
         let tw = &mut self.towers[t];
+        // (Display only: what stands on the tower turns with it until it aims again; real va_EngineerMonkey_paragon 721, legs 180 -> 108,
+        // body 240.7 -> 168.7.)
+        let turn = (rot - tw.pab.hull_rot.unwrap_or(0.0)) * DEG2RAD;
+        tw.pab.hull_rot = Some(rot);
+        for a in &mut tw.aims {
+            a.0 += turn;
+        }
         tw.game_rot = Some(rot);
         tw.angle = (rot - 90.0) * DEG2RAD;
         let (tiers, owner) = (tw.tiers, tw.id);
@@ -1025,8 +1042,11 @@ impl Game {
     fn magus_fx(&mut self, t: usize, child: &Option<String>, own: &Option<String>) {
         let id = self.towers[t].id;
         if let Some(fx) = child {
-            let at: Vec<[f32; 2]> = self.towers.iter().filter(|w| w.sub.as_ref().is_some_and(|s| s.parent == id)).map(|w| w.pos).collect();
-            self.place_fx.extend(at.into_iter().map(|p| (p, fx.clone(), 1.0)));
+            // (At the child's own height, the Dark Phoenix's 250: real va_WizardMonkey_paragon 243, 900.)
+            let at: Vec<usize> = (0..self.towers.len()).filter(|&w| self.towers[w].sub.as_ref().is_some_and(|s| s.parent == id)).collect();
+            for w in at {
+                self.fx_once(&Some((fx.clone(), 1.0)), self.towers[w].pos, self.tower_height(w), 0.0);
+            }
         }
         if let Some(fx) = own {
             let p = self.towers[t].pos;
@@ -1087,7 +1107,7 @@ impl Game {
             }
             self.magus_fx(t, &model.phoenix_fx[1], &model.fx[1]);
             if model.end_anim >= 0 {
-                self.towers[t].pab.anim = Some((model.end_anim, self.sim_elapsed));
+                self.towers[t].set_anim(model.end_anim, self.sim_elapsed);
             }
         }
     }
@@ -1108,8 +1128,12 @@ impl Game {
         let (ph_id, at) = (self.towers[ph].id, self.towers[ph].pos);
         self.towers[t].pab.rebirth = Some((model.clone(), self.sim_elapsed as i64 + (model.duration * FPS) as i64));
         let mut mana = std::mem::take(&mut self.towers[t].magus_pool) as i32;
+        // (ConsumeMana @0x181064930 with its text: textDisplayPrefab for 2 s, "-" and the mana, where there is any.)
+        if mana > 0 {
+            self.text_fx.push((pos, "MagusTextFloat".into(), format!("-{mana}"), 2.0, 0.0));
+        }
         if let Some(fx) = &model.phoenix_fx[0] {
-            self.place_fx.push((at, fx.clone(), 1.0));
+            self.fx_once(&Some((fx.clone(), 1.0)), at, self.tower_height(ph), 0.0);
         }
         self.tower_suspend(ph_id);
         if let Some(fx) = &model.fx {
@@ -1164,7 +1188,7 @@ impl Game {
             let (id, at) = (self.towers[ph].id, self.towers[ph].pos);
             self.tower_set_suspended(id, false);
             if let Some(fx) = &model.phoenix_fx[1] {
-                self.place_fx.push((at, fx.clone(), 1.0));
+                self.fx_once(&Some((fx.clone(), 1.0)), at, self.tower_height(ph), 0.0);
             }
         }
     }
@@ -1333,7 +1357,7 @@ impl Game {
                 pos: [p[0], p[1]], z: 250.0 + p[2], rot, flying: false, age: self.sim_elapsed.saturating_sub(at),
             }));
             let rot = run_rotation(st.dir);
-            out.extend(st.bombers.iter().map(|b| CarpetBomber { pos: [b[0], b[1]], z: 250.0 + b[2], rot, flying: true, age: 0 }));
+            out.extend(st.bombers.iter().map(|b| CarpetBomber { pos: [b[0], b[1]], z: 250.0 + b[2], rot, flying: true, age: self.sim_elapsed.saturating_sub(st.strafe_at.max(0) as u64) }));
         }
         out
     }
@@ -1559,7 +1583,8 @@ impl Game {
             return;
         }
         if self.projectiles.iter().any(|p| p.spec.pid.contains("SpikeageddonSpikePile") && p.frames_left > 0.0 && p.pierce > 0.0) {
-            self.towers[t].pab.anim = Some((st.model.explode_anim, now));
+            let n = st.model.explode_anim;
+            self.towers[t].set_anim(n, now);
             // VERIFIED-DECOMP P-SPIKEAGEDDONNOW: Expire is called there and then, in the projectile factory's list order: the
             // blasts and spikes are made in the cast's frame. Recording cov_bosses/cov_boss_phayze_t4 rt 5291: the second cast,
             // 13 blasts of 250 pierce that frame (ours came the frame after). RRBTD6_NO_SPIKEAGEDDONNOW.
@@ -1766,7 +1791,7 @@ impl Game {
                     if let Some((fx, k)) = &al.fire_fx {
                         self.place_fx.push((self.towers[t].pos, fx.clone(), *k));
                     }
-                    self.towers[t].pab.anim = Some((al.anim, now as u64));
+                    self.towers[t].set_anim(al.anim, now as u64);
                 }
             } else {
                 self.along_land(p, al, st);

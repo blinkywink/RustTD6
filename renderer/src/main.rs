@@ -205,6 +205,9 @@ const BEAM_HOLD: f32 = 0.25;
 
 /// A pointer line's start and its end `len` on (an endless one's 400), cut at the first blocker taller than it.
 fn pointer_line_ends(game: &Game, l: &game::PointerLine, len: f32) -> ([f32; 2], [f32; 2]) {
+    if let Some(at) = l.at {
+        return (l.from, at);
+    }
     let len = if l.fx.endless { 400.0 } else { len };
     let end = [l.from[0] + l.dir[0] * len, l.from[1] + l.dir[1] * len];
     (l.from, game.blocker_clip(l.from, l.h, end).unwrap_or(end))
@@ -276,11 +279,19 @@ fn techbot_top(tower: &str, tier_key: &str) -> Option<String> {
     }
 }
 
-/// The Druid Paragon's look while Primordial Wrath is on: PrimordialWrathModel.displayDegreePaths at the tower's display level.
+/// Marks a worn look's name among the tier models' folders (`model_poses`).
+const LOOK: &str = "look:";
+
+/// The Druid Paragon's look while Primordial Wrath is on and the Wizard Paragon's while morphed (VERIFIED-DECOMP 58.2 ArcaneMetamorphosis.Morph
+/// @0x181147b90, a display mutator until Unmorph): the ability model's displayDegreePaths at the tower's display level.
 fn wrath_look(game: &Game, t: &game::Tower) -> Option<String> {
-    let (model, _) = t.pab.primordial.as_ref()?;
+    let displays = match (&t.pab.primordial, &t.pab.metamorphosis) {
+        (Some((model, _)), _) => &model.displays,
+        (_, Some((model, _))) => &model.displays,
+        _ => return None,
+    };
     let lvl = game.paragon_level(t)?;
-    model.displays.get(lvl - 1).or(model.displays.last()).cloned()
+    displays.get(lvl - 1).or(displays.last()).cloned()
 }
 
 /// The tier-index keys of tower `t`'s model and, for a Paragon, of its top: the display level's
@@ -289,6 +300,10 @@ fn model_keys(game: &Game, t: &game::Tower, idx: &HashMap<String, String>) -> (S
     let Some(lvl) = game.paragon_level(t) else {
         // (A mod's copied crosspath state shows its source's model: `TowerTiers::model_from`.)
         let key = t.tier_key();
+        // (Adora's own model as a Sun God, which only her level 20 has.)
+        if t.sun_god && idx.contains_key("god") && game.tier_of(t).is_some_and(|x| x.sun_god_look.is_some()) {
+            return ("god".to_string(), None);
+        }
         let key = match game.tower_tiers[t.def].as_ref().and_then(|tt| tt.model_from.get(&key)) {
             Some(from) if !idx.contains_key(&key) => from.clone(),
             _ => key,
@@ -339,6 +354,12 @@ const MARKER_SIZE: f32 = 390.0 / 10.8;
 /// Where the set-point marker goes: the cursor while picking a point, else the selected
 /// tower's set point when it is aiming there.
 /// A Heli faces its target for a second after attacking, else its heading.
+/// A track-following blimp's or boss's way on screen (radians): Bloon.rotation, which lags the path by about two units, as the node shows
+/// it (real vq5_Blastapopoulos 4329 to 5409 and vqd_Phayze 1374, up to 12 degrees behind the track at its first corner).
+fn bloon_heading(b: &game::Bloon) -> f32 {
+    std::f32::consts::FRAC_PI_2 - game::shown_yaw((180.0 - b.rot).to_radians())
+}
+
 /// The hover's display yaw: HoverState.heading is the game rotation.y; it flies along
 /// (heading - 90) degrees in the clone frame (game.rs hover_apply / FireFromAirUnit.EmitRotation).
 fn hover_yaw(h: &game::HoverState) -> f32 {
@@ -408,8 +429,11 @@ struct ShotLoads {
     /// Displays by name: its number here, how many were ever made, how many are in use.
     pools: HashMap<String, usize>,
     pool: Vec<(u32, u32)>,
-    /// By shot: its display's number, and whether that was made for it: a used one is taken again while there is one.
-    of: HashMap<u64, (usize, bool)>,
+    /// The age its last shot left a display with, in steps, by number.
+    ended: HashMap<usize, u64>,
+    /// By shot: its display's number, the count it came at, and the age (steps) that display's last shot ended at (None: made for this shot): a
+    /// used one is taken again while there is one.
+    of: HashMap<u64, (usize, u64, Option<u64>)>,
 }
 
 impl ShotLoads {
@@ -426,19 +450,20 @@ impl ShotLoads {
         fresh
     }
 
-    /// The displays of the shots that are gone can be used again.
+    /// The displays of the shots that are gone can be used again (before `begin`: `count` is still the last drawn step).
     fn free(&mut self, live: &std::collections::HashSet<u64>) {
-        let pool = &mut self.pool;
-        self.of.retain(|uid, (k, _)| live.contains(uid) || {
+        let (pool, ended, now) = (&mut self.pool, &mut self.ended, self.count);
+        self.of.retain(|uid, (k, from, _)| live.contains(uid) || {
             pool[*k].1 -= 1;
+            ended.insert(*k, now.saturating_sub(*from));
             false
         });
     }
 
-    /// Its display was made for it, not used before (True Sun God's blast: only such a one is without its wide glow in its first picture;
-    /// without in 4 of 4 pictures of made ones, with it in 99 of 100 of used ones, real vq_ and vqd_ sets).
-    fn made(&self, uid: u64) -> bool {
-        self.of.get(&uid).is_none_or(|o| o.1)
+    /// The age (seconds) its display's last shot ended at, None: made for this one. True Sun God's blast in its first picture: a made one's wide
+    /// glow has its prefab scale, a used one's the scale of its last shot's end (edge 195 / 260 px, 300 a step later; real vqd_ set, 53 of 54).
+    fn used(&self, uid: u64) -> Option<f32> {
+        self.of.get(&uid).and_then(|o| o.2).map(|a| a as f32 / FPS)
     }
 
     /// A shot seen for the first time, with its display.
@@ -456,7 +481,8 @@ impl ShotLoads {
         *used += 1;
         let new = *used > *made;
         *made = (*made).max(*used);
-        self.of.insert(uid, (k, new));
+        let before = (!new).then(|| self.ended.get(&k).copied().unwrap_or(0));
+        self.of.insert(uid, (k, now, before));
         let ready = match self.ready.get(display) {
             Some(r) => *r,
             None => *self.ready.entry(display.to_string()).or_insert(if fresh { now } else { now + wait }),
@@ -486,7 +512,7 @@ fn a_used_display_is_taken_again() {
     l.add(3, "Blast", 2, false);
     l.add(4, "Blast", 2, false);
     l.add(5, "Dart", 2, false);
-    assert_eq!([2, 3, 4, 5].map(|u| l.made(u)), [true, false, true, true]);
+    assert_eq!([2, 3, 4, 5].map(|u| l.used(u).is_none()), [true, false, true, true]);
 }
 
 #[test]
@@ -540,7 +566,43 @@ fn facing(game: &Game, t: &game::Tower) -> f32 {
     }
 }
 
+/// The hull under a turret (ChurchillBaseRotation: Churchill, Brickell's ship): its display shows Tower.Rotation, which the base turns by itself
+/// (real va_CaptainChurchill_l20 180 -> 185.3 -> 190.3 -> 195.3, va_AdmiralBrickell_l20 180 -> 196.3).
+fn hull_yaw(game: &Game, t: &game::Tower) -> Option<f32> {
+    // (An Engineer Paragon's legs turn as it throws a sentry, and stay so.)
+    let rot = if game.tier_of(t).is_some_and(|x| x.base_rotation) { Some(t.base_rot) } else { t.pab.hull_rot };
+    rot.map(|r| game::shown_yaw((180.0 - r).to_radians()))
+}
+
+/// What stands on such a hull: a turret turns with it from its last aim; Brickell keeps her throw's rotation for its ignoreParentRotationTime
+/// (RotateToTargetAttackOffset), then stands as the ship does.
+fn on_hull_yaw(game: &Game, t: &game::Tower, attack: usize) -> Option<f32> {
+    let tier = game.tier_of(t).filter(|x| x.base_rotation)?;
+    let a = tier.attacks.get(attack)?;
+    let rot = if a.offset_rot.is_some() {
+        t.offset_aim.filter(|_| game.sim_elapsed <= t.offset_aim_until + 2).unwrap_or(t.base_rot)
+    } else if a.turn_body {
+        t.game_rot?
+    } else {
+        return None;
+    };
+    Some(game::shown_yaw((180.0 - rot).to_radians()))
+}
+
 /// A Heli's or plane's body: its movement's own rotation, also while it shoots (real vb_HeliPilot_000: 180 - the recorded HM rotation at every step).
+/// A lean of `deg` degrees towards `v` (`Game::flyer_lean`) of a body drawn at `yaw`: the model's pitch and bank, and the yaw to draw it
+/// at with them (its rotation is yaw x lean, `tilted` applies pitch, then bank, then yaw).
+fn lean_tilt(v: [f32; 2], deg: f32, yaw: f32) -> ((f32, f32, f32), f32) {
+    let ((s, c), (sy, cy), m) = (deg.to_radians().sin_cos(), yaw.sin_cos(), v[0].hypot(v[1]).max(1e-6));
+    // (The way it leans in its own frame, x to its right and z ahead; the axis is across it.)
+    let (x, z) = ((v[0] * cy - v[1] * sy) / m, (v[0] * sy + v[1] * cy) / m);
+    let (ax, az) = (z, -x);
+    let bank = (az * s).clamp(-1.0, 1.0).asin();
+    let pitch = -(ax * s).atan2(c);
+    let turn = (-ax * az * (1.0 - c)).atan2(c + ax * ax * (1.0 - c));
+    ((pitch, bank, 1.0), yaw + turn)
+}
+
 fn heli_yaw(a: &game::AirUnit) -> f32 {
     let yaw = std::f32::consts::FRAC_PI_2 - a.angle;
     // (A banked one gets a whole rotation, not the table's: real vb_MonkeyAce_050 and its kin up to 0.16 degrees off the thirds, no Heli.)
@@ -1405,11 +1467,13 @@ fn look_chance(seed: u64, n: u64) -> f32 {
 impl ProjLayer {
     /// `scale`: the display's own, which its first scale animator counts once more. A display made this step hasn't had an update yet: its nodes
     /// have the prefab's scales (real vb_SuperMonkey_500 at 263, the newest blast's glow: 0.5 of its sprite, not 0.499 x 1.53). One used
-    /// before (`!made`) still has those of its last shot (`ShotLoads::made`).
-    fn scale_at(&self, age: f32, scale: f32, made: bool) -> f32 {
-        if let Some(rest) = self.rest_scale.filter(|_| made && age < 0.99 / FPS && !self.scale_anims.is_empty()) {
+    /// before (`used`) still has those its last shot ended with (`ShotLoads::used`).
+    fn scale_at(&self, age: f32, scale: f32, used: Option<f32>) -> f32 {
+        let first = age < 0.99 / FPS && !self.scale_anims.is_empty();
+        if let Some(rest) = self.rest_scale.filter(|_| first && used.is_none()) {
             return rest;
         }
+        let age = used.filter(|_| first).unwrap_or(age);
         self.scale_anims.iter().map(|a| a.at(age)).product::<f32>() * if self.twice { scale } else { 1.0 }
     }
     /// Degrees it has turned by itself.
@@ -1557,10 +1621,10 @@ fn proj_sorting(root: &std::path::Path) -> &'static HashMap<String, ProjSort> {
 }
 
 /// `scale`: the display's own, already applied about its place (ScaledAbout).
-fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, scale: f32, heading: f32, age: f32, seed: u64, made: bool, mod_tint: Option<[u8; 3]>) {
+fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, scale: f32, heading: f32, age: f32, seed: u64, used: Option<f32>, mod_tint: Option<[u8; 3]>) {
     for (i, l) in layers.iter().enumerate() {
         let a = heading + (l.angle + l.turned_at(age, seed)).to_radians();
-        let (k, color, tex) = (l.scale_at(age, scale, made), l.color_at(age), l.tex_at(age, seed));
+        let (k, color, tex) = (l.scale_at(age, scale, used), l.color_at(age), l.tex_at(age, seed));
         // Sprite-plane offset: x across the flight, y along it.
         let (fx, fz) = (heading.cos(), heading.sin());
         let (rx, rz) = (fz, -fx);
@@ -1907,6 +1971,7 @@ async fn game_main() {
     let mut idle_picks: HashMap<(u64, usize), anim::IdlePick> = HashMap::new();
     // Each tower model drawn this frame: (tower, model dir) -> (clip, seconds, position, yaw), so
     // its particle systems can follow the joints they hang from (anim::AnimModel::attach_mats).
+    let mut held_poses: HashMap<(u64, bool), Option<(usize, f32)>> = HashMap::new();
     let mut model_poses: HashMap<(u64, String), (usize, f32, [f32; 3], f32)> = HashMap::new();
     // Per tower: (seconds into its attack clip, its attack_t when last drawn). The Attack state
     // isn't interruptible (MonkeyAnimationController animationStates: Attack interruptibleBehaviour
@@ -1999,6 +2064,10 @@ async fn game_main() {
     let mut techlink_done = false;
     // Live effect extras: tag -> (tower id, prefab name).
     let mut extra_fx_live: HashMap<u64, (u64, String)> = HashMap::new();
+    // Corvus's spells' effects: (tag, what, the step it goes).
+    let mut spell_live: Vec<(u64, game::SpellFx, u64)> = Vec::new();
+    // Each Magic Barrier's animation state as shown.
+    let mut barrier_states: HashMap<u64, i32> = HashMap::new();
     // Per extra display name: (has a mesh in models/extra, has an effect in effects/), looked up once.
     let mut extra_kind: HashMap<String, (bool, bool)> = HashMap::new();
     // Per sub-tower with a parent-attack effect: its attack_t last frame (a new throw restarts it).
@@ -2234,6 +2303,13 @@ async fn game_main() {
     // Powers' Fullscreen.Scene effects (CreateEffectOnPowerModel's EffectModel, fullscreen 1):
     // assetId -> lifespan. game.place_fx carries the asset and scale; these play as fullscreen
     // displays for their lifespan (Particles::spawn_fullscreen).
+    // (game/effect_places.json: the fullscreen effects, and those at the map's middle wherever their tower is: Ground Zero, Tsar Bomba, Skeletor's
+    // stun; real va_MonkeyAce_050 282, the blast at 0, 0, 0.)
+    let effect_places: (Vec<String>, std::collections::HashSet<String>) = {
+        let v: serde_json::Value = std::fs::read_to_string(root.join("game").join("effect_places.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let names = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
+        (names("full"), names("centre").into_iter().collect())
+    };
     let power_fullscreen: HashMap<String, f32> = {
         let powers: serde_json::Value = std::fs::read_to_string(root.join("game").join("powers.json")).ok()
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -2245,6 +2321,10 @@ async fn game_main() {
                     m.insert(id.to_string(), l as f32);
                 }
             }
+        }
+        // Every other fullscreen EffectModel (abilities': Absolute Zero, Tsar Bomba, Homeland Defense, Psionic Scream...).
+        for n in effect_places.0.iter() {
+            m.entry(n.clone()).or_insert(particles.effect_life(n).unwrap_or(2.0));
         }
         // The Blastapopoulos's overheat (OverheatTriggerModel.fullscreenEffect, for heatEffectDuration).
         for t in boss_logic::load(&root).values() {
@@ -2263,6 +2343,12 @@ async fn game_main() {
     let mut sacrifices: Vec<(game::Sacrifice, data::SacrificeFx, u64, Vec<(u64, [f32; 2], [f32; 2], f32, f32)>, bool)> = Vec::new();
     // ParagonTower.CreateDegreeText effects: (tag, the sim frame their lifespan ends).
     let mut degree_texts: Vec<(u64, u64)> = Vec::new();
+    // Abilities' effects that go with the ability's end (Game::ability_fx): tag, tower, ability, of a transformation's wait, whether it
+    // has been seen under way, whether its end has been.
+    let mut ability_fx: Vec<(u64, u64, String, bool, bool, bool)> = Vec::new();
+    let mut tech_trails: HashMap<(u64, u64), u64> = HashMap::new();
+    // A line's start and end effects (Game::line_tips): their tag and prefab, and the step they go at.
+    let mut line_tips: std::collections::HashMap<(u64, usize, usize), (u64, String, u64)> = Default::default();
     let mut fx_tag: u64 = 0xFA00_0000_0000_0000;
     // Eject effects that follow their tower (EffectModel.useTransformPosition): (effect tag, tower id).
     let mut eject_follow: Vec<(u64, u64)> = Vec::new();
@@ -2516,6 +2602,10 @@ const VINE_END_FRAMES: i32 = 23;
     let mut sprite_batch = render3d::SpriteBatch::new();
     let mut bloon_order: Vec<([f32; 2], usize)> = Vec::new();
     let mut first_looks = FirstLooks::default();
+    // Per hovering tower: the display it is drawn with (another one's idle starts anew).
+    let mut hover_shown: HashMap<u64, String> = HashMap::new();
+    // The step the match's first Carpet Bomb plane was made at (its display had to load).
+    let mut bomber_first: Option<u64> = None;
     let mut shot_loads = ShotLoads::default();
     // A replayed recording's own bloon ids per sim frame (RRBTD6_PLAY_REC): (id, name, distance), for the drawing order.
     let mut rec_bloon_ids: HashMap<u64, Vec<(u64, String, f32)>> = HashMap::new();
@@ -3029,6 +3119,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // picture shows the effects that are playing at this frame, not all of them at once.)
                     game.sacrifices.clear();
                     game.upgrade_fx.clear();
+                    game.spell_fx.clear();
                     // (A picture within the lead of the start keeps the start towers' placement stars.)
                     if n > lead {
                         game.place_fx.clear();
@@ -3040,6 +3131,8 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     game.shot_fx.clear();
                     game.line_shows.clear();
+                    game.line_tips.clear();
+                    game.ability_fx.clear();
                     game.vine_fx.clear();
                     game.text_fx.clear();
                     game.sfx.clear();
@@ -3327,6 +3420,7 @@ const VINE_END_FRAMES: i32 = 23;
             map_motion = map_model.as_ref().and_then(|m| map_motion::MapMotion::load(&mod_maps::model_dir(&root,&map_key), m));
             map_motion_clock = 0.0;
             body_born.clear();
+            held_poses.clear();
             map_anims_seen = 0;
             particles.spawn_ambient(&map_key);
             if let Some(h) = hud.as_mut() { front.draw_loading(h); }
@@ -5218,6 +5312,7 @@ const VINE_END_FRAMES: i32 = 23;
                 ]
                 .into_iter()
                 .flatten()
+                .chain(t.sub.as_ref().and_then(|s| s.spec.drone.as_ref()).iter().flat_map(|d| d.lights.iter().flatten()))
                 {
                     if !air_models.contains_key(m) {
                         // (An Ace Paragon's Goliath Doomship is exported as a tier model of its tower: models/<tower>/tiers/<name>.)
@@ -5250,7 +5345,8 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
-                    for m in [&s.spec.base, &s.spec.model].into_iter().flatten() {
+                    let base = game.sub_base(t);
+                    for m in [&s.spec.base, &s.spec.model, &base].into_iter().flatten() {
                         if !sub_models.contains_key(m) {
                             sub_models.insert(m.clone(), prefetch.load(&root.join("models").join("subtowers").join(m)));
                         }
@@ -5330,6 +5426,7 @@ const VINE_END_FRAMES: i32 = 23;
             // (Eclipse of Fimbulwinter darkens the whole view: from the target as well.)
             let night = game.night();
             let world_rt = world_rt || night.is_some();
+            fx::set_own_alpha(night.is_some());
             let scaled = adv.render_scale != 1.0 || post || world_rt;
             // (At full scale the offscreen view for `post` keeps the window's map viewport, so it
             // frames the world exactly as the direct path does.)
@@ -5508,7 +5605,12 @@ const VINE_END_FRAMES: i32 = 23;
                     if let Some(d) = p.typed.and_then(|k| p.spec.typed_displays.get(k)) {
                         return Some(d.clone());
                     }
-                    let t = game.towers.iter().find(|o| o.id == p.owner).filter(|o| o.turbo.is_some())?;
+                    let t = game.towers.iter().find(|o| o.id == p.owner)?;
+                    // LongArmOfLightMutator.Mutate (VERIFIED-DECOMP 58.2 @0x1815e17d0): every projectile of hers has its projectileDisplay.
+                    if let Some(d) = t.boosts.iter().filter(|b| b.1 > 0.0 && b.0.display_id.as_ref().is_none_or(|i| *i == p.spec.pid)).find_map(|b| b.0.display.clone()) {
+                        return Some(d);
+                    }
+                    t.turbo.as_ref()?;
                     let tr = game.tier_of(t)?;
                     let own = tr.attacks.iter().flat_map(|a| a.weapons.iter()).any(|w| w.projectile.display.is_some() && w.projectile.display == p.spec.display);
                     own.then(|| tr.abilities.iter().find_map(|a| a.turbo.as_ref().and_then(|tb| tb.display.clone()))).flatten()
@@ -5544,6 +5646,33 @@ const VINE_END_FRAMES: i32 = 23;
             // order, the rest after it: a shot's order is -32767 + 20 x its id, a tower's and its shadow's 0, so a solid mesh shot of the
             // same layer comes first. The shadows (no depth test) lie over it, and a tower over its outline, which leaves no depth (real
             // vb_EngineerMonkey_005: the shadow on the falling XXL trap, the cap over the trap's edge).
+            if particles::real_places(game.sim_elapsed, game.projectiles.iter().filter_map(|p| {
+                let pile = p.spec.pierce_sprites.get((p.pierce.ceil() as usize).clamp(1, p.spec.pierce_sprites.len().max(1)) - 1);
+                let look = pile.or(proj_look.get(&p.uid).and_then(|l| l.as_ref())).or(p.spec.display.as_ref());
+                Some((p.uid, proj_index.get(look?)?.as_str(), p.pos))
+            })) {
+                for p in &game.projectiles {
+                    particles.set_display_order(PROJ_FX_TAG | p.uid, p.uid);
+                }
+            }
+            // The risen blimps (3DMoab shader, as the bloons' own blimps below): the one drawn first keeps its pixels, the lowest order, so the
+            // oldest lies whole on the others, and all of them on the living blimps (real va_WizardMonkey_paragon 255). Each is pressed flat
+            // along the view, which moves nothing on the screen, into a slice of its own above the living ones' 150.
+            let risen: HashMap<u64, Mat4> = {
+                let mut ids: Vec<u64> = game.projectiles.iter().filter(|p| {
+                    p.spec.display.as_ref().and_then(|g| proj_index.get(g)).is_some_and(|n| (n.starts_with("UnpoppedArmy") || n.starts_with("UnpoppedPhoenix"))
+                        && ["Moab", "Bfb", "Zomg"].iter().any(|b| n.contains(b)))
+                }).map(|p| p.uid).collect();
+                ids.sort_unstable_by(|a, b| b.cmp(a));
+                let step = (60.0 / ids.len().max(1) as f32).min(10.0);
+                let c = step / 90.0;
+                if mod_pose.is_some() { Default::default() } else {
+                    ids.into_iter().enumerate().map(|(n, id)| {
+                        let k = 160.0 + n as f32 * step - c * 100.0;
+                        (id, Mat4::from_cols(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, c, (c - 1.0) / tan60, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, k, k / tan60, 1.0)))
+                    }).collect()
+                }
+            };
             // The effects' camera basis and px per unit.
             macro_rules! fx_view { () => {{
                 let a = render3d::PITCH_DEG.to_radians();
@@ -5595,15 +5724,15 @@ const VINE_END_FRAMES: i32 = 23;
             // Effects' world-space TextMeshPro nodes (the Paragon degree, 'Immune'): projected like the crit text, fontSize / 10 world units
             // an em, scaled by their nodes (animators applied). Unity sorts them among the shots and effects like any renderer (real
             // vq_Dreadbloon_elite: True Sun God's blast covers 'Immune' at 1195, its order above 0, and lies under it at 595, below 0).
-            let mut fx_texts: Vec<(i32, String, Rect, f32, [Color; 4], u32, u32, [f32; 4])> = Vec::new();
+            let mut fx_texts: Vec<(i32, String, Rect, f32, [Color; 4], u32, u32, [f32; 4], f32)> = Vec::new();
             let mut fx_text_at = 0;
             macro_rules! draw_texts { ($under:expr) => {{
                 while fx_texts.get(fx_text_at).is_some_and(|t| t.0 <= $under) {
-                    let (key, text, rect, px, gradient, h_align, v_align, outline) = &fx_texts[fx_text_at];
+                    let (key, text, rect, px, gradient, h_align, v_align, outline, near) = &fx_texts[fx_text_at];
                     fx_text_at += 1;
                     sprite_batch.flush();
-                    if *key < i32::MAX && particles.any_under(*key) {
-                        particles.draw_under(*key, fx_view!(), vh);
+                    if *key < i32::MAX && particles.any_under(*key + 1) {
+                        particles.draw_under_text(*key, *near, fx_view!(), vh);
                     }
                     // (Laid out in the screen's points, so back from those through the camera.)
                     let f = render3d::map_frame(vw, vh);
@@ -5620,6 +5749,46 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }}; }
+            // The pops lie in their own sorting layer (13), order 0: over the effects and shots of the layers under it, under the
+            // missiles and arcane blasts of OverlayEffects (real vq5_Bloonarius 900, 1350, 1380).
+            let mut pops_drawn = false;
+            macro_rules! draw_pops { () => {{
+                pops_drawn = true;
+                let tilt = 1.0 / tan60;
+                sprite_batch.flush();
+                if particles.any_under(particles::plain_key(13)) {
+                    particles.draw_under(particles::plain_key(13), fx_view!(), vh);
+                }
+                // Pops: flipbook at the bloon's display position.
+                // (The angle in the display's steps of 1/3 degree, as `shown_yaw`; Euler(60, 0, -angle): clockwise on screen.)
+                if !game.pops.is_empty() {
+                    // SECTION: pops, sniper shots (tracers)
+                    let wait = first_looks.pop_wait() * particles.pop_wait() / 60.0;
+                    for (p, size, roll) in &game.pops {
+                        particles.note(|| format!("P {} {} {} {size} {roll} {wait}", game.sim_elapsed, p[0], p[1]));
+                    }
+                    pops.extend(game.pops.drain(..).map(|(p, size, roll)| (p, map_motion_clock + wait, size, -(roll * 3.0).floor() / 3.0)));
+                }
+                // (On the effects' clock: an Animator runs on game time and stands still in a pause.)
+                // (Before its start by no more than the first one's load, `wait`; further off, the clock was set back.)
+                pops.retain(|(_, t0, ..)| (-1.0..=pop_life).contains(&(map_motion_clock - t0)));
+                // (Bloon.Damage's pop is a SpawnEffect of DisplayCategory Effect: Effects Scale sizes it,
+                // 0 shows none; particles::display_scale.)
+                let fx_k = particles::display_scale(adv.effects_scale, particles::CAT_EFFECT, false);
+                // Batched per flipbook frame (one draw call per frame texture, not per pop).
+                for k in (0..pop_frames.len()).filter(|_| fx_k > 0.0) {
+                    let (t, w, h) = &pop_frames[k];
+                    for (p, t0, size, roll) in &pops {
+                        let age = map_motion_clock - t0;
+                        if age < -1e-3 || age > pop_life || (((age + particles::FRAME_EPS) * pop_fps) as usize).min(pop_frames.len() - 1) != k {
+                            continue;
+                        }
+                        let k = size * fx_k;
+                        sprite_batch.billboard_rolled(t, p[0], p[1] - 20.0 * tilt, 20.0, w * k, h * k, *roll, [255; 4]);
+                    }
+                }
+                sprite_batch.flush();
+            }} }
             macro_rules! draw_shots { ($first:expr) => {{
             let tilt = 1.0 / tan60;
             let proj_skins = trophy_cosmetics::ProjectileSkins::new(&root);
@@ -5670,6 +5839,10 @@ const VINE_END_FRAMES: i32 = 23;
                 break;
             }
             if over {
+                if particles.any_low(i32::MAX) {
+                    sprite_batch.flush();
+                    particles.draw_low(i32::MAX, fx_view!(), vh);
+                }
                 sprite_batch.release();
             }
             let part = if over || $first { &shots[if $first { 0 } else { under }..] } else { &shots[..under] };
@@ -5678,10 +5851,17 @@ const VINE_END_FRAMES: i32 = 23;
                     bolts_drawn = true;
                     draw_bolts!();
                 }
+                if over && !$first && !pops_drawn && key > particles::plain_key(13) {
+                    draw_pops!();
+                }
                 if over && !$first && key > i32::MIN {
                     draw_texts!(key - 1);
                 }
                 // Unity sorts shots and effects together by layer: first the effects of the layers under this shot's.
+                if !over && !$first && !old_order && particles.any_low(key) {
+                    sprite_batch.flush();
+                    particles.draw_low(key, fx_view!(), vh);
+                }
                 if over && !old_order && particles.any_under(key) {
                     sprite_batch.flush();
                     particles.draw_under(key, fx_view!(), vh);
@@ -5739,6 +5919,11 @@ const VINE_END_FRAMES: i32 = 23;
                 if proj_k != 1.0 {
                     sprite_batch.flush(); // (Sprites queued before are not this projectile's.)
                 }
+                let press = if risen.is_empty() { None } else { risen.get(&p.uid) };
+                if press.is_some() {
+                    sprite_batch.flush();
+                }
+                let _pressed = press.map(|m| render3d::ScaledAbout::with(*m));
                 let _scaled = render3d::ScaledAbout::new(render3d::gl(x, y, z), proj_k);
                 // SECTION: projectiles drawn: heading, height, sprite or model
                 // RotateModel spins the display (boomerangs) instead of facing the flight direction.
@@ -5787,7 +5972,7 @@ const VINE_END_FRAMES: i32 = 23;
                         continue;
                     }
                     Some(ProjDisplay::Layers(ls)) => {
-                        draw_layers(ls, x, y, z, proj_k, heading, own_age / FPS, p.uid as u64, shot_loads.made(p.uid), mod_tint);
+                        draw_layers(ls, x, y, z, proj_k, heading, own_age / FPS, p.uid as u64, shot_loads.used(p.uid), mod_tint);
                         continue;
                     }
                     Some(ProjDisplay::Mesh(m)) => {
@@ -5808,7 +5993,9 @@ const VINE_END_FRAMES: i32 = 23;
                             }
                             if let Some(am) = proj_anims.get_mut(name).and_then(|a| a.as_mut()) {
                                 let phase = (p.uid.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
-                                if let Some((c, t)) = am.timeline_pose(own_age / FPS, phase) {
+                                // (An Animator has had its first update by the first picture of any display, one that is there already too: real
+                                // va_Sauda_l20, SwordDash at 19 / 79 / 37 steps at ages 18 / 78 / 36, 4 of 4 later copies; va_Silas_l20's ice walls.)
+                                if let Some((c, t)) = am.timeline_pose((shot_age + 1.0) / FPS, phase) {
                                     // RRBTD6_PROJ_ANIM_LOG (autotest check): the pose's height range,
                                     // to compare with the baked clip frames.
                                     if autotest.is_some() && std::env::var_os("RRBTD6_PROJ_ANIM_LOG").is_some() {
@@ -5821,6 +6008,10 @@ const VINE_END_FRAMES: i32 = 23;
                                     if mod_tint.is_some() {
                                         anim::set_tint(mod_tint);
                                     }
+                                    // (Its RadialShadow: Sauda's charge, Dan D's Berserk macaque.)
+                                    render3d::set_shadows_over(map_split);
+                                    am.draw_shadow([x, y, z], std::f32::consts::FRAC_PI_2 - heading);
+                                    render3d::set_shadows_over(false);
                                     am.draw(&shaders, c, t, [x, y, z], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
                                     if mod_tint.is_some() {
                                         anim::set_tint(None);
@@ -5879,7 +6070,9 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
-                    if let Some(m) = s.spec.base.as_ref().and_then(|b| sub_models.get(b)).and_then(|m| m.as_ref()) {
+                    // (Tower.Suspend: at scale 0 until it is back.)
+                    let base = game.sub_base(t).filter(|b| !t.suspended && sub_models.get(b).is_some_and(|m| m.is_some())).or(s.spec.base.clone().filter(|_| !t.suspended));
+                    if let Some(m) = base.and_then(|b| sub_models.get(&b)).and_then(|m| m.as_ref()) {
                         m.draw_shadow([t.pos[0], 0.0, t.pos[1]], std::f32::consts::PI);
                     }
                     continue;
@@ -5894,7 +6087,7 @@ const VINE_END_FRAMES: i32 = 23;
                     && game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && tr.attacks.iter().all(|a| !a.turn_body && !a.face_middle)))
                     || game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && !tr.attacks.iter().any(|a| (a.rotate && a.turn_body) || a.face_middle || a.rotate_always));
                 let has_hover = t.hover.is_some() || game.tier_of(t).is_some_and(|tr| tr.hover.is_some());
-                let yaw = if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { game::shown_yaw(std::f32::consts::FRAC_PI_2 - facing(&game, t)) };
+                let yaw = if let Some(hull) = hull_yaw(&game, t) { hull } else if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { game::shown_yaw(std::f32::consts::FRAC_PI_2 - facing(&game, t)) };
                 if let Some(m) = fan_model.or(model).or(tower_anims[t.def].as_ref()) {
                     m.draw_shadow([t.pos[0], 0.0, t.pos[1]], yaw);
                 }
@@ -6014,7 +6207,7 @@ const VINE_END_FRAMES: i32 = 23;
                     && game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && tr.attacks.iter().all(|a| !a.turn_body && !a.face_middle)))
                     || game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && !tr.attacks.iter().any(|a| (a.rotate && a.turn_body) || a.face_middle || a.rotate_always));
                 let has_hover = t.hover.is_some() || game.tier_of(t).is_some_and(|tr| tr.hover.is_some());
-                let yaw = if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { game::shown_yaw(std::f32::consts::FRAC_PI_2 - facing(&game, t)) };
+                let yaw = if let Some(hull) = hull_yaw(&game, t) { hull } else if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { game::shown_yaw(std::f32::consts::FRAC_PI_2 - facing(&game, t)) };
                 // Blink ~every 4 s for 0.12 s, phase-shifted per tower.
                 // EyesBlink (VERIFIED-DISASM 58.2 @0x18186e540, @0x18186e440): shut for 6 frames, Random.Range(300, 700) frames from one blink
                 // to the next (its frames are drawn ones, taken as 60 a second here).
@@ -6047,7 +6240,7 @@ const VINE_END_FRAMES: i32 = 23;
                 };
                 // Towers on a ship's deck stand at the deck's height, a hero on a temple a little up: on the same spot of the screen, as
                 // everything the game shows at a height.
-                let up = t.deck.map_or(0.0, |d| d.1) + t.lifted;
+                let up = game.drawn_z(t);
                 let pos = [t.pos[0], up - sink, t.pos[1] - up / tan60];
                 let sel_outline = (selected == Some(ti)).then_some([255u8; 4]);
                 // The displays' own animation clock: the game's time since the tower was made.
@@ -6061,10 +6254,13 @@ const VINE_END_FRAMES: i32 = 23;
                     // own changes, so only the drawn height is raised by the 210 between), moved back along the camera tilt like
                     // the MOABs so it shows over its sim position. The tilt shift cancels the height; it decides depth against
                     // the blimps (120) and bloons (20).
+                    // (A temple's planes fly at 250 whatever it stands on: real vq5_ scenes of four bosses, a Sun God at 100, all planes
+                    // at 250 from picture 270 to 5370.)
                     let h = a.height + HELI_DISPLAY_RAISE;
                     let ap = [a.pos[0], h, a.pos[1] - h / tan60];
                     let m = game.tier_of(t).and_then(|tr| tr.air.as_ref()).and_then(|s| s.boost_display.as_ref().filter(|_| a.rm_emit_both).or(s.display.as_ref()));
                     let air_disp = m;
+                    let mut carries = None;
                     match m.and_then(|m| air_models.get_mut(m)).and_then(|m| m.as_mut()) {
                         Some(m) => {
                             // Its MonkeyAnimationController is a tower's: the placement clip plays over the first shots, and a shot that
@@ -6126,8 +6322,15 @@ const VINE_END_FRAMES: i32 = 23;
                             }
                             // PathMovement's bank and take-off pitch / scale (planes; a Heli has none).
                             m.tilt = Some((a.pitch.to_radians(), a.bank.to_radians(), a.scale));
-                            m.draw(&shaders, clip.0, clip.1, ap, heli_yaw(a), outline_scale, false, sel_outline);
+                            let mut yaw = heli_yaw(a);
+                            if let Some((v, deg)) = game.flyer_lean(ti) {
+                                let (tilt, turned) = lean_tilt(v, deg, std::f32::consts::FRAC_PI_2 - a.angle);
+                                (m.tilt, yaw) = (Some(tilt), turned);
+                            }
+                            particles.note(|| format!("A {} {} {} {} {} {:?} {}", game.sim_elapsed, t.id, ap[0], ap[1], ap[2], m.tilt.map(|t| (t.0.to_degrees(), t.1.to_degrees())), yaw.to_degrees()).replace(", ", ","));
+                            m.draw(&shaders, clip.0, clip.1, ap, yaw, outline_scale, false, sel_outline);
                             anim::set_spin_age(None);
+                            carries = Some((m.tilt, yaw));
                             // Its display's particle systems (the SkyShredder's smoke trails...), as a hover's, banked and scaled with
                             // it (real vb_SuperMonkey_500: the taking off golden plane's smoke at 0.7 x its 0.573).
                             if let Some(dn) = air_disp {
@@ -6146,7 +6349,7 @@ const VINE_END_FRAMES: i32 = 23;
                                     }
                                     if let Some(&(tag, _)) = hover_fx.get(&t.id) {
                                         if m.has_attach() {
-                                            particles.set_attach(tag, ap, heli_yaw(a), &m.attach_mats(clip.0, clip.1));
+                                            particles.set_attach(tag, ap, yaw, &m.attach_mats(clip.0, clip.1));
                                         } else {
                                             particles.set_pos(tag, ap);
                                             particles.set_scale(tag, a.scale);
@@ -6157,6 +6360,12 @@ const VINE_END_FRAMES: i32 = 23;
                             m.tilt = None;
                         }
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
+                    }
+                    // (An Etienne drone's light: a display of its own on the same transform; its Animator waits, nothing sets its state.)
+                    if let (Some((tilt, yaw)), Some(l)) = (carries, game.drone_light(ti).and_then(|n| air_models.get_mut(n)).and_then(|l| l.as_mut())) {
+                        l.tilt = tilt;
+                        let c = l.idle_clip();
+                        l.draw(&shaders, c, 0.0, ap, yaw, outline_scale, false, None);
                     }
                 }
                 if let Some(m) = game.tier_of(t).and_then(|tr| tr.hover.as_ref()).and_then(|s| s.display.as_ref()) {
@@ -6170,8 +6379,28 @@ const VINE_END_FRAMES: i32 = 23;
                             // (Its Animator from its last throw: real vb_Bloonscrapper_005, VehicleAttack 0.25 s in at step 16, 0.017 at 40.)
                             let ever = t.show.as_ref().and_then(|(name, at)| Some((am.clip_named(name)?, *at)));
                             let playing = (am.has_states() && !t.anim_log.is_empty()).then(|| am.playing(&t.anim_log, game.sim_elapsed, ever)).flatten();
-                            let (c, at) = playing.unwrap_or_else(|| if am.has_states() && !t.anim_log.is_empty() { (am.idle_clip(), anim_now) }
-                                else { (am.state_clip(t.anim_state).unwrap_or_else(|| am.idle_clip()), anim_now) });
+                            // (Its idle begins at the end of what played before, as a tower's, and anew on another display: real va_Etienne_l20's
+                            // drones, DroneIdle at 4 of 270 and 8 of 480; Rosalia's flight boost gun.)
+                            let mut pick = anim::IdlePick::of(idle_picks.get(&(t.id, 6)), t.tiers);
+                            match hover_shown.get(&t.id) {
+                                Some(n) if n == m => {}
+                                old => {
+                                    if old.is_some() { pick = am.idle_since(anim_now, t.tiers); }
+                                    hover_shown.insert(t.id, m.clone());
+                                }
+                            }
+                            let (c, at) = match playing {
+                                Some(p) => {
+                                    pick.busy = true;
+                                    p
+                                }
+                                None if am.has_states() && !t.anim_log.is_empty() => {
+                                    let since = t.anim_log.last().map_or(f32::MAX, |e| game.sim_elapsed.saturating_sub(e.0) as f32 / FPS);
+                                    am.idle_pose(true, since, anim_now, &mut pick)
+                                }
+                                None => (am.state_clip(t.anim_state).unwrap_or_else(|| am.idle_clip()), anim_now - pick.start),
+                            };
+                            idle_picks.insert((t.id, 6), pick);
                             model_poses.insert((t.id, m.clone()), (c, at, ap, hv_yaw));
                             // (Its bank about its forward axis: real vb_Bloonscrapper_005, 4.71 degrees at step 55, 16.9 at 159.)
                             am.tilt = t.hover.as_ref().map(|hv| (0.0, hv.tilt.to_radians(), 1.0));
@@ -6248,7 +6477,15 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw(&shaders, clip.0, clip.1, pos, aim_yaw, outline_scale, false, None);
                         continue;
                     }
-                    for (turret, (mn, yaw)) in [(false, (&s.spec.base, stand_yaw)), (true, (&s.spec.model, aim_yaw))] {
+                    if t.suspended {
+                        // (Tower.Suspend: at scale 0 until it is back.)
+                        if let Some((old, _)) = hover_fx.remove(&(t.id | 1 << 62)) {
+                            particles.kill(old);
+                        }
+                        continue;
+                    }
+                    let base = game.sub_base(t).filter(|b| sub_models.get(b).is_some_and(|m| m.is_some())).or(s.spec.base.clone());
+                    for (turret, (mn, yaw)) in [(false, (&base, stand_yaw)), (true, (&s.spec.model, aim_yaw))] {
                         if let Some(m) = mn.as_ref().and_then(|m| sub_models.get_mut(m)).and_then(|m| m.as_mut()) {
                             // A sub-tower is a tower: its MonkeyAnimationController's placement clip
                             // (placementConfigs, priority 5, over the attack's 1) plays as it is
@@ -6258,6 +6495,10 @@ const VINE_END_FRAMES: i32 = 23;
                             let Some(born) = particles.display_age(dk, mn.as_deref().unwrap_or_default(), s.age) else { continue };
                             let place = m.clip_named(anim::PLACE_CLIP).filter(|&c| born < m.clip_duration(c));
                             let mut pick = anim::IdlePick::of(idle_picks.get(&(t.id, 2 + turret as usize)), t.tiers);
+                            // (Its idle begins as it appears, not with the tower: real va_WizardMonkey_050, the Lava Phoenix 2 steps after its cast.)
+                            if !idle_picks.contains_key(&(t.id, 2 + turret as usize)) && anim_now - born > 1.5 / FPS {
+                                pick = m.idle_since(anim_now - born, t.tiers);
+                            }
                             let clip = match (place, m.thrown_clip(t.anim_state)) {
                                 (Some(p), _) => {
                                     pick.busy = true;
@@ -6362,13 +6603,19 @@ const VINE_END_FRAMES: i32 = 23;
                     _ if m.has_states() => {
                         // (No throw of the body's own: it idles, whatever its attacks' own displays do.)
                         // (Real Bloonscrapper 000 fires at 58, its Placement runs to 67, then AttackIdle; no Attack before the shot at 83.)
-                        let (c, at) = match m.playing(&t.anim_log, game.sim_elapsed, shown_ever(m)) {
+                        // (A Paragon's body on its legs is its first attack's own display: that attack's throws animate it, Weapon.SetAnimation
+                        // @0x180f42b40. Real va_EngineerMonkey_paragon: Attack every 2 s, AttackIdle between; by the tower's own log it idled.)
+                        let of_attack = if body { None } else { game.tier_of(t).and_then(|tr| tr.attacks.iter().position(|a| a.own_display)) };
+                        let log = of_attack.map_or(&t.anim_log[..], |ai| t.display_animations.log(t.tiers, ai));
+                        let (c, at) = match m.playing(log, game.sim_elapsed, shown_ever(m)) {
                             Some(p) => {
                                 if body { pick.busy = true } else { top_pick.busy = true }
                                 p
                             }
-                            None => m.idle_pose(!t.anim_log.is_empty(), since_throw(&t.anim_log), anim_now, if body { &mut pick } else { &mut top_pick }),
+                            None => m.idle_pose(!log.is_empty(), since_throw(log), anim_now, if body { &mut pick } else { &mut top_pick }),
                         };
+                        // (Real va_SpikeFactory_paragon 721 to 735: the shutters stay open through Ability2.)
+                        let (c, at) = m.held_pose((c, at), held_poses.entry((t.id, body)).or_default());
                         last_pose.set((c, at));
                         m.meshes_later(c, at, pos, yaw, outline_scale, blink, sel_outline)
                     }
@@ -6459,6 +6706,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 // SECTION: each tower drawn: body and its attack displays
+                let look_dir = look.filter(|_| fan_model.is_some()).map(|n| format!("{LOOK}{n}"));
                 let body_dir = (fan_model.is_none() && tier_model.is_some()).then(|| tier_index[t.def].get(&key).cloned()).flatten();
                 if let Some(m) = fan_model.or(tier_model).or(tower_anims[t.def].as_mut()) {
                     // FlipFollowPath.Flip (VERIFIED-DECOMP @0x180c81de0): thrown with the other hand,
@@ -6469,7 +6717,7 @@ const VINE_END_FRAMES: i32 = 23;
                     m.inner_age = Some(map_motion_clock - born.1);
                     let (body, outline) = pose(m, true, yaw);
                     m.mirror_x = false;
-                    if let Some(dir) = body_dir.clone() {
+                    if let Some(dir) = body_dir.clone().or(look_dir) {
                         let (c, at) = last_pose.get();
                         model_poses.insert((t.id, dir), (c, at, pos, yaw));
                     }
@@ -6516,7 +6764,7 @@ const VINE_END_FRAMES: i32 = 23;
                             Some(a) => t.offset_throws.iter().find(|x| x.0 == *ai as u32 && game.sim_elapsed <= x.1 + (a.offset_ignore * 60.0) as u64).map(|x| (x.2 - 90.0).to_radians()),
                             None => t.aims.get(*ai).filter(|a| a.1.is_some()).map(|a| a.0),
                         };
-                        let aim_yaw = game::shown_yaw(std::f32::consts::FRAC_PI_2 - if turns || *ai == usize::MAX { facing(&game, t) } else { aimed.or(rest).unwrap_or_else(|| t.aims.get(*ai).map_or(t.aim, |a| a.0)) });
+                        let aim_yaw = on_hull_yaw(&game, t, *ai).unwrap_or_else(|| game::shown_yaw(std::f32::consts::FRAC_PI_2 - if turns || *ai == usize::MAX { facing(&game, t) } else { aimed.or(rest).unwrap_or_else(|| t.aims.get(*ai).map_or(t.aim, |a| a.0)) }));
                         if let Some(m) = tier_anims.get_mut(&(t.def, dir.clone())).and_then(|m| m.as_mut()) {
                             let (s, c) = aim_yaw.sin_cos();
                             let mut p = [pos[0] + off[0] * c + off[2] * s, pos[1] + off[1], pos[2] - off[0] * s + off[2] * c];
@@ -6618,13 +6866,97 @@ const VINE_END_FRAMES: i32 = 23;
             for (p, fx) in std::mem::take(&mut game.upgrade_fx) {
                 particles.spawn_sim(&swapped(&game, p, fx), [p[0], 0.0, p[1]], 1.0, 0.0, None);
             }
+            for s in std::mem::take(&mut game.spell_fx) {
+                if s.fx.is_empty() {
+                    spell_live.retain(|(tag, l, _)| {
+                        let gone = l.during && l.corvus == s.corvus && l.spell == s.spell;
+                        if gone {
+                            particles.kill(*tag);
+                        }
+                        !gone
+                    });
+                    continue;
+                }
+                let Some(at) = game.towers.iter().find(|t| t.id == s.tower).map(|t| t.air.as_ref().map_or([t.pos[0], 0.0, t.pos[1]], |a| in_air(t.pos, a))) else { continue };
+                fx_tag += 1;
+                if particles.spawn_sim(&s.fx, at, 1.0, 0.0, Some(fx_tag)) {
+                    let until = game.sim_elapsed + (s.life * 60.0).round() as u64;
+                    spell_live.push((fx_tag, s, until));
+                }
+            }
+            spell_live.retain(|(tag, s, until)| {
+                let at = game.towers.iter().find(|t| t.id == s.tower).map(|t| t.air.as_ref().map_or([t.pos[0], 0.0, t.pos[1]], |a| in_air(t.pos, a)));
+                match at.filter(|_| game.sim_elapsed < *until) {
+                    Some(at) => {
+                        particles.set_pos(*tag, at);
+                        true
+                    }
+                    None => {
+                        particles.kill(*tag);
+                        false
+                    }
+                }
+            });
             for (p, fx, k) in std::mem::take(&mut game.place_fx) {
+                if effect_places.1.contains(&fx) {
+                    particles.spawn_sim(&swapped(&game, p, &fx), [0.0; 3], k, 0.0, None);
+                    continue;
+                }
                 match power_fullscreen.get(&fx) {
+                    Some(&life) if effect_places.0.contains(&fx) => particles.spawn_fullscreen(&fx, [0.0; 3], k, life),
                     Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
                     None => particles.spawn_sim(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k, 0.0, None),
                 };
             }
+            // (DestroyOnAbilityEnd.Process @0x181365ec0: once the ability isn't active, a step after its end; a transformation's own effect with
+            // the wait. Real va_DanDMonke_l20: 'During' gone at picture 420, 'Start' still there, both gone at 480.)
+            ability_fx.retain_mut(|(tag, tower, name, wait, seen, over)| {
+                if game.ability_lasts(*tower, name) {
+                    *seen = true;
+                } else if *seen {
+                    if *wait || *over {
+                        particles.kill(*tag);
+                        return false;
+                    }
+                    *over = true;
+                }
+                particles.has(*tag)
+            });
+            // (Tech Bots' travel effects, from the bot to the tower whose ability it set off.)
+            tech_trails.retain(|key, tag| {
+                let on = game.tech_trails.iter().any(|x| (x.0, x.1) == *key);
+                if !on {
+                    particles.kill(*tag);
+                }
+                on
+            });
+            for (id, made, p, _) in &game.tech_trails {
+                let at = [p[0], 0.0, p[1]];
+                if let Some(tag) = tech_trails.get(&(*id, *made)) {
+                    particles.set_pos(*tag, at);
+                } else if let Some(Some(fx)) = game.tech_trail_fx(*id) {
+                    fx_tag += 1;
+                    particles.spawn_sim(&fx, at, 1.0, 0.0, Some(fx_tag));
+                    tech_trails.insert((*id, *made), fx_tag);
+                }
+            }
+            for (tower, name, p, fx, k, wait) in std::mem::take(&mut game.ability_fx) {
+                // (As place_fx: a fullscreen effect, and Ground Zero's kind, stand at the map's middle.)
+                let p = if effect_places.0.contains(&fx) || effect_places.1.contains(&fx) { [0.0; 2] } else { p };
+                match power_fullscreen.get(&fx) {
+                    Some(&life) => {
+                        particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life);
+                    }
+                    None => {
+                        fx_tag += 1;
+                        if particles.spawn_sim(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k, 0.0, Some(fx_tag)) {
+                            ability_fx.push((fx_tag, tower, name, wait, false, false));
+                        }
+                    }
+                }
+            }
             for (p, z, fx, k) in std::mem::take(&mut game.hit_fx) {
+                let p = if effect_places.0.contains(&fx) { [0.0; 2] } else { p };
                 match power_fullscreen.get(&fx) {
                     Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
                     None => particles.spawn_sim(&swapped(&game, p, &fx), [p[0], z, p[1] - z / tan60], k, 0.0, None),
@@ -6653,7 +6985,7 @@ const VINE_END_FRAMES: i32 = 23;
                     if s.moves || s.ends {
                         particles.set_last_life((s.life > 0.0 && !s.ends).then_some(s.life));
                         fraction_fired.insert(s.uid, (s.moves, s.ends));
-                    } else if let Some(l) = particles.effect_life(&s.fx) {
+                    } else if let Some(l) = Some(s.life).filter(|l| *l > 0.0).or_else(|| particles.effect_life(&s.fx)) {
                         particles.set_last_life(Some(l));
                     }
                 }
@@ -6699,7 +7031,6 @@ const VINE_END_FRAMES: i32 = 23;
                     e.1 = l.target;
                 }
                 let (from, end) = pointer_line_ends(&game, l, e.0);
-                let yaw = (180.0 - l.rot).to_radians();
                 for (n, (fx, at, h, on)) in [(&l.fx.start, from, l.h, true), (&l.fx.end, end, l.h + 1.0, e.2 || l.fx.endless)].into_iter().enumerate() {
                     let Some(fx) = fx else { continue };
                     let tag = LINE_FX_TAG | l.tower << 4 | (l.weapon as u64) << 1 | n as u64;
@@ -6712,8 +7043,28 @@ const VINE_END_FRAMES: i32 = 23;
                     } else if new || (n == 1 && !have) {
                         particles.spawn_sim(fx, at, 1.0, l.rot, Some(tag));
                     } else {
-                        particles.set_pose(tag, at, yaw);
+                        particles.set_sim_pose(tag, at, l.rot);
                     }
+                }
+            }
+            // (LineProjectileEmission.Process @0x180f37590: gone effectAtEndRateFrames + 1 steps after the last shot.)
+            line_tips.retain(|_, (tag, _, end)| {
+                let on = game.sim_elapsed < *end;
+                if !on {
+                    particles.kill_all(&[*tag].into_iter().collect());
+                }
+                on
+            });
+            for (key, p, h, fx, k, rot, stay) in std::mem::take(&mut game.line_tips) {
+                let (at, end) = ([p[0], h, p[1] - h / tan60], game.sim_elapsed + stay as u64 + 1);
+                if let Some(tip) = line_tips.get_mut(&key).filter(|t| t.1 == fx) {
+                    particles.set_display_pose(tip.0, at, rot.to_radians());
+                    tip.2 = end;
+                    continue;
+                }
+                fx_tag += 1;
+                if particles.spawn_display(&fx, at, k, rot, false, Some(fx_tag)) {
+                    line_tips.insert(key, (fx_tag, fx, end));
                 }
             }
             for (p, h, fx, stretch, rot, life) in std::mem::take(&mut game.line_shows) {
@@ -6730,9 +7081,8 @@ const VINE_END_FRAMES: i32 = 23;
                 // Sniper Paragon's supply plane shadow; the Super Monkey Beacon's storms are fullscreen ones too, 5 s.)
                 match fx.as_str() {
                     "SniperPlaneParagonCashFullScreenFX" => {
-                        // (20 up, the height its camera-space prefab shows the shadow from, as RRBTD6_SPAWNFX does.)
-                        let (lo, hi) = game.bounds;
-                        particles.spawn_display(&fx, [(lo[0] + hi[0]) / 2.0, 20.0, (lo[1] + hi[1]) / 2.0 - 20.0 / tan60], k, 0.0, false, None)
+                        // (Real vq5_Phayze: its root at 0,0,0, facing as any effect of rotation 0: in from the right.)
+                        particles.spawn_display(&fx, [0.0; 3], k, 0.0, false, None)
                     }
                     "SuperMonkeyStormPro200" | "SuperMonkeyStormPro300A" | "SuperMonkeyStormPro300B" => particles.spawn_fullscreen(&fx, [0.0; 3], k, 5.0),
                     _ => particles.spawn_display(&swapped(&game, p, &fx), [p[0], h, p[1] - h / tan60], k, rot, false, None),
@@ -6894,23 +7244,29 @@ const VINE_END_FRAMES: i32 = 23;
             // SpiritOfTheForest.AddObjectAtPosition (VERIFIED-DECOMP @0x180d92f10): each vine the
             // spreading ring reaches, its effect at its rotation, kept with the tower. Update (@0x180d95240) then sets its
             // scale from minScaleVector (0) to maxScaleVector (1) over scaleTime (0.5 s), a step at a time: the random scale
-            // it was made with is gone (real vb_Druid_050: 0.1333 at step 44, 0.5333 at 56, all the same).
+            // it was made with is gone (real vb_Druid_050: 0.1333 at step 44, 0.5333 at 56, all the same). A Spike Paragon's pieces
+            // (SpikeParagonDamageZone.Update @0x1810c4260) grow each at a speed of its own, an unseeded random 9 to 14 tenths of
+            // scaleTime's seconds a second, to the first step at or past full size (real va_SpikeFactory_paragon: .03 to .0467 a step, to 1.0 - 1.04).
             for t in 0..game.towers.len() {
                 // SECTION: Spirit of the Forest's vines, Spike pieces, Vigilante marks
                 let id = game.towers[t].id;
                 let objs = &game.towers[t].spirit_objs;
-                // (Those Initialise made grew in the same step already; the pieces a Spike Paragon lays have no such time.)
+                let high = &game.towers[t].spirit_high;
+                // (Those Initialise made grew in the same step already.)
                 let first = !spirit_shown.contains_key(&id);
-                let grows = game.tier(t).and_then(|tr| tr.spirit.as_ref()).is_some_and(|s| !s.pos_rot);
+                let own = game.tier(t).and_then(|tr| tr.spirit.as_ref()).is_some_and(|s| s.pos_rot);
                 let done = spirit_shown.entry(id).or_insert(0);
                 if *done > objs.len() {
                     *done = 0;
                     particles.kill(SPIRIT_FX_TAG | id);
                 }
-                for (p, name, rot, scale) in &objs[*done..] {
-                    particles.spawn_sim(name, [p[0], 0.0, p[1]], *scale, *rot, Some(SPIRIT_FX_TAG | id));
-                    if grows {
-                        particles.grow_last(game.sim_elapsed.saturating_sub(first as u64), 30);
+                for (k, (p, name, rot, scale)) in objs.iter().enumerate().skip(*done) {
+                    // (Their height moves them down the map, so that they lie where the camera sees the path: real va_Druid_050, 2 high and
+                    // 1.1547 lower; va_SpikeFactory_paragon the same.)
+                    let h = high.get(k).copied().unwrap_or(2.0);
+                    if particles.spawn_sim(name, [p[0], h, p[1] - h / 3f32.sqrt()], *scale, *rot, Some(SPIRIT_FX_TAG | id)) {
+                        let v = if own { 9 + particles.random_below(6) } else { 10 };
+                        particles.grow_last(game.sim_elapsed.saturating_sub(first as u64), 300u32.div_ceil(v), v as f32 / 300.0);
                     }
                 }
                 // (Ground cover: under the bloons.)
@@ -7112,7 +7468,8 @@ const VINE_END_FRAMES: i32 = 23;
                 let mut on = std::collections::HashSet::new();
                 for t in 0..game.towers.len() {
                     let tw = &game.towers[t];
-                    let Some([fx, exit]) = game.tier(t).and_then(|tr| tr.attacks.iter().find_map(|a| a.while_fx.as_ref())) else { continue };
+                    // (Also an attack an ability switches on: Rogue Wave's.)
+                    let Some([fx, exit]) = game.tier(t).and_then(|tr| tr.attacks.iter().find_map(|a| a.while_fx.as_ref())).or_else(|| tw.temp.iter().find_map(|x| x.attack.while_fx.as_ref())) else { continue };
                     // The real Inferno Ring never shows its loop or exit effect: capture vis_tack500_long (1800 frames
                     // of continuous attacking, 240 meteor frames) has no InfernoRingLoop / InfernoRingLoopExit systems,
                     // although CreateEffectWhileAttacking.Process (@1810f0990) spawns the effect while the attack has a
@@ -7149,6 +7506,8 @@ const VINE_END_FRAMES: i32 = 23;
                 {
                     const EXTRA_FX_TAG: u64 = 1 << 60;
                     const AIR_STUN_BIT: u64 = 1 << 52;
+                    const BARRIER_BIT: u64 = 1 << 51;
+                    let mut barriers: Vec<(u64, i32)> = Vec::new();
                     // (In tag order: the effects started together share one random stream, so a hash map's
                     // order would make two players' pictures, and two runs', differ.)
                     let mut want: std::collections::BTreeMap<u64, (u64, String, [f32; 2], f32)> = Default::default();
@@ -7171,7 +7530,9 @@ const VINE_END_FRAMES: i32 = 23;
                                 continue;
                             };
                             let link = tr.range_links.iter().find(|(n, _)| *n == ex.name).map(|(_, r)| *r).filter(|r| *r > 0.0);
-                            let scale = ex.scale * link.map_or(1.0, |r| game.range(t) / r);
+                            // (Corvus' Malevolence shows only while that spell runs.)
+                            let paused = tr.range_hide.iter().any(|(n, a)| *n == ex.name && !game.corvus_attack_on(t, a));
+                            let scale = if paused { 0.0 } else { ex.scale * link.map_or(1.0, |r| game.range(t) / r) };
                             let turned = if ex.still || tw.air.is_some() || tw.hover.is_some() { std::f32::consts::PI } else { game::shown_yaw(std::f32::consts::FRAC_PI_2 - facing(&game, tw)) };
                             extra_yaw.insert(EXTRA_FX_TAG | (tw.id << 4) | k as u64, turned);
                             want.insert(EXTRA_FX_TAG | (tw.id << 4) | k as u64, (tw.id, name, [tw.pos[0] + ex.offset[0], tw.pos[1] - ex.offset[1]], scale));
@@ -7199,6 +7560,45 @@ const VINE_END_FRAMES: i32 = 23;
                             let tag = EXTRA_FX_TAG | AIR_STUN_BIT | (tw.id << 4);
                             on_air.insert(tag, (in_air(a.pos, a), None));
                             want.insert(tag, (tw.id, tw.boss_stun_fx.clone(), a.pos, 1.0));
+                        }
+                        if let Some(a) = tw.air.as_ref() {
+                            // Flight Boost's effects while it lasts, on the workshop and on her (FlightBoostAbility.Activate, VERIFIED-DECOMP 58.2 @0x181167350),
+                            // and her gun's glow while its next shot is the special one (ChangeProjectilePerEmit.Process @0x180f927d0,
+                            // DuplicateProjectilePerEmit.UpdateEffect @0x180f98c20): both while each is the gun in use, or both guns fire.
+                            let mut on: Vec<(u64, &(String, f32), bool)> = Vec::new();
+                            if a.rm_boost.is_some() {
+                                if let Some([shop, her]) = tr.abilities.iter().find_map(|x| x.flight_fx.as_ref()) {
+                                    on.extend(shop.iter().map(|f| (0, f, false)));
+                                    on.extend(her.iter().map(|f| (1, f, true)));
+                                }
+                            }
+                            for (w, st) in tr.attacks.iter().flat_map(|x| x.weapons.iter()).zip(&tw.weapons) {
+                                let first = |m: i32, every: i32| every > 0 && (m + 1) % every == 0;
+                                if let Some(f) = w.change_emit.as_ref().filter(|c| first(st.change_n, c.every) && (a.rm_emit_both || !tw.weapon_b)).and_then(|c| c.fx.as_ref()) {
+                                    on.push((2, f, true));
+                                }
+                                if let Some(f) = w.dup_emit.as_ref().filter(|d| first(st.dup_n, d.every) && (a.rm_emit_both || tw.weapon_b)).and_then(|d| d.fx.as_ref()) {
+                                    on.push((3, f, true));
+                                }
+                            }
+                            for (k, (name, scale), up) in on {
+                                if extra_kind.entry(name.clone()).or_insert_with(|| (false, crate::packed::exists(&root.join("effects").join(name).join("effect.json")))).1 {
+                                    let tag = EXTRA_FX_TAG | AIR_STUN_BIT << (k + 1) | (tw.id << 4);
+                                    if up {
+                                        on_air.insert(tag, (in_air(a.pos, a), None));
+                                    }
+                                    want.insert(tag, (tw.id, name.clone(), if up { a.pos } else { tw.pos }, *scale));
+                                }
+                            }
+                        }
+                        // Magic Barrier's own, one before every track's end, by its state.
+                        if let Some((name, state, places)) = game.magic_barrier(t) {
+                            for (k, p) in places.into_iter().enumerate().take(16) {
+                                let tag = EXTRA_FX_TAG | BARRIER_BIT | (tw.id << 4) | k as u64;
+                                extra_yaw.insert(tag, std::f32::consts::PI);
+                                barriers.push((tag, state));
+                                want.insert(tag, (tw.id, name.clone(), p, 1.0));
+                            }
                         }
                         // ToggleEffectWhileAbilityActiveModel: the effect of the ability's state (the
                         // Druid Paragon's cyclone, by degree; Primordial Wrath's while it is on).
@@ -7232,6 +7632,12 @@ const VINE_END_FRAMES: i32 = 23;
                             },
                         }
                         particles.set_scale(tag, scale);
+                    }
+                    barrier_states.retain(|tag, _| extra_fx_live.contains_key(tag));
+                    for (tag, state) in barriers {
+                        if extra_fx_live.contains_key(&tag) && barrier_states.insert(tag, state) != Some(state) {
+                            particles.set_anim_state(tag, state);
+                        }
                     }
                 }
                 let mut gone: Vec<(u64, [f32; 2])> = while_fx_live.iter().filter(|(id, _)| !on.contains(id)).map(|(id, p)| (*id, p.0)).collect();
@@ -7384,6 +7790,10 @@ const VINE_END_FRAMES: i32 = 23;
                     if let (Some(_), Some(fx)) = (t.overclock, &t.overclock_fx) {
                         want.push(fx.clone());
                     }
+                    // Emergency Unlock: its mutator puts buffDisplayModel on the tower (VERIFIED-DECOMP 58.2 EmergencyUnlockMutator.Mutate @0x1815dccc0).
+                    if t.timed_muts.iter().any(|m| m.0 == "EmergencyUnlock") {
+                        want.push("EmergencyUnlockBuff".to_string());
+                    }
                     // Alchemist brews on it: their buff effect plays while they last.
                     for kind in ["berserk", "acid"] {
                         if t.brews.iter().any(|b| b.brew.kind == kind) {
@@ -7409,8 +7819,10 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     if tower_fx.get(&t.id) != Some(&want) {
-                        particles.kill(t.id);
-                        for fx in &want {
+                        // (Each is a display of its own: the others play on. Real vq5_Vortex: a brew's bubbles go on through the next brew.)
+                        let old = tower_fx.remove(&t.id).unwrap_or_default();
+                        old.iter().filter(|fx| !want.contains(fx)).for_each(|fx| particles.kill_named(t.id, fx));
+                        for fx in want.iter().filter(|fx| !old.contains(fx)) {
                             // (A plane that is a tower of its own stands at its flying height.)
                             let at = t.air.as_ref().filter(|_| t.sub.is_some()).map_or([t.pos[0], 0.0, t.pos[1]], |a| in_air(t.pos, a));
                             particles.spawn_tagged(fx, at, t.id);
@@ -7476,15 +7888,26 @@ const VINE_END_FRAMES: i32 = 23;
                 poses.sort_unstable_by(|a, b| a.0.cmp(b.0));
                 for ((id, dir), &(c, at, p, yaw)) in poses {
                     let Some(def) = game.towers.iter().find(|t| t.id == *id).map(|t| t.def) else { continue };
-                    let Some(m) = tier_anims.get(&(def, dir.clone())).and_then(|m| m.as_ref()).filter(|m| m.has_attach()) else { continue };
-                    let Some(fx) = tier_fx[def].get(dir) else { continue };
+                    // (A look the tower wears for a while has its own: the Druid Paragon's in Primordial Wrath, the Wizard Paragon's wings.)
+                    let (m, fx) = match dir.strip_prefix(LOOK) {
+                        Some(name) => {
+                            let fx = format!("sub_{name}");
+                            if !*hover_fx_ok.entry(fx.clone()).or_insert_with(|| crate::packed::exists(&root.join("effects").join(&fx).join("effect.json"))) { continue }
+                            (fan_models.get(name).and_then(|m| m.as_ref()), fx)
+                        }
+                        None => {
+                            let Some(fx) = tier_fx[def].get(dir).cloned() else { continue };
+                            (tier_anims.get(&(def, dir.clone())).and_then(|m| m.as_ref()), fx)
+                        }
+                    };
+                    let Some(m) = m.filter(|m| m.has_attach()) else { continue };
                     let key = (*id, dir.clone());
-                    if attached_fx.get(&key).map(|x| &x.1) != Some(fx) {
+                    if attached_fx.get(&key).map(|x| &x.1) != Some(&fx) {
                         if let Some((old, _)) = attached_fx.remove(&key) {
                             particles.kill(old);
                         }
                         fx_tag += 1;
-                        if particles.spawn_tagged(fx, p, fx_tag) {
+                        if particles.spawn_tagged(&fx, p, fx_tag) {
                             particles.set_category(fx_tag, particles::CAT_TOWER);
                             attached_fx.insert(key.clone(), (fx_tag, fx.clone()));
                         }
@@ -7527,7 +7950,8 @@ const VINE_END_FRAMES: i32 = 23;
                     } else {
                         moves.insert(tag, at);
                     }
-                    let resting = if p.vel == [0.0, 0.0] { game.rest_heading(p) } else { None };
+                    // (The body's own heading. Along the track the velocity swings from step to step: real va_Sauda_l20, her charge's ribbon.)
+                    let resting = game.track_heading(p).or_else(|| game.rest_heading(p));
                     // (A display whose root turns by itself turns its particles too: real vb_MonkeyVillage_500, Shuriken/Trail.)
                     let turning = disp.and_then(|g| proj_index.get(g)).and_then(|n| proj_displays.get(n))
                         .and_then(|d| if let ProjDisplay::Mesh(m) = d { m.root_heading(shot_loads.lateness(p.uid).map_or(p.age, |late| if late > 0.0 { p.age - late + 1.0 } else { p.age }).max(0.0) / FPS) } else { None });
@@ -7556,7 +7980,7 @@ const VINE_END_FRAMES: i32 = 23;
                             particles.set_pos(PROJ_FX_TAG | uid, at);
                         }
                         // (180 degrees and its Rotate's turning since: real vb_BoomerangMonkey_500, 264 at step 7, 12 more each step.)
-                        let r = std::f32::consts::PI - (orbit_spin * st.age as f32 / 60.0).to_radians();
+                        let r = std::f32::consts::PI - (orbit_spin * game.orbit_turns(tw, st) as f32 / 60.0).to_radians();
                         particles.set_heading(PROJ_FX_TAG | uid, std::f32::consts::FRAC_PI_2 - game::shown_yaw(r));
                     }
                 }
@@ -7715,6 +8139,7 @@ const VINE_END_FRAMES: i32 = 23;
                         format!("J {} {} {} {} {} {} {} {}", game.sim_elapsed, p.uid, p.pos[0], p.pos[1], p.shown_z(), p.age, game::shown_yaw(std::f32::consts::FRAC_PI_2 - h).to_degrees(), name.replace(' ', "_"))
                     });
                 }
+                particles.note(|| format!("K {} {}", game.sim_elapsed, game.ability_menu().iter().map(|g| g.name.replace(' ', "_")).collect::<Vec<_>>().join(" ")));
                 for (clip, at) in anim::clip_log() {
                     particles.note(|| format!("C {} {clip} {at}", game.sim_elapsed));
                 }
@@ -7730,6 +8155,11 @@ const VINE_END_FRAMES: i32 = 23;
                     for g in &st.glaives {
                         particles.note(|| format!("O {} {} {} {} {} {}", game.sim_elapsed, id, g[0], g[1], st.age, st.angle));
                     }
+                }
+                // (Each tower's body: unrounded and shown turn, degrees.)
+                for (i, w) in game.towers.iter().enumerate() {
+                    let yaw = std::f32::consts::FRAC_PI_2 - facing(&game, w);
+                    particles.note(|| format!("T {} {} {} {} {} {}", game.sim_elapsed, i, w.pos[0], w.pos[1], yaw.to_degrees(), game::shown_yaw(yaw).to_degrees()));
                 }
                 for b in game.bloons.iter().take(3) {
                     particles.note(|| format!("K {} {} {} {} {}", game.sim_elapsed, b.id, b.pos[0], b.pos[1], b.dist));
@@ -7804,6 +8234,21 @@ const VINE_END_FRAMES: i32 = 23;
                 for (k, &(_, _, i)) in ranked.iter().enumerate() {
                     blimp_lift.insert(i, k.min(60) as f32 * 80.0);
                 }
+            }
+            // A boss stands at 180, 60 above the blimps, and covers them (its shader tests depth, sorting layer Default before theirs: real
+            // vq5_Vortex 1239, a BFB and a MOAB wholly under it), and so do an explosion's parts at 250. The ranks above would lift them over
+            // those: the whole pile is pressed flat along the view, which moves nothing on the screen, to within 30 of the blimps' height.
+            let blimp_press: Option<Mat4> = (blimp_lift.len() > 1 && mod_pose.is_none()
+                && blimp_lift.keys().all(|&i| game.bloon_height(&game.bloons[i]) == 120.0))
+                .then(|| {
+                    let top = (blimp_lift.len() - 1).min(60) as f32 * 80.0 * render3d::PITCH_DEG.to_radians().sin();
+                    let c = (30.0 / top).min(0.1);
+                    // (12: about half a blimp's depth, so its shots still go into it.)
+                    let k = 132.0 - c * 120.0;
+                    Mat4::from_cols(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, c, (c - 1.0) / tan60, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, k, k / tan60, 1.0))
+                });
+            if let Some(inst) = instancer.as_mut() {
+                inst.model = blimp_press.unwrap_or(Mat4::IDENTITY);
             }
             /// A MOAB's height under a mod camera (presentation: low over the track).
             const MOD_MOAB_H: f32 = 20.0;
@@ -7984,7 +8429,10 @@ const VINE_END_FRAMES: i32 = 23;
                 });
             }
             if let Some(rocks) = game.boss_game.as_ref().map(|g| &g.rock_props).filter(|r| !r.is_empty()) {
-                let model = boss_rock.get_or_insert_with(|| prefetch.load(&root.join("models").join("map_editor").join("PropBlastRock")));
+                let model = boss_rock.get_or_insert_with(|| prefetch.load(&root.join("models").join("map_editor").join("PropBlastRock"))
+                    // VERIFIED-PICTURE: the game shows them in "BlastapopoulosRocks" (SimpleUnlitOutline, outline 35, 34, 53), not the prefab's own
+                    // BlastRocks2, which has none (every rock of real vq5_Blastapopoulos; what swaps it isn't known).
+                    .map(|m| m.with_outline([35, 34, 53])));
                 if let Some(m) = model {
                     sprite_batch.flush();
                     let idle = m.clip_with_len("BlastRockDownIdle").map_or(m.idle_clip(), |c| c.0);
@@ -8073,9 +8521,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     };
                     if d.rotate_to_follow_path {
-                        let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
-                        let here = glide.bloon(b.id).unwrap_or(p);
-                        particles.set_heading(tag, (ahead[1] - here[1]).atan2(ahead[0] - here[0]));
+                        particles.set_heading(tag, bloon_heading(b));
                     }
                 }
                 let model_name = d.model_at(b.hp as f32 / game.look_health(b.kind));
@@ -8119,11 +8565,9 @@ const VINE_END_FRAMES: i32 = 23;
                     // (A boss 180, its rocks and other minions 20: Bloon's own point, so effects and shots cover it as in the game.)
                     let h = game.bloon_height(b);
                     // b.pos already has the bloon's 4 off the path line (Track::bloon_pos).
-                    let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
-                    let here = glide.bloon(b.id).unwrap_or(p);
                     // (A tombstone or a rock keeps the prefab's own way: rotateToFollowPath off.)
                     let turns = d.is_boss || d.rotate_to_follow_path;
-                    let heading = if turns { (ahead[1] - here[1]).atan2(ahead[0] - here[0]) } else { std::f32::consts::FRAC_PI_2 };
+                    let heading = if turns { bloon_heading(b) } else { std::f32::consts::FRAC_PI_2 };
                     // (A mod camera: on the track, low, no draw-order lift.)
                     let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, blimp_lift.get(&i).copied().unwrap_or(0.0)) };
                     let a = render3d::PITCH_DEG.to_radians();
@@ -8165,6 +8609,10 @@ const VINE_END_FRAMES: i32 = 23;
                     if mod_tint.is_some() {
                         anim::set_tint(mod_tint);
                     }
+                    let press = blimp_press.filter(|_| blimp_lift.contains_key(&i));
+                    if let Some(press) = press {
+                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(press);
+                    }
                     m.draw(&shaders, idle, bloon_pose_t, pos, std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
                     if mod_tint.is_some() {
                         anim::set_tint(None);
@@ -8202,10 +8650,13 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     // The overlay mesh (MoabGlueBasic...): a child of the display, same space.
-                    for (o, _) in &overlays {
+                    for &(o, shown_for) in &overlays {
                         if let ProjDisplay::Mesh(om) = o {
-                            om.draw_at(pos, std::f32::consts::FRAC_PI_2 - heading, &mut scratch);
+                            om.draw_at_aged(pos, std::f32::consts::FRAC_PI_2 - heading, shown_for, look_chance(b.id as u64, 0), &mut scratch);
                         }
+                    }
+                    if press.is_some() {
+                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
                     }
                     continue;
                 }
@@ -8234,9 +8685,7 @@ const VINE_END_FRAMES: i32 = 23;
                             if d.rotate_to_follow_path {
                                 sprite_batch.flush();
                                 let h = game.bloon_height(b);
-                                let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
-                                let here = glide.bloon(b.id).unwrap_or(p);
-                    let heading = (ahead[1] - here[1]).atan2(ahead[0] - here[0]);
+                                let heading = bloon_heading(b);
                                 let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, blimp_lift.get(&i).copied().unwrap_or(0.0)) };
                                 let a = render3d::PITCH_DEG.to_radians();
                                 let (fx, fz) = (heading.cos(), heading.sin());
@@ -8258,7 +8707,7 @@ const VINE_END_FRAMES: i32 = 23;
                                     ProjDisplay::Layers(ls) => {
                                         for ol in ls {
                                             sprite_batch.shift_next([ol.offset[0] * size, ol.offset[1] * size]);
-                                            let k = ol.scale_at(overlay_age, size, true) * size;
+                                            let k = ol.scale_at(overlay_age, size, None) * size;
                                             // (The marks turn: Galvanised, Chilled, Windlash 1.8 degrees a step, real vb_Skywarden_050.)
                                             sprite_batch.billboard_rolled(ol.tex_at(overlay_age, b.id as u64), p[0], y, up, ol.w * k, ol.h * k, ol.turned_at(overlay_age, b.id as u64), ol.color_at(overlay_age));
                                         }
@@ -8453,46 +8902,16 @@ const VINE_END_FRAMES: i32 = 23;
                         let rect = Rect::new(s0.x - w * st.pivot[0], s0.y - hh * (1.0 - st.pivot[1]), w, hh);
                         let c = wt.color;
                         let g = st.gradient.unwrap_or([[1.0; 4]; 4]).map(|q| Color::new(q[0] * c[0], q[1] * c[1], q[2] * c[2], q[3] * c[3]));
-                        fx_texts.push((wt.key, wt.text.to_string(), rect, px, g, st.h_align, st.v_align, st.outline));
+                        fx_texts.push((wt.key, wt.text.to_string(), rect, px, g, st.h_align, st.v_align, st.outline, wt.near));
                     }
                 }
-                fx_texts.sort_by_key(|t| t.0);
+                fx_texts.sort_by(|a, b| a.0.cmp(&b.0).then((a.8 * 1e3).round().total_cmp(&(b.8 * 1e3).round())));
             }
             draw_shots!(false);
-            // (The pops' layer is 13: effects under it lie under them.)
-            if particles.any_under(particles::layer_key(13)) {
-                sprite_batch.flush();
-                particles.draw_under(particles::layer_key(13), fx_view!(), vh);
+            if !pops_drawn {
+                draw_pops!();
             }
-            // Pops: flipbook at the bloon's display position.
             let now = get_time() as f32;
-            // (The angle in the display's steps of 1/3 degree, as `shown_yaw`; Euler(60, 0, -angle): clockwise on screen.)
-            if !game.pops.is_empty() {
-                // SECTION: pops, sniper shots (tracers)
-                let wait = first_looks.pop_wait() * particles.pop_wait() / 60.0;
-                for (p, size, roll) in &game.pops {
-                    particles.note(|| format!("P {} {} {} {size} {roll} {wait}", game.sim_elapsed, p[0], p[1]));
-                }
-                pops.extend(game.pops.drain(..).map(|(p, size, roll)| (p, map_motion_clock + wait, size, -(roll * 3.0).floor() / 3.0)));
-            }
-            // (On the effects' clock: an Animator runs on game time and stands still in a pause.)
-            pops.retain(|(_, t0, ..)| (-0.02..=pop_life).contains(&(map_motion_clock - t0)));
-            // (Bloon.Damage's pop is a SpawnEffect of DisplayCategory Effect: Effects Scale sizes it,
-            // 0 shows none; particles::display_scale.)
-            let fx_k = particles::display_scale(adv.effects_scale, particles::CAT_EFFECT, false);
-            // Batched per flipbook frame (one draw call per frame texture, not per pop).
-            for k in (0..pop_frames.len()).filter(|_| fx_k > 0.0) {
-                let (t, w, h) = &pop_frames[k];
-                for (p, t0, size, roll) in &pops {
-                    let age = map_motion_clock - t0;
-                    if age < -1e-3 || age > pop_life || (((age + particles::FRAME_EPS) * pop_fps) as usize).min(pop_frames.len() - 1) != k {
-                        continue;
-                    }
-                    let k = size * fx_k;
-                    sprite_batch.billboard_rolled(t, p[0], p[1] - 20.0 * tilt, 20.0, w * k, h * k, *roll, [255; 4]);
-                }
-            }
-            sprite_batch.flush();
             // Sniper shots: the muzzle flash is the weapon's EjectEffectModel (played in game.rs); only
             // CreateEffectFromCollisionToCollision's bounce streak is drawn here.
             tracers.extend(game.tracers.drain(..).map(|s| (s, now)));
@@ -8600,7 +9019,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 None => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - heading, &mut scratch),
                             },
                             ProjDisplay::Sprite { tex, w, .. } => render3d::flat_sprite(tex, x, 10.0, z, *w, seg, [0.5, 0.5], [ux, uy]),
-                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, 1.0, heading, 0.0, 0, true, None),
+                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, 1.0, heading, 0.0, 0, None, None),
                         }
                     }
                 }
@@ -8613,7 +9032,12 @@ const VINE_END_FRAMES: i32 = 23;
                 for b in game.carpet_bombers() {
                     let ap = [b.pos[0], b.z, b.pos[1] - b.z / tan60];
                     let yaw = std::f32::consts::PI - b.rot.to_radians();
-                    let (name, at) = if b.flying { ("CarpetBomberFly", game.sim_elapsed as f32 / 60.0) } else { ("CarpetBomberDeploy", b.age as f32 / 60.0) };
+                    // (Real va_MonkeyAce_paragon: the first drop, which had to load, at 2 of 243, the next at 4 of 250, two steps ahead of
+                    // it; the run's three at 9 of 360, a step ahead.)
+                    let made = game.sim_elapsed.saturating_sub(b.age);
+                    if bomber_first.is_none_or(|f| made < f) { bomber_first = Some(made); }
+                    let ahead = if b.flying { 1.0 } else if bomber_first == Some(made) { 0.0 } else { 2.0 };
+                    let (name, at) = (if b.flying { "CarpetBomberFly" } else { "CarpetBomberDeploy" }, (b.age as f32 + ahead) / 60.0);
                     let c = m.clip_with_len(name).map_or(0, |x| x.0);
                     m.draw(&shaders, c, at, ap, yaw, outline_scale, false, None);
                 }
@@ -8674,21 +9098,21 @@ const VINE_END_FRAMES: i32 = 23;
             // Glaive Lord's orbiting glaives where the simulation's Orbit put them (its eased speed,
             // Vector2.Rotate on the circle), each turned by its RotateModel: rotationFrames = angle x
             // 0.016666668 a frame (RotateModel.ctor @0x1811faeb0), so -12 degrees. Made at rotation 0, a heading of -90 (real capture vb_BoomerangMonkey_500: yaw 180
-            // and 12 degrees more every step, the one it is made in included: its pictures 7 to 120 are a step ahead of `age`).
+            // and 12 degrees more every step, the one it is made in included: its pictures 7 to 120 are a step ahead of `age`; `orbit_turns`).
             for t in 0..game.towers.len() {
                 let Some(orbit) = game.tier(t).and_then(|tier| tier.orbit.clone()) else { continue };
                 let Some(disp) = orbit.display.as_ref().and_then(|g| proj_index.get(g)).and_then(|n| proj_displays.get(n)) else {
                     continue;
                 };
                 let Some(st) = game.towers[t].orbit.as_ref() else { continue };
-                let spin = -std::f32::consts::FRAC_PI_2 + (orbit.spin * (1.0 / 60.0) * (st.age + 1) as f32).to_radians();
+                let spin = -std::f32::consts::FRAC_PI_2 + (orbit.spin * (1.0 / 60.0) * game.orbit_turns(&game.towers[t], st) as f32).to_radians();
                 for g in &st.glaives {
                     // (Its sprite hangs 4 above its display, GlaiveLordGlaiveOrbit.prefab; drawn at 10, on the same spot of the screen.)
                     let (x, z) = (g[0], g[1] - (10.0 - 4.0) / tan60);
                     match disp {
                         ProjDisplay::Sprite { tex, w, h, pivot } => render3d::flat_sprite(tex, x, 10.0, z, *w, *h, *pivot, [spin.cos(), spin.sin()]),
                         ProjDisplay::Mesh(m) => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - spin, &mut scratch),
-                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, 1.0, spin, st.age as f32 / FPS, 0, true, None),
+                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, 1.0, spin, st.age as f32 / FPS, 0, None, None),
                     }
                 }
             }
@@ -8698,6 +9122,7 @@ const VINE_END_FRAMES: i32 = 23;
             // (Sprites drawn later, such as the HUD's previews, face the stock way.)
             if mod_pose.is_some() { render3d::set_mod_view(None); }
             mod_shaders::end_world();
+            fx::set_own_alpha(false);
             if let (true, Some((rt, _, _))) = (scaled, view_rt.as_ref()) {
                 if !(post && mod_shaders::draw_post(&rt.texture, vw, vh)) {
                     match night {
@@ -8791,11 +9216,14 @@ const VINE_END_FRAMES: i32 = 23;
             game.cash_pops.clear();
             game.hit_texts.clear();
             game.upgrade_fx.clear();
+            game.spell_fx.clear();
             game.place_fx.clear();
             game.hit_fx.clear();
             game.muzzle_fx.clear();
             game.shot_fx.clear();
             game.line_shows.clear();
+            game.line_tips.clear();
+            game.ability_fx.clear();
             game.eject_shots.clear();
             game.text_fx.clear();
             // Map.
@@ -9834,7 +10262,8 @@ const VINE_END_FRAMES: i32 = 23;
             if let Ok(v) = std::env::var("RRBTD6_CORVUS_CAST") {
                 if let Some(t) = game.towers.iter().position(|tw| tw.sub.is_none() && game.tower_defs[tw.def].0 == "Corvus") {
                     for (k, item) in v.split(',').enumerate() {
-                        let (id, at) = item.split_once('@').map_or((item, 0), |(a, b)| (a, b.parse().unwrap_or(0)));
+                        // (@s<step>: by the simulation's clock, as a recording's.)
+                        let (id, at) = item.split_once('@').map_or((item, 0), |(a, b)| (a, b.strip_prefix('s').map_or_else(|| b.parse().unwrap_or(0), |s| if game.sim_elapsed as u32 >= s.parse().unwrap_or(0) { 0 } else { u32::MAX })));
                         let Ok(id) = id.parse::<u8>() else { continue };
                         if frames >= at && corvus_cast_done & (1 << k) == 0 && game.corvus_cast(t, id) {
                             corvus_cast_done |= 1 << k;
