@@ -980,7 +980,10 @@ pub fn write(root: &Path, save: &Save) -> std::io::Result<()> {
 }
 /// `write` into the slot `key` (a map's, or `CUSTOM_KEY`).
 pub fn write_as(root: &Path, key: &str, save: &Save) -> std::io::Result<()> {
-    crate::save_file::write_json(&file(root, key), save)?;
+    let bytes = serde_json::to_vec(save)?;
+    // (JSON has no infinity: a number that isn't finite makes a save that can't be read, and the last good one would be gone.)
+    parse(&bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+    crate::save_file::write(&file(root, key), &bytes)?;
     set_summary(key, Some(summary_of(save)));
     Ok(())
 }
@@ -1013,8 +1016,12 @@ fn set_summary(map: &str, v: Option<serde_json::Value>) {
 /// The save in slot `map`: Ok(None) when there is none, Err when the file is there but can't be
 /// used. An older format is converted (`upgrade`); nothing here panics on a bad file.
 pub fn open(root: &Path, map: &str) -> Result<Option<Save>, Unreadable> {
-    let Ok(bytes) = std::fs::read(file(root, map)) else { return Ok(None) };
-    parse(&bytes).map(Some)
+    match std::fs::read(file(root, map)) {
+        Ok(bytes) => parse(&bytes).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // (There, but it can't be opened, now or at all: not an empty slot a new game may take.)
+        Err(e) => Err(Unreadable::Damaged(e.to_string())),
+    }
 }
 /// `open`, with an unreadable save counted as none.
 #[cfg(test)]

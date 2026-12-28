@@ -142,6 +142,8 @@ mod fuzz_inputs;
 mod mod_json_examples_tests;
 #[cfg(test)]
 mod save_compat_tests;
+#[cfg(test)]
+mod save_crash_tests;
 mod hud;
 mod particles;
 mod unity_rand;

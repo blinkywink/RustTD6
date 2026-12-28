@@ -64,13 +64,15 @@ pub(crate) struct Profile {
     /// ProfileModel.instaTowers: by base tower id, each tier combination ever collected
     /// (InstaTowerModel; entries are never removed, a used-up one stays at quantity 0).
     pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
+    /// What a newer version saved that this one doesn't know, kept as it is.
+    #[serde(flatten)] pub other:serde_json::Map<String,Value>,
 }
 /// InstaTowerModel: one tier combination of a tower and how many are held.
 #[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),other:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -81,7 +83,9 @@ fn read(path:&Path)->Option<Profile>{serde_json::from_slice(&std::fs::read(path)
 /// local-profile.json is there but can't be read: a copy is kept as local-profile.damaged.json
 /// (the next save replaces the file itself), and the log says what the game went on with.
 fn set_aside(root:&Path,using:&str){
-    let kept=std::fs::copy(root.join("local-profile.json"),root.join("local-profile.damaged.json")).is_ok();
+    let (file,copy)=(root.join("local-profile.json"),root.join("local-profile.damaged.json"));
+    // (Moved, if it can't even be copied.)
+    let kept=std::fs::copy(&file,&copy).is_ok()||std::fs::rename(&file,&copy).is_ok();
     eprintln!("local-profile.json is damaged; using {using}.{}",if kept{" The damaged file is kept as local-profile.damaged.json."}else{""});
 }
 fn load(root:&Path)->Profile {
@@ -169,6 +173,8 @@ pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),Str
 fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
     let file=root.join("local-profile.json");let temporary=root.join("local-profile.tmp");
     let bytes=serde_json::to_vec_pretty(profile)?;
+    // (JSON has no infinity: a number that isn't finite makes a profile that can't be read back.)
+    serde_json::from_slice::<Profile>(&bytes)?;
     let saved=(||{
         {use std::io::Write;let mut output=std::fs::File::create(&temporary)?;output.write_all(&bytes)?;output.sync_all()?;}
         // (Only a readable profile: a damaged file must never replace the good backup, or a crash
@@ -662,6 +668,16 @@ fn preview_of(p:Profile)->Value {
         std::fs::write(root.join("local-profile.json"),b"not json").unwrap();
         assert_eq!(load(&root).name,"Player");
         assert_eq!(std::fs::read(root.join("local-profile.damaged.json")).unwrap(),b"not json");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os="linux")]
+    #[test] fn a_profile_that_cannot_be_opened_is_kept_when_the_next_one_is_saved(){
+        let root=folder("locked");
+        std::fs::write(root.join("local-profile.backup.json"),serde_json::to_vec(&Profile{name:"Earlier".into(),..Default::default()}).unwrap()).unwrap();
+        crate::save_crash_tests::unreadable(&root.join("local-profile.json"));
+        let p=load(&root);assert_eq!(p.name,"Earlier");
+        save(&root,&p).unwrap();
+        assert!(std::fs::symlink_metadata(root.join("local-profile.damaged.json")).is_ok_and(|m|m.is_symlink()),"the player's file is kept");
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test] fn files_that_are_json_but_not_a_profile_never_panic(){

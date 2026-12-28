@@ -23,6 +23,7 @@ What each upgrade does:
   from a newer format is refused with a message, never read half-way.
 - Profile: trophies become Monkey Money at 7.5 each (once); the starting gift is given once;
   rank, veteran rank and knowledge points are set from the XP once, when rank data is present.
+  Keys a newer version wrote are kept when this one saves the profile.
 - Presets: missing `map` (leave the map) and `mods` (none) default; a preset that doesn't read
   is dropped and the file is copied to its `.damaged` name.
 - Rejoin ticket: a missing `secret` means a new network identity; missing `hosts` means no host
