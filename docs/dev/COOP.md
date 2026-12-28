@@ -343,6 +343,14 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   - With 2 players, the takeover host joins the old one back; with more, the old host joins the
     takeover host.
 
+## Tests over a bad line (no game data)
+
+`coop/src/transport/bad_network.rs` is a made-up network in memory: the real encrypted connections play over it, and
+a seed decides which packets are lost, late, doubled, out of order, cut short or damaged. A player's network can go out and
+come back. `bad_network_tests.rs` plays the room, the start, mods, crashes, leaving and host changes over it with 2, 3 and 4
+players (`cargo test -p rrbtd6-coop bad_network`, under a minute; `RRBTD6_TEST_SEED=7` for other luck). The clocks are real,
+so a seed gives the same luck, not the same run to the millisecond.
+
 ## Room codes and links
 
 - **Host's relay gone mid-match (2026-12-22).** The rejoin ticket keeps the host's direct addresses

@@ -18,8 +18,10 @@ pub struct Options{
     /// Tests: the co-op protocol version this client speaks (another than VERSION plays an older
     /// or newer build).
     #[cfg(test)]pub(crate) protocol:u32,
+    /// Tests: this player's place in a made-up network (bad_network.rs).
+    #[cfg(test)]pub(crate) net:Option<bad_network::Plug>,
 }
-impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),mods_dir:None,force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION}}
+impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),mods_dir:None,force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION,#[cfg(test)]net:None}}
     /// The co-op protocol version this client speaks.
     fn protocol(&self)->u32{
         #[cfg(test)]{self.protocol}
@@ -207,9 +209,14 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
         known.add_endpoint_info(iroh::EndpointAddr::from_parts(invite.endpoint,ticket.direct.iter().filter_map(|a|a.parse().ok()).map(iroh::TransportAddr::Ip)));
         builder=builder.address_lookup(known);
     }
+    #[cfg(test)]
+    if let Some(net)=&options.net{
+        let ticket=if let Role::Rejoin(_,t)|Role::Check(_,t,_)=&role{decode_secret(&t.secret)}else{None};
+        builder=net.join(builder,ticket.map(|b|iroh::SecretKey::from_bytes(&b)));
+    }
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
     #[cfg(test)]
-    tests::LOCAL.add_endpoint_info(endpoint.addr());
+    tests::LOCAL.add_endpoint_info(bad_network::found_at(endpoint.id()).unwrap_or_else(||endpoint.addr()));
     // (A rejoin check has no one to say goodbye to: it stops at once.)
     let grace=!matches!(role,Role::Check(..));
     #[cfg(not(test))]
@@ -993,6 +1000,7 @@ const CHECK_SLOW:Duration=Duration::from_millis(1500);
 /// a dead relay connection is up (iroh pings it every 15 s), and take as long to see it is back.
 async fn host_check(force_relay:bool,own:Endpoint,host:iroh::EndpointAddr)->HostCheck{
     if test_cut(&own,true){tokio::time::sleep(CHECK_RELAY).await;return HostCheck::OwnNetwork;}
+    #[cfg(test)] let id=own.id();
     drop(own);
     let asked=tokio::time::Instant::now();
     // (Before anything heavier: a new endpoint without a network looks up every relay again and again,
@@ -1000,11 +1008,10 @@ async fn host_check(force_relay:bool,own:Endpoint,host:iroh::EndpointAddr)->Host
     #[cfg(not(test))]
     if !relay_answers().await{return HostCheck::OwnNetwork;}
     let Ok(builder)=endpoint_builder(force_relay)else{return HostCheck::OwnNetwork};
+    #[cfg(test)] let (builder,online)=bad_network::fresh(id,builder);
     let Ok(fresh)=builder.bind().await else{return HostCheck::OwnNetwork};
     #[cfg(not(test))]
     let online=tokio::time::timeout(CHECK_RELAY,fresh.online()).await.is_ok();
-    #[cfg(test)]
-    let online=true;
     let within=if asked.elapsed()>CHECK_SLOW{CHECK_HOST*2}else{CHECK_HOST};
     let result=if !online{HostCheck::OwnNetwork}else{match tokio::time::timeout(within,fresh.connect(host,ALPN)).await{
         Ok(Ok(conn))=>{conn.close(0u32.into(),b"check");HostCheck::Answers},
@@ -1936,6 +1943,10 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(endpoint:Option<&En
 }
 
 #[cfg(test)]
+mod bad_network;
+#[cfg(test)]
+mod bad_network_tests;
+#[cfg(test)]
 mod hardening;
 mod manifests;
 #[cfg(test)]
@@ -1958,24 +1969,24 @@ mod tests{
     pub(super) struct Seat{
         /// Bytes of manifests this seat has downloaded.
         pub(super) downloaded:u64,
-        pub(super) client:Option<Client>,first_host:bool,rejoined:bool,hosting:bool,pub(super) slot:u8,pub(super) loaded:[u8;32],mods:bool,
-        pub(super) frames:u64,digest:[u8;32],pub(super) ticket:Option<Ticket>,pub(super) room:Option<Room>,pub(super) prepared:Option<MatchStart>,pub(super) running:bool,
+        pub(super) client:Option<Client>,pub(super) first_host:bool,rejoined:bool,pub(super) hosting:bool,pub(super) slot:u8,pub(super) loaded:[u8;32],pub(super) mods:bool,
+        pub(super) frames:u64,pub(super) digest:[u8;32],pub(super) ticket:Option<Ticket>,pub(super) room:Option<Room>,pub(super) prepared:Option<MatchStart>,pub(super) running:bool,
         set:bool,ready:bool,pub(super) started:bool,advance:Instant,
-        reconnecting:u32,reconnected:bool,away:Vec<Vec<u8>>,resumed:Option<u64>,took_over:bool,seen:Vec<(u8,u64)>,pub(super) ended:Option<String>,
+        pub(super) reconnecting:u32,pub(super) reconnected:bool,pub(super) away:Vec<Vec<u8>>,resumed:Option<u64>,pub(super) took_over:bool,pub(super) seen:Vec<(u8,u64)>,pub(super) ended:Option<String>,
         /// Loading takes this long (the match's start, and when it came).
         pub(super) slow_load:Option<Duration>,loading:Option<Instant>,
         /// A game gone out of sync: from frame `.0` its acknowledgements carry a wrong digest, until
         /// it has been resynced `.1` times (a desync that a rebuild fixes, or one that comes back).
-        lie:Option<(u64,u32)>,lying:bool,resyncs:Vec<u64>,
+        pub(super) lie:Option<(u64,u32)>,lying:bool,pub(super) resyncs:Vec<u64>,
         /// Advances a hosting seat sends each step (1: one every 25 ms, as the game's clock).
-        burst:u32,
+        pub(super) burst:u32,
         /// Waits for the host's state instead of playing its frames (true: until it comes), the frames
         /// kept meanwhile, and the frames of the states loaded. A host's answer to the request: how many
         /// bytes its state has, and 1 for one that is another game's.
         waits:bool,kept:Vec<Frame>,states:Vec<u64>,state_size:usize,state_wrong:bool,
     }
     impl Seat{
-        fn new(client:Client,first_host:bool)->Self{Self{client:Some(client),first_host,hosting:first_host,..Self::new_empty()}}
+        pub(super) fn new(client:Client,first_host:bool)->Self{Self{client:Some(client),first_host,hosting:first_host,..Self::new_empty()}}
         /// A place with no player: it does nothing.
         fn new_empty()->Self{
             let first_host=false;
@@ -1983,14 +1994,17 @@ mod tests{
                 set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None,
                 lie:None,lying:false,resyncs:Vec::new(),downloaded:0,burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
         }
+        /// The host set the room up and readied by hand.
+        pub(super) fn ready(&mut self){self.set=true;self.ready=true;}
         /// The process dies: no goodbye.
         pub(super) fn client_gone(&mut self){self.client.take().unwrap().suspend();}
         pub(super) fn room(&self)->Option<&Room>{self.room.as_ref()}
         pub(super) fn frames(&self)->u64{self.frames}
         pub(super) fn ended(&self)->Option<&str>{self.ended.as_deref()}
         pub(super) fn join_with(invite:&str,name:&str,mods:std::path::PathBuf)->Self{let mut o=options(name);o.mods_dir=Some(mods);Self::new(Client::join(o,Invite::parse(invite).unwrap()),false)}
-        pub(super) fn host()->(Self,String){
-            let seat=Self::new(Client::host(options("Host"),Settings::default()),true);
+        pub(super) fn host()->(Self,String){Self::host_as(options("Host"))}
+        pub(super) fn host_as(options:Options)->(Self,String){
+            let seat=Self::new(Client::host(options,Settings::default()),true);
             let end=Instant::now()+Duration::from_secs(20);
             loop{
                 for event in seat.client.as_ref().unwrap().poll().collect::<Vec<_>>(){
@@ -2001,7 +2015,8 @@ mod tests{
             }
         }
         pub(super) fn join(invite:&str,name:&str)->Self{Self::new(Client::join(options(name),Invite::parse(invite).unwrap()),false)}
-        pub(super) fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
+        pub(super) fn rejoin(ticket:Ticket,name:&str)->Self{Self::rejoin_as(ticket,options(name))}
+        pub(super) fn rejoin_as(ticket:Ticket,options:Options)->Self{let mut seat=Self::new(Client::rejoin(options,ticket).unwrap(),false);seat.rejoined=true;seat}
         pub(super) fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
         /// The digest acknowledged: the real one, or a wrong one while out of sync.
         fn acked(&self)->[u8;32]{let mut d=self.digest;if self.lying{d[0]^=0xff;}d}
@@ -2736,7 +2751,7 @@ mod tests{
         assert!(seats[1].ended.is_none());
     }
 
-    fn same_frames(seats:&mut [Seat]){
+    pub(super) fn same_frames(seats:&mut [Seat]){
         for seat in seats.iter_mut(){seat.hosting=false;}
         let players=seats.len();
         let mut last=(0,Instant::now());
