@@ -54,7 +54,9 @@ mod tests {
     /// place to go to (lists and panels, where a click beside them closes them; a closure's own argument; no node at all).
     /// "=": the game's own files have it as a button, toggle, dropdown or slider, which the hand finds by itself. That was
     /// not checked here: those files aren't in the repository.
-    const SAME: [(&str, &str, &str); 98] = [
+    const SAME: [(&str, &str, &str); 101] = [
+        ("map_clicks.rs", "p", ""),
+        ("map_clicks.rs", "p: [f32; 2]", ""),
         ("boss_screen.rs", "{p}", ""),
         ("challenge_editor.rs", "Content", ""),
         ("challenge_editor.rs", "ExcludedBg", ""),
@@ -97,6 +99,7 @@ mod tests {
         ("hud.rs", "PauseButton", ""),
         ("hud.rs", "PreviousUpgrade", ""),
         ("hud.rs", "{g}", ""),
+        ("hero_in_game.rs", "card", "="),
         ("insta_collection.rs", "Button", "="),
         ("insta_collection.rs", "p", ""),
         ("insta_collection.rs", "toggle", "CollectionViewToggle"),

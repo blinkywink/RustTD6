@@ -475,6 +475,12 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - renderer/src/uitree.rs:360
 - renderer/src/game/geraldo.rs:212
 
+## Co-op: server data we don't have
+
+Boss health grows with the players in a co-op match (`BossSettings.coopHealthMultipliers[players]`,
+read in LoadGame). The values come from Ninja Kiwi's server settings, not the game's files, so our
+bosses keep their one-player health (docs/dev/research/coop-differences.md).
+
 ## INFERRED notes
 
 - renderer/src/game.rs:9

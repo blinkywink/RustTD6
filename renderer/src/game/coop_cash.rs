@@ -12,16 +12,26 @@ impl Game{
             self.coop_wallets=Some(Wallets::new_double(self.cash as f32,players,self.coop_double)?);self.coop_restore_cash();
         }Ok(())
     }
+    /// A co-op match's starting cash grows with its players before it is split: LoadGame adds the mod
+    /// CoopStandardCash<N> / CoopDeflationCash<N> (modes.json: StartingCashModModel changeBase 1100 /
+    /// 1500 / 1800, Deflation 24000 / 25500 / 28000). Knowledge's cash and Half Cash stay on it. A cash
+    /// that rules or a mod chose is left as it is.
+    pub(crate) fn coop_start_cash(&mut self,players:usize){
+        let Some((deflation,mult))=self.coop_stock_cash.take()else{return};
+        if !(2..=4).contains(&players){return}
+        let(one,more)=if deflation{(20000.0,[24000.0,25500.0,28000.0])}else{(650.0,[1100.0,1500.0,1800.0])};
+        self.cash+=(more[players-2]-one)*mult;
+    }
     /// How many started the match: the same on every player's machine, kept through leaving,
     /// rejoining and a loaded state (what a mod's difficulty for more players goes by).
     pub fn match_players(&self)->u8{self.match_players}
     pub(super) fn coop_save_actor(&mut self){
-        if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor{let i=s as usize;w.balances[i]=self.cash;w.debts[i]=self.debt;w.repayment[i]=self.debt_rate;}}
+        if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor{let i=s as usize;w.balances[i]=self.cash;w.debts[i]=self.debt;}}
     }
     pub(crate) fn coop_restore_cash(&mut self){
         if let Some(w)=&self.coop_wallets{
-            if let Some(s)=w.actor{let i=s as usize;self.cash=w.balances[i];self.debt=w.debts[i];self.debt_rate=w.repayment[i];}
-            else{self.cash=w.total();self.debt=w.debt();self.debt_rate=0.0;}
+            if let Some(s)=w.actor{let i=s as usize;self.cash=w.balances[i];self.debt=w.debts[i];}
+            else{self.cash=w.total();self.debt=w.debt();}
         }
     }
     pub(crate) fn coop_project_cash(&mut self,slot:u8){self.coop_view=Some(slot);if let Some(w)=&self.coop_wallets{self.cash=w.balances[slot as usize];self.free_towers=self.coop_free[slot as usize%4].clone();self.sim_discounts=self.coop_discounts[slot as usize%4].clone();}}
@@ -187,9 +197,21 @@ impl Game{
     pub(super) fn earn_for(&mut self,owner:u64,amount:f64){
         if self.coop_wallets.is_some(){self.coop_credit(Some(owner),amount);}else{self.earn(amount);}
     }
+    /// Simulation.AddCash of `amount` as it is to tower `id`'s player: no mode multiplier, the
+    /// player's loan takes its share (P-LOANLIST, `earn`).
+    pub(super) fn add_cash_for(&mut self,id:u64,amount:f64){
+        if self.coop_wallets.is_none(){self.add_cash(amount);return;}
+        self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
+        if let Some(w)=&mut self.coop_wallets{if let Some(s)=slot{w.credit(s,amount);}else{w.shared(amount);}}
+        self.coop_restore_cash();
+    }
+    /// ImfLoan.HasImfLoanDebt (VERIFIED-DECOMP 58.2 @0x181169ec0): a loan tower `id` made is still owed.
+    pub(super) fn owes_loan(&self,id:u64)->bool{
+        self.coop_wallets.as_ref().map_or(&self.loans,|w|&w.loans).iter().any(|l|l.tower==id)
+    }
     pub(super) fn coop_loan(&mut self,id:u64,amount:f64,repayment:f64){
         self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
-        if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,amount,repayment);}self.coop_restore_cash();
+        if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,id,amount,repayment);}self.coop_restore_cash();
     }
     /// P-SALVAGE: an uncollected pickup's share as it goes (f32: salvage x the cash), no lives draw.
     pub(super) fn collect_salvage(&mut self,pr:&Projectile,salvage:f32){
@@ -236,6 +258,22 @@ impl Game{
         g.coop_init_cash(vec![0,1]).unwrap();let both=g.coop_digest();assert_eq!(g.match_players(),2);
         assert!(g.coop_wallets.as_mut().unwrap().remove(1));g.coop_init_cash(vec![0]).unwrap();
         assert_eq!(g.match_players(),2);assert_ne!(g.coop_digest(),both);
+    }
+    #[test]
+    fn a_coop_match_starts_with_the_games_total_for_its_players(){
+        for (players,total) in [(1,650.0),(2,1100.0),(3,1500.0),(4,1800.0)]{
+            let mut g=tests_support::game();g.cash=650.0;g.coop_stock_cash=Some((false,1.0));
+            g.coop_start_cash(players);assert_eq!(g.cash,total);
+            // Once: a second call (a state already prepared) adds nothing.
+            g.coop_start_cash(players);assert_eq!(g.cash,total);
+        }
+        // An odd total splits as DistributeCash does (the first players one more).
+        let mut g=tests_support::game();g.cash=650.0;g.coop_stock_cash=Some((false,1.0));g.coop_start_cash(3);g.cash+=2.0;g.coop_init_cash(vec![0,1,2]).unwrap();
+        assert_eq!(g.coop_wallets.as_ref().unwrap().balances[..3],[501.0,501.0,500.0]);
+        // Half Cash, Deflation; a cash chosen by rules or a mod (no stock mark) stays.
+        let mut g=tests_support::game();g.cash=325.0;g.coop_stock_cash=Some((false,0.5));g.coop_start_cash(2);assert_eq!(g.cash,550.0);
+        g.cash=20000.0;g.coop_stock_cash=Some((true,1.0));g.coop_start_cash(4);assert_eq!(g.cash,28000.0);
+        g.cash=2000.0;g.coop_stock_cash=None;g.coop_start_cash(4);assert_eq!(g.cash,2000.0);
     }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn income_and_loans_stay_with_the_producer_after_sale(){
         let mut g=tests_support::game();g.cash=650.0;g.coop_init_cash(vec![0,1]).unwrap();

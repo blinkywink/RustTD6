@@ -444,7 +444,7 @@ impl Crowd {
         let (health, cash) = (number(&self.health, "health", 10.0..=5000.0)? / 100.0, number(&self.cash, "cash", 10.0..=5000.0)? / 100.0);
         if health != 1.0 {
             for b in game["bloons"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
-                if b["maxHealth"].as_f64().is_some_and(|h| h > 1.0) && !flag(b, "isBoss") { b["maxHealth"] = json!((b["maxHealth"].as_f64().unwrap_or(1.0) * health).round().clamp(1.0, 2e9) as i64); }
+                if b["maxHealth"].as_f64().is_some_and(|h| h > 1.0) && !flag(b, "isBoss") { b["normalHealth"] = b["maxHealth"].clone(); b["maxHealth"] = json!((b["maxHealth"].as_f64().unwrap_or(1.0) * health).round().clamp(1.0, 2e9) as i64); }
             }
         }
         times(&mut game["start"]["cash"], cash);

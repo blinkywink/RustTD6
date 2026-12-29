@@ -171,8 +171,8 @@ fn a_long_three_player_match_never_diverges(){
         }
         accepted+=res_a.iter().filter(|x|**x).count();placed+=ga.towers.len().saturating_sub(before);
         if ra.digest(&ga)!=rb.digest(&gb){
-            eprintln!("DIVERGE frame {number}: game digest equal {}, owners equal {}, speed {} {}, auto {} {}, frame {} {}",
-                ga.coop_digest()==gb.coop_digest(),ra.owners==rb.owners,ra.speed,rb.speed,ra.auto_start,rb.auto_start,ra.frame,rb.frame);
+            eprintln!("DIVERGE frame {number}: game digest equal {}, owners equal {}, speed {} {}, auto {:?} {:?}, frame {} {}",
+                ga.coop_digest()==gb.coop_digest(),ra.owners==rb.owners,ra.speed,rb.speed,ra.autoplay,rb.autoplay,ra.frame,rb.frame);
             eprintln!("DIVERGE actions {:?}",host_dbg);
             eprintln!("DIVERGE projectile counts {} {}",ga.projectiles.len(),gb.projectiles.len());
             let ua:std::collections::BTreeSet<u64>=ga.projectiles.iter().map(|p|p.uid).collect();let ub:std::collections::BTreeSet<u64>=gb.projectiles.iter().map(|p|p.uid).collect();

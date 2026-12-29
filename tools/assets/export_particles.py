@@ -284,7 +284,9 @@ def system(ps, out_tex, env):
 # fragment code, since a per-vertex byte colour can't carry a factor above 1.)
 # (Lightning, Inferno, Puke, MatrixRune, FireballCore: no texture property the particle material reads, so without their own
 # shader those particles drew nothing: the Skywarden explosion's arcs, picture vis_look_t3_17_155.)
-TRANSLATED = {"Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Graphs/BeamLightMesh", "Lightning", "Inferno",
+# (Dissolve_Particle_*: _Dissolve's noise against the particle's alpha cuts clouds with hard edges in two colours: DanD's
+# transformation, the Druid Paragon's cyclones; a plain texture was a soft haze.)
+TRANSLATED = {"Shader Graphs/Dissolve_Particle_Alpha", "Shader Graphs/Dissolve_Particle_Additive", "Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Graphs/BeamLightMesh", "Lightning", "Inferno",
               "Shader Graphs/Puke", "NinjaKiwi/BTD6/MatrixRune", "Shader Graphs/FireballCore", "NinjaKiwi/BTD6/GodRay",
               # These cut their shape out of the texture's channels between two levels (_AlphaMin.._AlphaMax): drawn as a plain
               # texture the quad's faint alpha showed as a hard-edged box (Gwendolin's Firestorm).
@@ -846,8 +848,9 @@ def export_scene(key):
         return next(c for c in comps(go) if c.object_reader.type.name in ("Transform", "RectTransform"))
 
     def world(tr):
-        """World position / rotation / scale and whether every ancestor is active."""
-        p, r, s, active = [0, 0, 0], [0, 0, 0, 1], [1, 1, 1], True
+        """World position / rotation / scale, whether every ancestor is active (but for the objects map events
+        switch, `toggled_gos`) and which of those it is under."""
+        p, r, s, active, below = [0, 0, 0], [0, 0, 0, 1], [1, 1, 1], True, []
         chain = []
         t = tr
         while t is not None:
@@ -862,11 +865,36 @@ def export_scene(key):
             p = [p[i] + sp[i] for i in range(3)]
             r = qmul(r, lr)
             s = [s[i] * ls[i] for i in range(3)]
-            active = active and bool(t.m_GameObject.read().m_IsActive)
-        return p, r, s, active
+            if t.m_GameObject.path_id in toggled_gos:
+                below.append(t.m_GameObject.path_id)
+            else:
+                active = active and bool(t.m_GameObject.read().m_IsActive)
+        return p, r, s, active, below
 
     def has_ps(go):
         return any(c.object_reader.type.name == "ParticleSystem" for c in comps(go))
+
+    # The objects EnableGameObjectAction switches (its fields: gameObjects, turnOn, turnOff) and the systems
+    # PlayEffectAction plays (particles, delay): map.json's "toggles", "Show" and "Effect" name them by path id.
+    toggled_gos, played = set(), set()
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.lower() not in own or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            t = o.read_typetree()
+        except Exception:
+            continue
+        if all(k in t for k in ("gameObjects", "turnOn", "turnOff")):
+            toggled_gos |= {g["m_PathID"] for g in t["gameObjects"] if not g["m_FileID"]}
+        elif all(k in t for k in ("particles", "delay", "resetToOriginalState")):
+            played |= {o.assets_file.objects[g["m_PathID"]].read_typetree()["m_GameObject"]["m_PathID"]
+                       for g in t["particles"] if g["m_PathID"] and not g["m_FileID"]}
+
+    def awake(go):
+        """Whether it or a system below it plays by itself (Play On Awake)."""
+        if any(c.object_reader.type.name == "ParticleSystem" and c.object_reader.read_typetree().get("playOnAwake", True) for c in comps(go)):
+            return True
+        return any(awake(ch.read().m_GameObject.read()) for ch in transform(go).m_Children)
 
     toggle_tag = tag_id("AmbientMapFxToggle")
 
@@ -896,9 +924,9 @@ def export_scene(key):
                     break
                 f = anc.m_Father
                 anc = f.read() if f and f.path_id else None
-            if not top:
+            if not top and o.path_id not in played:
                 continue
-            p, r, s, active = world(tr)
+            p, r, s, active, below = world(tr)
             if not active:
                 continue
         except Exception as e:
@@ -907,7 +935,10 @@ def export_scene(key):
         name = f"map_{key}_{n}"
         n += 1
         export_root(env, go, name, {"pos": [0, 0, 0], "rot": r, "scale": s}, parts=False)
-        placed.append({"effect": name, "object": go.m_Name, "pos": p, "toggle": toggled(tr)})
+        placed.append({"effect": name, "object": go.m_Name, "pos": p, "toggle": toggled(tr),
+                       **({"under": below} if below else {}), **({"played": o.path_id} if o.path_id in played else {}),
+                       **({} if awake(go) else {"idle": True}),
+                       **({} if top else {"part": True})})
     json.dump(placed, open(os.path.join(OUT, f"map_{key}.json"), "w"), indent=1)
     print(key, "->", len(placed), "ambient effects")
     # A removeable's PlayEffectOnRemoveableSold.effectPrefab (Cracked's RemoveableRockExplosion), as
@@ -919,9 +950,16 @@ def export_scene(key):
             continue
         try:
             t = o.read_typetree()
-            if not all(k in t for k in ("effectPrefab", "useGameObjectPosition", "delay")) or not t["effectPrefab"]["m_PathID"]:
+            # (PlayEffectOnClick.effect too, a prefab's or a scene object's ParticleSystem, instantiated unturned at the
+            # prop: GetInactiveEffect, VERIFIED-DECOMP 58.2 @0x180525340.)
+            if all(k in t for k in ("effect", "clicksBeforeActivate")) and t["effect"]["m_PathID"]:
+                fx = _pptr(o.assets_file, t["effect"])
+                fx = fx and _pptr(fx.assets_file, fx.read_typetree()["m_GameObject"])
+                t = {}
+            elif all(k in t for k in ("effectPrefab", "useGameObjectPosition", "delay")) and t["effectPrefab"]["m_PathID"]:
+                fx = _pptr(o.assets_file, t["effectPrefab"])
+            else:
                 continue
-            fx = _pptr(o.assets_file, t["effectPrefab"])
             if fx is None or fx.type.name != "GameObject":
                 continue
             go = fx.read()
@@ -934,7 +972,7 @@ def export_scene(key):
         except Exception as ex:
             print("skip sold effect", o.path_id, type(ex).__name__, ex)
     if n:
-        print(key, "->", n, "removeable sale effects")
+        print(key, "->", n, "sale and tap effects")
 
 
 def axis_quat(i, deg):
@@ -1881,8 +1919,10 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                         a = anim_node(c.object_reader.read_typetree())
                         a["kind"] = CUSTOM_ANIMS[sc]
                         node.setdefault("anims", []).append(a)
-                    # (Only a standalone effect's: a projectile's or tower's own model plays these itself.)
-                    if parts is True and sc in ("CustomMoveAnimator", "CustomRotationSimple", "CustomSpriteFrameAnimator"):
+                    # (Only a standalone effect's: a projectile's or tower's own model plays these itself. And the pictures of the sprites such an
+                    # effect draws: Ball Lightning's glass ball has eight.)
+                    if parts is True and sc in ("CustomMoveAnimator", "CustomRotationSimple", "CustomSpriteFrameAnimator") or (
+                            parts == "sprites" and name in SPRITE_PROJ_EFFECTS and sc == "CustomSpriteFrameAnimator"):
                         t = c.object_reader.read_typetree()
                         node.setdefault("anims", []).append(move_node(t) if sc == "CustomMoveAnimator" else spin_node(t) if sc == "CustomRotationSimple"
                                                             else frames_node(t, c.object_reader.assets_file.objects, os.path.join(out_dir, "tex")))

@@ -112,6 +112,15 @@ pub fn stop_children() {
     }
 }
 
+/// Ends a setup program and everything it started. The whole tree first: Windows finds a program's children
+/// through it, so with the program itself gone its exporters ran on, kept using memory and wrote files into
+/// the update that was being removed.
+fn stop(child: &mut std::process::Child) {
+    stop_children();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -2106,8 +2115,8 @@ fn btd6_too_old(game: &Path, supported: &str) -> Result<()> {
 
 /// How long setup may go without any output, or without its progress line changing, before it
 /// counts as stuck. The progress line repeats every 5 s while a stage works, so silence means the
-/// process itself hung; an unchanged percentage means a stage stopped moving.
-const SILENT: Duration = Duration::from_secs(3 * 60);
+/// process itself hung (3 minutes ended an update whose programs were only paused, 2026-12-29); an unchanged percentage means a stage stopped moving.
+const SILENT: Duration = Duration::from_secs(10 * 60);
 const UNCHANGED: Duration = Duration::from_secs(30 * 60);
 
 /// Setup's signs of life. Time the computer slept doesn't count: Windows' clock runs on during sleep, so a
@@ -2204,9 +2213,7 @@ fn check(cmd: &mut Command) -> Result<()> {
         }
         if watch.stuck(Instant::now()) {
             say!("No progress for a long time: stopping it.");
-            let _ = child.kill();
-            stop_children();
-            let _ = child.wait();
+            stop(&mut child);
             return Err("Setup got stuck".into());
         }
     }
@@ -2235,6 +2242,26 @@ mod update_tests{
         let state:serde_json::Value=serde_json::from_slice(&fs::read(stage.join("local_extracted/.extract_state.json")).unwrap()).unwrap();
         assert_eq!(state["done"]["game_data"],1);assert!(state["done"]["dedupe"].is_null());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program started by the stopped one kept its file open, and the unfinished update couldn't be removed.
+    #[test]
+    #[cfg(windows)]
+    fn stopping_setup_ends_what_it_started(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-stop-{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let out=dir.join("held.txt");
+        let mut child=Command::new("cmd").args(["/c","cmd /c ping -n 60 127.0.0.1 > held.txt"]).current_dir(&dir).spawn().unwrap();
+        CHILDREN.lock().unwrap().push(child.id());
+        let until=Instant::now()+Duration::from_secs(20);
+        while fs::metadata(&out).map_or(true,|m|m.len()==0)&&Instant::now()<until{std::thread::sleep(Duration::from_millis(100));}
+        assert!(fs::metadata(&out).unwrap().len()>0);
+        stop(&mut child);
+        std::thread::sleep(Duration::from_secs(3));
+        let size=fs::metadata(&out).unwrap().len();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(fs::metadata(&out).unwrap().len(),size,"it still writes");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2840,9 +2867,11 @@ mod update_tests{
         // Eight hours asleep.
         w.tick(at(60+28800));
         assert!(!w.stuck(at(60+28800)));
-        // Awake again and silent: stuck after the usual three minutes in all.
-        for s in 1..=130{w.tick(at(28860+s));}
-        assert!(w.stuck(at(28860+130)));
+        // Awake again and silent: stuck after the usual ten minutes in all, no sooner.
+        for s in 1..=500{w.tick(at(28860+s));}
+        assert!(!w.stuck(at(28860+500)));
+        for s in 501..=560{w.tick(at(28860+s));}
+        assert!(w.stuck(at(28860+560)));
     }
 
     #[test]

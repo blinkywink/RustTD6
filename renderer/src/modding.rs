@@ -16,7 +16,7 @@ pub mod squads;
 pub mod world;
 
 /// The newest mod API; every one from 1 loads.
-pub const API_VERSION:u32=2;
+pub const API_VERSION:u32=3;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
 pub(crate) const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
@@ -394,6 +394,7 @@ impl Manifest {
         // (Each script has its own step budget and its own module instance, so their number is the limit.)
         if m.content.iter().filter(|e|matches!(e,content::Edit::Script{..})).count()>MAX_SCRIPTS{return Err(format!("A mod may have at most {MAX_SCRIPTS} scripts"));}
         for edit in &m.content{edit.validate()?;}
+        if m.api_version<3&&m.content.iter().any(|e|matches!(e,content::Edit::Raise{..})){return Err("raise needs api_version 3".into());}
         let mut m=m;
         let refs=m.setting_refs()?;
         if let Some(name)=refs.iter().find(|r|!m.settings.custom.contains_key(*r)){
@@ -971,7 +972,7 @@ mod tests{
         assert_eq!(Manifest::parse(&serde_json::to_vec(&two).unwrap()).unwrap().api_version,2);
         for key in ["api","id","negative","fractional","too_large","unknown"]{
             let mut m=manifest("practice");
-            match key{"api"=>m["api_version"]=json!(3),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
+            match key{"api"=>m["api_version"]=json!(4),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
                 "fractional"=>m["on_new_sandbox"]["starting_lives"]=json!(1.5),"too_large"=>m["on_new_sandbox"]["starting_cash"]=json!(1e13),_=>m["on_tick"]=json!({})}
             assert!(Manifest::parse(&serde_json::to_vec(&m).unwrap()).is_err(),"{key}");
         }

@@ -97,6 +97,9 @@ const REC_DIAGNOSTICS: &[&str] = &[
 ];
 
 /// One recording: see `compare_recording`.
+#[path = "rec_coop.rs"]
+mod coop_rec;
+
 pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Option<Game> {
     // RRBTD6_REC_DATA: another local_extracted (compare.sh sets it to the folder it runs in, so one
     // shared program can test each session's own data).
@@ -114,6 +117,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // Streamed line by line: a long recording (rounds 1-100+, several GB) never sits in memory whole.
     // A gzipped recording (magic 1f 8b; kept under its .rec name on the Mac to save space) is
     // read through the decoder.
+    let mut coop = coop_rec::Rec::default();
     let reader: std::io::BufReader<Box<dyn std::io::Read>> = {
         use std::io::Read;
         let mut f = std::fs::File::open(path).expect("recording");
@@ -162,6 +166,10 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     let mut start_lives: Option<f64> = None;
     // SimRecorder's `# camo k` (camo priority on) and `# upgrade k path frame`.
     let mut camos: Vec<usize> = Vec::new();
+    let mut bounty: Vec<usize> = Vec::new();
+    // `# set <k> <frame> target <id> True` / `marked 1 True` / `press <buttonId> True` (SimRecorder's
+    // SetSpec): (spec, frame, mode or "press:<buttonId>"; None: the bounty hunter button).
+    let mut sets: Vec<(usize, usize, Option<String>)> = Vec::new();
     // SimRecorder's `# forced k`: InputManager.CreateTowerAt refused tower k, so the recorder made
     // it with TowerManager.CreateTower at (x, y, 0): Position.z 0, no area (probe
     // map_coveredgarden_quincy_l01_r40_az: AC lines, Quincy at z 0, areaPlacedOn -1).
@@ -362,6 +370,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             Some("#") if f.get(1) == Some(&"geraldo") => geraldo_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap())),
             Some("#") if f.get(1) == Some(&"ability_auto") => ability_auto = true,
             Some("#") if f.get(1) == Some(&"seed") => seed = f[2].parse().ok(),
+            Some("#") if f.get(1).is_some_and(|w| w.starts_with("coop") || *w == "send") => coop.header(&f),
+            Some("C") => coop.line(frames.len(), &f),
             Some("#") if f.get(1) == Some(&"save_continue") => save_continue = true,
             Some("#") if f.get(1) == Some(&"save_start_round") => save_start_round = true,
             Some("#") if f.get(1) == Some(&"golden") => golden = true,
@@ -401,6 +411,15 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 end_round = f.iter().position(|x| *x == "endRound").and_then(|i| f.get(i + 1)?.parse().ok());
             }
             Some("#") if f.get(1) == Some(&"camo") => camos.push(f[2].parse().unwrap()),
+            Some("#") if f.get(1) == Some(&"set") && f.len() > 6 && f[6] == "True" => {
+                sets.push((f[2].parse().unwrap(), f[3].parse().unwrap(), match f[4] {
+                    "target" => Some(f[5].to_string()),
+                    "press" => Some(format!("press:{}", f[5])),
+                    "patrol" => Some(format!("patrol:{}", f[5])),
+                    _ => None,
+                }));
+            }
+            Some("#") if f.get(1) == Some(&"marked") => bounty.push(f[2].parse().unwrap()),
             Some("#") if f.get(1) == Some(&"forced") => forced.push(f[2].parse().unwrap()),
             Some("AC") | Some("AZ") if probe_forced.is_none() && f.iter().position(|x| *x == "|").is_some_and(|i| i + 1 < f.len()) => {
                 let i = f.iter().position(|x| *x == "|").unwrap();
@@ -1063,6 +1082,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     if let Some(c) = first_cash.filter(|c| *c > 0.0) {
         g.cash = c;
     }
+    let mut coop_why = coop.start(&mut g, &data, &towers, &placed_of);
     // (P-LEVELATTACKS: the Attacks the levels add, made after every tower's own.)
     let mut level_attacks: Vec<(u64, String)> = Vec::new();
     let mut levelled: Vec<u64> = Vec::new();
@@ -1078,7 +1098,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         let before = g.ability_snapshot(t);
         let had_attacks = g.attack_names(t);
         // SECTION: hero levels, target settings
+        let old = g.towers[t].tiers[0];
         g.towers[t].tiers[0] = level;
+        g.drone_modes_attached(t, old);
         // (P-ZONELATEPOP's order: as the level-up in play. cov_pair_052: Churchill's machine gun is newer than the Ice Monkey's zone.)
         g.note_attacks_made(t, &had_attacks);
         g.towers[t].xp = xp;
@@ -1151,12 +1173,15 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         if camos.contains(&k) {
             g.towers[t].camo_prio = true;
         }
+        if bounty.contains(&k) {
+            g.towers[t].marked_prio = true;
+        }
         if flips.contains(&k) {
             g.towers[t].flip = true;
         }
     };
     {
-        let mut ks: Vec<usize> = targets.iter().map(|x| x.0).chain(points.iter().map(|x| x.0)).chain(camos.iter().copied()).chain(flips.iter().copied()).collect();
+        let mut ks: Vec<usize> = targets.iter().map(|x| x.0).chain(points.iter().map(|x| x.0)).chain(camos.iter().copied()).chain(bounty.iter().copied()).chain(flips.iter().copied()).collect();
         ks.sort_unstable();
         ks.dedup();
         // P-SPECSETTINGS (harness): SimRecorder applies spec k's target/camo/flip/point to spec k's own
@@ -1369,7 +1394,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         for &(k, at) in &late {
             // (A checked placement the game refused: "# refused k", no tower.)
             if at == fi && !refused.contains(&k) {
-                place_tower(&mut g, k);
+                coop.place(&mut g, k, |g| place_tower(g, k));
                 let n = g.towers.iter().filter(|t| t.sub.is_none()).count();
                 if numbered {
                     // (Listed from the frame before the one it's written for: exam_a_014's Alchemist, 97064. Placed before that frame's step, so
@@ -1406,6 +1431,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                     }
                     continue;
                 };
+                coop.act(&mut g, t);
                 let cash = g.cash;
                 // P-RECSAMEFRAME (harness): the recorder tells a refused upgrade by the tower's model a frame later, so of several
                 // bought for one tower in the same frame, one there was no cash for is written as done when another goes
@@ -1452,6 +1478,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                         eprintln!("    upgrade tower {k} path {path} at frame {fi}: written as refused, bought {bought}");
                     }
                     if !bought {
+                        g.coop_end_actor();
                         continue;
                     }
                 }
@@ -1489,6 +1516,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 // cash: recording village_002_std's discounted Dart upgrades).
                 paid += 1e12 - g.cash;
                 g.cash = cash - (1e12 - g.cash);
+                g.coop_end_actor();
                 if verbose {
                     eprintln!("    upgrade tower {k} path {path} at frame {fi}: {ok}, tiers {:?}, paragon {:?}", g.towers[t].tiers, g.towers[t].paragon.as_ref().map(|p| p.0));
                 }
@@ -1519,6 +1547,30 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
         }
+        coop.sends(&mut g, fi);
+        for (k, _, mode) in sets.iter().filter(|x| x.1 == fi) {
+            let Some(t) = placed_id.get(*k).copied().flatten().and_then(|id| g.towers.iter().position(|t| t.id == id)) else { continue };
+            match mode {
+                Some(m) if m.starts_with("press:") => match &m[6..] {
+                    "Deposit" => g.bank_deposit(t),
+                    "DrainingBeamToggle" => g.queued_themes.push((g.towers[t].id, None)),
+                    "ToggleAbility" => _ = g.toggle_ability(t),
+                    "PursuitOn" | "PursuitOff" => _ = g.rosalia_pursuit(t, &m[6..] == "PursuitOn"),
+                    "UseLeftHand" | "UseRightHand" if g.has_weapon_swap(t) => _ = g.swap_weapon(t, &m[6..] == "UseLeftHand"),
+                    other => panic!("button {other}"),
+                },
+                // (Two points "x1,y1;x2,y2", y up in the game.)
+                Some(m) if m.starts_with("patrol:") => {
+                    let v: Vec<f32> = m[7..].split([',', ';']).map(|x| x.parse().unwrap()).collect();
+                    g.set_patrol(t, [[v[0], -v[1]], [v[2], -v[3]]]);
+                }
+                Some(m) => g.set_target(t, TargetMode::parse(m).unwrap_or_else(|| panic!("target {m}"))),
+                None => {
+                    let on = !g.towers[t].marked_prio;
+                    g.set_marked_prio(t, on);
+                }
+            }
+        }
         for &(k, at) in &sells_in {
             if at == fi {
                 let t = if numbered {
@@ -1533,7 +1585,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 // which hides the sell button; recording beast_merge_003_sold sells in CHIMPS.)
                 if let Some(t) = t {
                     let ns = std::mem::replace(&mut g.no_sell, false);
+                    coop.act(&mut g, t);
                     g.sell(t);
+                    g.coop_end_actor();
                     g.no_sell = ns;
                 }
                 if verbose {
@@ -1966,7 +2020,12 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             let points = tability_points.iter().find(|x| x.0 == *k && x.1 == *model && x.2 == *at).map(|x| &x.3[..]);
             // (P-TOWERNUMBERS: its place among our towers.)
             let k = &numbered.then(|| td_tower(&g, &td_lists, &td_ids, *k, *at)).flatten().map_or(*k, |t| g.towers[..t].iter().filter(|x| x.sub.is_none()).count());
+            let own = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(*k).map(|(i, _)| i);
+            if let Some(t) = own {
+                coop.act(&mut g, t);
+            }
             let done = tower_ability(&mut g, *k, model, *force, points);
+            g.coop_end_actor();
             if verbose {
                 eprintln!("    tower ability {model} of tower {k} at frame {fi}: {done:?}");
             }
@@ -2106,7 +2165,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             g.preset_target = first_w.iter().find(|x| x.1 > fi && x.1 <= fi + 10).map(|x| x.2);
             // Ability.Activate(true) neither needs nor starts the cooldown (VERIFIED-DISASM
             // @0x180df7e20: IsReady(true), cooldown set only when false): keep what each had.
-            let saved: Vec<_> = g.towers.iter().map(|tw| tw.ability_cd.clone()).collect();
+            // (Nor does it take a stored charge: P-ABILITYCHARGES, recording powers_pro/pro_beacon_path0 rt 1000.)
+            let saved: Vec<_> = g.towers.iter().map(|tw| (tw.ability_cd.clone(), tw.ability_charges)).collect();
             for tw in &mut g.towers {
                 tw.ability_cd.clear();
             }
@@ -2153,7 +2213,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             }
             let used: Vec<Vec<String>> = g.towers.iter().map(|tw| tw.ability_cd.iter().filter(|(_, v)| **v > 0.0).map(|(k, _)| k.clone()).collect()).collect();
             for (tw, cd) in g.towers.iter_mut().zip(saved) {
-                tw.ability_cd = cd;
+                (tw.ability_cd, tw.ability_charges) = cd;
             }
             // (P-ICEFRAGLATE.)
             g.ice_frag_late();
@@ -2314,6 +2374,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             if let Some(c) = st.0.filter(|c| *c != g.cash) {
                 why.push(format!("cash game {c} clone {}", g.cash));
             }
+            why.extend(coop_why.take());
+            why.extend(coop.differs(&mut g, fi));
             if let Some(l) = st.1.filter(|l| *l != g.lives) {
                 why.push(format!("lives game {l} clone {}", g.lives));
             }
@@ -2597,13 +2659,13 @@ fn tower_ability(g: &mut Game, k: usize, model: &str, force: bool, points: Optio
     let Some(name) = by_model.or_else(|| abs.iter().map(|a| &a.0).find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
         return Err(abs.into_iter().map(|a| a.0).collect());
     };
-    let saved = g.towers[t].ability_cd.clone();
+    let saved = (g.towers[t].ability_cd.clone(), g.towers[t].ability_charges);
     if force {
         g.towers[t].ability_cd.remove(&name);
     }
     let ok = g.ability_on_tower_plain(t, &name);
     if force {
-        g.towers[t].ability_cd = saved;
+        (g.towers[t].ability_cd, g.towers[t].ability_charges) = saved;
     }
     // (SetAbilityCustomInputData is queued, the recorder's Activate isn't: the activation still has the
     // points before these. Recording visual/vis_carpet rt 592: the bombs fall along the default line.)

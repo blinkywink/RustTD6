@@ -231,6 +231,21 @@ match takes minutes (soak match x4b on the PC, no drawing: 60 frames/s at first,
   A refused, damaged, late or missing state leaves the replay going. Every player still has every frame,
   for a host takeover.
 
+## Autoplay
+
+NetworkedUnityToSimulation::SetAutoplay_Impl @0x1807f4690: each peer has its own switch. A press sets the
+presser's and then the simulation's flag to the OR of the switches of the peers that are not disconnected
+(CoopPlayerInfo.IsDisconnected). So when players disagree, rounds start by themselves while any one of
+them has it on, and the pause menu shows each player their own switch.
+
+Ours (protocol 43): `Replica::autoplay` per player, set by their AutoStart in the frame stream;
+`autoplay_on` ORs them over the players still in the match and not in `away`. Who is disconnected goes
+into the same stream (Action::Away, sent by the first connected player, checked by the host), so every
+game changes on the same frame and both are in the state hash. Nothing can flicker: what a match does is
+a function of the frames, and no game answers another's switch with one of its own.
+
+Speed (SetFastForward_Impl @0x1807f4950) stays one value for all: the last press in the frame order.
+
 ## Dropping out and rejoining
 
 As the game (NetworkedUnityToSimulation.OnOtherPlayerLeft / OnOtherPlayerRejoined): a guest whose

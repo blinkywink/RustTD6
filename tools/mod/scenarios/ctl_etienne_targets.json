@@ -1,0 +1,1 @@
+{"name": "ctl_etienne_targets", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "cash": 10000000, "seed": 777123, "quit": true, "towers": [{"id": "Etienne", "x": -2.0, "y": 0.2, "level": 11, "sets": [{"frame": 600, "target": "First"}, {"frame": 1500, "target": "DivideAndConquer"}, {"frame": 2400, "target": "ZoneDefense"}]}]}

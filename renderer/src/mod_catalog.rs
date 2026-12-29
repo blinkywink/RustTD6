@@ -342,7 +342,7 @@ mod tests {
         let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","description":"Line1\nLine2","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;
         let ctrl = good.replace("Line1\\nLine2", "Bad\\u0007Text").replace("\"id\":\"a\"", "\"id\":\"ctrl\"");
         let elsewhere = good.replace("\"id\":\"a\"", "\"id\":\"b\"").replace("https://github.com/", "https://evil.example/");
-        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":3");
+        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":4");
         let two = good.replace("\"id\":\"a\"", "\"id\":\"d\"").replace("\"api_version\":1", "\"api_version\":2");
         let text = format!(r#"{{"index_version":1,"mods":[{good},{ctrl},{elsewhere},{api2},{two}]}}"#);
         let index = parse_index(text.as_bytes()).unwrap();

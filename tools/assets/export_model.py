@@ -710,11 +710,34 @@ def sold_roots(env):
     return roots
 
 
-def created_roots(env):
+STARTED = "ShowObjectOnRoundRemoveableStarted"
+
+
+def switched_roots(env):
+    """The inactive objects a map event's EnableGameObjectAction switches on (Quarry's fossils): shown by map_props.rs."""
+    roots = set()
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            s = o.read_typetree()
+        except Exception:
+            continue
+        if not all(k in s for k in ("gameObjects", "turnOn", "turnOff")) or not s["turnOn"]:
+            continue
+        for g in s["gameObjects"]:
+            if not g["m_FileID"] and g["m_PathID"] in o.assets_file.objects \
+                    and not o.assets_file.objects[g["m_PathID"]].read_typetree().get("m_IsActive", 1):
+                roots.add((o.assets_file.name, g["m_PathID"]))
+    return roots
+
+
+def created_roots(env, classes=("CreateObjectOnRemoveableSold", STARTED)):
     """CreateObjectOnRemoveableSold.obj of every such script in the scene that is inactive there
     (High Finance's BuildingDone<n>: shown `delay` s after the sale, recording
     obstacle_buy_highfinance). Same fields as HideObjectOnRemoveableSold, so told apart by the
-    script's class name."""
+    script's class name. ShowObjectOnRoundRemoveableStarted.obj too (Three Mines Around's miners, shown
+    while an ore vein is being mined)."""
     roots = set()
     for o in env.objects:
         if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
@@ -730,7 +753,7 @@ def created_roots(env):
         except Exception:
             continue
         pid = s["obj"]["m_PathID"]
-        if cls == "CreateObjectOnRemoveableSold" and pid in o.assets_file.objects \
+        if cls in classes and pid in o.assets_file.objects \
                 and not o.assets_file.objects[pid].read_typetree().get("m_IsActive", 1):
             roots.add((o.assets_file.name, pid))
     return roots
@@ -1032,7 +1055,7 @@ def main(env=None):
         # Optional 5th argument "cab:<CAB-name>": only that scene file of a multi-scene bundle.
         only = sys.argv[5][4:].lower() if len(sys.argv) > 5 and sys.argv[5].startswith("cab:") else None
         SOLD_ROOTS.clear()
-        SOLD_ROOTS.update(sold_roots(env) | created_roots(env))
+        SOLD_ROOTS.update(sold_roots(env) | created_roots(env) | switched_roots(env))
         EVENTS.clear()
         EVENTS.update(event_rules(env))
         for o in env.objects:

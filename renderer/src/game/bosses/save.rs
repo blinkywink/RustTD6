@@ -29,6 +29,9 @@ pub struct BossSave {
     /// Bloon.TowerSetImmunity of the other bloons.
     #[serde(default)]
     pub immune: Vec<(usize, u32)>,
+    /// `BossGame::next`, by bloon name.
+    #[serde(default)]
+    pub next: Option<String>,
 }
 
 /// One boss's behaviours. Behaviour indices are into its tier's list in game/bosses.json (the game
@@ -64,6 +67,7 @@ pub struct BossState {
     pub fireballs: Vec<([f32; 2], u64)>,
     pub heat: Option<HeatSave>,
     pub lych: Option<LychSave>,
+    pub diamond: Option<super::super::diamondback::DiamondSave>,
 }
 
 /// OverheatTrigger: heatLevel, heatEffectActive, heatInCooldown, lastAddedHeatAt.
@@ -117,13 +121,14 @@ impl Game {
                 // (The Lych's own InvulnerableMutator comes back with etherealActive.)
                 invulnerable: bg.invulnerable && b.hp >= 1 && !l.ethereal,
                 reflect: bg.reflect.iter().map(|r| (r.0, meta_float((r.1 - rc) as f32 / 60.0))).collect(),
-                armour: bg.armour.iter().filter(|a| a.hp > 0).map(|a| (a.model, a.hp, a.max)).collect(),
+                armour: bg.armour.iter().filter(|a| a.hp > 0 && !bg.diamond.on).map(|a| (a.model, a.hp, a.max)).collect(),
                 immunity: bg.immunity.1,
                 phayze: bg.phayze.on.then(|| (b.camo(&self.defs[b.kind]), bg.phayze.immune)),
                 redirect: bg.redirect_next.as_ref().map_or(bg.redirect, |n| n.0).filter(|r| r.0 == b.id).map(|r| (r.1, r.2, meta_point(r.3))),
                 rocks: bg.rocks.iter().map(|r| (r.0, meta_point(r.2))).collect(),
                 fireballs: bg.fireballs.iter().map(|f| (meta_point(f.0), f.1)).collect(),
                 heat: bg.heat.on.then(|| HeatSave { level: meta_float(bg.heat.level), active: bg.heat.active, cooldown: bg.heat.cooldown, last: bg.heat.last }),
+                diamond: self.diamond_save(),
                 lych: l.on.then(|| LychSave {
                     drain: (l.drain.0, l.drain.2),
                     regrow: (l.regrow.0, l.regrow.2),
@@ -141,14 +146,18 @@ impl Game {
             .collect();
         let mut immune: Vec<(usize, u32)> = bg.set_immune.iter().filter_map(|(&id, &v)| Some((place(id)?, v))).collect();
         immune.sort_unstable();
-        Some(BossSave { times: bg.times, defeated: bg.defeated, penalty: bg.penalty, boss, tombs, immune })
+        let next = bg.next.and_then(|k| self.bloon_name(k).map(str::to_owned));
+        Some(BossSave { times: bg.times, defeated: bg.defeated, penalty: bg.penalty, boss, tombs, immune, next })
     }
 
     /// `ids`: the bloons just made from the save, in its order. The clocks and towers are back already
     /// (MapSaveLoader.LoadMapSaveData @0x1807b46a0: the times first, the bloons after the towers,
     /// Simulation.SetSaveMetaData last). Err: the save names a bloon or a boss this game hasn't.
     pub(crate) fn boss_restore(&mut self, s: &BossSave, ids: &[u64]) -> Result<(), String> {
+        self.wave_boss_install();
+        let next = s.next.as_ref().and_then(|n| self.by_name.get(n).copied());
         let Some(bg) = self.boss_game.as_mut() else { return Ok(()) };
+        bg.next = next;
         bg.times = s.times;
         bg.defeated = s.defeated;
         bg.penalty = s.penalty;
@@ -180,6 +189,9 @@ impl Game {
     /// A save from before P-BOSSSAVE: its bloons only. BossBloonManager.SetSaveMetaData finds the boss
     /// among them; its skulls are the ones its health has passed.
     pub(crate) fn boss_relink(&mut self) {
+        if self.boss_event().is_none() {
+            return;
+        }
         let Some(bg) = self.boss_game.as_ref() else { return };
         let Some((id, hp)) = self.bloons.iter().find(|b| self.bloon_name(b.kind).is_some_and(|n| bg.tiers.contains_key(n))).map(|b| (b.id, b.hp)) else { return };
         if self.boss_restore_current(&BossState::default(), id).is_err() {
@@ -198,13 +210,18 @@ impl Game {
         let j = bloon_idx(&self.bloons, &self.bidx, id).ok_or_else(missing)?;
         let kind = self.bloons[j].kind;
         let name = self.bloon_name(kind).map(str::to_owned).ok_or_else(missing)?;
+        if let (Some(b), Some(bar)) = (self.boss_game.as_mut().filter(|b| b.wave), self.defs[kind].bar.clone()) {
+            (b.family, b.elite) = (bar.family, bar.elite);
+        }
         if !self.boss_game.as_ref().is_some_and(|b| b.tiers.contains_key(&name)) {
             return Err(format!("{name} is no boss of this game"));
         }
         self.boss_displays(kind, &name);
         self.boss_begin(id, &name);
         let rc = self.round_clock;
-        self.bloons[j].spawn_round = u32::MAX;
+        if self.boss_event().is_some() {
+            self.bloons[j].spawn_round = u32::MAX;
+        }
         let bg = self.boss_game.as_mut().ok_or_else(missing)?;
         // (SpawnDeathAnim saves nothing: no entrance again. Recording _save/save_boss_bloonarius
         // moves on from its saved 267.19 in the first frame.)
@@ -266,6 +283,12 @@ impl Game {
             bg.invulnerable |= l.ethereal;
         }
         let overheated = bg.heat.active;
+        // DiamondbackBehavior.LateSetSaveMetaData: its segments, on the core's path. (A save without it
+        // gets the whole snake.)
+        let path = self.bloons[j].path;
+        let start = self.track_ends.get(path as usize).and_then(|e| e.0).unwrap_or(0.0);
+        self.diamond_start(id, path, start, s.diamond.as_ref());
+        let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { return Err(missing()) };
         // GenerateArmourAction.LateSetSaveMetaData (@0x18136f060): the slowMutator again.
         if armoured {
             for m in tier.behaviors.iter().filter(|m| m["type"] == "GenerateArmourActionModel") {

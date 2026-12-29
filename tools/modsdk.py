@@ -610,11 +610,12 @@ class Mod:
         self.manifest["content"].append(edit)
         return self
 
-    def world(self, scale, *, lanes=1, gap=0.0, strays=0, weave=0.0):
+    def world(self, scale, *, lanes=1, gap=0.0, strays=0, weave=0.0, boss_screens=1):
         """Makes every map `scale` times larger (1 to 5) while towers and bloons keep their size, and splits
         each track into `lanes` side by side, `gap` apart. About `strays` bloons of a hundred cut a bend.
-        Each lane wanders up to `weave` to either side."""
-        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap, **({"strays": strays} if strays else {}), **({"weave": weave} if weave else {})))
+        Each lane wanders up to `weave` to either side. `boss_screens=0` (or a mod.setting): bosses' effects
+        that cover the whole map aren't drawn."""
+        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap, **({"strays": strays} if strays else {}), **({"weave": weave} if weave else {}), **({"boss_screens": boss_screens} if boss_screens != 1 else {})))
         return self
 
     def bloon(self, name, base="Red", **patch):

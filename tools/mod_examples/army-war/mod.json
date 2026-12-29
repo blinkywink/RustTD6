@@ -2279,7 +2279,7 @@
           {
             "round": 20,
             "bloon": "Bloonarius1",
-            "health": 0.2,
+            "health": 0.08,
             "speed": 0.25
           },
           {
@@ -2323,7 +2323,10 @@
       "lanes": 7,
       "gap": 6,
       "strays": 7,
-      "weave": 11
+      "weave": 11,
+      "boss_screens": {
+        "$setting": "boss_screens"
+      }
     }
   ],
   "settings": {
@@ -2390,6 +2393,14 @@
       "default": 3,
       "label": "Blimps for each one",
       "description": "Each MOAB-class bloon comes as this many. Fewer are easier to see."
+    },
+    "boss_screens": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 0,
+      "label": "Big boss effects (1 = on)",
+      "description": "Fog, storms and screen layers that cover the whole map when a boss is out."
     }
   },
   "conflicts": [

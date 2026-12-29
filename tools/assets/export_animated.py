@@ -561,7 +561,9 @@ def main():
     # Paragon prefabs keep their Animator on LOD_1 while the clips are relative to the model below
     # it (ParagonGlaiveDominus): by that Animator nothing binds and the model stays in its bind
     # pose. The transform most of the clips' paths hang from is the clips' root.
-    if bound * 2 < total:
+    # (Not when one of its clips binds whole: the Diamondback's entrance, whose other clip is a leftover of the head's model.)
+    whole = RIG and any(hs and all(h in by_hash for h in hs) for hs in ([b["path"] for b in c.bindings if b["typeID"] == 4] for c in clips))
+    if bound * 2 < total and not whole:
         # Each candidate root's hashes once (computing them per binding made big rigs take minutes).
         def matches(tid):
             if not T[tid]["name"]:
@@ -872,6 +874,20 @@ def main():
         # (The overlay groups' own Animators and turning nodes are the rig's: they start as a group is switched on.)
         # (So is one whose clip moves a material, wherever it is: Bloonarius' FogLayer, _CloudBrightness; it starts as its own node comes on.)
         rig_inner = [p for p in inner if "obj" in p and (export_boss_rig.under(T, p["tid"], groups) or any(x[2] in (23, 137) and not x[3] for x in p["clip"].generic_layout))]
+        # (An Animator of several layers inside the model, the Diamondback's own in its death effect: every layer's default state, from the
+        # start; nothing sets its triggers there.)
+        for p in [p for p in inner if "obj" in p and not any(p is x for x in rig_inner)]:
+            an = next(o for c in T[p["tid"]]["go"]["m_Component"] if (o := af.objects.get(c["component"]["m_PathID"])) is not None and o.type.name == "Animator")
+            _, layers, objs = export_boss_rig.controller(em.resolve(af, an.read_typetree()["m_Controller"]))
+            if len(layers) < 2:
+                continue
+            for la in layers:
+                state = la["states"][la["entry"]] if la["states"] else None
+                if state and state["clip"] is not None and objs[state["clip"]] is not None:
+                    o = objs[state["clip"]]
+                    rig_inner.append({**p, "clip": _clips.get(o, Clip), "obj": o, "speed": float(state["speed"])})
+            switched |= export_boss_rig.switched(T, p["by_hash"], [x["clip"] for x in rig_inner if x["tid"] == p["tid"]])
+            inner = [x for x in inner if x is not p]
         inner = [p for p in inner if not any(p is x for x in rig_inner)]
         turning = [t for t in turning if not export_boss_rig.under(T, t["tid"], groups)]
     for tid in order:

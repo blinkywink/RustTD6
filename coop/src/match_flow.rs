@@ -87,6 +87,10 @@ pub enum Action{
     /// After a win everyone here has pressed Freeplay: it doesn't wait for player `slot`, who is disconnected.
     /// (The host sees who is: one that names a player still here goes in the frame naming its sender, which does nothing.)
     FreeplayWithout{slot:u8},
+    /// Player `slot` became disconnected, or is back: their autoplay switch counts only while they are
+    /// connected. (The host sees who is: one that says otherwise goes in the frame naming its sender,
+    /// which does nothing.)
+    Away{slot:u8,away:bool},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -106,6 +110,16 @@ pub enum TowerChange{
     TechManual(bool),
     /// Rosalia's weapon switch (SwapProjectile.OnTsmThemeAction): grenades (true) or the laser.
     SwapWeapon(bool),
+    /// Rosalia's PursuitOn / PursuitOff (RosaliaMovement.OnTsmThemeAction).
+    Pursuit(bool),
+    /// Rosalia jumps to `at` (DeployInput, RosaliaMovement.ApplyCustomInputData).
+    Jump{at:[f32;2]},
+    /// Sniper 0-4-0+: Supply Drop / Ammo Swap (ToggeableAbilityBehavior.OnTsmThemeAction).
+    ToggleAbility,
+    /// The Recharge button (Super Monkey Beacon, Monkey Boost Pro, Energising Totem).
+    Recharge,
+    /// Desperado's bounty hunter toggle (TargetDesperado.OnTsmThemeAction).
+    MarkedPriority(bool),
 }
 /// A mod script's ID as the runtime names it (`<mod id>:<script name>`).
 fn script_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))}
@@ -119,6 +133,7 @@ impl Action{
             Self::Upgrade{path,..}=>*path<3,Self::Target{mode,..}|Self::Tower{change:TowerChange::LeftTarget(mode),..}=>*mode<32,
             Self::Point{at,..}|Self::Pointer{at}|Self::Collect{at}=>point(at),
             Self::Tower{change:TowerChange::MovePet{slot,at},..}=>*slot<2&&point(at),
+            Self::Tower{change:TowerChange::Jump{at},..}=>point(at),
             Self::Tower{change:TowerChange::Merge{slot,..},..}=>*slot<8,
             Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
             Self::AbilityLine{index,from,to,..}=>*index<256&&point(from)&&point(to),
@@ -133,7 +148,7 @@ impl Action{
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
                 &&ModMessage::batch_valid(messages),
-            Self::Remove{slot}|Self::FreeplayWithout{slot}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
+            Self::Remove{slot}|Self::FreeplayWithout{slot}|Self::Away{slot,..}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
@@ -366,6 +381,7 @@ impl Flow{
             // dropping it would leave a gap in this player's sequence, stopping all their inputs.
             let removed=match action{Action::Remove{slot:t} if t!=slot&&self.is_away(t)&&!self.slots_left(t)=>Some(t),_=>None};
             let action=match action{Action::FreeplayWithout{slot:t} if !self.is_away(t)=>Action::FreeplayWithout{slot},a=>a};
+            let action=match action{Action::Away{slot:t,away} if t<MAX_PLAYERS as u8&&away!=(self.is_away(t)||self.catching_up(t))=>Action::Away{slot,away:false},a=>a};
             self.sequences[s]=sequence;self.pending.push(Input{slot,sequence,action});
             if let Some(t)=removed{self.drop_player(t)?;}
         }
@@ -764,6 +780,14 @@ name"));
         assert!(g.set_away(1).is_err(),"the new host can't be away");
         g.drop_player(0).unwrap();
         assert_eq!(g.advance().unwrap().unwrap().actions,vec![Input{slot:0,sequence:2,action:Action::Leave}]);
+    }
+    #[test]fn a_player_is_only_named_disconnected_when_the_host_sees_them_so(){
+        let mut f=running();
+        f.input(0,1,Action::Away{slot:1,away:true}).unwrap();
+        f.set_away(1).unwrap();
+        f.input(0,2,Action::Away{slot:1,away:true}).unwrap();
+        let sent:Vec<_>=f.advance().unwrap().unwrap().actions.into_iter().map(|i|i.action).collect();
+        assert_eq!(sent,vec![Action::Away{slot:0,away:false},Action::Away{slot:1,away:true}]);
     }
     #[test]fn freeplay_goes_without_a_disconnected_player_only(){
         let mut f=running();

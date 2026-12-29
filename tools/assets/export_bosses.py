@@ -1,6 +1,7 @@
 """Every boss tier's stats and behaviours, into local_extracted/game/bosses.json, and their models into
 local_extracted/models/bosses/<prefab>; the minions boss behaviours spawn (Tombstone*, Undead*,
-MiniLych*, DreadRockBloon*) into local_extracted/game/boss_minions.json.
+MiniLych*, DreadRockBloon*) and the Diamondback's head, middle and tail segments and diamond bloons
+into local_extracted/game/boss_minions.json.
 
     python -I export_bosses.py <game install> [--data-only]
 
@@ -11,20 +12,25 @@ names, for the runtime to read. docs/dev/BOSSES.md explains them. Proprietary da
 import json
 import shutil
 import os
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-FAMILIES = ("Bloonarius", "Lych", "Vortex", "Dreadbloon", "Phayze", "Blastapopoulos")
+FAMILIES = ("Bloonarius", "Lych", "Vortex", "Dreadbloon", "Phayze", "Blastapopoulos", "Diamondback")
+# A tier's id: the family, "Elite"?, the tier. (DiamondbackHead1, DiamondbackDiamondBloonElite2... are
+# the Diamondback's segments and bloons, exported with the minions.)
+TIER = re.compile(rf"({'|'.join(FAMILIES)})(Elite)?(\d*)")
+SEGMENTS = ("DiamondbackHead", "DiamondbackMiddle", "DiamondbackTail", "DiamondbackDiamondBloon")
 ROOT = Path("local_extracted")
 OUT = ROOT / "game/bosses.json"
 MINIONS_OUT = ROOT / "game/boss_minions.json"
-MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon")
+MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon") + SEGMENTS
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants"}
 # Version of how a boss model folder is exported (written into its meta.json as "boss_export"); a
 # folder with an older or no version is exported again. 2: boss shaders translated (Phayze, Lych, Vortex).
-BOSS_EXPORT = 5  # 5: material curves (Bloonarius' fog), mirrored parts keep their winding; 4: their own overlays (fire, glue, stuns), nested Animators, turning parts; 3: every boss with its rig (export_boss_rig.py)
+BOSS_EXPORT = 7  # 7: nodes scripts turn in the rig (the Diamondback's propellers and sand); 6: another branch's; 5: material curves (Bloonarius' fog), mirrored parts keep their winding; 4: their own overlays (fire, glue, stuns), nested Animators, turning parts; 3: every boss with its rig (export_boss_rig.py)
 
 
 def current(folder):
@@ -100,13 +106,17 @@ def main():
                              "radius": f.get("radius"), "tags": plain(f.get("tags")) or [],
                              "behaviors": [b for b in plain(f.get("behaviors")) or []
                                            if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
-        if not name.startswith(FAMILIES):
+            if f.get("baseId") == "DiamondBloon":
+                # (No mesh: sprites, in game.json's display and damage_displays.)
+                minions[name].update(model="", damage_models=[])
+        tier = TIER.fullmatch(name)
+        if not tier:
             continue
-        family = next(x for x in FAMILIES if name.startswith(x))
-        rest = name[len(family):]
-        elite = rest.startswith("Elite")
-        bosses[name] = {"family": family, "elite": elite, "tier": int(rest.removeprefix("Elite") or 0),
-                        "model": prefabs.get(f.get("display"), "").removesuffix(".prefab"),
+        family, elite = tier[1], bool(tier[2])
+        # (The Diamondback itself shows nothing (EmptyPrefab): its segments are the snake.)
+        model = prefabs.get(f.get("display"), "").removesuffix(".prefab")
+        bosses[name] = {"family": family, "elite": elite, "tier": int(tier[3] or 0),
+                        "model": "" if model == "EmptyPrefab" else model,
                         "health": f.get("maxHealth"), "speed": f.get("speed"), "radius": f.get("radius"),
                         "behaviors": [b for b in plain(f.get("behaviors")) or []
                                       if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
@@ -121,14 +131,14 @@ def main():
     paths = json.loads((ROOT / "all_container_paths.json").read_text(encoding="utf-8"))
     only = next((a.removeprefix("--only=") for a in sys.argv if a.startswith("--only=")), None)
     jobs = []
-    for boss in sorted(bosses.values(), key=lambda b: b["model"]):
-        if only and only not in boss["model"]:
+    wanted = [(b["model"], b["family"], f"Assets/BossBloons/{b['family']}/Prefabs/{b['model']}.prefab") for b in bosses.values()]
+    for model, family, prefab in sorted(wanted):
+        if not model or only and only not in model:
             continue
-        prefab = f"Assets/BossBloons/{boss['family']}/Prefabs/{boss['model']}.prefab"
         if prefab not in paths:
             print("no prefab", prefab, flush=True)
             continue
-        out = ROOT / "models/bosses" / boss["model"]
+        out = ROOT / "models/bosses" / model
         stale = (out / "meta.json").exists() and not current(out)
         if stale or not (out / "meta.json").exists():
             # (Its bundle by the container index: 58.0 moved some tiers to asset_library.)
@@ -142,7 +152,9 @@ def main():
     for p in paths:
         if "/Bloons/Graphics/Prefabs" in p or "/BossBloons/" in p:
             by_name.setdefault(p.rsplit("/", 1)[-1].removesuffix(".prefab"), p)
-    for name in sorted({n for m in minions.values() for n in [m["model"], *(d["model"] for d in m["damage_models"])] if n}):
+    # (And the whole snakes the Diamondback's entrance and death effects hold: particles.rs draws no skinned mesh, main.rs plays these.)
+    shown = {b["effectModel"]["assetId"] for t in bosses.values() for b in t["behaviors"] if b["type"] in ("BloonSpawnEffectModel", "BloonDeathEffectModel")}
+    for name in sorted(shown | {n for m in minions.values() for n in [m["model"], *(d["model"] for d in m["damage_models"])] if n}):
         if (only and only not in name) or name not in by_name:
             continue
         out = ROOT / "models/extra" / name

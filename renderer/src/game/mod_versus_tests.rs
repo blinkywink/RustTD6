@@ -29,6 +29,8 @@ fn wasm(text: &str) -> Definition {
 /// A two-player co-op game and its replica.
 fn coop(scripts: Vec<Definition>) -> (Game, Replica) {
     let mut g = game_with(scripts);
+    // (These tests count from the cash they gave the game, not the co-op total.)
+    g.coop_stock_cash = None;
     let mut r = Replica::new(vec![0, 1]).unwrap();
     r.prepare(&mut g).unwrap();
     (g, r)
@@ -676,6 +678,8 @@ fn two_players(d: crate::data::GameData, scripts: Vec<Definition>) -> (Game, Rep
     g.freeplay_seed = 1;
     g.mod_runtime = Runtime::new(scripts);
     let mut r = Replica::new(vec![0, 1]).unwrap();
+    // (These tests count from the data's own cash, not the co-op total.)
+    g.coop_stock_cash = None;
     r.prepare(&mut g).unwrap();
     (g, r)
 }

@@ -208,7 +208,6 @@ pub(crate) fn save_seed() -> Vec<u8> {
 /// Saved games: read, converted from older formats, then loaded into a match that plays on.
 fn read_save(bytes: &[u8]) {
     let Ok(save) = crate::saved_games::parse(bytes) else { return };
-    let _ = crate::saved_games::same_game(&save, "fp");
     let mut g = stand_in();
     if crate::saved_games::restore(&mut g, &save).is_ok() {
         for _ in 0..30 {

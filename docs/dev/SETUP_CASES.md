@@ -63,17 +63,23 @@ release's setup, so `tools/old_launcher.py` makes up for part of it (only for an
   48 minutes beside other work, all 10 player files kept, the first match plays. The install went from 15.5 GB to 37.4 GB at
   the peak, because the 0.876 data pack had put 164 developer files (`game/mk`, 11.3 GB) into every install. Packs no longer
   hold them and setup removes them (`REPLAY_DATA` in `tools/data_pack.py`): an install is then about 4 GB.
+- A fresh setup with the final launcher and the real BTD6 (Windows, folder with accents and Japanese letters): 59 minutes
+  beside other work, 14.8 GB at the peak (it asks for 16), 4.3 GB after, the first match plays, no `game/mk`.
+- The next update of that install, one export step newer: 59 minutes, 14.4 GB beside the install at the peak, 10 of 10 player
+  files kept, the first match plays. In the middle the launcher and all its programs were frozen together for 11 minutes, as
+  sleep does, and went on. It began with 6 GB left by an update that had been stopped, which it removed.
+- An update whose programs were frozen while the launcher ran on: given up after 3 minutes (now 10), the old version played.
+  Its exporters outlived it and kept files open (`stop` in `main.rs` now ends the whole tree first; removing retries 20 s).
 - Uninstall from start to end: Windows (the folder, the Apps entry and the uninstaller's own copy are gone, the backup is there;
   also from a shared folder, where the other files stay) and Linux.
 - `test_launcher_bootstrap.py` (the real Python download and packages): Linux.
 - `profile_backup` tests of the game: macOS.
-- Every Windows screen but the crash report's "What's included" and the folder choosers, read once as a picture (35, taken on a
-  hidden desktop from made-up installs). The words changed after that were not looked at again.
+- Every Windows screen but the folder choosers, read once as a picture (36, taken on a
+  hidden desktop from made-up installs). Only the update question's "10 minutes to an hour" was not looked at again.
 
 ## Not tested
 
-- A real extraction with these changes, on any system (queued: a fresh setup, its first match and a second update; 0.876's own
-  launcher updating real data).
-- A real sleep during setup, a real antivirus block, a real full disk on Windows or macOS.
+- A real extraction with these changes on macOS and Linux.
+- A real sleep during setup (above all one that cuts off a download), a real antivirus block, a real full disk on Windows or macOS.
 - macOS: the update and the uninstall. The game there runs from `/Applications/RustTD6.app`.
 - "Uninstall RustTD6" on a real Linux desktop.

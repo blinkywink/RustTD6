@@ -1658,8 +1658,9 @@ impl AnimModel {
             })
         });
         let inner = Inner::load(dir, &meta["parts"], frame_count as usize).map(std::sync::Arc::new);
-        let turns = Turns::load(dir, &meta["parts"], frame_count as usize).map(std::sync::Arc::new);
         let rig = crate::boss_look::Rig::load(dir, &meta["parts"]);
+        // (A boss's rig turns them itself.)
+        let turns = if rig.is_some() { None } else { Turns::load(dir, &meta["parts"], frame_count as usize).map(std::sync::Arc::new) };
         let rig_tex = rig.iter().flat_map(|r| &r.materials).map(|m| m["texture"].as_str().and_then(|t| stage_tex(dir.join(t)))).collect();
         let rig = rig.map(|r| (dir.to_path_buf(), std::sync::Arc::new(r)));
         Some(Staged { rig, rig_tex, shadow, parts, clips, nverts, frames, attach, inner, turns, states, state_flags, timeline })

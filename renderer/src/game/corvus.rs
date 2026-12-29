@@ -1604,7 +1604,7 @@ impl Game {
 
     fn corvus_spell_begin(&mut self, id: u64, m: &CorvusSpell) {
         if let Some(s) = m.sound.as_ref().filter(|s| !s.is_empty()) {
-            self.sound(std::slice::from_ref(s), None);
+            self.start_sound(s, Room::spell(m.id), 0.0);
         }
         match m.id {
             // (@0x1812feeb0)
@@ -1676,6 +1676,9 @@ impl Game {
         // CorvusSpell.OnSpellCastEnded (@0x1812f99a0: the during effects go), CorvusOnSpellEndEffects.DoEffects (@0x1812f8220).
         self.spell_fx.push(super::SpellFx { corvus: id, spell: m.id, tower: id, fx: String::new(), life: 0.0, during: true });
         self.corvus_show(id, m.id, false, [&m.corvus_end_fx, &m.spirit_end_fx], [m.corvus_end_anim, m.spirit_end_anim]);
+        if let Some(s) = &m.end_sound {
+            self.start_sound(s, Room::plain("CorvusSpellSounds", 1), 0.0);
+        }
         match m.id {
             // (@0x1812ff080: EndRecoveryState, the Spirit released.)
             spell::RECOVERY => {

@@ -51,21 +51,25 @@ fn remove(path: &Path) -> io::Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
-    if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    }
+    retried(|| match path.is_dir() {
+        true => fs::remove_dir_all(path),
+        false => fs::remove_file(path),
+    })
 }
 
 /// `fs::rename`, tried for a while on Windows: right after setup wrote a folder, a virus scanner or the
 /// search index still reads files in it, and one open file refuses the rename of the whole folder.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    retried(|| fs::rename(from, to))
+}
+
+/// Removing meets the same open files, and those of a setup program that was stopped a moment ago.
+fn retried(action: impl Fn() -> io::Result<()>) -> io::Result<()> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
-        match fs::rename(from, to) {
-            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
-            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) && std::time::Instant::now() < until => {
+        match action() {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_DIR_NOT_EMPTY
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33 | 145)) && std::time::Instant::now() < until => {
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
             other => return other,

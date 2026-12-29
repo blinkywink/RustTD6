@@ -17,6 +17,7 @@ use std::path::Path;
 const PANEL: &str = "PanelAnim/Panel";
 const CONFIRM: &str = "PanelAnim/Panel/Buttons/Confirm";
 const CANCEL: &str = "PanelAnim/Panel/Buttons/Cancel";
+const EXTRA: &str = "PanelAnim/Panel/TextLayoutGroup/ExtraInfo";
 const TEXT: &str = "PanelAnim/Panel/TextLayoutGroup/Text";
 
 /// What the panel shows: the cost, whether the cash covers it, and the screen point (px) of the
@@ -26,6 +27,8 @@ pub struct Shown {
     pub cost: i32,
     pub afford: bool,
     pub at: Vec2,
+    /// A RoundRemoveable's ExtraInfo: the rounds it takes, what it earns, and whether that runs already.
+    pub rounds: Option<(i32, i32, bool)>,
 }
 
 pub struct RemovablePanel {
@@ -77,6 +80,11 @@ impl RemovablePanel {
         Self { node, runtime, open: None, closing: None, forced: None, clock: 0.0 }
     }
 
+    /// The rounds and reward on the panel, open or closing.
+    pub fn rounds(&self) -> Option<(i32, i32, bool)> {
+        self.open.or(self.closing).and_then(|(w, _)| w.rounds)
+    }
+
     /// The cost on the panel, open or closing (Close keeps the last text).
     pub fn cost(&self) -> Option<i32> {
         self.open.or(self.closing).map(|(w, _)| w.cost)
@@ -95,7 +103,7 @@ impl RemovablePanel {
     }
 
     /// Draws the panel (over the whole HUD) for `want`; a press on its buttons.
-    pub fn draw(&mut self, want: Option<Shown>, label: &str, full: R, ctx: &mut Ctx) -> Option<Press> {
+    pub fn draw(&mut self, want: Option<Shown>, label: &str, extra: (&str, &str), full: R, ctx: &mut Ctx) -> Option<Press> {
         self.clock += if std::env::var_os("RRBTD6_AUTOTEST").is_some() { 1.0 / 60.0 } else { get_frame_time() as f64 };
         let now = self.clock;
         match (want, self.open) {
@@ -128,6 +136,14 @@ impl RemovablePanel {
             self.closing = None;
         }
         node.set_text(TEXT, label);
+        // RemovablePanel.UpdateText (VERIFIED-DECOMP 58.2 @0x180e582b0): a RoundRemoveable shows its rounds left ("RemovesInXRounds")
+        // and "Earns $n"; while it is being removed the cost and the confirm button are gone.
+        let busy = shown.rounds.is_some_and(|r| r.2);
+        node.set_active(EXTRA, shown.rounds.is_some());
+        node.set_active(TEXT, !busy);
+        node.set_active(CONFIRM, !busy);
+        node.set_text(&format!("{EXTRA}/RoundCount"), extra.0);
+        node.set_text(&format!("{EXTRA}/Earns"), extra.1);
         Self::pose(node, &self.runtime, CONFIRM, if shown.afford { "Normal" } else { "Disabled" });
         draw_tree(node, full, ctx);
         if self.open.is_none() {
@@ -137,7 +153,7 @@ impl RemovablePanel {
         if forced == Some(Press::Cancel) || node.clicked(CANCEL) {
             return Some(Press::Cancel);
         }
-        if forced == Some(Press::Confirm) || node.clicked(CONFIRM) {
+        if forced == Some(Press::Confirm) || !busy && node.clicked(CONFIRM) {
             // Not interactable without the cash: the press closes the panel all the same
             // (obstacle_ui_poor: "interactable 0", cash unchanged, the tint off on the next frame).
             return Some(if shown.afford { Press::Confirm } else { Press::Cancel });
