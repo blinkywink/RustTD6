@@ -23,7 +23,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-REPO = "blinkywink/rrbtd6"
+REPO = "blinkywink/RustTD6"
 CONFIG = Path(__file__).with_name("hosted_data.json")
 STATE = "hosted_data_applied.json"
 MANIFEST = "relink_manifest.json"

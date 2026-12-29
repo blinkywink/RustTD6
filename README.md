@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://rusttd6.com">Website</a> ·
-  <a href="https://github.com/blinkywink/rrbtd6/releases/latest">Download</a> ·
+  <a href="https://github.com/blinkywink/RustTD6/releases/latest">Download</a> ·
   <a href="https://rusttd6.com/docs/">Mod API</a> ·
   <a href="docs/README.md">Documentation</a>
 </p>
@@ -39,7 +39,7 @@ has the checklist.
 ## Installing (players)
 
 You need your own copy of Bloons TD 6. Everything else comes from the
-[latest release](https://github.com/blinkywink/rrbtd6/releases/latest):
+[latest release](https://github.com/blinkywink/RustTD6/releases/latest):
 
 - **Windows:** download `RustTD6Setup.exe` and run it. If Windows warns you, choose More info, then Run anyway.
   It installs itself into `%LOCALAPPDATA%\RustTD6`, finds BTD6 (Steam or Epic), reads the art and data from your

@@ -1,5 +1,5 @@
 # A cargo-generate template for a Rust (WebAssembly) mod. From anywhere:
-#   cargo generate --git https://github.com/blinkywink/rrbtd6 tools/modsdk-rs/template --name my-mod
+#   cargo generate --git https://github.com/blinkywink/RustTD6 tools/modsdk-rs/template --name my-mod
 # or from a checkout of the repository:
 #   cargo generate --path tools/modsdk-rs/template --name my-mod
 # The manifest is Cargo.toml.liquid (cargo-generate drops the suffix), so cargo never reads a

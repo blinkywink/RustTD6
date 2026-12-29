@@ -19,4 +19,4 @@ switch it on and start a new match.
 
 - `src/lib.rs`: the hooks. Each is an exported function named after a game event.
 - The mod docs: <https://rusttd6.com/docs/wasm/> (WebAssembly mods) and the
-  [examples](https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples).
+  [examples](https://github.com/blinkywink/RustTD6/tree/main/tools/mod_examples).

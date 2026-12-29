@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 {% if sdk_path == "" -%}
-rtd6-mod = { git = "https://github.com/blinkywink/rrbtd6" }
+rtd6-mod = { git = "https://github.com/blinkywink/RustTD6" }
 {%- else -%}
 rtd6-mod = { path = "{{sdk_path}}" }
 {%- endif %}

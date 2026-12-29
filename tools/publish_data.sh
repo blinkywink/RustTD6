@@ -41,8 +41,8 @@ if [ "${BUILD_ONLY:-}" = 1 ]; then
   echo "BUILD_ONLY: built and tried $(dirname "$OUT")/$NAME; nothing uploaded"
   exit 0
 fi
-gh release view "$TAG" -R blinkywink/rrbtd6 >/dev/null 2>&1 || gh release create "$TAG" "$(dirname "$OUT")/$NAME" \
-  -R blinkywink/rrbtd6 --title "Game data $BTD6 ($TAG)" --notes "RustTD6's game data (numbers, text, layouts; no art) for BTD6 $BTD6. Setup downloads it." --latest=false
+gh release view "$TAG" -R blinkywink/RustTD6 >/dev/null 2>&1 || gh release create "$TAG" "$(dirname "$OUT")/$NAME" \
+  -R blinkywink/RustTD6 --title "Game data $BTD6 ($TAG)" --notes "RustTD6's game data (numbers, text, layouts; no art) for BTD6 $BTD6. Setup downloads it." --latest=false
 TOOLS=$("$PY" -I tools/data_pack.py tools)
 printf '{"tag": "%s", "name": "%s", "sha256": "%s", "btd6": "%s", "tools": "%s"}\n' "$TAG" "$NAME" "$SHA" "$BTD6" "$TOOLS" > tools/hosted_data.json
 cat tools/hosted_data.json

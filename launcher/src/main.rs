@@ -35,7 +35,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const REPO: &str = "blinkywink/rrbtd6";
+const REPO: &str = "blinkywink/RustTD6";
 const PYTHON_VERSION: &str = "3.13.1";
 const APP_VERSION: &str = include_str!("../../VERSION");
 const USER_AGENT: &str = "rrbtd6-launcher";
@@ -2283,7 +2283,7 @@ mod update_tests{
         for error in [
             "\"python\" stopped (exit status: 1): OSError: [Errno 28] No space left on device",
             "\"python.exe\" stopped (exit code: 1): OSError: [WinError 112] There is not enough space on the disk",
-            "https://github.com/blinkywink/rrbtd6/releases/download/v1/rrbtd6-tools.zip: No space left on device",
+            "https://github.com/blinkywink/RustTD6/releases/download/v1/rrbtd6-tools.zip: No space left on device",
             "Disk quota exceeded",
         ]{
             let p=Problem::of(error);
@@ -2488,6 +2488,33 @@ mod update_tests{
         download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap();
         let requests=server.join().unwrap();
         assert!(!requests[0].contains("range:"),"a leftover .part was continued: {}",requests[0]);
+        assert_eq!(fs::read(&to).unwrap(),b"0123456789");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// GitHub answers a renamed repository's old address, and every release file, with a redirect.
+    #[test]
+    fn a_redirect_is_followed_for_the_release_and_for_a_download_that_is_continued(){
+        let moved=|code:&str,to:&str|format!("HTTP/1.1 {code}\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes();
+        let agent=ureq::agent();
+        let body=r#"{"tag_name":"v0.877"}"#;
+        let (url,server)=serve(vec![
+            moved("301 Moved Permanently","/repositories/1/releases/latest"),
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_bytes(),
+        ]);
+        assert_eq!(read_json(agent.get(&url).call().unwrap()).unwrap()["tag_name"],"v0.877");
+        assert!(server.join().unwrap()[1].starts_with("get /repositories/1/releases/latest "));
+        // The file is on another server; cut off, it is asked for again at the first address and continued.
+        let dir=download_dir("redirect");
+        let to=dir.join("tools.zip");
+        let (storage,stored)=serve(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123".to_vec(),
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\n456789".to_vec(),
+        ]);
+        let (url,github)=serve(vec![moved("302 Found",&storage),moved("302 Found",&storage)]);
+        download_with(&agent,&url,&to,Duration::from_millis(1)).unwrap();
+        assert_eq!(github.join().unwrap().len(),2);
+        assert!(stored.join().unwrap()[1].contains("range: bytes=4-"));
         assert_eq!(fs::read(&to).unwrap(),b"0123456789");
         fs::remove_dir_all(dir).unwrap();
     }
