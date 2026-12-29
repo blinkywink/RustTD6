@@ -178,7 +178,7 @@ RESERVED_KEYS = {"Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F
 
 # The mod API versions the game loads (renderer/src/modding.rs API_VERSION is the newest): a manifest
 # with any other api_version, or one that isn't a whole number, is refused when the game loads it.
-API_VERSIONS = (1, 2)
+API_VERSIONS = (1, 2, 3)
 
 
 class Mod:

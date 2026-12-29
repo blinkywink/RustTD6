@@ -20,7 +20,7 @@ class ModSdkTests(unittest.TestCase):
         for good in sdk.API_VERSIONS:
             self.assertEqual(sdk.Mod("ok", "Ok", api_version=good).manifest["api_version"], good)
         # The game refuses these when it loads the manifest; the SDK says so at build time instead.
-        for bad in (0, 3, 99, "2", 2.0, True, None):
+        for bad in (0, sdk.API_VERSIONS[-1] + 1, 99, "2", 2.0, True, None):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 sdk.Mod("ok", "Ok", api_version=bad)
         # The newest version is the game's own (renderer/src/modding.rs).
