@@ -94,8 +94,13 @@ def turners(T, af, order, groups, keyed):
                 continue
             target = em.resolve(af, f["target"]) if isinstance(f.get("target"), dict) else None
             if target is not None and target.type.name == "GameObject":
-                target = next(o for x in target.read_typetree()["m_Component"]
-                              if (o := af.objects.get(x["component"]["m_PathID"])) is not None and o.type.name in ("Transform", "RectTransform"))
+                for x in target.read_typetree()["m_Component"]:
+                    part = af.objects.get(x["component"]["m_PathID"])
+                    if part is not None and part.type.name in ("Transform", "RectTransform"):
+                        target = part
+                        break
+                else:
+                    raise ValueError(f"turn {T[tid]['name']}: its target has no Transform")
             node = tid if simple or target is None else target.path_id
             if node not in T or node in keyed or not f.get("useLocalCoordinates" if simple else "useLocalCoordinateSustem", 1):
                 print(f"  rig: turn {T[tid]['name']}: {'keyed by a clip' if node in keyed else 'world space or outside the prefab'}; left out", flush=True)
