@@ -128,6 +128,15 @@ fn stop_question() -> (&'static str, &'static str) {
     }
 }
 
+/// The small line under the bar.
+fn closing_note() -> &'static str {
+    if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
+        "You can minimise this window. If you close it, the update starts over next time."
+    } else {
+        "You can minimise this window. Closing it pauses setup."
+    }
+}
+
 /// The current stage, in plain words ("Downloading RustTD6").
 pub fn stage(text: &str) {
     crate::log(text);
@@ -854,7 +863,7 @@ mod win {
                 let mut r = Rect { l: pad, t: px(184), r: cw - pad, b: px(206) };
                 text(mem, small_f, TIPS[s.tip % TIPS.len()], &mut r, MUTED, 0x1 | 0x20);
                 let mut r = Rect { l: pad, t: px(214), r: cw - pad, b: px(236) };
-                text(mem, small_f, "You can minimise this window. Closing it pauses setup.", &mut r, 0x00B49A86, 0x1 | 0x20);
+                text(mem, small_f, super::closing_note(), &mut r, 0x00B49A86, 0x1 | 0x20);
             }
             drop(s);
             BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, 0x00CC0020);
@@ -1152,7 +1161,7 @@ mod mq {
                     let tip = TIPS[s.tip % TIPS.len()];
                     let tw = measure_text(tip, f, 14, 1.0).width;
                     text(f, tip, (WIDTH - tw) / 2.0, 198.0, 14, MUTED);
-                    let note = "You can minimise this window. Closing it pauses setup.";
+                    let note = super::closing_note();
                     let nw = measure_text(note, f, 13, 1.0).width;
                     text(f, note, (WIDTH - nw) / 2.0, 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
                 }

@@ -113,19 +113,96 @@ pub fn removal_problem(dir: &Path) -> Option<String> {
     None
 }
 
+/// Whether the top-level `name` in `dir` was made by RustTD6. Common names count only when what's in them is ours.
+fn is_ours(dir: &Path, name: &str) -> bool {
+    let at = dir.join(name);
+    match name {
+        crate::GAME | crate::LAUNCHER | "rrbtd6.json" | "rrbtd6.json.new" | "local_extracted" | ".launcher.lock" | "rusttd6.png" | "BTD6_VERSION"
+            | "mods_btd6_community" | "maps_btd6_community" | "community_challenges" | "python-runtime.zip" | "python.new" => true,
+        "version.json" => std::fs::read_to_string(at).is_ok_and(|t| t.contains("assets_revision") || t.contains("\"build\"")),
+        "setup.log" => std::fs::read(at).is_ok_and(|t| String::from_utf8_lossy(&t).contains("RustTD6 launcher")),
+        "tools" => at.join("extract_all.py").is_file(),
+        "python" => at.join("requirements.installed").is_file(),
+        "update" => at.join("payload").is_dir() || at.join("rollback").is_dir(),
+        "logs" => std::fs::read_dir(at).is_ok_and(|d| d.flatten().all(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("game") || n.starts_with("crash") || n.starts_with("last-")
+        })),
+        "research" => std::fs::read_dir(at).is_ok_and(|d| d.flatten().all(|e| e.file_name() == "dumps")),
+        _ => false,
+    }
+}
+
+/// What stays when `dir` isn't a folder of RustTD6's own (it has another name and holds other things too: the
+/// launcher was put among someone's files): everything but what RustTD6 made. None: the whole folder goes.
+fn other_files(dir: &Path) -> Option<Vec<String>> {
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("RustTD6")) {
+        return None;
+    }
+    let mut others: Vec<String> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !is_ours(dir, n)).collect();
+    others.sort();
+    // (Mods and music alone don't make it someone else's folder.)
+    others.iter().any(|n| !PLAYER_FOLDERS.contains(&n.as_str())).then_some(others)
+}
+
+/// Deletes the install in `dir`: the folder, or only RustTD6's files when it holds `others` (`other_files`).
+/// False when something couldn't be deleted.
+fn remove_install(dir: &Path, others: Option<&[String]>) -> bool {
+    let Some(others) = others else { return std::fs::remove_dir_all(dir).is_ok() || !dir.exists() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return !dir.exists() };
+    let mut all = true;
+    for e in entries.flatten() {
+        if others.iter().any(|o| e.file_name() == o.as_str()) {
+            continue;
+        }
+        let gone = if e.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+        all &= gone.is_ok();
+    }
+    all
+}
+
+/// The last screen's text.
+fn removed_text(dir: &Path, left: bool, others: Option<&[String]>, saved: Option<&Path>) -> String {
+    let mut text = match (left, others) {
+        (true, None) => format!("RustTD6 was removed, but some files couldn't be deleted. You can delete {} yourself.", dir.display()),
+        (true, Some(_)) => format!("RustTD6 was removed, but some of its files in {} couldn't be deleted. You can delete them yourself.", dir.display()),
+        (false, None) => "RustTD6 was removed.".to_string(),
+        (false, Some(_)) => format!("RustTD6 was removed. The other files in {} were left there.", dir.display()),
+    };
+    if let Some(at) = saved {
+        text += &format!("\n\n{}", backup_note(at));
+    }
+    text
+}
+
+/// The first screen's text.
+fn question_text(dir: &Path, others: Option<&[String]>) -> String {
+    let what = match others {
+        None => format!("Everything in {} is deleted, including your RustTD6 profile, saved games, settings, mods and Custom Music.", dir.display()),
+        Some(others) => {
+            let shown = others.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+            let more = others.len().saturating_sub(3);
+            format!("Only RustTD6's own files in {} are deleted, including your RustTD6 profile, saved games and settings. The other files there stay: {shown}{}.",
+                dir.display(), if more > 0 { format!(" and {more} more") } else { String::new() })
+        }
+    };
+    format!("Remove RustTD6 and its downloaded data? Your BTD6 and its saves are not touched.\n\n{what}")
+}
+
 fn same(a: &Path, b: &Path) -> bool {
     let n = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_ascii_lowercase();
     n(a) == n(b)
 }
 
-/// PowerShell that ends every process run from `dir` (the game, a launcher, setup's Python) other
-/// than `me`.
-pub fn cleanup_script(dir: &Path, me: u32) -> String {
-    let q = |s: String| s.replace('\'', "''");
-    let prefix = q(format!("{}\\", dir.display().to_string().trim_end_matches('\\')));
-    format!(
-        "Get-Process | Where-Object {{ $_.Id -ne {me} -and $_.Path -and $_.Path.StartsWith('{prefix}', [StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force -ErrorAction SilentlyContinue"
-    )
+/// PowerShell that ends every process run from `dir` other than `me`: only the game, a launcher and setup's
+/// Python when other things live there too (`shared`).
+pub fn cleanup_script(dir: &Path, me: u32, shared: bool) -> String {
+    let dir = dir.display().to_string();
+    let dir = dir.trim_end_matches('\\');
+    let starts = if shared { vec![format!("{dir}\\{}", crate::GAME), format!("{dir}\\{}", crate::LAUNCHER), format!("{dir}\\python\\")] } else { vec![format!("{dir}\\")] };
+    let ours = starts.iter().map(|s| format!("$_.Path.StartsWith('{}', [StringComparison]::OrdinalIgnoreCase)", s.replace('\'', "''"))).collect::<Vec<_>>().join(" -or ");
+    format!("Get-Process | Where-Object {{ $_.Id -ne {me} -and $_.Path -and ({ours}) }} | Stop-Process -Force -ErrorAction SilentlyContinue")
 }
 
 /// Deletes the RustTD6 shortcuts on the desktop and in the Start menu that start `launcher` (one the player
@@ -199,7 +276,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let target = to.join(e.file_name());
-        if e.file_type()?.is_dir() {
+        if e.path().is_dir() {
             copy_tree(&e.path(), &target)?;
         } else {
             std::fs::copy(e.path(), target)?;
@@ -455,10 +532,9 @@ fn remove_link(dir: &Path) {
 fn confirm(dir: &Path, quiet: bool) -> Result<Option<PathBuf>, i32> {
     let mut keep = true;
     if !quiet {
-        let body = format!("Remove RustTD6 and its downloaded data? Your BTD6 and its saves are not touched.\n\n\
-            Everything in {} is deleted, including your RustTD6 profile, saved games, settings, mods and Custom Music.", dir.display());
+        let body = question_text(dir, other_files(dir).as_deref());
         let (choice, ticked) = crate::ui::ask_checks("Uninstall RustTD6", &body,
-            &[("Keep a backup of all of those in Documents\\RustTD6 Backups", true)], &["Uninstall", "Cancel"]);
+            &[("Keep a backup of these in Documents\\RustTD6 Backups", true)], &["Uninstall", "Cancel"]);
         if choice != 0 {
             crate::ui::close();
             return Err(0);
@@ -470,8 +546,9 @@ fn confirm(dir: &Path, quiet: bool) -> Result<Option<PathBuf>, i32> {
         match backup_root().ok_or_else(|| "no Documents folder".to_string()).and_then(|r| backup(dir, &r).map_err(|e| e.to_string())) {
             Ok(at) => saved = at,
             Err(e) => {
+                crate::log(&format!("Backup: {e}"));
                 let go_on = !quiet && crate::ui::ask("Couldn't back up your profile",
-                    &format!("RustTD6 couldn't copy your profile, saves, settings and mods to Documents\\RustTD6 Backups ({e}).\n\nUninstall anyway, without a backup?"),
+                    &format!("RustTD6 couldn't copy your profile, saves, settings and mods to Documents\\RustTD6 Backups. The disk may be full, or an antivirus program may protect that folder.\n\nUninstall anyway, without a backup? You can also press Cancel and copy {} yourself first.", dir.display()),
                     &["Uninstall anyway", "Cancel"]) == 0;
                 if !go_on {
                     crate::ui::close();
@@ -518,7 +595,7 @@ pub fn uninstall(here: &Path, quiet: bool) -> i32 {
         crate::ui::stage("Removing RustTD6");
     }
     let mut ps = std::process::Command::new("powershell.exe");
-    ps.args(["-NoProfile", "-NonInteractive", "-Command", &cleanup_script(&dir, std::process::id())]);
+    ps.args(["-NoProfile", "-NonInteractive", "-Command", &cleanup_script(&dir, std::process::id(), other_files(&dir).is_some())]);
     crate::hide_console(&mut ps);
     let _ = ps.status();
     remove_shortcuts(&dir.join(crate::LAUNCHER));
@@ -569,18 +646,11 @@ pub fn uninstall(here: &Path, quiet: bool) -> i32 {
     for app in crate::macos_applications_dirs() {
         let _ = std::fs::remove_dir_all(app);
     }
-    let left = std::fs::remove_dir_all(&dir).is_err() && dir.exists();
+    let others = other_files(&dir);
+    let left = !remove_install(&dir, others.as_deref());
     crate::forget_folder();
     if !quiet {
-        let mut text = if left {
-            format!("RustTD6 was removed, but some files couldn't be deleted. You can delete {} yourself.", dir.display())
-        } else {
-            "RustTD6 was removed.".to_string()
-        };
-        if let Some(at) = &saved {
-            text += &format!("\n\n{}", backup_note(at));
-        }
-        crate::ui::ask("RustTD6 uninstalled", &text, &["OK"]);
+        crate::ui::ask("RustTD6 uninstalled", &removed_text(&dir, left, others.as_deref(), saved.as_deref()), &["OK"]);
     }
     i32::from(left)
 }
@@ -594,33 +664,27 @@ pub fn finish(dir: &Path, wait: u32, quiet: bool, backup: Option<&Path>) -> i32 
     }
     let problem = removal_problem(dir);
     let mut left = problem.is_some();
+    // (Named once, before anything is deleted: what stays is told by what else is there.)
+    let others = other_files(dir);
     if problem.is_none() {
         // Just-closed processes can hold files for a moment; read-only files need their flag off.
         for attempt in 0..10 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
-                clear_read_only(dir);
+                clear_read_only(dir, others.as_deref().unwrap_or(&[]));
             }
-            if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            left = !remove_install(dir, others.as_deref());
+            if !left {
                 break;
             }
         }
-        left = dir.exists();
     }
     // The entry goes either way: what's left isn't a working install.
     if win::text(&key_path(), "InstallLocation").is_none_or(|d| same(Path::new(&d), dir)) {
         win::delete(&key_path());
     }
     if !quiet {
-        let mut text = if left {
-            format!("RustTD6 was removed, but some files couldn't be deleted. You can delete {} yourself.", dir.display())
-        } else {
-            "RustTD6 was removed.".to_string()
-        };
-        if let Some(at) = backup {
-            text += &format!("\n\n{}", backup_note(at));
-        }
-        crate::ui::ask("RustTD6 uninstalled", &text, &["OK"]);
+        crate::ui::ask("RustTD6 uninstalled", &removed_text(dir, left, others.as_deref(), backup), &["OK"]);
         crate::ui::close();
     }
     // This copy, once it has ended.
@@ -639,11 +703,14 @@ pub fn finish(_dir: &Path, _wait: u32, _quiet: bool, _backup: Option<&Path>) -> 
 }
 
 #[cfg(windows)]
-fn clear_read_only(dir: &Path) {
+fn clear_read_only(dir: &Path, except: &[String]) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
+        if except.iter().any(|o| e.file_name() == o.as_str()) {
+            continue;
+        }
         if e.file_type().is_ok_and(|t| t.is_dir()) {
-            clear_read_only(&p);
+            clear_read_only(&p, &[]);
         } else if let Ok(m) = e.metadata() {
             let mut perm = m.permissions();
             if perm.readonly() {
@@ -727,6 +794,41 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_folder_keeps_everything_that_is_not_ours() {
+        let d = temp("shared").join("Games");
+        let make = |dir: &Path, names: &[&str]| for f in names {
+            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(f), "x").unwrap();
+        };
+        let ours = [crate::LAUNCHER, crate::GAME, "rrbtd6.json", "local_extracted/game/game.json", "tools/extract_all.py", "python/requirements.installed",
+            "logs/game.log", "research/dumps/a.json", "update/payload/x"];
+        make(&d, &ours);
+        assert_eq!(other_files(&d), None, "only ours: the whole folder goes");
+        make(&d, &["mods/a/mod.json"]);
+        assert_eq!(other_files(&d), None, "ours and the player's mods");
+        let theirs = ["Photos/cat.jpg", "notes.txt", "version.json", "setup.log"];
+        make(&d, &theirs);
+        let others = other_files(&d).unwrap();
+        assert_eq!(others, ["Photos", "mods", "notes.txt", "setup.log", "version.json"]);
+        assert!(question_text(&d, Some(&others)).contains("The other files there stay: Photos, mods, notes.txt and 2 more."));
+        assert!(remove_install(&d, Some(&others)));
+        assert!(theirs.iter().chain(&["mods/a/mod.json"]).all(|f| d.join(f).is_file()));
+        assert!(ours.iter().all(|f| !d.join(f).exists()));
+
+        // Someone else's folders with the same names.
+        make(&d, &[crate::LAUNCHER, "rrbtd6.json", "tools/hammer.txt", "python/my.py", "logs/other.txt", "research/thesis.doc", "update/x"]);
+        let others = other_files(&d).unwrap();
+        assert!(["tools", "python", "logs", "research", "update"].iter().all(|n| others.iter().any(|o| o == n)), "{others:?}");
+
+        // A folder of RustTD6's own name goes whole.
+        let own = d.join("rusttd6");
+        make(&own, &[crate::LAUNCHER, "rrbtd6.json", "notes.txt"]);
+        assert_eq!(other_files(&own), None);
+        assert!(remove_install(&own, None) && !own.exists());
+        std::fs::remove_dir_all(d.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn backup_keeps_profile_settings_mods_and_music() {
         let d = temp("backup");
         let (install, into) = (d.join("RustTD6"), d.join("Backups"));
@@ -753,9 +855,11 @@ mod tests {
 
     #[test]
     fn cleanup_only_touches_this_folder() {
-        let s = cleanup_script(Path::new(r"C:\Bob's Games\RustTD6\"), 42);
+        let s = cleanup_script(Path::new(r"C:\Bob's Games\RustTD6\"), 42, false);
         assert!(s.contains(r"StartsWith('C:\Bob''s Games\RustTD6\'"));
         assert!(s.contains("$_.Id -ne 42"));
+        let s = cleanup_script(Path::new(r"C:\Games"), 42, true);
+        assert!(!s.contains(r"'C:\Games\'") && s.contains(r"'C:\Games\python\'"));
     }
 
     #[test]

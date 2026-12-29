@@ -33,19 +33,44 @@ launcher updating an old install from a made-up release; no game files, no netwo
 | Update while the game is open | asks to close it, before downloading and again before the swap | failed at the end, after the whole extraction: **fixed** (from the next version on: 0.876's launcher can't be changed) |
 | Failed update | the old version stays playable, its space is given back, says why | tested |
 | Uninstall | Windows: Settings > Apps. Linux: right-click the app > Uninstall RustTD6. Mac: `open -a RustTD6 --args --uninstall` | macOS / Linux had none: **fixed**. The backup left out saved games and presets without saying so: **fixed**, and Profile > Restore brings them back |
+| Uninstall from a folder shared with other things (not named RustTD6) | only RustTD6's own files are deleted, and the question names what stays; only RustTD6's programs are closed | everything in it was deleted: **fixed** |
+
+## The first update: 0.876's launcher
+
+Every player's next update is run by the launcher they have, and it can't be changed any more. It does run the *new*
+release's setup, so `tools/old_launcher.py` makes up for part of it (only for an update by a launcher that doesn't set
+`RRBTD6_LAUNCHER_ASKS`).
+
+| What can go wrong | 0.876 alone | Now |
+|---|---|---|
+| The game is open when the update is swapped in | Windows refuses to move the data in use, the whole update is thrown away, the old version starts without a word | setup waits at its end; the window says "Close the game to finish the update". A match saved meanwhile is kept |
+| A virus scanner holds one of the new files | the same | setup waits (up to 2 minutes) until the folder can be moved |
+| Not enough space | asks for 7 GB, needs more; stops halfway, its data stays on the disk until the next start | setup checks the real need first; a failed update's data is deleted at once |
+| The computer falls asleep | counted as stuck after 3 minutes, the update is thrown away | it is kept awake. **Open:** closing a laptop's lid still does it |
+| Any failure while BTD6 is read | the old version starts without a word | a message says why, and that the installed version still works (Windows) |
+| Saved games, XP, presets, favourites | not carried over (only settings, profile, name, `online`) | carried over by setup |
+| BTD6 older than the release needs | the old version starts without a word; only `setup.log` says why | **open**: checked before the new setup runs. Harmless while the release needs 58.2, as 0.876 does |
+| No connection, a blocked or damaged download | the old version starts without a word, asks again next time | **open**, harmless |
 
 ## Tested where (2026-12-28)
 
 - Launcher unit tests: Windows, macOS, Linux.
 - `test_launcher_update.py` (made-up data): Windows and Linux. The update by 0.876's launcher (built from the tag, only its
-  release address changed) and the uninstall: Linux only.
+  release address changed): Linux; on Windows with a small made-up install, with the game open (without our wait the update is
+  lost with "Access is denied", with it the update installs and a match saved meanwhile is kept) and with a failing setup.
+- `test_old_launcher.py`: Windows and Linux.
+- Uninstall from start to end: Windows (the folder, the Apps entry and the uninstaller's own copy are gone, the backup is there;
+  also from a shared folder, where the other files stay) and Linux.
 - `test_launcher_bootstrap.py` (the real Python download and packages): Linux.
 - `profile_backup` tests of the game: macOS.
+- Every Windows screen but the crash report's "What's included" and the folder choosers, read once as a picture (35, taken on a
+  hidden desktop from made-up installs). The words changed after that were not looked at again.
 
 ## Not tested
 
-- A real extraction with these changes, on any system.
-- The windows by eye (their text and buttons are only checked by unit tests and by reading).
+- A real extraction with these changes, on any system (queued: a fresh setup, its first match and a second update; 0.876's own
+  launcher updating real data).
+- How much space an update by 0.876's launcher really needs (`UPDATE_GB` in `tools/old_launcher.py` is an estimate).
 - A real sleep during setup, a real antivirus block, a real full disk on Windows or macOS.
-- The update test on macOS. The game there runs from `/Applications/RustTD6.app`.
-- The Windows uninstall from start to end with these changes, the macOS uninstall, and "Uninstall RustTD6" on a real Linux desktop.
+- macOS: the update and the uninstall. The game there runs from `/Applications/RustTD6.app`.
+- "Uninstall RustTD6" on a real Linux desktop.

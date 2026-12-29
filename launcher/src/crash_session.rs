@@ -281,7 +281,9 @@ pub fn supervise(install: &Path, link: Option<&str>) {
             Err(e) => {
                 crate::log(&format!("Couldn't start {} ({e})", crate::GAME));
                 // The launcher has already ended: without a word here, nothing at all would happen.
-                if !crate::unattended() && crate::ui::ask("RustTD6 couldn't start", not_started(program.is_file()), &["Try again", "Close"]) == 0 {
+                if !crate::unattended() && crate::ui::ask("RustTD6 couldn't start", not_started(program.is_file()),
+                    if program.is_file() { &["Try again", "Close"] } else { &["Close"] }) == 0 && program.is_file()
+                {
                     continue;
                 }
                 crate::ui::close();

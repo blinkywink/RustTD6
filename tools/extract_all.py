@@ -2184,6 +2184,24 @@ def main():
     ap.add_argument("--keep-bundle-cache", action="store_true", help="retain temporary decompressed bundles for exporter development")
     args = ap.parse_args()
     c = Ctx(args.game, args.root)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import old_launcher
+    old = old_launcher.install_being_updated(c.root)
+    if not old:
+        return run_setup(c, args, None)
+    try:
+        with old_launcher.awake():
+            old_launcher.check_space(c.out)
+            run_setup(c, args, old)
+    except BaseException as error:
+        if not isinstance(error, SystemExit) or error.code not in (None, 0):
+            old_launcher.failed(c.out, error)
+        raise
+
+
+def run_setup(c, args, old):
+    """Every step. `old`: the install an older launcher is updating (tools/old_launcher.py), else None."""
+    import old_launcher
     problem = game_problem(c)
     if problem:
         sys.exit(problem)
@@ -2225,15 +2243,20 @@ def main():
             changed = game_changed(c, fp)
             if changed:
                 sys.exit(changed)
+            if old:
+                old_launcher.wait_until_closed(old)
             carry_player_files(c)
             remove_shipped_strays(c)
             atomic_write(c.out / "assets_version.json", json.dumps({"revision": asset_revision(), "source": fp}))
+            if old:
+                old_launcher.wait_until_movable(c.out)
         success = True
         print("Asset preparation complete. Starting RustTD6...", flush=True)
     except Exception as error:
         # The launcher's screen follows the last line: say what happened there, not that a command failed.
         changed = game_changed(c, fp)
-        cause = changed or getattr(error, "cause", "")
+        # ("Error:": up to 0.876 the launcher takes the last line with that word.)
+        cause = f"Error: {changed}" if changed else getattr(error, "cause", "")
         if not cause:
             raise
         traceback.print_exc()
@@ -2245,7 +2268,6 @@ def main():
             atomic_write(history_path, json.dumps(c.progress.history))
         except OSError:
             print("Could not save setup timing estimates; completed extraction checkpoints remain valid.", flush=True)
-
 
 
 if __name__ == "__main__":

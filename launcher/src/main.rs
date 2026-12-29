@@ -301,7 +301,7 @@ rrbtd6 launcher failed: {error}");
         }
         let mut buttons = vec!["Try again"];
         if problem.pick_folder {
-            buttons.insert(0, "Find BTD6 myself");
+            buttons.insert(problem.pick_place(), "Find BTD6 myself");
             // A Mac: the Steam command, copied, and the console to paste it into.
             #[cfg(target_os = "macos")]
             { buttons.insert(0, "Open Steam console"); buttons.insert(0, "Copy command"); }
@@ -389,12 +389,20 @@ struct Problem { heading: &'static str, body: &'static str, retry: bool, pick_fo
 const CARRIES_ON: &str = " It carries on from where it stopped.";
 
 impl Problem {
+    /// Where "Find BTD6 myself" goes among the buttons: first (the highlighted one), unless BTD6 was found
+    /// and updating it is what helps.
+    fn pick_place(&self) -> usize {
+        usize::from(self.heading == "Update Bloons TD 6 first")
+    }
+
     /// The screen's text. The error itself is for setup.log; only setup's own sentences (which folder,
     /// which version, how much space) are added, never a program's raw error.
     fn text(&self, error: &str, updating: bool) -> String {
         let body = if updating { self.body.replace(CARRIES_ON, "") } else { self.body.to_string() };
         let own = ["Not enough free disk space", "BTD6 is out of date", "BTD6's files are incomplete"]
-            .iter().find_map(|start| error.find(start)).map(|at| error[at..].lines().next().unwrap_or("").trim());
+            .iter().find_map(|start| error.find(start)).map(|at| error[at..].lines().next().unwrap_or("").trim())
+            // (What to do about it is in the body.)
+            .map(|line| line.find(" Let Steam").map_or(line, |end| &line[..end]));
         match own {
             Some(sentence) => format!("{body}\n\n{sentence}"),
             None => body,
@@ -451,7 +459,7 @@ impl Problem {
         let disk_full_code = if cfg!(windows) { "os error 112" } else { "os error 28" };
         if has(&["not enough free disk space", "no space left on device", "not enough space on the disk", "errno 28", "winerror 112", "disk quota exceeded", disk_full_code]) {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
-                body: "Setup needs about 16 GB free while it reads BTD6, and gives most of it back at the end (about 3 GB stay in use). Free up some space, then press Try again." };
+                body: "Setup needs room while it reads BTD6, and gives most of it back at the end (about 3 GB stay in use). Free up some space, then press Try again." };
         }
         // A drive that refuses every write (a read-only mount, a disk image, a write-protected USB stick).
         // The plain "permission denied" of one locked file is the access case further down.
@@ -577,11 +585,12 @@ fn update_failed(dir: &Path, e: &dyn std::error::Error) -> bool {
     }
     let error = e.to_string();
     let problem = Problem::in_folder(&error, dir);
-    let body = format!("{}: {}\n\nYou can still play the version you have. RustTD6 tries the update again next time it starts.",
-        problem.heading, problem.text(&error, true));
+    let what = if problem.heading == "Setup couldn't finish" { String::new() } else { format!("{}. ", problem.heading) };
+    let body = format!("{what}{}\n\nYou can still play the version you have. RustTD6 tries the update again next time it starts.",
+        problem.text(&error, true));
     let mut buttons = vec!["Try again", "Play now"];
     if problem.pick_folder {
-        buttons.insert(0, "Find BTD6 myself");
+        buttons.insert(problem.pick_place(), "Find BTD6 myself");
     }
     loop {
         match buttons[ui::ask("The update didn't finish", &body, &buttons)] {
@@ -614,7 +623,7 @@ fn game_closed(dir: &Path) -> bool {
         if unattended() {
             return false;
         }
-        if ui::ask("Close RustTD6 to update it", "RustTD6 is still open. Finish or save your match, close the game, then press Continue.", &["Continue", "Update later"]) != 0 {
+        if ui::ask("Close the game to update it", "The game is still open. Finish or save your match, close the game (not this window), then press Continue.", &["Continue", "Update later"]) != 0 {
             return false;
         }
     }
@@ -1720,7 +1729,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let assets:serde_json::Value=fs::read(dir.join("local_extracted/assets_version.json")).ok()
         .and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let needs_assets=compatibility::needs_assets(&remote,&assets);
-    if needs_assets && dir.join(GAME).is_file() && !refresh_assets && !compatibility::update_now(build) {
+    if needs_assets && dir.join(GAME).is_file() && !refresh_assets && !compatibility::update_now(remote["version"].as_str().unwrap_or("")) {
         say!("Keeping installed build until its replacement assets have been extracted.");
         return Ok(Update::KeepInstalled);
     }
@@ -1731,6 +1740,11 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     }
     ui::open();
     ui::updating(updating);
+    // Debug builds: fail here with this error, to see its screen.
+    #[cfg(debug_assertions)]
+    if let Ok(error) = std::env::var("RRBTD6_TEST_PROBLEM") {
+        return Err(error.into());
+    }
     if needs_assets && updating {
         // What would stop the update after its downloads is said before them.
         btd6_too_old(&resolve_btd6(dir)?, remote["btd6"].as_str().unwrap_or(compatibility::SUPPORTED_BTD6).trim())?;
@@ -2051,7 +2065,9 @@ fn extract(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()
     ui::stage("Reading your BTD6 files");
     say!("Checking game data (the first run extracts it from your BTD6 install; this takes a while)...");
     // -X utf8: text as UTF-8 whatever the Windows code page (-I ignores PYTHONUTF8).
-    check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py"))
+    // RRBTD6_LAUNCHER_ASKS: this launcher itself asks to close the game, checks the space and says what failed
+    // (tools/old_launcher.py does it for the ones up to 0.876).
+    check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py")).env("RRBTD6_LAUNCHER_ASKS", "1")
         .arg("--game").arg(game).arg("--root").arg(dir).current_dir(dir))
 }
 
