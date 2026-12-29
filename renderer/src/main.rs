@@ -2408,6 +2408,8 @@ async fn game_main() {
     let mut track_arrows = game::track_arrows::TrackArrows::default();
     /// Tags of projectile effects, apart from tower ids.
     const PROJ_FX_TAG: u64 = 1 << 62;
+    // The animation state each Bloon Trap's own sprites (its light) were last put in, by projectile uid.
+    let mut trap_lights: HashMap<u64, i32> = HashMap::new();
     const WHILE_FX_TAG: u64 = 1 << 61;
     let mut while_fx_live: HashMap<u64, ([f32; 2], Option<u64>)> = HashMap::new();
     /// With PROJ_FX_TAG: an orbiting glaive's effect (tower id << 8 | glaive), apart from projectile uids.
@@ -5996,7 +5998,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 let phase = (p.uid.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
                                 // (An Animator has had its first update by the first picture of any display, one that is there already too: real
                                 // va_Sauda_l20, SwordDash at 19 / 79 / 37 steps at ages 18 / 78 / 36, 4 of 4 later copies; va_Silas_l20's ice walls.)
-                                if let Some((c, t)) = am.timeline_pose((shot_age + 1.0) / FPS, phase) {
+                                if let Some((c, t)) = game.trap_state(p).and_then(|(s, n)| am.timeline_state(s, (n as f32 + 1.0) / FPS)).or_else(|| am.timeline_pose((shot_age + 1.0) / FPS, phase)) {
                                     // RRBTD6_PROJ_ANIM_LOG (autotest check): the pose's height range,
                                     // to compare with the baked clip frames.
                                     if autotest.is_some() && std::env::var_os("RRBTD6_PROJ_ANIM_LOG").is_some() {
@@ -6053,6 +6055,7 @@ const VINE_END_FRAMES: i32 = 23;
             draw_shots!(true);
             frame_parts::tag("towers");
             render3d::set_shadows_over(map_split);
+            anim::clear_shadows();
             for t in &game.towers {
                 if hidden(t) {
                     continue;
@@ -6267,7 +6270,12 @@ const VINE_END_FRAMES: i32 = 23;
                             // Its MonkeyAnimationController is a tower's: the placement clip plays over the first shots, and a shot that
                             // comes while the attack clip runs starts it again from its end, or at once where the state lets itself in
                             // (real vb_HeliPilot_000: Placement to step 25 though it fires from 12 on).
-                            let shown = t.show.as_ref().and_then(|(name, at)| m.clip_named(name).filter(|&c| *at < m.clip_end(c)).map(|c| (c, at.max(0.0))));
+                            let shown = t.show.as_ref().and_then(|(name, at)| m.clip_named(name).filter(|&c| *at < m.clip_end(c)).map(|c| (c, at.max(0.0))))
+                                // (A Beast Handler's bird: placement state 4, a step behind its handler's own clip, real vt_BeastHandler_005.)
+                                .or_else(|| {
+                                    let at = (game.sim_elapsed.saturating_sub(t.placed_elapsed + 1)) as f32 / FPS;
+                                    m.bird_placement().filter(|&c| t.sub.is_some() && t.show.is_none() && at < m.clip_duration(c)).map(|c| (c, at))
+                                });
                             let attack = m.attack_clip().or_else(|| m.pet_attack_clip()).filter(|_| t.attack_t < f32::MAX && shown.is_none());
                             let pk = t.id | 1 << 63;
                             let phase = attack.map(|c| {
@@ -6306,8 +6314,14 @@ const VINE_END_FRAMES: i32 = 23;
                                     let since = t.anim_log.last().map_or(f32::MAX, |e| game.sim_elapsed.saturating_sub(e.0) as f32 / FPS);
                                     m.idle_pose(!t.anim_log.is_empty(), since, anim_now, &mut pick)
                                 }
-                                // (Its Animator plays from when the display was made, on the game's clock.)
-                                None => (m.idle_clip(), anim_now),
+                                // (Its Animator plays from when the display was made, on the game's clock; after a one-off its entry
+                                // state starts anew: a Pouakai's Hover at 0 as its Snatch ends, real vt_BeastHandler_005.)
+                                None => {
+                                    if pick.busy {
+                                        (pick.busy, pick.start) = (false, anim_now);
+                                    }
+                                    (m.idle_clip(), anim_now - pick.start)
+                                }
                             };
                             idle_picks.insert((t.id, 5), pick);
                             if let Some(dn) = air_disp {
@@ -6498,7 +6512,9 @@ const VINE_END_FRAMES: i32 = 23;
                             let mut pick = anim::IdlePick::of(idle_picks.get(&(t.id, 2 + turret as usize)), t.tiers);
                             // (Its idle begins as it appears, not with the tower: real va_WizardMonkey_050, the Lava Phoenix 2 steps after its cast.)
                             if !idle_picks.contains_key(&(t.id, 2 + turret as usize)) && anim_now - born > 1.5 / FPS {
-                                pick = m.idle_since(anim_now - born, t.tiers);
+                                // (A picture test: one that is there at the recorder's restart starts with it.)
+                                let since = visual_start.filter(|&v| t.placed_elapsed <= v + 1).map_or(born, |v| game.sim_elapsed.saturating_sub(v) as f32 / FPS);
+                                pick = m.idle_since(anim_now - since, t.tiers);
                             }
                             let clip = match (place, m.thrown_clip(t.anim_state)) {
                                 (Some(p), _) => {
@@ -6679,6 +6695,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // The tier's extra displays with a mesh (TowerModel DisplayModels besides its body):
                 // on the tower, idling, scaled to range / displayRadius where linked.
                 if let Some(tr) = game.tier_of(t) {
+                    anim::set_under(true);
                     for ex in &tr.extras {
                         let name = game.paragon_display(t, &ex.name).unwrap_or_else(|| ex.name.clone());
                         let Some(m) = extra_models.get_mut(&name).and_then(|m| m.as_mut()) else { continue };
@@ -6689,6 +6706,7 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw(&shaders, c, anim_now, [pos[0] + ex.offset[0], pos[1], pos[2] - ex.offset[1]], if ex.still { std::f32::consts::PI } else { yaw }, outline_scale, false, None);
                         m.tilt = None;
                     }
+                    anim::set_under(false);
                 }
                 // Enabled Trophy Store props for this tower (a Village's flag): beside it at the
                 // offset its tiers pick (PropAssetChange.FindOffset; DisplayBehavior position
@@ -6833,9 +6851,11 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     // SECTION: each tower drawn: outline and body passes
-                    for (o, b) in [(outline, body), (to, tb), (ao, ab)] {
+                    for (o, b, under) in [(outline, body, false), (to, tb, false), (ao, ab, true)] {
+                        anim::set_under(under);
                         anim::submit_meshes(&shaders, o, b);
                     }
+                    anim::set_under(false);
                     idle_picks.insert((t.id, 0), pick);
                     idle_picks.insert((t.id, 1), top_pick);
                     match body_phase {
@@ -7827,7 +7847,8 @@ const VINE_END_FRAMES: i32 = 23;
                         for fx in want.iter().filter(|fx| !old.contains(fx)) {
                             // (A plane that is a tower of its own stands at its flying height.)
                             let at = t.air.as_ref().filter(|_| t.sub.is_some()).map_or([t.pos[0], 0.0, t.pos[1]], |a| in_air(t.pos, a));
-                            particles.spawn_tagged(fx, at, t.id);
+                            // (A buff is an effect of rotation 0, turned by 180 whichever way the tower looks: real vi_GeraldoItems, va_*, 11 buffs.)
+                            if fx.starts_with("tier_") { particles.spawn_tagged(fx, at, t.id); } else { particles.spawn_sim(fx, at, 1.0, 0.0, Some(t.id)); }
                         }
                         tower_fx.insert(t.id, want);
                     }
@@ -7952,6 +7973,12 @@ const VINE_END_FRAMES: i32 = 23;
                     } else {
                         moves.insert(tag, at);
                     }
+                    // A Bloon Trap's light goes on and off with its doors (real vt_EngineerMonkey_005: LightBeam).
+                    if let Some((state, _)) = game.trap_state(p) {
+                        if trap_lights.insert(p.uid, state) != Some(state) {
+                            particles.set_anim_state(tag, state);
+                        }
+                    }
                     // (The body's own heading. Along the track the velocity swings from step to step: real va_Sauda_l20, her charge's ribbon.)
                     let resting = game.track_heading(p).or_else(|| game.rest_heading(p));
                     // (A display whose root turns by itself turns its particles too: real vb_MonkeyVillage_500, Shuriken/Trail.)
@@ -7964,6 +7991,7 @@ const VINE_END_FRAMES: i32 = 23;
                         particles.set_heading(tag, std::f32::consts::FRAC_PI_2 - game::shown_yaw(std::f32::consts::FRAC_PI_2 - h));
                     }
                 }
+                trap_lights.retain(|uid, _| seen.contains(uid));
                 particles.set_pos_all(&moves);
                 particles.shots = false;
                 // The orbiting glaives' own effects (Glaive Lord's purple Glow trail).

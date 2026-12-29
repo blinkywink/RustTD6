@@ -1286,6 +1286,19 @@ def pending_models(c):
     """Models for mechanics not built yet (Paragon degree add-ons, Magus Perfectus' phoenix...)."""
     drop_rooted_models(c, "extra")
     c.py("tools/assets/export_pending_models.py", c.game)
+    # The Bloon Traps exported before export_animated.py wrote the states that open and close them: once more.
+    again = []
+    for name in ("BloonTrapTrap", "XXLBloonTrap", "BloonTrapTrapCoffin", "XXLBloonTrapTrapCoffin"):
+        meta = c.out / "models/projectiles" / name / "anim/meta.json"
+        try:
+            done = json.loads(meta.read_text(encoding="utf-8")).get("timeline", {}).get("states")
+        except (OSError, ValueError, AttributeError):
+            done = not (c.out / "models/projectiles" / name / "meta.json").is_file()
+        if not done:
+            shutil.rmtree(meta.parent, ignore_errors=True)
+            again.append(name)
+    if again:
+        c.py("tools/assets/export_projectiles.py", c.game, *again)
     # How every projectile display is sorted and raised (models/projectiles/sorting.json): needs every display plan.
     c.py("tools/assets/export_projectile_sorting.py", c.game)
 
@@ -1349,11 +1362,34 @@ def dedupe(c):
     c.py("tools/assets/link_duplicates.py", c.out)
 
 
+# Models whose prefab keeps a switched-off part with a ground shadow of its own, and how many shadows are really theirs (export_animated.py took
+# them all): the Wererabbit's old "X", an Ezili's totem in Silas's ice wall, the egg land prop's beast.
+OFF_SHADOWS = {"subtowers/Wererabbit": 1, "projectiles/SilasIceWall/anim": 0, "map_editor/PropEggLand": 0}
+
+
+def drop_off_shadows(c):
+    """Take the shadows of switched-off parts out of models exported before export_animated.py left them out; nothing on a new install."""
+    for model, own in OFF_SHADOWS.items():
+        path = c.out / "models" / model / "meta.json"
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        shadows = meta.get("shadows") or []
+        if len(shadows) > own:
+            meta["shadows"] = shadows[:own]
+            if not own:
+                meta["shadow"] = None
+            atomic_write(path, json.dumps(meta, separators=(",", ":")))
+            print(f"{model}: {len(shadows) - own} shadow of a switched-off part removed", flush=True)
+
+
 def projectile_effects(c):
     """Projectile particle effects, again, once every display plan exists. The particles step reads
     display_plans/*.json when it starts, but TrophyProjectiles.json (frontend) and Overlays.json
     (bloon_models) are written after it: a fresh install got 159 proj_* effects, not 243 (an update
     had them from its seeded plans). Rewrites proj_index.json whole."""
+    drop_off_shadows(c)
     c.py("tools/assets/export_particles.py", c.game, c.out / "effects", "projectiles")
 
 
@@ -1776,6 +1812,7 @@ STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 35)  # 35 (reserved
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 36)  # 36 (reserved with next_step.sh): m_AnchoredPosition in effect clips
 STEP_VERSIONS["finish"] = max(STEP_VERSIONS["finish"], 25)  # 25 (reserved with next_step.sh): FireStorm's constant buffers (dxbc_glsl.fit_slots)
 STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 9)  # 9 (reserved with next_step.sh): Corvus's Spirit, which clip each spell's state plays; which parts of a model write no stencil (meta.json "stencil")
+STEP_VERSIONS["projectile_effects"] += 1  # shadows of switched-off parts taken out (drop_off_shadows)
 STEP_VERSIONS["tower_models"] += 1  # the Dark Phoenix's switched-off displays (magus.off)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 37)  # 37 (reserved with next_step.sh): and their smoke (sub_MagusPerfectusPhoenixOffLvl<n>)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 38)  # 38 (reserved with next_step.sh): materials' cull (Droplets, IceShard: stretched quads that face away are not drawn); systems without Play On Awake ("awake": Bomb Blitz' blasts with no smoke).
@@ -1787,6 +1824,8 @@ STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 16)  # 16 (reserved
 STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 17)  # 17 (reserved with next_step.sh): the ability bar's Animators
 STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 16)  # 16: the 48 displays no tower plans (lightning bolts of the Druid, Skywarden, Geraldo, Corvus and Dan D; Spikeageddon's balls; the Spike Factory paragon's small spikes)
 STEP_VERSIONS["pending_models"] += 1  # their places in sorting.json
+STEP_VERSIONS["pending_models"] += 1  # the Bloon Traps' states (open, closed)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 181)  # 181 (reserved with next_step.sh): eat.states (Bloon Traps open and close)
 # The boss screen's 3D scenes (models/boss_worlds, effects/world_*) and titles (ui/prefabs/<Boss>Title.json).
 STEP_VERSIONS["social"] += 1
 # Boss Challenge's records: the number-of-players icons (ui/boss_ui/CoopBest<n>Player.png).

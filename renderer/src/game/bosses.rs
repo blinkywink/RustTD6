@@ -1708,7 +1708,8 @@ impl Game {
     /// shots after ZOMG 397, hooked at 1018, fly straight, then take the other at 1020).
     /// RRBTD6_NO_GRAPPLEINVULN.
     fn grappled(&self, b: &Bloon) -> bool {
-        !self.hooks.is_empty() && !env_flag!("RRBTD6_NO_GRAPPLEINVULN") && self.hooks.iter().any(|h| h.target == b.id && !h.back)
+        (!self.hooks.is_empty() || !self.hook_tags.is_empty()) && !env_flag!("RRBTD6_NO_GRAPPLEINVULN")
+            && (self.hooks.iter().any(|h| h.target == b.id && !h.back) || self.hook_tags.iter().any(|h| h.0 == b.id && self.sim_elapsed <= h.1))
     }
 
     /// P-INVULNTARGET for the other ways a bloon is invulnerable (Attack.HasValidTarget 58.2 @0x1810d80f0 asks

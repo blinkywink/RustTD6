@@ -1658,6 +1658,17 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             if first_step && !env_flag!("RRBTD6_NO_SHREDSETUP") {
                 g.rec_shreds_first();
             }
+            // DBGW=from:to:tower index: that tower's weapons, last throw, rate and target, after each step.
+            if let Ok(v) = std::env::var("DBGW") {
+                let n: Vec<i64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
+                if n.len() == 3 && g.round_clock >= n[0] && g.round_clock <= n[1] {
+                    if let Some(tw) = g.towers.get(n[2] as usize) {
+                        for (k, w) in tw.weapons.iter().enumerate() {
+                            eprintln!("DBGW rt {} tower {} {k} {:?} last {} rate {} missed {} anim {} hold {:?} aim {} {:?} cleared {} at {} limit {} stun {}", g.round_clock, tw.id, w.key, w.last, w.rate_frames, w.missed, w.anim, w.hold_rate, w.aim_id, w.aim_at, w.tgt_cleared, w.clr_at, w.limit_until, w.stun_hold);
+                        }
+                    }
+                }
+            }
             // DBGNEAR=from:to:x:y:r (game coordinates, y down as in the recording): the shots and bloons within r of the spot.
             if let Ok(v) = std::env::var("DBGNEAR") {
                 let n: Vec<f32> = v.split(':').filter_map(|x| x.parse().ok()).collect();

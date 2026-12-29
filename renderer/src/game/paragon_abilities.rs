@@ -841,7 +841,7 @@ impl Game {
         let no_moab = attack_no_moab(attack);
         let ok = |g: &Game, b: &Bloon| b.hp > 0 && !g.bloon_nontarget(b) && g.visible_spot(b, pos, range, camo, no_moab, attack).is_some();
         let mut best: Option<(f32, u64, [f32; 2])> = None;
-        for id in self.first_targets_from(pos, range, &ok) {
+        for id in self.first_targets_from(pos, range, camo, &ok) {
             let Some(b) = self.bloons.iter().find(|b| b.id == id) else { continue };
             let danger = self.defs[b.kind].danger;
             if danger > best.map_or(0.0, |x| x.0) {

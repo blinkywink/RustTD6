@@ -118,6 +118,17 @@ thread_local! {
         p
     }).expect("shadow shader");
     static SHADOWS_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The same where the stencil has `anim::UNDER_MARK`.
+    static SHADOW_MARKED_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, {
+        use miniquad::StencilOp::Keep;
+        let mut p = sprite_params(false);
+        p.pipeline_params.depth_test = Comparison::Always;
+        let m = crate::anim::UNDER_MARK;
+        let face = miniquad::StencilFaceState { fail_op: Keep, depth_fail_op: Keep, pass_op: Keep, test_func: miniquad::CompareFunc::Equal, test_ref: m, test_mask: m as u32, write_mask: 0 };
+        p.pipeline_params.stencil_test = Some(miniquad::StencilState { front: face, back: face });
+        p
+    }).expect("marked shadow shader");
+    static SHADOWS_MARKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
     static ADD_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(true))
         .expect("additive sprite shader");
@@ -125,10 +136,12 @@ thread_local! {
 
 /// While on, the plain sprites drawn are ground shadows over all that is drawn already, whatever its height.
 pub fn set_shadows_over(on: bool) { SHADOWS_OVER.with(|s| s.set(on)); }
+pub fn set_shadows_marked(on: bool) { SHADOWS_MARKED.with(|s| s.set(on)); }
 
 /// Runs `f` with the sprite material: a mod's `sprites` override while one is active in a match's
 /// world pass (`mod_shaders`), else the stock one. Without mods this reads one thread-local flag.
 fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
+    if SHADOWS_MARKED.with(|s| s.get()) { return SHADOW_MARKED_MAT.with(f); }
     if let Some(m) = crate::mod_shaders::sprite_override(additive) {
         return f(&m);
     }

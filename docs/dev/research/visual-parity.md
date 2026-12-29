@@ -1278,3 +1278,18 @@ to 31 degrees wrong; on the whole quaternion 14 of the 15 tilted displays are 0.
 - **Stunned towers:** AbilityButton.CheckEnabled @0x180ec9740: the button is grey and has no cooldown ring while the tower is stunned or frozen.
 - **CreateProjectileOnExpire.useRotation** @0x180fca970: supply crates and Brickell's sea mines lie turned as they were thrown.
 - **Outline stencil:** a renderer that also wears a 3DMoabStencil material marks its whole mesh, so nothing behind it shows an outline (Phayze).
+- **Loop length**: a display on Ninja Kiwi's PlayableAnimator (states.json) loops at its clip's length plus one step; one on a plain Unity Animator or
+  PlayableAnimatorSimple at the clip's length exactly (`loop_length`). Real va_WizardMonkey_050: the Phoenix 239 steps, the Lava Phoenix 240.
+- **Shadows over separate displays**: a tower's base, platform and attack displays have sorting order -32767 + 20 * id, its shadow 0 without a depth
+  test, its body comes after. So the shadow darkens the base (Mermonkey 0-5-0's x 0.788) and not the body. Ours marks those displays in the stencil
+  (`PosedMesh::under`) and draws the shadows once more where the mark is left. Not yet measured (2026-12-28).
+- **Homeland Defense's flash runs on the real clock** (UnscaledTime Animator): a capture's pictures hold the game up, so its flash has faded after fewer
+  steps than ours (va_MonkeyVillage_050 246 to 262). Not a fault.
+
+### Buffs, destroyed sub towers, plane size (2026-12-28, vi_* captures)
+
+- A buff on a tower is an effect of rotation 0: its root stands turned by 180 (11 buffs in the captures), whichever way the tower looks. StunEffect is a flat display (Rx 60) instead.
+- TowerManager.DestroyTower (@0x180e20150) runs Tower.OnExpire: a merged beast shows its CreateEffectOnExpire / CreateEffectOnAirUnitDestroy (vi_BeastBuff 203: SellEffect where the owl flew). CreateEffectOnSell only runs in SellTower. Shown for sold parents' children too (from the code, no capture yet).
+- A finished take-off leaves a plane at 0.956; any later AirUnit.UpdatedModel puts 1 back. A plane bought as a Paragon after its take-off is at 1 (vi_ParagonAce), before it at 0.956 (va_MonkeyAce_paragon).
+- RejuvPotionTextUp runs on the real clock: far ahead in captures, not a fault.
+- New scenes need `visual_bench.py fires` (first-load waits) and a second run before their numbers count; the Paragon, Temple and Phoenix changes start 3 to 7 steps late in the captures.

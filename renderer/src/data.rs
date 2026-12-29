@@ -4099,6 +4099,9 @@ pub struct Eat {
     /// The Full trap's own display (GUID, an animated model under models/extra), display only.
     #[serde(default)]
     pub full_display: Option<String>,
+    /// EatBloonModel's animationStateOpen, animationStateClosed and timeUntilCloseFrames (visual).
+    #[serde(default)]
+    pub states: Option<[i32; 3]>,
     /// effectOnEatModel (prefab, scale), played at the trap on each eat (visual).
     #[serde(default)]
     pub fx: Option<(String, f32)>,

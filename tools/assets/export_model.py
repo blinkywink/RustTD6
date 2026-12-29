@@ -211,14 +211,16 @@ def settled_clip(af, go):
     return chain[-1]["clip"] if chain else None
 
 
-def state_chain(af, go):
+def state_chain(af, go, value=None):
     """The states an Animator on `go` plays on its own, as settled_clip follows them: from the
     controller's default state along the first transition taken at its exit time with no condition,
     out of each state that doesn't loop, to the one it stays in (a looping state, or one nothing
     leaves on its own, held at its clip's end). Each: {"clip": clip object, "speed": the state's
     speed, "leave": the transition's data taken out of it (None for the last)}. A
     PlayableAnimatorSimple beside the Animator plays its one clip (playbackSpeed). None: no
-    Animator, no controller, a state without one clip, or a cycle."""
+    Animator, no controller, a state without one clip, or a cycle.
+    `value`: the chain from the state the Animator jumps to when its int parameter (DisplayNode's
+    AnimationState) becomes that; "all": those values instead, [1, 2...]."""
     an = mb = None
     for c in go["m_Component"]:
         o = af.objects.get(c["component"]["m_PathID"])
@@ -236,6 +238,8 @@ def state_chain(af, go):
     if an is None or not an.get("m_Enabled", 1):
         return None
     if mb is not None and mb["animationClip"]["m_PathID"]:
+        if value is not None:
+            return None
         clip = resolve(af, mb["animationClip"])
         return [{"clip": clip, "speed": mb.get("playbackSpeed", 1.0), "leave": None, "simple": mb}] if clip is not None else None
     ctl = resolve(af, an["m_Controller"])
@@ -258,6 +262,15 @@ def state_chain(af, go):
     sm = machines[0]["data"]
     states = sm["m_StateConstantArray"]
     index, seen, chain = sm.get("m_DefaultState", 0), set(), []
+    if value is not None:
+        jumps = {}
+        for t in sm.get("m_AnyStateTransitionConstantArray", []):
+            on = t["data"]["m_ConditionConstantArray"]
+            if len(on) == 1 and on[0]["data"]["m_ConditionMode"] == 6:  # Equals
+                jumps[int(on[0]["data"]["m_EventThreshold"])] = t["data"]["m_DestinationState"]
+        if value == "all":
+            return sorted(jumps)
+        index = jumps.get(value, -1)
     while 0 <= index < len(states) and index not in seen:
         seen.add(index)
         st = states[index]["data"]

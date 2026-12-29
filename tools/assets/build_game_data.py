@@ -2140,7 +2140,10 @@ def main():
         out["create_proj_rot"] = any(ct["f"].get("useProjectileRotation") for ct in pb.get("CreateTowerModel", [])) or bool(pb.get("CreateTypedTowerModel"))
         # EatBloonModel (Bloon Trap): swallows bloons up to rbeCapacity, then pays out.
         eat = (pb.get("EatBloonModel") or [None])[0]
-        out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"]} if eat else None
+        out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"],
+                      # EatBloon.Collide / Process (VERIFIED-DECOMP 58.2 @0x180fdf570, @0x180fe0280; display only): its states with a
+                      # bloon just eaten and timeUntilClose (in frames) after the last one.
+                      "states": [eat["f"]["animationStateOpen"], eat["f"]["animationStateClosed"], round(eat["f"]["timeUntilClose"] * 60)]} if eat else None
         out["wall_cap"] = wall_cap
         # WallOfTrees.EmitCash (VERIFIED-DECOMP 58.2 @0x18101d160): at cashCollected >= 10 its
         # `projectile` (the "Full" cash) made by its `emission`, each worth (rbeCashMultiplier - 1) x

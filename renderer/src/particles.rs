@@ -4694,6 +4694,10 @@ impl Particles {
                 if let Some(d) = &mut self.dump {
                     use std::io::Write;
                     let q = inst.rot * sd.rot;
+                    // (With RRBTD6_FXPLACE where its effect stands, before it.)
+                    if std::env::var_os("RRBTD6_FXPLACE").is_some() {
+                        let _ = writeln!(d, "L {} {} {}", inst.at.x, inst.at.y, inst.at.z);
+                    }
                     let _ = writeln!(d, "S {} {} 0 0 {} {} {} {} 1 1 1 {} True {}", def.nodes[sd.node].path.replace(' ', "_"), st.t, q.x, q.y, q.z, q.w, st.parts.len(), inst.age);
                     // (With RRBTD6_FXPARTS each particle too: where it is in its system's space, velocity, turn, size, age, life, seed.)
                     if std::env::var_os("RRBTD6_FXPARTS").is_some() {

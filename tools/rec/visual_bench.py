@@ -291,6 +291,28 @@ def fires(recs, dumps):
             os.remove(p)
 
 
+def visual_seed(fx):
+    """The recording's `visual_seed` (the second seed of a scene has 2), found from its particle systems' seeds: SimRecorder's
+    SeedOf, FNV-1a of the path below the prefab root, then of the seed. 1 without any."""
+    votes = {}
+    for line in open(fx, errors="replace") if os.path.exists(fx) else ():
+        if not line.startswith("VP "):
+            continue
+        path, seed = line.split(" ", 3)[1:3]
+        cut = 0
+        for m in re.finditer(r"\(Clone\)", path):
+            cut = path.rfind("/", 0, m.start()) + 1
+        h = 2166136261
+        for ch in path[cut:].replace("(Clone)", ""):
+            h = (h ^ (ord(ch) & 255)) * 16777619 & 0xFFFFFFFF
+        for n in range(1, 10):
+            if (h ^ n) * 16777619 & 0xFFFFFFFF == int(seed):
+                votes[n] = votes.get(n, 0) + 1
+        if sum(votes.values()) >= 20:
+            break
+    return max(votes, key=votes.get, default=1)
+
+
 def ours(recs, out, folder, exe):
     out, folder = os.path.abspath(out), os.path.abspath(folder)
     os.makedirs(out, exist_ok=True)
@@ -304,7 +326,7 @@ def ours(recs, out, folder, exe):
         env = dict(os.environ, RRBTD6_SIMSHOTS=",".join(map(str, sorted(want.values()))), RRBTD6_SIMFRAMES=str(max(want.values()) + 1),
                    RRBTD6_AUTOTEST=os.path.join(out, name + ".tmp.png"), RRBTD6_WINDOW="1920x1080", RRBTD6_SPEED="1", RRBTD6_PLAY_REC=os.path.abspath(rec),
                    RRBTD6_PLAY_LEAD="100000", RRBTD6_REC_DATA=os.path.join(folder, "local_extracted"), RRBTD6_MAP=sc, RRBTD6_NOSELECT="1",
-                   RRBTD6_DECORATIONS="3", RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED="1", RRBTD6_VISUAL_START=str(start))
+                   RRBTD6_DECORATIONS="3", RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED=str(visual_seed(rec[:-4] + ".fx")), RRBTD6_VISUAL_START=str(start))
         if os.environ.get("VB_DUMP"):
             env["RRBTD6_FXDUMP"] = os.path.join(out, name + ".fx")
         if os.path.exists(rec[:-4] + ".fx"):

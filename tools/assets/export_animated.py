@@ -51,6 +51,10 @@ if os.path.basename(_le) == "local_extracted":
     em.SHADER_DIR = os.path.join(_le, "shaders")
 
 
+# Shots with an EatBloonModel, whose Animator opens and closes them.
+EATERS = ("BloonTrapTrap", "XXLBloonTrap", "BloonTrapTrapCoffin", "XXLBloonTrapTrapCoffin")
+
+
 def translated(mat_obj, mt):
     """{shader, shader_file, props, queue} for a material whose shader is translated, else {}."""
     sh = em.shader_name(mat_obj, mt)
@@ -682,8 +686,19 @@ def main():
         if len(segs) > 1:
             clips.append(TimelineClip())
             timeline["intro"] = "_Timeline"
+        # The Bloon Traps' other states (EatBloon.SetAnimationState: 1 opens it, 2 closes it): each one's clip, then the one it
+        # stays in. (They leave a state at its clip's end, without a crossfade: exit time 0, which a one-shot clip next meets there.)
+        for value in (em.state_chain(af, T[a_tid]["go"], "all") or ()) if animator and Path(OUT).parent.name in EATERS else ():
+            jump = em.state_chain(af, T[a_tid]["go"], value)
+            if not jump or len(jump) > 2 or any(s["leave"] and s["leave"]["m_TransitionDuration"] for s in jump):
+                continue
+            for st in jump:
+                if st["clip"].path_id not in by_obj:
+                    by_obj[st["clip"].path_id] = _clips.get(st["clip"], Clip)
+                    clips.append(by_obj[st["clip"].path_id])
+            timeline.setdefault("states", {})[str(value)] = [by_obj[st["clip"].path_id].name for st in jump]
         # Only the clips the timeline plays.
-        keep = {last["clip"].name, "_Timeline"}
+        keep = {last["clip"].name, "_Timeline"} | {n for names in timeline.get("states", {}).values() for n in names}
         clips = [c for c in clips if c.name in keep]
         Path(OUT, "none").unlink(missing_ok=True)
 
