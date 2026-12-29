@@ -237,7 +237,11 @@ fn a_paragon_takes_army_monkeys() {
 /// tower in `paths` order, whenever the next thing is affordable. Rounds are sent back to back.
 /// Returns the round it fell in (or `last`), and the slowest step in milliseconds.
 fn play(d: Value, towers: &[&str], paths: [usize; 3], last: usize) -> (usize, f64, usize, f64) {
-    let mut g = game_of(d);
+    let mut d: crate::data::GameData = serde_json::from_value(d).unwrap();
+    // (As the game loads it: a mod's round bosses run the boss rules.)
+    crate::boss_event::dress_wave_bosses(&std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")), &mut d);
+    let mut g = Game::new(d);
+    g.freeplay_seed = 7;
     let defs: Vec<usize> = towers.iter().map(|t| def(&g, t)).collect();
     // Where the most track is in reach: the squares of a grid, best first.
     let spots = |g: &Game, def: usize| {
@@ -495,4 +499,269 @@ fn wave_bosses_have_their_bars_after_a_load() {
     assert!(c.debug_spawn("Lych1", 1, 0.0) && c.debug_spawn("Bloonarius1", 1, 0.0));
     c.step();
     assert_eq!(shown(&c), shown(&g));
+}
+
+/// With the game's data on this computer: rounds 39 to 41 with fourteen squads and the round's boss, step by step beside the
+/// same game with every attack's segments looked up anew (`reference_targeting`): the same co-op checksum after every step.
+/// ARMY_STEPS: how many (6000), ARMY_FROM: the first round (39).
+#[test]
+#[ignore = "minutes long, needs the game's data; cargo test --profile game army_remembers -- --ignored --nocapture"]
+fn army_remembers_its_segments() {
+    let plain = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
+    let d: Value = serde_json::from_str(&with_army_war(&plain, "")).unwrap();
+    let number = |k: &str, or: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let kinds = [("infantry", [3, 2, 0]), ("artillery", [2, 3, 0]), ("mages", [3, 2, 0]), ("lucky-dip", [3, 0, 2]), ("infantry", [0, 3, 2]), ("air-force", [3, 2, 0]), ("artillery", [3, 0, 2]),
+        ("mages", [0, 2, 3]), ("city", [2, 3, 0]), ("lucky-dip", [4, 2, 0]), ("infantry", [4, 2, 0]), ("artillery", [0, 2, 4]), ("mages", [4, 0, 2]), ("infantry", [2, 0, 5])];
+    let modes = [TargetMode::First, TargetMode::Last, TargetMode::Close, TargetMode::Strong];
+    let made = || {
+        let mut g = game_of(d.clone());
+        // (The clock seeds these: both need the same.)
+        g.freeplay_seed = 12345;
+        g.synced = None;
+        (g.cash, g.lives) = (1e10, 1e9);
+        for (i, (kind, tiers)) in kinds.iter().enumerate() {
+            let k = def(&g, &format!("army-war-{kind}"));
+            assert!(g.place_at(k, [(i % 7) as f32 * 140.0 - 420.0, (i / 7) as f32 * 200.0 - 100.0], false));
+            let id = g.towers.iter().rev().find(|t| t.sub.is_none()).unwrap().id;
+            for p in 0..3 { for _ in 0..tiers[p] { let t = g.towers.iter().position(|t| t.id == id).unwrap(); assert!(g.upgrade(t, p)); } }
+        }
+        g.step();
+        for (i, t) in g.towers.iter_mut().enumerate() { t.target = modes[i % 4]; }
+        g.round = number("ARMY_FROM", 39) as _;
+        g
+    };
+    let (mut new, mut old) = (made(), made());
+    old.reference_targeting = true;
+    let mut time = [0.0f64; 2];
+    let steps = number("ARMY_STEPS", 6000);
+    let mut most = 0;
+    for step in 0..steps {
+        for (i, g) in [&mut new, &mut old].into_iter().enumerate() {
+            if !g.round_active { g.start_round(); }
+            // (Half way, some squads move on: sold, and others in their place.)
+            if step == steps / 2 { let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap(); g.sell(t); }
+            let t = std::time::Instant::now();
+            g.step();
+            time[i] += t.elapsed().as_secs_f64();
+            g.sfx.clear();
+            g.place_fx.clear();
+            g.removed.clear();
+        }
+        most = most.max(new.bloons.len());
+        assert!(new.coop_digest() == old.coop_digest(), "apart at step {step}, round {}", new.round + 1);
+    }
+    eprintln!("ARMY SAME: {steps} steps to round {}, {} monkeys, up to {most} bloons, {} pops; ms a step new {:.2} old {:.2}", new.round + 1, new.towers.len(), new.popped,
+        time[0] * 1000.0 / steps as f64, time[1] * 1000.0 / steps as f64);
+}
+
+/// The mod's six bosses run the game's boss rules against its squads (no boss event): one at a time,
+/// the stronger one waiting, and a saved match keeps the boss out.
+#[test]
+fn army_war_bosses_run_the_boss_rules() {
+    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+    let real = std::fs::read_to_string(root.join("game/game.json")).unwrap();
+    let army: Value = serde_json::from_str(&with_army_war(&real, "")).unwrap();
+    let new = || {
+        let mut d: crate::data::GameData = serde_json::from_value(army.clone()).unwrap();
+        crate::boss_event::dress_wave_bosses(&root, &mut d);
+        let mut g = Game::new(d);
+        g.freeplay_seed = 7;
+        g.cash = 1e12;
+        g.lives = 1e9;
+        for name in ["army-war-city", "army-war-infantry", "army-war-artillery"] {
+            let i = def(&g, name);
+            let spots = (0..4000).map(|k| [-400.0 + (k % 60) as f32 * 14.0, -250.0 + (k / 60) as f32 * 14.0]);
+            for at in spots.filter(|_| true) {
+                if g.can_place(i, at) && g.place(i, at) { break; }
+            }
+            g.step();
+        }
+        for t in 0..g.towers.iter().filter(|t| t.sub.is_none()).count() {
+            for path in [0, 0, 0, 0, 0, 1, 1] {
+                let Some(k) = (0..g.towers.len()).filter(|&k| g.towers[k].sub.is_none()).nth(t) else { break };
+                g.upgrade(k, path);
+                g.step();
+            }
+        }
+        g
+    };
+    let kind = |g: &Game, n: &str| *g.by_name.get(n).unwrap_or_else(|| panic!("no {n}; toughened {:?}", g.defs.iter().filter(|d| d.normal_health.is_some()).count()));
+    for name in ["Bloonarius1", "Lych1", "Vortex2", "Blastapopoulos3", "Phayze4", "Bloonarius5"] {
+        let mut g = new();
+        let k = kind(&g, name);
+        g.start_round();
+        let id = g.spawn_emitted(k, 0);
+        assert!(id != 0, "{name}");
+        assert!(g.boss_game.as_ref().is_some_and(|b| b.wave && b.current.is_some_and(|c| c.0 == id) && b.tier.is_some()), "{name}");
+        assert!(g.boss_event().is_none() && g.wave_bosses().len() == 1, "{name}");
+        let (mut stunned, mut bloons, mut health) = (0usize, 0usize, i32::MAX);
+        let mut spent = Vec::new();
+        for f in 0..6000 {
+            let at = std::time::Instant::now();
+            g.step();
+            spent.push(at.elapsed().as_secs_f64() * 1000.0);
+            // (The squads alone hardly scratch these: the skulls by hand.)
+            if f % 500 == 499 && let Some(j) = g.bloons.iter().position(|b| b.id == id) {
+                let (hp, hit) = (g.bloons[j].hp, g.defs[k].max_health as i32 / 10);
+                if hp > hit { g.boss_hit(j, hp, hit); g.bloons[j].hp -= hit; }
+            }
+            stunned = stunned.max((0..g.towers.len()).filter(|&t| g.towers[t].boss_stun > 0.0).count());
+            bloons = bloons.max(g.bloons.len());
+            if let Some(b) = g.bloons.iter().find(|b| b.id == id) { health = health.min(b.hp); }
+            // (The weak first boss may be dead by then.)
+            if (f == 1500 || f == 5000) && g.bloons.iter().any(|b| b.id == id) {
+                let save = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+                let mut h = new();
+                crate::saved_games::restore(&mut h, &save).unwrap();
+                assert!(h.boss_game.as_ref().is_some_and(|b| b.wave && b.current.is_some()), "{name}: loaded");
+                for _ in 0..600 { h.step(); }
+            }
+        }
+        spent.sort_by(f64::total_cmp);
+        println!("{name}: step ms median {:.2}, 99% {:.2}, most {:.1}", spent[3000], spent[5940], spent[5999]);
+        println!("{name}: most stunned {stunned}, most bloons {bloons}, lowest health {health} of {}, towers {}, alive {}", g.defs[k].max_health, g.towers.len(), g.bloons.iter().any(|b| b.id == id));
+        assert!(!g.boss_victory() && !g.game_over, "{name}");
+    }
+    // The last round stays open while its own boss lives: no victory.
+    let mut g = new();
+    let k = kind(&g, "Vortex2");
+    g.round = g.end_round - 1;
+    g.start_round();
+    for _ in 0..1800 { g.step(); }
+    assert!(!g.won && g.round_active && g.bloons.iter().any(|b| b.kind == k), "last round held by its boss");
+    // The minions, and what comes out of them, have the normal game's health; the round's own stay toughened.
+    let mut g = new();
+    let (ceramic, moab) = (kind(&g, "Ceramic"), kind(&g, "Moab"));
+    let (soft, soft_moab) = (kind(&g, "Ceramic~plain"), kind(&g, "Moab~plain"));
+    assert_eq!(g.defs[ceramic].max_health, 30);
+    assert_eq!((g.defs[soft].max_health, g.defs[soft_moab].max_health), (10, 200));
+    assert!(g.defs[soft_moab].children.iter().all(|c| c == "Ceramic~plain"), "{:?}", g.defs[soft_moab].children);
+    assert_eq!(g.defs[moab].max_health, 600);
+    g.start_round();
+    let id = g.spawn_emitted(kind(&g, "Bloonarius1"), 0);
+    for _ in 0..200 { g.step(); }
+    let j = g.bloons.iter().position(|b| b.id == id).unwrap();
+    let (hp, hit) = (g.bloons[j].hp, g.bloons[j].hp * 3 / 10);
+    g.boss_hit(j, hp, hit);
+    let mut soft_seen = false;
+    for _ in 0..300 {
+        g.step();
+        assert!(g.bloons.iter().all(|b| b.kind != ceramic || b.spawn_round == 0), "a toughened minion");
+        soft_seen |= g.bloons.iter().any(|b| g.bloon_name(b.kind).is_some_and(|n| n.ends_with("~plain")));
+    }
+    println!("minions with normal health seen: {soft_seen}");
+    // Vortex's stun and Lych's drain act on a squad's members: a squad put down beside the boss.
+    for (name, radius) in [("Vortex2", 65.0f32), ("Lych1", 0.0)] {
+        let mut g = new();
+        while let Some(t) = g.towers.iter().position(|t| t.sub.is_none()) { g.sell(t); }
+        g.step();
+        let k = kind(&g, name);
+        let radius = if radius > 0.0 { radius } else {
+            let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+            crate::boss_logic::load(&root)[name].behaviors.iter().find(|b| b["type"] == "AbsorbTowerBuffsActionModel").and_then(|b| b["radius"].as_f64()).expect("the drain's radius") as f32
+        };
+        g.start_round();
+        let id = g.spawn_emitted(k, 0);
+        for _ in 0..90 { g.step(); }
+        let at = g.bloons.iter().find(|b| b.id == id).unwrap().pos;
+        let i = def(&g, "army-war-infantry");
+        let spot = (1..30).flat_map(|r| (0..32).map(move |a| {
+            let (r, a) = (r as f32 * 6.0, a as f32 * std::f32::consts::TAU / 32.0);
+            [at[0] + r * a.cos(), at[1] + r * a.sin()]
+        })).find(|&p| g.can_place(i, p)).expect("ground beside the boss");
+        assert!(g.place(i, spot));
+        for _ in 0..if name == "Vortex2" { 100 } else { 250 } { g.step(); }
+        if name == "Vortex2" {
+            let j = g.bloons.iter().position(|b| b.id == id).unwrap();
+            let (hp, hit) = (g.bloons[j].hp, g.bloons[j].hp * 3 / 10);
+            g.boss_hit(j, hp, hit);
+            g.step();
+        }
+        let pos = g.bloons.iter().find(|b| b.id == id).unwrap().pos;
+        let members: Vec<usize> = (0..g.towers.len()).filter(|&t| g.towers[t].sub.is_some()).collect();
+        let within: Vec<usize> = members.iter().copied().filter(|&t| (g.towers[t].pos[0] - pos[0]).hypot(g.towers[t].pos[1] - pos[1]) < radius - 3.0).collect();
+        let hit = within.iter().filter(|&&t| if name == "Vortex2" { g.towers[t].boss_stun > 0.0 } else { g.towers[t].absorbed_step > 0 }).count();
+        println!("minions scene {name}: radius {radius}, members {}, in range {}, acted on {hit}", members.len(), within.len());
+        assert!(!within.is_empty() && hit == within.len(), "{name}");
+        let save = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+        let mut h = new();
+        crate::saved_games::restore(&mut h, &save).unwrap();
+    }
+    // Weaker: left out. Stronger: waits for the one out to die.
+    let mut g = new();
+    let (weak, mid, strong) = (kind(&g, "Bloonarius1"), kind(&g, "Lych1"), kind(&g, "Vortex2"));
+    g.start_round();
+    let id = g.spawn_emitted(mid, 0);
+    assert_eq!(g.spawn_emitted(weak, 0), 0);
+    assert_eq!(g.boss_game.as_ref().unwrap().next, None);
+    assert_eq!(g.spawn_emitted(strong, 0), 0);
+    assert_eq!(g.boss_game.as_ref().unwrap().next, Some(strong));
+    let j = g.bloons.iter().position(|b| b.id == id).unwrap();
+    g.bloons.remove(j);
+    g.step();
+    assert!(g.bloons.iter().any(|b| b.kind == strong), "the stronger one comes");
+    assert_eq!(g.boss_game.as_ref().unwrap().next, None);
+    // Co-op: a player who crashed gets the host's state with a boss out, and both games stay the same.
+    for name in ["Lych1", "Vortex2", "Bloonarius5"] {
+        use crate::coop_game::{Replica, States};
+        use rrbtd6_coop::Frame;
+        let mut g = new();
+        let k = kind(&g, name);
+        g.cash = 650.0;
+        let mut r = Replica::new(vec![0, 1]).unwrap();
+        r.prepare(&mut g).unwrap();
+        let start = Box::new(g.clone());
+        r.start = Some(start.clone());
+        g.start_round();
+        assert!(g.spawn_emitted(k, 0) != 0);
+        let run = |g: &mut Game, r: &mut Replica, from: u64, to: u64| for number in from..to { r.apply(g, &Frame { number, actions: Vec::new() }).unwrap(); };
+        run(&mut g, &mut r, 1, 900);
+        let known = crate::saved_state::known(&r).unwrap();
+        let packed = crate::saved_state::pack(&crate::saved_state::bytes(&g, &r, &known).unwrap(), &known.hash).unwrap();
+        let (mut h, mut q) = ((*start).clone(), Replica::new(vec![0, 1]).unwrap());
+        q.start = Some(start);
+        assert!(States::default().load(&mut h, &mut q, 899, &packed), "{name}: the state loads");
+        assert_eq!(r.digest(&g), q.digest(&h), "{name}");
+        for to in [1200, 1800, 2400] {
+            let from = r.frame + 1;
+            run(&mut g, &mut r, from, to);
+            run(&mut h, &mut q, from, to);
+            assert_eq!(r.digest(&g), q.digest(&h), "{name}: frame {to}");
+        }
+        println!("{name}: co-op state {} KB, the same after it", packed.len() >> 10);
+    }
+}
+
+/// The path tables of a mod's world have a fixed most, however long its ways are.
+#[test]
+fn a_worlds_path_tables_are_capped() {
+    let point = |x: f32| serde_json::json!([x, 0.0]);
+    let map: crate::data::MapData = serde_json::from_value(serde_json::json!({ "path": [point(0.0), point(1.0)], "areas": [], "paths": [{ "points": [point(0.0), point(3e7)] }] })).unwrap();
+    assert!(crate::game::world::table_step(&map) >= 10.0, "thirty million units in at most three million entries");
+}
+
+/// What each map takes to load with the mod on (the lanes and strays grow with its roads).
+#[test]
+#[ignore]
+fn army_war_load_memory() {
+    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+    let real = std::fs::read_to_string(root.join("game/game.json")).unwrap();
+    let army: Value = serde_json::from_str(&with_army_war(&real, "")).unwrap();
+    let rss = || String::from_utf8(std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap().stdout).unwrap().trim().parse::<u64>().unwrap_or(0) / 1024;
+    let mut maps: Vec<_> = std::fs::read_dir(root.join("maps")).unwrap().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.join("map.json").exists()).collect();
+    maps.sort();
+    let only = std::env::var("ARMY_MAPS").ok();
+    for m in maps {
+        let name = m.file_name().unwrap().to_string_lossy().into_owned();
+        if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == name)) { continue; }
+        let mut d: crate::data::GameData = serde_json::from_value(army.clone()).unwrap();
+        d.map = serde_json::from_str(&std::fs::read_to_string(m.join("map.json")).unwrap()).unwrap();
+        crate::boss_event::dress_wave_bosses(&root, &mut d);
+        let (before, at) = (rss(), std::time::Instant::now());
+        let g = Game::new(d);
+        let points: usize = g.tracks.iter().map(|t| t.pts.len()).sum();
+        let took = rss().saturating_sub(before);
+        println!("MEM {name}: +{took} MB, {} ways, {points} points, {:.1} s", g.tracks.len(), at.elapsed().as_secs_f64());
+        assert!(took < 400, "{name}: {took} MB to load");
+    }
 }

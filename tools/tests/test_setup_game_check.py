@@ -1,4 +1,6 @@
 """Setup's first check of the BTD6 folder (tools/extract_all.py game_problem); needs no game files."""
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -59,6 +61,32 @@ class GameFolderTests(unittest.TestCase):
         self.assertIn("BTD6's files are incomplete", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         self.assertEqual(list(root.iterdir()), [])
+
+    def test_a_game_that_changes_while_it_is_read_is_noticed(self):
+        c = game(self.folder, "GameAssembly.dll", META, CATALOG, BUNDLES + "/a.bundle")
+        fp = extract_all.fingerprint(c)
+        self.assertIsNone(extract_all.game_changed(c, fp))
+        (self.folder / "GameAssembly.dll").write_bytes(b"an update")
+        self.assertTrue(extract_all.game_changed(c, fp).startswith("BTD6's files are incomplete in "))
+        fp = extract_all.fingerprint(c)
+        (self.folder / CATALOG).unlink()  # Steam replaces files one by one
+        self.assertIsNotNone(extract_all.game_changed(c, fp))
+        (self.folder / META).unlink()
+        self.assertIsNotNone(extract_all.game_changed(c, fp))
+
+    def test_a_failed_exporter_says_why_on_the_last_line(self):
+        c = game(self.folder, "GameAssembly.dll", META, CATALOG, BUNDLES + "/a.bundle")
+        self.assertEqual(extract_all.failure_cause(["x", "MemoryError", "note: 3 errors"]), "MemoryError")
+        self.assertEqual(extract_all.failure_cause(["PermissionError: [WinError 32] x", "subprocess.CalledProcessError: y"]),
+                         "PermissionError: [WinError 32] x")
+        self.assertEqual(extract_all.failure_cause(["plain"]), "")
+        c.progress = type("Bar", (), {"child": lambda self, line, span: False})()
+        c.out.mkdir(parents=True)
+        script = Path(c.root) / "boom.py"
+        script.write_text("raise MemoryError('no room')", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError) as raised:
+            c.py("boom.py")
+        self.assertEqual(raised.exception.cause, "MemoryError: no room")
 
     def test_a_damaged_stamps_file_reads_as_empty(self):
         stamps = self.folder / ".extract_stamps.json"

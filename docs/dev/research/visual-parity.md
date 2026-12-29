@@ -153,7 +153,7 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
   action's string ids (statics 0x184fca068 / 0x184fca7b8) and a sim-side flag + UI button (main's call).
 - models/extra entries nothing names (118): DiamondbackStandard/Elite{Head,Middle,Tail}Lvl1-5 (Diamondback is a 7th boss
   family: home_events / jukebox list it, game.json has Diamondback1-5 + DiamondbackDiamondBloon1-4 bloons, but
-  bosses.json / models/bosses have no Diamondback, so no model/behaviour is wired), TechBotPro* + PlaceableItemTechBot,
+  wired since 2026-12-28 with game_data 184 and bloon_models 20: research/diamondback.md), TechBotPro* + PlaceableItemTechBot,
   MasterBuilderSentry*, Tombstone/UnpoppedArmy spawn variants (named by pattern), SpiritRiftFx, SkywardenTarget,
   Sentry*, BlueLight/GreenLight..., HookPortal*, Spikeageddon super mine (paragon, waits on sim-paragons).
 - Phayze material: the model's texture is the shared 256x256 DXT1 cloud texture (green clouds on black, correct as
@@ -370,7 +370,7 @@ over the legs. The facing convention (pi/2 - atan2) is the same as the Paragon t
   exists, material RootOfAllNatureLightning has no texture). The switch effect RootOfAllNatureSwitchWrathFX has FireMid (Molotov, exported with
   shader_file; the likely pink wisp) plus Lightning, Glow, SmokeMid, LeavesVertical/Radial. To do: translate Dissolve_Particle_Alpha (+ wire
   Lightning) in export_particles.py, then compare the FireMid colours with the real shot frame by frame (needs fx dumps of both).
-- Tried (private root, not committed): TRANSLATED += "Shader Graphs/Dissolve_Particle_Alpha": dxbc_glsl translates it (shaders/Shader_Graphs_Dissolve_Particle_Alpha(.uvzw).json)
+- Done 2026-12-28 (see "Rules found 2026-12-28"; the brown ring came from the values Unity fills in itself). First try: TRANSLATED += "Shader Graphs/Dissolve_Particle_Alpha": dxbc_glsl translates it (shaders/Shader_Graphs_Dissolve_Particle_Alpha(.uvzw).json)
   and RootOfAllNatureCycloneWrathT1T2 exports with shader_file; the game draws it without errors, but the swirl then shows as a wide brown ring
   around the tower, not like the real purple bubble's ragged edge, so props/streams of that shader need a check (dissolve threshold from a
   custom vertex stream?) before it lands. The real pink flame is not this swirl. Run: tools/assets/export_particles.py GAME OUT
@@ -500,7 +500,7 @@ BeamLight (asset_library bundle, path id 2220692530545936058; translated with dx
 main.rs bakes it like BeamLightMesh (formula in the code comment): red edges, white core, matching the real vis_dartlinggunner_t5p shot at frame 126.
 Needs extended_towers step 14 (export_model.py TRANSLATED + `props` in RayOfDoomBeam/meta.json; listed in shared_rebuild_checklist.txt); without the props the old drawing stays.
 
-### Sniper Paragon laser beam (2026-12-23): measured, not drawn yet
+### Sniper Paragon laser beam (2026-12-23): measured; drawn since 2026-12-28, see "Rules found 2026-12-28"
 effects/SniperParagonLaserAim = one plane (BeamQuad, shader BeamLightMesh): x 0..39354 times node scale 0.002206 = 86.83 (= line_fx.len), z +-3880 times 9.99e-5 = +-0.388, so a
 0.78-wide line whose centre is the prefab origin (like RayOfDoomBeam, tiled once at lineDisplayLength/2 from the eject point). To draw it as a beam the data lacks two things:
 (1) game.json line_fx has only the beam GUID (823c3f79...), no prefab name (add `beam_name` = prefab_name(lineDisplayPath) in build_game_data.py's line_fx; game_data step);
@@ -1096,7 +1096,7 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 - **Boss bar** (`boss_hud.rs`; BossUI.Update @0x180eb9500, UpdateHealthAndShield @0x180eb8460, UpdateHeat @0x180eb8e50, Initialise @0x180ec7c60):
   unlit stars are black at 0.396; the timer only with bossRankedMode; armour bar per family (edge at width x fill - width / 2), an ethereal
   Lych's filled by its MiniLychs' health; heart grey while the boss is invulnerable; badge and text for the TowerSet immunity; with no boss out
-  "Boss Appears In: n Rounds". The Diamondback's bar shows health (GetBehavior<DiamondbackBehavior>), not in our data.
+  "Boss Appears In: n Rounds". The Diamondback's bar shows health (GetBehavior<DiamondbackBehavior>).
 - The bar and the "Boss Appears In" panel each slide on one switch (VisibleState): one comes as the other goes, both leave while a tower is being placed
   (HideShowOnPlacement @0x180eb69f0). The camo mark = the boss' model isCamo now. A boss match's round label has no "/ last" (RoundDisplay.OnUpdate @0x180e34c80).
 - A boss' effect systems sit on objects its clips switch on: the loader must keep those that start inactive (it dropped them all until 2026-12-26).
@@ -1278,3 +1278,42 @@ to 31 degrees wrong; on the whole quaternion 14 of the 15 tilted displays are 0.
 - **Stunned towers:** AbilityButton.CheckEnabled @0x180ec9740: the button is grey and has no cooldown ring while the tower is stunned or frozen.
 - **CreateProjectileOnExpire.useRotation** @0x180fca970: supply crates and Brickell's sea mines lie turned as they were thrown.
 - **Outline stencil:** a renderer that also wears a 3DMoabStencil material marks its whole mesh, so nothing behind it shows an outline (Phayze).
+- **Loop length**: a display on Ninja Kiwi's PlayableAnimator (states.json) loops at its clip's length plus one step; one on a plain Unity Animator or
+  PlayableAnimatorSimple at the clip's length exactly (`loop_length`). Real va_WizardMonkey_050: the Phoenix 239 steps, the Lava Phoenix 240.
+- **Shadows over separate displays**: a tower's base, platform and attack displays have sorting order -32767 + 20 * id, its shadow 0 without a depth
+  test, its body comes after. So the shadow darkens the base (Mermonkey 0-5-0's x 0.788) and not the body. Ours marks those displays in the stencil
+  (`PosedMesh::under`) and draws the shadows once more where the mark is left. Not yet measured (2026-12-28).
+- **Homeland Defense's flash runs on the real clock** (UnscaledTime Animator): a capture's pictures hold the game up, so its flash has faded after fewer
+  steps than ours (va_MonkeyVillage_050 246 to 262). Not a fault.
+
+### Buffs, destroyed sub towers, plane size (2026-12-28, vi_* captures)
+
+- A buff on a tower is an effect of rotation 0: its root stands turned by 180 (11 buffs in the captures), whichever way the tower looks. StunEffect is a flat display (Rx 60) instead.
+- TowerManager.DestroyTower (@0x180e20150) runs Tower.OnExpire: a merged beast shows its CreateEffectOnExpire / CreateEffectOnAirUnitDestroy (vi_BeastBuff 203: SellEffect where the owl flew). CreateEffectOnSell only runs in SellTower. Shown for sold parents' children too (from the code, no capture yet).
+- A finished take-off leaves a plane at 0.956; any later AirUnit.UpdatedModel puts 1 back. A plane bought as a Paragon after its take-off is at 1 (vi_ParagonAce), before it at 0.956 (va_MonkeyAce_paragon).
+- RejuvPotionTextUp runs on the real clock: far ahead in captures, not a fault.
+- New scenes need `visual_bench.py fires` (first-load waits) and a second run before their numbers count; the Paragon, Temple and Phoenix changes start 3 to 7 steps late in the captures.
+
+## Rules found 2026-12-28 (tier 5 towers, heroes, paragons)
+
+- **State changes on a standing display** (`set_anim_state_next`): a newly set AnimationState is entered at 0 in the step that sets it and plays from the
+  next one. Magic Barrier and the Bloon Trap's light both show it.
+- **maxParticleSize** shrinks both sides of a billboard by the same factor, not only the longer one.
+- **Trails**: the width takes the system's clip-animated scale; with inherit colour the trail has the particle's colour of now, colour over lifetime included.
+- **Magic Barrier** keeps its systems' own scalingMode (`OWN_SCALING`), as towers' and bosses' displays do.
+- **Shader Graphs/Dissolve_Particle_Alpha / _Additive** are drawn with the game's own shader. Their sprite variant multiplies by `_RendererColor`,
+  `unity_SpriteColor` and `unity_SpriteProps`, which Unity fills in itself (1, 1 and (1, 1, -1, 0)); left at 0 the effect draws nothing. The picture
+  share went DOWN then, as nothing is closer than something wrong: look at the pictures too, not only at the table.
+- **CustomSpriteFrameAnimator** on a shot's effect (Ball Lightning): the effect draws its sprites, the shot's own layers are not drawn beside it.
+- **Darkshift.HideTower** (DanD's Leaping Smash) gives the hero's display scale 0; the leap's effects show their own hero.
+- **Sniper Paragon's Single Out**: animationStateWhileCharging (3) from the charge's start; SniperParagonLaserAim (the line, scaled by length / 86.83),
+  SniperParagonLaserAbilityCharge at the gun, SniperParagonLaserAimReticle on the target until the shot. The gun turns from its own eject height
+  (RotateToTarget.ApplyRotation 58.2 @0x18110ce60, useThrowMarkerHeight; `RRBTD6_NO_ROTMARKER`). The line ends where the target was when the tower
+  acted, not where it is after the bloons moved; its quad lies 1.65 below the display's origin.
+- **BeamLightMesh's edge** starts at `_EdgeClip + 0.07`: thinner beams. Seen in the Single Out pictures; the Plasma Accelerator's and the Sentry's beams
+  use the same shader and follow from its code.
+
+Open: the leap effects (LeapingSmashUpFX / DownFX of DanD, SaudaLeapingSwordFXDown / Finish, JiangshiSpookyPlacement) hold a skinned hero with a clip of
+its own (LeapStart, 0.25 s at speed 2). The effect export leaves skinned meshes out, so only the hero's eyelids are drawn (va_DanDMonke_l20 1203 to 1222).
+Wanted: that model exported by export_animated.py and drawn with the effect. In the Sniper Paragon scene the bullets resume too late after Single Out (rule).
+va_Corvus_l20_1260: ours draws a pink spirit above Corvus that the real picture lacks.

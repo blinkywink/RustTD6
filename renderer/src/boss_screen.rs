@@ -84,10 +84,6 @@ impl BossScreen {
         if let Some((_, closing, since)) = self.info {
             if play("BossFirstTimePopUp", (closing, since), ["BossFirstTimePopUpOpen", "BossFirstTimePopUpClose"]) && closing { self.info = None; }
         }
-        // (Lightbox.Update @0x18083af40: as large as the canvas.)
-        if let Some(n) = m.find_mut(&format!("{SELECT}/Close")) {
-            (n.rt.amin, n.rt.amax, n.rt.pos, n.rt.size) = (vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(0.0, 0.0));
-        }
         m.set_active(SELECT, select || !select_shut);
         m.set_active(MAPS, maps || !maps_shut);
         for (path, challenge) in [("FirstTimeInfoPopup", false), ("BossChallenegeInfoPopup", true)] {

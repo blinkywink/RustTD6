@@ -71,6 +71,42 @@ pub(super) fn mk_powers(mk: &[serde_json::Value], projs: &mut HashMap<String, Pr
     add
 }
 
+/// VERIFIED-DECOMP P-MKPOWERTOWERS (58.2, each on its PowerModel's descendants), Monkey Knowledge on the Powers' towers:
+/// BananaFarmerModModel.Mutate @0x181445430 (Fit Farmers, on Banana Farmer and Banana Farmer Pro: every tower's range and its
+/// CollectCashZoneModels' attractRange x rangeMultiplier), AmbushTechModModel.Mutate @0x1815ef0d0 (Ambush Tech, on Tech Bot:
+/// TechBotLinkModel.ambushTechActive and the "TechBotAmbushTech" panel). RRBTD6_NO_MKPOWERTOWERS.
+pub(super) fn mk_power_towers(mk: &[serde_json::Value], towers: &mut HashMap<String, crate::data::PowerTower>) {
+    if env_flag!("RRBTD6_NO_MKPOWERTOWERS") {
+        return;
+    }
+    for x in mk {
+        match x["type"].as_str() {
+            Some("BananaFarmerModModel") => {
+                let m = x["rangeMultiplier"].as_f64().unwrap_or(1.0) as f32;
+                for id in ["BananaFarmer", "BananaFarmerPro"] {
+                    for tier in towers.get_mut(id).into_iter().flat_map(|t| t.tiers.tiers.values_mut()) {
+                        let tier = std::sync::Arc::make_mut(tier);
+                        tier.range *= m;
+                        for z in tier.collect_zone.iter_mut().chain(&mut tier.collect_zone_more) {
+                            z.attract *= m;
+                        }
+                    }
+                }
+            }
+            Some("AmbushTechModModel") => {
+                for tier in towers.get_mut("TechBot").into_iter().flat_map(|t| t.tiers.tiers.values_mut()) {
+                    let tier = std::sync::Arc::make_mut(tier);
+                    tier.tsm_theme = "TechBotAmbushTech".into();
+                    if let Some(l) = tier.abilities.iter_mut().find_map(|a| a.tech_link.as_mut()) {
+                        l.ambush = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// VERIFIED-DECOMP P-POSITIONTOWER: Tower.PositionTower (58.0 @0x180c15230) moves the tower by the difference, old + (new - old), which
 /// need not be `to` to the last bit. Recordings chinook/ch_sub_dartling_aim rt 1023, ch_sub_mortar_point rt 1026: a tower
 /// redeployed to 40 stands at 40.000004. RRBTD6_NO_POSITIONTOWER.
@@ -177,8 +213,10 @@ impl Game {
     /// Support Chinook's Redeploy (Heli Pilot 0-4-0 / 0-5-0, AbilityModel_Redeploy), ported from the
     /// 58.2 decomp (docs/dev/research/sim/redeploy.md). RRBTD6_NO_REDEPLOY: the data's old Darkshift
     /// stand-in (the heli itself moved).
+    /// P-TELEPORTTOWER: Dan D'Monke's Teleport (level 7) is a RedeployModel too ("Select a tower to teleport"): it moves the tower
+    /// picked, not himself. RRBTD6_NO_TELEPORTTOWER: himself.
     pub(crate) fn is_redeploy(a: &crate::data::Ability) -> bool {
-        a.model == "AbilityModel_Redeploy" && !env_flag!("RRBTD6_NO_REDEPLOY")
+        (a.model == "AbilityModel_Redeploy" || a.model == "AbilityModel_TeleportAbility" && !env_flag!("RRBTD6_NO_TELEPORTTOWER")) && !env_flag!("RRBTD6_NO_REDEPLOY")
     }
 
     /// Redeploy.IsBanned (VERIFIED-DECOMP @0x181187020) of tower `target` for heli `h`: gone, a
@@ -213,6 +251,7 @@ impl Game {
             return false;
         }
         self.tower_ability_used(h, &a);
+        self.named_sound(h, "Redeploy.activateSound", Room::plain("RedeploySounds", 1));
         let Some(tp) = self.towers.get(target).map(|x| x.pos) else { return true };
         // (Redeploy.StartRedeploy @0x181188ea0: SpawnRedeployEffect first, whatever the drop point.)
         if let Some((fx, k)) = a.darkshift.as_ref().and_then(|d| d.out_fx.clone()) {
@@ -222,6 +261,15 @@ impl Game {
             return true;
         }
         let id = self.towers[target].id;
+        // VERIFIED-DECOMP P-TELEPORTTOWER: without an air unit StartRedeploy (58.2 @0x181188ea0) moves the target there at once:
+        // DisableTower, AreaPlacedOn, PositionTower; towerSuspendedFrames = the model's (15), counted down by Process (@0x181188320).
+        if self.towers[h].air.is_none() {
+            self.teleport_end(h);
+            self.redeploy_land(target, p);
+            self.towers[target].rd_paused = true;
+            self.towers[h].rd_wait = Some((id, 15));
+            return true;
+        }
         let tw = &mut self.towers[h];
         tw.rd_target = Some(id);
         tw.rd_ph = Some(p);
@@ -229,6 +277,28 @@ impl Game {
             a.hm_custom = Some(HmCustom { pos: tp, pause: false, dont_strafe: false, only_round: false });
         }
         true
+    }
+
+    /// Redeploy.Process's count after a teleport, in Dan D'Monke's turn: at 0 the tower works again, with effectOnRedeploy on it.
+    pub(super) fn teleport_turn(&mut self, h: usize) {
+        let Some((id, n)) = self.towers[h].rd_wait else { return };
+        self.towers[h].rd_wait = Some((id, n - 1));
+        if n > 1 {
+            return;
+        }
+        self.teleport_end(h);
+        let fx = self.tier(h).and_then(|x| x.abilities.iter().find(|a| Self::is_redeploy(a))).and_then(|a| a.darkshift.as_ref()?.out_fx.clone());
+        if let (Some((fx, k)), Some(p)) = (fx, self.towers.iter().find(|x| x.id == id).map(|x| x.pos)) {
+            self.place_fx.push((p, fx, k));
+        }
+    }
+
+    /// The teleported tower enabled (also Redeploy.OnDestroy's, when he goes meanwhile).
+    pub(super) fn teleport_end(&mut self, h: usize) {
+        if let Some((id, _)) = self.towers[h].rd_wait.take()
+            && let Some(o) = self.towers.iter().position(|x| x.id == id) {
+                self.redeploy_enable(o);
+            }
     }
 
     /// Redeploy.EnableTower (VERIFIED-DECOMP @0x181185dc0) for carried tower `c`: its attacks and
@@ -306,6 +376,7 @@ impl Game {
                 let names = self.redeploy_heli_attacks(h);
                 self.towers[h].paused_attacks.extend(names);
             }
+            self.named_sound(h, "Redeploy.pickupSound", Room::plain("RedeploySounds", 1));
             let tw = &mut self.towers[o];
             tw.redeploying = true;
             tw.rd_paused = true;
@@ -367,6 +438,20 @@ impl Game {
     /// paused attacks too), the placeholder destroyed, EndCustomMovement.
     fn redeploy_drop(&mut self, h: usize, c: usize) {
         let Some(p) = self.towers[h].rd_ph else { return };
+        self.redeploy_land(c, p);
+        self.named_sound(h, "Redeploy.dropOffSound", Room::plain("RedeploySounds", 1));
+        self.redeploy_enable(c);
+        self.redeploy_unpause_heli(h);
+        let tw = &mut self.towers[h];
+        tw.rd_carry = None;
+        tw.rd_ph = None;
+        if let Some(a) = tw.air.as_mut() {
+            a.hm_custom = None;
+        }
+    }
+
+    /// Tower `c` put down at `p`: the area there (a deck too), PositionTower.
+    fn redeploy_land(&mut self, c: usize, p: [f32; 2]) {
         let def = self.towers[c].def;
         let hit = self.deck_hit(def, p).filter(|x| x.3);
         let deck = hit.map(|(sh, hh, _, _)| (self.towers[sh].id, hh));
@@ -383,14 +468,6 @@ impl Game {
             self.random_pos_moved(c);
             self.throw_cache_tower(c);
         }
-        self.redeploy_enable(c);
-        self.redeploy_unpause_heli(h);
-        let tw = &mut self.towers[h];
-        tw.rd_carry = None;
-        tw.rd_ph = None;
-        if let Some(a) = tw.air.as_mut() {
-            a.hm_custom = None;
-        }
     }
 
     /// DoorGunner.Activate / StartMovingToTower (VERIFIED-DECOMP @0x18115db00 / @0x181160a10):
@@ -398,6 +475,7 @@ impl Game {
     /// custom movements).
     pub(super) fn door_gunner_start(&mut self, h: usize, target: usize) {
         let (id, p) = (self.towers[target].id, self.towers[target].pos);
+        self.named_sound(h, "DoorGunner.activateSound", Room::plain("DoorGunnerSounds", 1));
         let tw = &mut self.towers[h];
         tw.hover_target = Some(id);
         if let Some(a) = tw.air.as_mut() {
@@ -440,6 +518,7 @@ impl Game {
                     if let Some(a) = self.towers[h].air.as_mut() {
                         a.hm_custom = None;
                     }
+                    self.named_sound(h, "DoorGunner.pickupSound", Room::plain("DoorGunnerSounds", 1));
                     let tw = &mut self.towers[o];
                     tw.redeploying = true;
                     tw.area_on = None;
@@ -484,6 +563,7 @@ impl Game {
         if !ok {
             return;
         }
+        self.named_sound(h, "Deploy.dropOffSound", Room::plain("DeploySounds", 1));
         let hit = self.deck_hit(def, p).filter(|x| x.3);
         let deck = hit.map(|(sh, hh, _, _)| (self.towers[sh].id, hh));
         let area_on = hit.map(|(sh, _, k, _)| (self.towers[sh].id, k));
@@ -624,7 +704,7 @@ impl Game {
     fn power_sound(&mut self, behaviors: &serde_json::Value) {
         for b in behaviors.as_array().into_iter().flatten().filter(|b| b["type"] == "CreateSoundOnPowerModel") {
             if let Some(name) = b["sound"]["assetId"].as_str().filter(|s| !s.is_empty()) {
-                self.sound(&[name.to_string()], None);
+                self.start_sound(name, Room::POWER, 0.0);
             }
         }
     }
@@ -922,6 +1002,7 @@ impl Game {
                 links.remove(0);
             }
             links.push(id);
+            self.named_sound(tb, "TechBotLink.confirmSound", Room::plain("TechBotConfirmedSounds", 1));
             true
         } else if a.tech_unlink {
             let before = links.len();
@@ -1085,12 +1166,12 @@ impl Game {
         if self.ability_active(lt, &a) {
             return false;
         }
-        let ready = self.towers[lt].ability_cd.get(name).copied().unwrap_or(0.0) <= 0.0 && self.ability_ready(lt, &a);
+        let ready = !self.ability_cooling(lt, name) && self.ability_ready(lt, &a);
         if !force && !ready {
             return false;
         }
         if force {
-            self.towers[lt].ability_cd.insert(name.to_string(), 0.0);
+            self.clear_cooldown(lt, name);
         }
         if !env_flag!("RRBTD6_NO_TECHPRIME") {
             self.tech_activated(tb, lt, name);
@@ -1210,7 +1291,8 @@ impl Game {
             return;
         }
         if tl.ambush {
-            let own = self.tier(tb).and_then(|tr| tr.abilities.iter().find_map(|a| a.ambush_radius));
+            let off = self.towers[tb].target == TargetMode::NoAmbushPoints;
+            let own = self.tier(tb).filter(|_| !off).and_then(|tr| tr.abilities.iter().find_map(|a| a.ambush_radius));
             if let (Some(r), Some(p)) = (own, self.tech_links[k].2) {
                 if self.bloons_in_zone(p, r) == 0 {
                     return;
@@ -1472,13 +1554,12 @@ impl Game {
                 true => {
                     self.coop_save_actor();
                     if let (Some(w), Some(s)) = (self.coop_wallets.as_mut(), me) {
-                        w.add_debt(s, amount as f64, 0.5);
+                        w.add_debt(s, farm, amount as f64, 0.5);
                     }
                     self.coop_restore_cash();
                 }
                 false => {
-                    self.debt += amount as f64;
-                    self.debt_rate = 0.5;
+                    self.add_loan(farm, amount as f64, 0.5);
                 }
             }
         }
@@ -1727,6 +1808,7 @@ impl Game {
             return false;
         }
         self.towers[t].regrow_link = Some(self.towers[farm].id);
+        self.named_sound(t, "BananaFarmerRegrowBananas.confirmSound", Room::plain("AbilityConfirmSounds", 1));
         true
     }
 
@@ -1827,6 +1909,7 @@ impl Game {
             if let Some((fx, k)) = self.power_extras.iter().find(|x| x.0 == self.towers[t].def).and_then(|x| x.1.as_ref()?.fx.clone()) {
                 self.place_fx.push((self.towers[t].pos, fx, k));
             }
+            self.named_sound(t, "CreateSoundOnTowerExpire.sound", Room::plain("TowerExpireSounds", 1));
             self.fire_on_destroy(t, false);
             self.towers.remove(t);
             self.removed.push((t, usize::MAX));
@@ -1843,7 +1926,7 @@ impl Game {
         }
         let Some(ia) = self.power_extras.iter().find(|x| x.0 == self.towers[t].def).and_then(|x| x.3.clone()) else { return };
         let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == ia.ability)).cloned() else { return };
-        if a.toggled_off || !self.leap_can_use(t, &a) {
+        if self.toggled_off(t, &a) || !self.leap_can_use(t, &a) {
             return;
         }
         let id = self.towers[t].id;
@@ -2091,6 +2174,33 @@ mod tests {
         }
         assert!(g.activate_ability_on("Link", d));
         Some((g, tb, d))
+    }
+
+    /// P-AMBUSHPOINTS: the Prime's own Ambush Tech from its panel: set a spot, off with No Ambush, back at the same spot.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn tech_bot_ambush_is_set_and_switched_off() {
+        let Some((mut g, tb, _)) = tech_prime(0, 0) else { return };
+        let p = g.track.pos(300.0);
+        assert_eq!(g.target_modes(tb), [TargetMode::AmbushPoints, TargetMode::NoAmbushPoints]);
+        assert_eq!(g.towers[tb].target, TargetMode::AmbushPoints);
+        assert!(g.set_point(tb, p));
+        let id = g.towers[tb].id;
+        let at = |g: &Game| g.tech_links.iter().find(|l| l.0 == id).unwrap().2;
+        assert_eq!(at(&g), Some(p));
+        g.set_target(tb, TargetMode::NoAmbushPoints);
+        assert!(!g.ambush_at(tb, [0.0, 0.0]));
+        assert_eq!(at(&g), Some(p), "the spot is kept");
+        // A saved game keeps the links and the spot.
+        let links = g.tech_links.clone();
+        assert_eq!(links[0].1.len(), 1);
+        let saved = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+        let mut c = game();
+        crate::saved_games::restore(&mut c, &saved).unwrap();
+        assert_eq!((c.tech_links, c.towers[tb].target), (links, TargetMode::NoAmbushPoints));
+        // The ambush bots of 0-0-1 replace it.
+        let Some((g, tb, _)) = tech_prime(2, 1) else { return };
+        assert!(!g.ambush_tech(tb));
     }
 
     /// A Portable Lake Pro upgraded `path` x `n` at a free spot on land; its index.
@@ -2568,7 +2678,7 @@ mod tests {
         g.banker_turn(t);
         assert_eq!(g.cash - cash, cap as f64, "the full bank collected");
         assert_eq!(g.towers[f].bank, 1000.0, "the financier's deposit");
-        assert_eq!((g.debt, g.debt_rate), (1000.0, 0.5), "its loan, in the same Process");
+        assert_eq!((g.debt, g.loans[0].rate), (1000.0, 0.5), "its loan, in the same Process");
         g.banker_turn(t);
         assert_eq!(g.debt, 1000.0, "the bank isn't full: nothing more");
     }

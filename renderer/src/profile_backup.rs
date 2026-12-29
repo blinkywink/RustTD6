@@ -66,7 +66,8 @@ pub(crate) fn backup_files(root: &Path, into: &Path) -> std::io::Result<PathBuf>
         n += 1;
     }
     std::fs::create_dir_all(&dir)?;
-    for file in FILES {
+    // (The profile last: a backup that stops half-way has none, and `list` leaves it out.)
+    for file in FILES.into_iter().rev() {
         let source = root.join(file);
         if source.is_file() {
             std::fs::copy(&source, dir.join(file))?;
@@ -104,8 +105,28 @@ pub(crate) fn restore_files(root: &Path, backup: &Path) -> Result<crate::local_p
             let _ = std::fs::remove_file(root.join(file));
         }
     }
+    restore_extras(root, backup).map_err(fail)?;
     crate::local_profile::write(root, &profile).map_err(fail)?;
     Ok(profile)
+}
+
+/// What only the uninstaller's backup also holds (launcher/src/uninstall.rs): put back where this install
+/// has none, never over what it has.
+fn restore_extras(root: &Path, backup: &Path) -> std::io::Result<()> {
+    for file in ["custom_presets.json", "community_favourites.json", "player-name.json"] {
+        if backup.join(file).is_file() && !root.join(file).exists() {
+            std::fs::copy(backup.join(file), root.join(file))?;
+        }
+    }
+    let (from, to) = (backup.join("saved-games"), root.join("saved-games"));
+    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_file() && !target.exists() {
+            std::fs::create_dir_all(&to)?;
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Backup: the current state into Documents\RustTD6 Backups. Returns the new folder.
@@ -127,6 +148,24 @@ pub(crate) fn restore(root: &Path, chosen: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The uninstaller's backup also has saved games and presets: they come back, over nothing newer.
+    #[test]
+    fn an_uninstall_backup_brings_saved_games_back() {
+        let (root, backup) = (temp("extras-root"), temp("extras-backup"));
+        std::fs::create_dir_all(backup.join("saved-games")).unwrap();
+        std::fs::create_dir_all(root.join("saved-games")).unwrap();
+        for (file, text) in [("saved-games/Logs.json", "old"), ("saved-games/Cubism.json", "old"), ("custom_presets.json", "old")] {
+            std::fs::write(backup.join(file), text).unwrap();
+        }
+        std::fs::write(root.join("saved-games/Logs.json"), "newer").unwrap();
+        restore_extras(&root, &backup).unwrap();
+        let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+        assert_eq!((read("saved-games/Logs.json"), read("saved-games/Cubism.json"), read("custom_presets.json")), ("newer".into(), "old".into(), "old".into()));
+        let empty = temp("extras-none");
+        restore_extras(&root, &empty).unwrap();
+        for d in [root, backup, empty] { std::fs::remove_dir_all(d).unwrap(); }
+    }
+
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rrbtd6-backup-{name}-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));

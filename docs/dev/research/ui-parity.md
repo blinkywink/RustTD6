@@ -25,15 +25,15 @@ real picture exists so far.
 | Boss victory (BossVictoryUI) | 2026-12-27 (event mode: Phayze, Phayze elite, Lych) | 2026-12-27 | title, card, portraits match; a won challenge has the BossChallenge skull panel and no loot (BossVictoryScreen.Open, isEventMode off; from the code, no real picture of it); an event game's Rewards box is left out (DEVIATIONS) |
 | Boss defeat (BossDefeatUI) | 2026-12-22 (5 s: title only) | 2026-12-23 | title matches; card / buttons not in the real 5 s frame. Round, price and Retry From Round were the prefab defaults until 84a28f93c; a co-op boss loss opens it too |
 | Co-op victory, co-op boss victory | none | no | ours drawn by autotest only (`RRBTD6_MENU=coop_victory`, `RRBTD6_COOP_ME`, `RRBTD6_COOP_NAME`, `RRBTD6_END_REOPEN` for the freeplay page): a 30-letter name breaks at the character as TMP does (fixed 2026-12-23) |
-| Settings (+ sub-pages) | 2026-12-22 (main page) | no | - |
-| Heroes | 2026-12-22 | no | - |
-| Monkey Knowledge | 2026-12-22 | no | - |
-| Powers | 2026-12-22 | no | - |
+| Settings (+ sub-pages) | 2026-12-22 (main page) | 2026-12-28 (main page; all five pages ours at 16:9, 16:10, 4:3) | fixed: struck-through volume icons at 0% (MusicVolumeControl), panel 13 px too tall (additionalSettingsContainer off on PC), an empty band under Ambient Map Effects (the Stereo row's room); nothing cut at 16:10 / 4:3 (no real captures of those shapes). Open: whether clicking a volume icon mutes (not decompiled) |
+| Heroes | 2026-12-22 | 2026-12-28 | fixed: scroll bars, the list's soft edges, glow of the picked skin, name gradient, cost row |
+| Monkey Knowledge | 2026-12-22 | 2026-12-28 | matches; no "Respec All" and full counts: everything is unlocked |
+| Powers | 2026-12-22 (still opening) | 2026-12-28 | tabs, card and price row match where the real frame shows them |
 | Insta monkeys | 2026-12-22 | no | - |
 | Trophy store | 2026-12-22 | no | - |
 | Achievements | 2026-12-22 | no | - |
 | Events | 2026-12-22 | no | - |
-| Upgrades (tower upgrade screen) | 2026-12-22 | no | - |
+| Upgrades (tower upgrade screen) | 2026-12-22 (unloaded placeholders: frame layout only) | 2026-12-28 (all 14 paragon pages, ours) | frame matches; all 14 draw with portrait, name, cost, no missing sprite; no ability badge on a paragon card is the game's (PopulateParagon @0x18054f690 gives it the base tower's abilities); no loaded real picture to diff against |
 | Co-op lobby | none | no | - |
 | Boss event screen | 2026-12-23 (uip2: no event data, challenge mode) | no | not comparable to our event-mode autotest |
 | Challenge screens | none | no | - |
@@ -41,9 +41,9 @@ real picture exists so far.
 | Extra settings | 2026-12-23 (uip2) | 2026-12-23 | title banner (see below); Small Bosses row: ExtraSettingsScreen.Open shows each row by the profile's unlock (the capture profile lacks it; everything is unlocked here) |
 | Hotkeys | 2026-12-23 (uip2) | 2026-12-23 | fixed 2026-12-23: HotkeysData.Default keys and columns, red unbound buttons, PowersPatternBg; chords (755a736ea: HotkeysData.Default Ctrl / Shift chords, HotkeyButton modifier match); the three cursor toggles (Assets.Cursor configs: Normal 32 px, NOT MEASURED yet: the real cursor needs reading over the game window at 100 / 125 / 150 % and on a Retina Mac; Large 48, X-Large 76; misc_art 5) plus our size slider under them (an intended extra, DEVIATIONS: keep it; misc_art 6 HandCursorHD for sizes above 76) |
 | Language | 2026-12-23 (uip2) | 2026-12-23 | none after the backdrop fix |
-| Monkeys (collection) | 2026-12-23 (uip2) | 2026-12-23 | XP and the locked Desperado are profile state (everything unlocked here) |
-| Play Social | 2026-12-23 (uip2) | 2026-12-23 | DEVIATIONS "Co-op" (Social screen); accolade button hidden (89cd7ec33) |
-| Content browser | 2026-12-23 (uip2) | no | - |
+| Monkeys (collection) | 2026-12-23 (uip2) | 2026-12-28 | XP stays green (ours: a usage stat; BTD6's is grey unless it can buy an upgrade, MonkeyButton.Init @0x180c09600); the locked Desperado is profile state |
+| Play Social | 2026-12-23 (uip2) | 2026-12-28 | DEVIATIONS "Co-op" (Social screen); banner with soft edges (RectMask2D.m_Softness) |
+| Content browser | 2026-12-23 (uip2) | 2026-12-28 | fixed: position (SafeArea), italic search hint, "Page X of Y", greyed page arrows at the ends; cards 0.9x (DEVIATIONS) |
 
 All blurred-island menus: the backdrop was vignetted (about half as bright at the edges, a tenth in
 the corners); CommonBackgroundScreen.Awake gives vignetteMat only to customBackgroundIn/Out, so the
@@ -57,3 +57,35 @@ Ability bar and portraits (fresh extraction, 2026-12-23): AbilityModel.icon name
 under their tower ("TechBotPro__TechbotLinkAA", the Power towers' "...AA" icons), now found by their
 own name. 12 portraits game.json names were never exported (Geraldo's items, the Powers' towers,
 EziliTotem, Obyn's Totem): bloon_models 15 exports them to ui/portraits/_named.
+
+Tower panel (2026-12-28): UpgradeObject.SetTier @0x180ab5620 greys (Tier k/Restricted) every slot past
+min(CheckRestrictedPath, CheckBlockedPath @0x180ef4780: 2 with another path above 2, else 5); "Max Upgrades"
+keeps its prefab outline. The green arrow under the "i" (UpgradeToggleButton) shows only while
+TowerToSimulation.hero isn't null (UpdateFromSimInfo @0x180ee76b0) and opens HeroInGameUI (hero_in_game.rs:
+OnButtonPress @0x180ee00a0, SetupHeroTiers @0x180b64e30, UpdateXpBar @0x180b65850); no real picture of that
+screen yet. Its double portrait (DanDMonke only, HeroPortraitDouble) isn't drawn, as on the Heroes screen.
+
+Window shapes and languages (2026-12-28): 16 screens looked at in 1024x768, 1720x720, German and Russian.
+Found: the dark layer behind pause, victory and popups stopped 50 units short of the window's edges (its panel's
+SafeArea); Lightbox.Update @0x18083af40 gives it the canvas's size every frame, now in uitree for all of them.
+The Play Social banner's ends on wide windows are BTD6's own (BannerMask is 4622.7 wide).
+
+**Hero level screen, DanDMonke (2026-12-28):** the only hero with two portraits (HeroUpgradeDetails.IsMultiPortraitHero @0x180c23cf0).
+In a match Open and the switch button both call UpdateDisplay(level 0), and GetHeroPortraitForLevel @0x180b63050 makes that 1: always his
+level 1 portrait and the Masqued Macaque's level 3 one (He-Man skin: Adam and He-Man), whatever his level. The form that is out is in
+front; the button swaps portraits, level texts ("<id>Transformed Level N Description") and ability icons. The Heroes screen has the
+same pair and button (UpdateDoublePortraits @0x180c27e00, at the level picked): not built, BindHeroDetails doesn't decompile whole.
+
+**Ability bar beside the upgrade menu (2026-12-28):** TowerSelectionMenu.Show @0x180edcfb0. A menu on the left moves the bar 1000 units
+right in 1/6 s (AbilityPanelLeft; back when it closes) and Row1 gives up room (16:9: 1000 units of width, on either side; 4:3: 550 of
+height with one ability on the tower, 850 with more).
+
+**Daily challenge screens:** removed on purpose (DEVIATIONS.md "Removed from BTD6"), nothing to compare.
+
+## Buttons that do nothing (2026-12-28)
+
+`RRBTD6_DEAD_BUTTONS=<frame>` in an automatic run lists the visible buttons no code asks about (`dead_buttons.rs`). A listed one is a lead:
+a screen may stop at an earlier test, or look at the row around it. Found so: the speaker beside each volume slider (Settings, pause) is a
+mute button in BTD6 (`VolumeControl.SharedOnButtonPressed` @0x180f8db00: nothing, then back to the volume before; a slider dragged to nothing
+counts as muted), now built; the Content Browser's gear, now hidden. Leads that are fine: the invisible `PrevTabBtn`/`FakeToggle`/`ToggleContextBtn`
+(gamepad prompts), the HUD's hearts, cash and round number (buttons in the prefab, nothing on them), `LikeToggle` (no voting: DEVIATIONS).

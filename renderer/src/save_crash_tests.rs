@@ -130,6 +130,22 @@ fn a_save_that_would_not_read_back_never_replaces_the_good_one() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A backup stopped half-way (a full disk, the game killed) was listed like a whole one, and restoring it threw
+/// away the tower XP it hadn't got to.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_backup_that_failed_half_way_is_never_offered() {
+    let (root, into) = (folder("half-backup"), folder("half-backups"));
+    std::fs::write(root.join("local-profile.json"), br#"{"name":"Kept"}"#).unwrap();
+    unreadable(&root.join("tower-xp.json"));
+    assert!(crate::profile_backup::backup_files(&root, &into).is_err());
+    assert!(crate::profile_backup::list(&into).is_empty());
+    std::fs::remove_file(root.join("tower-xp.json")).unwrap();
+    crate::profile_backup::backup_files(&root, &into).unwrap();
+    assert_eq!(crate::profile_backup::list(&into).len(), 1, "trying again works");
+    for d in [root, into] { std::fs::remove_dir_all(d).unwrap(); }
+}
+
 /// A profile a newer RustTD6 wrote, opened and saved by this one: what this one doesn't know stays in it.
 #[test]
 fn a_newer_versions_profile_keeps_what_this_version_does_not_know() {

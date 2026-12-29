@@ -286,7 +286,10 @@ pub fn plain_reason(reason: &str) -> String {
            "Connection is busy or closed", "ConnectionClosed", "ApplicationClosed"],
          "The connection to the host was lost. Check that you're online, then try again."),
         (&["Every other player left"], "Every other player left the match."),
-        (&["A player disconnected while loading; match stopped"],
+        (&["Initial simulation states differ"],
+         "The players' games didn't start out the same, so the match stopped. Everyone needs the same RustTD6 version, BTD6 version and mods."),
+        (&["A player disconnected while loading; match stopped", "A player stopped loading or acknowledging simulation frames",
+           "A player stopped receiving match data"],
          "A player disconnected while the match was loading, so it stopped. Start it again from the lobby."),
         (&["Host did not answer the rejoin"],
          "The host didn't answer the rejoin. Their game may have closed or lost its connection: try again in a moment."),
@@ -313,6 +316,15 @@ mod reason_tests {
         assert_eq!(super::plain_reason("Duplicate frame acknowledgement"), "The connection to the match closed after a network error.");
         assert_eq!(super::plain_reason("Connection lost"), "The connection to the host was lost. Check that you're online, then try again.");
         assert_eq!(super::plain_reason("Host stopped answering"), super::plain_reason("Connection lost"));
+        // A start that failed says why, not "a network error": the games differ, or one never finished loading.
+        let differ = super::plain_reason("Initial simulation states differ");
+        assert!(differ.contains("same RustTD6 version, BTD6 version and mods"));
+        assert!(crate::lang_ours::OURS.iter().any(|(english, _)| *english == differ), "translated");
+        let loading = super::plain_reason("A player disconnected while loading; match stopped");
+        assert!(loading.contains("while the match was loading"));
+        for stopped in ["A player stopped loading or acknowledging simulation frames", "A player stopped receiving match data"] {
+            assert_eq!(super::plain_reason(stopped), loading);
+        }
         let s = "The host closed the room. Join another one.";
         assert_eq!(super::plain_reason(s), s);
     }

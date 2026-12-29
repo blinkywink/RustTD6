@@ -208,7 +208,8 @@ def export(key, env, out_dir, prefab=None):
     def name(tid):
         return tt(gos[tt(transforms[tid])["m_GameObject"]["m_PathID"]])["m_Name"]
 
-    sold = em.sold_roots(env) if not prefab else set()
+    # (And Three Mines Around's miners, shown while an ore vein is mined: map.json's start_anims.)
+    sold = em.sold_roots(env) | em.created_roots(env, (em.STARTED,)) | em.switched_roots(env) if not prefab else set()
     # HolidaySkin objects (export_model.EVENTS): shown by a Map Decorations setting, so exported
     # when any setting shows them (their model parts carry "events").
     em.EVENTS.clear()

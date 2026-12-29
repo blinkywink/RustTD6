@@ -144,7 +144,7 @@ impl Hud {
         let now = get_time();
         let sc = &mut self.menus.coop_end;
         if sc.state.0.is_empty() {
-            sc.open(false, game.boss_game.is_some());
+            sc.open(false, game.boss_event().is_some());
         }
         // CalloutManager: built when the screen opens, from GameModel.randomSeed.
         if sc.picks.is_empty() {
@@ -175,7 +175,7 @@ impl Hud {
         }
         crate::frontend::apply_animation(n, &scene.runtime, controller, real(clip), Some((now - began) as f32));
         crate::frontend::apply_animation(n, &scene.runtime, "CoopPlayerStats", "PlayerStatsIn", Some((now - began) as f32));
-        if b == 1 && let Some(bg) = &game.boss_game {
+        if b == 1 && let Some(bg) = game.boss_event() {
             // BossVictoryScreen.Open: bossIcon = BossData's normal / elite DefeatPortrait;
             // defeatedBossTxt = Format("BossDefeated", the BossType's name).
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "eliteDefeatPortrait" } else { "normalDefeatPortrait" }].as_str();

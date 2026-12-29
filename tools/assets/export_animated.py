@@ -51,6 +51,10 @@ if os.path.basename(_le) == "local_extracted":
     em.SHADER_DIR = os.path.join(_le, "shaders")
 
 
+# Shots with an EatBloonModel, whose Animator opens and closes them.
+EATERS = ("BloonTrapTrap", "XXLBloonTrap", "BloonTrapTrapCoffin", "XXLBloonTrapTrapCoffin")
+
+
 def translated(mat_obj, mt):
     """{shader, shader_file, props, queue} for a material whose shader is translated, else {}."""
     sh = em.shader_name(mat_obj, mt)
@@ -557,7 +561,9 @@ def main():
     # Paragon prefabs keep their Animator on LOD_1 while the clips are relative to the model below
     # it (ParagonGlaiveDominus): by that Animator nothing binds and the model stays in its bind
     # pose. The transform most of the clips' paths hang from is the clips' root.
-    if bound * 2 < total:
+    # (Not when one of its clips binds whole: the Diamondback's entrance, whose other clip is a leftover of the head's model.)
+    whole = RIG and any(hs and all(h in by_hash for h in hs) for hs in ([b["path"] for b in c.bindings if b["typeID"] == 4] for c in clips))
+    if bound * 2 < total and not whole:
         # Each candidate root's hashes once (computing them per binding made big rigs take minutes).
         def matches(tid):
             if not T[tid]["name"]:
@@ -682,8 +688,19 @@ def main():
         if len(segs) > 1:
             clips.append(TimelineClip())
             timeline["intro"] = "_Timeline"
+        # The Bloon Traps' other states (EatBloon.SetAnimationState: 1 opens it, 2 closes it): each one's clip, then the one it
+        # stays in. (They leave a state at its clip's end, without a crossfade: exit time 0, which a one-shot clip next meets there.)
+        for value in (em.state_chain(af, T[a_tid]["go"], "all") or ()) if animator and Path(OUT).parent.name in EATERS else ():
+            jump = em.state_chain(af, T[a_tid]["go"], value)
+            if not jump or len(jump) > 2 or any(s["leave"] and s["leave"]["m_TransitionDuration"] for s in jump):
+                continue
+            for st in jump:
+                if st["clip"].path_id not in by_obj:
+                    by_obj[st["clip"].path_id] = _clips.get(st["clip"], Clip)
+                    clips.append(by_obj[st["clip"].path_id])
+            timeline.setdefault("states", {})[str(value)] = [by_obj[st["clip"].path_id].name for st in jump]
         # Only the clips the timeline plays.
-        keep = {last["clip"].name, "_Timeline"}
+        keep = {last["clip"].name, "_Timeline"} | {n for names in timeline.get("states", {}).values() for n in names}
         clips = [c for c in clips if c.name in keep]
         Path(OUT, "none").unlink(missing_ok=True)
 
@@ -857,6 +874,20 @@ def main():
         # (The overlay groups' own Animators and turning nodes are the rig's: they start as a group is switched on.)
         # (So is one whose clip moves a material, wherever it is: Bloonarius' FogLayer, _CloudBrightness; it starts as its own node comes on.)
         rig_inner = [p for p in inner if "obj" in p and (export_boss_rig.under(T, p["tid"], groups) or any(x[2] in (23, 137) and not x[3] for x in p["clip"].generic_layout))]
+        # (An Animator of several layers inside the model, the Diamondback's own in its death effect: every layer's default state, from the
+        # start; nothing sets its triggers there.)
+        for p in [p for p in inner if "obj" in p and not any(p is x for x in rig_inner)]:
+            an = next(o for c in T[p["tid"]]["go"]["m_Component"] if (o := af.objects.get(c["component"]["m_PathID"])) is not None and o.type.name == "Animator")
+            _, layers, objs = export_boss_rig.controller(em.resolve(af, an.read_typetree()["m_Controller"]))
+            if len(layers) < 2:
+                continue
+            for la in layers:
+                state = la["states"][la["entry"]] if la["states"] else None
+                if state and state["clip"] is not None and objs[state["clip"]] is not None:
+                    o = objs[state["clip"]]
+                    rig_inner.append({**p, "clip": _clips.get(o, Clip), "obj": o, "speed": float(state["speed"])})
+            switched |= export_boss_rig.switched(T, p["by_hash"], [x["clip"] for x in rig_inner if x["tid"] == p["tid"]])
+            inner = [x for x in inner if x is not p]
         inner = [p for p in inner if not any(p is x for x in rig_inner)]
         turning = [t for t in turning if not export_boss_rig.under(T, t["tid"], groups)]
     for tid in order:

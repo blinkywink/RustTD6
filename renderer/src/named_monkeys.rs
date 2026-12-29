@@ -63,6 +63,8 @@ pub struct NamedUi {
     live: HashMap<u64, (String, u32, GameStats)>,
     /// This game's stats of this player's named monkeys whose towers are gone, by key.
     gone: BTreeMap<String, GameStats>,
+    /// This player's named towers of this game, also those gone: tower id, key.
+    mine: Vec<(u64, String)>,
     /// SetNamePopup prefab.
     popup: Option<Node>,
     edit: Option<NameEdit>,
@@ -107,6 +109,7 @@ impl NamedUi {
                 }
             };
             if t.owner == me && (t.hero.is_some() || is_base_key(&key, t.base, false)) {
+                self.mine.push((t.id, key.clone()));
                 self.live.insert(t.id, (key.clone(), t.tiers, GameStats { placed: 1, ..Default::default() }));
             }
             self.keys.insert(t.id, key);
@@ -129,6 +132,16 @@ impl NamedUi {
         out
     }
 
+    /// NamedMonkeyStats' other counters (Game::tower_counts) of a named monkey in this game, by their field names.
+    pub fn counts(&self, key: &str, by_tower: &BTreeMap<u64, crate::game::TowerCounts>) -> [(&'static str, u64); 14] {
+        let of = |f: fn(&crate::game::TowerCounts) -> u64| self.mine.iter().filter(|m| m.1 == key).filter_map(|m| by_tower.get(&m.0)).map(f).sum();
+        [("camoBloonsPopped", of(|c| c.camo)), ("leadBloonsPopped", of(|c| c.lead)), ("purpleBloonsPopped", of(|c| c.purple)),
+            ("regrowBloonsPopped", of(|c| c.regrow)), ("ceramicBloonsPopped", of(|c| c.ceramic)), ("moabsPopped", of(|c| c.moab)),
+            ("bfbsPopped", of(|c| c.bfb)), ("zomgsPopped", of(|c| c.zomg)), ("ddtsPopped", of(|c| c.ddt)), ("badsPopped", of(|c| c.bad)),
+            ("bossesPopped", of(|c| c.boss)), ("abilitiesUsed", of(|c| c.abilities)), ("timesSacrificed", of(|c| c.sacrificed)),
+            ("damageDoneToBosses", of(|c| c.boss_damage))]
+    }
+
     pub fn key(&self, tower: u64) -> Option<&str> {
         self.keys.get(&tower).map(String::as_str)
     }
@@ -139,6 +152,7 @@ impl NamedUi {
         self.keys.clear();
         self.live.clear();
         self.gone.clear();
+        self.mine.clear();
         self.edit = None;
     }
 
@@ -257,6 +271,10 @@ mod tests {
         let stats = ui.game_stats();
         assert_eq!(stats["DartMonkey1"], GameStats { placed: 1, pops: 40, cash: 3.0, upgrades: 2 });
         assert_eq!(stats.len(), 1);
+        // The sold dart's other counters are still its key's; the second dart's nobody's.
+        let count = |lead| crate::game::TowerCounts { lead, ..Default::default() };
+        let counts = ui.counts("DartMonkey1", &[(1, count(4)), (2, count(100))].into());
+        assert_eq!(counts.iter().filter(|c| c.1 > 0).copied().collect::<Vec<_>>(), [("leadBloonsPopped", 4)]);
         // Another player's first dart isn't this player's named monkey.
         ui.track(&[seen(9, "BombShooter", 1)], 0);
         assert!(!ui.game_stats().contains_key("BombShooter1"));

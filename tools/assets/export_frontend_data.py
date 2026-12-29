@@ -43,6 +43,10 @@ def image(pointer):
 def roster_image(pointer):
     return image(pointer)
 
+# The second form's level 1 portrait (its TowerModel.portrait there) of the heroes HeroUpgradeDetails.IsMultiPortraitHero
+# @0x180c23cf0 names: their level screen shows both (HeroInGameScreen.SetDoublePortrait @0x180b64a30).
+SECOND_FORM = {"DanDMonke": "MasquedMacaquePortraitLvl3.png"}
+
 def appearance(t):
     bg = t["backgroundBanner"]["guidRef"]
     swaps = {s["assetToReplace"]["guidRef"]:s["assetReplacement"]["guidRef"] for s in t["SwapSpriteContainer"]["items"]}
@@ -63,6 +67,8 @@ def appearance(t):
         "icon_square":roster_image(t["iconSquare"]),
         "portraits":[{"level":int(p["levelTxt"]),"image":skin_image(p["asset"])}
                      for p in t["StorePortraitsContainer"]["items"] if p["levelTxt"].isdigit()],
+        "second_portrait":next((skin_image({"guidRef":g}) for g,n in sprite_names.items()
+                                if n == SECOND_FORM.get(t["baseTowerName"])),None),
     }
 
 skins = {}
@@ -96,12 +102,16 @@ if game_file.exists() and not IMAGES_ONLY:
     hero_levels = {}
     for hero in skins:
         tiers = game_ui.get("tower_tiers",{}).get(hero,{})
-        levels = {}
+        levels, second = {}, {}
         for level in tiers.get("hero",{}).get("levels",[]):
             abilities = tiers.get("tiers",{}).get(str(level["level"])+"00",{}).get("abilities",[])
-            ability = next((a for a in abilities if a.get("upgrade")==level["name"]),None)
-            if ability: levels[str(level["level"])] = {"ability":ability["name"],"upgrade":ability.get("upgrade","")}
+            # (Its second form's own at that level: the Transform ability's tower.)
+            form = next((a["morph_self"]["tier"].get("abilities",[]) for a in abilities if a.get("morph_self")),[])
+            for found, into in ((abilities,levels),(form,second)):
+                ability = next((a for a in found if a.get("upgrade")==level["name"]),None)
+                if ability: into[str(level["level"])] = {"ability":ability["name"],"upgrade":ability.get("upgrade","")}
         hero_levels[hero] = levels
+        if hero in SECOND_FORM: hero_levels[hero+"Transformed"] = second
     (extracted/"ui/runtime/hero_levels.json").write_text(json.dumps(hero_levels),encoding="utf8")
     del game_ui
 
@@ -221,6 +231,7 @@ if "--images" in sys.argv or IMAGES_ONLY:
     names.add("PowersPatternGreyBg.png")
     names |= {b["image"] for b in backgrounds.values() if b["image"]}
     names |= {p["image"] for hero in skins.values() for s in hero["skins"] for p in s["portraits"] if p["image"]}
+    names |= {s["second_portrait"] for hero in skins.values() for s in hero["skins"] if s["second_portrait"]}
     bundles = defaultdict(list)
     missing = []
     for name in sorted(names):

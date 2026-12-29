@@ -184,7 +184,7 @@ Towers:
 - AddHeatToBloonModel (Blastapopoulos heat): P-PROJHEAT, data `add_heat` (game_data 154).
 - Glue AddBehaviorModifierForTagModel (corrosive glue weaker on MOABs): which value the multiplier
   scales isn't known yet.
-- Not yet: Desperado bounty hunter toggle, Beast Handler move buttons, Mermonkey totem buttons,
+- Not yet: Beast Handler move buttons, Mermonkey totem buttons,
   Skywarden stances, Sniper ammo swap, Necromancer graveyard counters, Ace paragon carpet bomb,
   co-op sync of these toggles, mirroring the Boomerang model when it switches hands.
 

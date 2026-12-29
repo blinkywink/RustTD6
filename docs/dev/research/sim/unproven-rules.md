@@ -107,3 +107,39 @@ Build 1c7033269, game_data with the five fields of step 163 put in, all 38 switc
 - update58, hero_levels, gaps_abil, gaps_boss, cov_pairs, more_combo5, more_mk, sauda, types_t17 / t20 / t22 / t28 (5,500): newly matches cov_pair_044.
 - Unit tests on the Mac: 43 fail, the same 43 as plain pubsync ce75616a5 (files the Mac lacks, and the atan2 in rec_replay.rs, fixed since).
 - Again after merging pubsync 1925703eb (build 2af94ed5d, only the 24 switches it lacks; _zz_proof, cov_bosses, cov_economy, cov_paragons, powers_pro, _hm_team, gaps_abil, cov_pairs, gaps_boss, more_combo7, update58): newly match cmb1478, cmb3383, cov_par_monkeysub_high, silasfreeze_l5_mermonkey040_r40; only P-SEEKFLAGLAG lost one, so it is off.
+
+## Still without proof on 2026-12-27 (43 rules marked VERIFIED-RECORDING; the comment at each P-name has its recording)
+
+Tried, with what was found (addresses 58.2):
+
+| Rule | Found so far | Next step |
+|---|---|---|
+| ZONELASTRUN | TowerExpire.Process @0x1810e38d0 destroys the tower in its own turn; ProcessRootObject @0x181280dc0 skips what is destroyed | does the zone come before TowerExpire in the Totem's behaviours |
+| SENTRYPULSE (off) | nothing in PerformAction @0x181332a10, @0x180d08150 or @0x1814cd850 says why | open |
+| ENTERZONE, ATTUNELIVE (off) | no change on rt_0698, alone or together; that recording differs from rt 103 for another reason | fix that first |
+| ZONECHARGE (off) | makes cov_late_r101 worse, 210 -> 268 bloon frames | wrong as written |
+
+Nothing noted here beyond the comment (some were looked at before, see verified-recording-rules.md in the session notes): ACIDINDEX, AUTOPLACED, CDREFRACBREWLAND, CDREFRACLANDONCE, CDREFRACTEMPLE, EFFECTDYINGLEAK, FERTPLANE, ICEFRAGLATE (replays only), LATELISTTURN,
+MAGMAPETONCE (off), MINIHELITURN (off), OWNMUTSFIRST, POINTPATH, RANGEALTKID, RAYDEADPOS, SCRAPKIDLASHED, SENTRYLATE, SLOWOWNLIST, SPINNEWSHOT (off), SPINSHOTROT, SPIRITRANGE, TRANCECOPYZ,
+VOLLEYLISTS, VOLLEYMOVE, WINDTIEPLACE, WLWINDLIST, YOUNGCIRCLE, ZAPNEWKIDS.
+
+Not done: the batch that switches off what stays without proof, with the number of recordings each one costs; switches for the two rules without one of their own
+("Heroes only" in P-CDREFRACBREWLAND, Striker Jones's SupportRemoveFilterOutTag beside P-CDREFRACTEMPLE).
+
+Wrong 58.2 addresses: every old body was compared with the 58.2 one and has the same logic; corrected in the comments.
+
+### 2026-12-28: what became of them
+
+Proven, the addresses are in the comment at each P-name: SUBOWNZ, ICEFRAGLATE, FERTPLANE, AUTOPLACED, SLOWOWNLIST, UNITEDSLOT, OWNSLOWSTACK, OWNMUTSFIRST (Obyn's place still from TM lines), LATCHNEW, LEAPLEVEL, LATELISTTURN, ACIDINDEX, EFFECTDYING, EFFECTDYINGLEAK, RANGEALTKID, POINTPATH, BLOCKERDIR, SCRAPKIDLASHED, SENTRYLATE, SPIRITRANGE, TRANCECOPYZ, CDREFRACBREWLAND, CDREFRACLANDONCE, WINDTIEPLACE, WLWINDLIST, ZAPNEWKIDS, POPTRACKMULT, SUBHACKEND, VOLLEYLISTS, VOLLEYMOVE, ROUNDLISTBIRD, YOUNGCIRCLE, SPREADFROMZ, CURVEINV, RAYDEADPOS.
+
+- MIBLISTTOTEM (off) is replaced by P-SPAWNERLIST (on).
+- MAGMAPETONCE is on: the leash adds only what HasMutator (the same object) doesn't find.
+- FIGHTERCLEARED is on: a carrier plane's attack models have no RotateToTargetModel.
+- Removed: SUPPORTBACK (Ezili's Totem has IgnoreAllMutatorsTower, P-IGNOREMUTATORS covers it), GROWBLOCKSTRIP and MORPHENDLIST (off, no recording changed with them).
+- Looked at, not settled: CDREFRACTEMPLE (is the Sun God's support on before the first count), SPINSHOTROT.
+- exam_a_024 holds to rt 155180 with P-SPAWNERLIST (was 72713): a BFB at 320.5949, ours 322.81784.
+- CDREFRACUNFILTER (Striker Jones's SupportRemoveFilterOutTag, now with a switch of its own): its MutatorTower.Mutate among 58.2 @0x1810ba5d0 / @0x1810baa00 / @0x1810bad90 not told apart.
+- ZONELASTRUN: TowerExpire.Process @0x1810e38d0 destroys at once; but in the Totem's model TowerExpire stands before both SlowBloonsZones, so its explanation (the zone still runs that step) doesn't hold; the recordings do. Next: how the zone's mutator comes off a copy it never met.
+- "Heroes only" in CDREFRACBREWLAND only matters with RRBTD6_NO_CDREFRACLANDALL.
+- SENTRYPULSE: solved 2026-12-29 as P-PARAGONSUBPULSE (a Paragon's sub-tower refuses the plain mutator).
+- Still open: MINIHELITURN, ENTERZONE, ATTUNELIVE, ZONECHARGE (all off).

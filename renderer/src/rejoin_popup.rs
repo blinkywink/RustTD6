@@ -80,6 +80,10 @@ impl RejoinPopup {
         }
     }
 
+    pub fn close(&mut self) {
+        self.opened_at = None;
+    }
+
     pub fn is_open(&self) -> bool {
         self.opened_at.is_some() && self.node.is_some()
     }

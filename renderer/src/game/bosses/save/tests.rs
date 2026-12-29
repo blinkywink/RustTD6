@@ -236,3 +236,23 @@ fn an_older_save_finds_its_boss_among_the_bloons() {
         assert_eq!(skulls(&l), skulls(&g), "{family}: no skull runs twice");
     }
 }
+
+/// P-LYCHWORTH: a tower sold while a Lych is out pays 0.35 less of its worth.
+#[test]
+fn a_lych_halves_what_a_sale_pays() {
+    for (family, off) in [("Lych", 0.35), ("Vortex", 0.0)] {
+        let Some(mut g) = new_game(family, false, 1) else { return };
+        let def = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let c = g.track.pos(200.0);
+        let at = (0..200).map(|k| { let (q, r) = (k as f32 * 0.7, 20.0 + k as f32 * 0.4); [c[0] + r * q.dcos(), c[1] + r * q.dsin()] }).find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.place(def, at));
+        let before = g.sell_fraction(0);
+        g.start_round();
+        for _ in 0..3000 {
+            if boss(&g).is_some() { break; }
+            g.step();
+        }
+        assert!(boss(&g).is_some(), "no {family}");
+        assert!((before - g.sell_fraction(0) - off).abs() < 1e-5, "{family}: {before} -> {}", g.sell_fraction(0));
+    }
+}

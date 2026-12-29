@@ -1,0 +1,20 @@
+{
+ "name": "bounty_040_strong",
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "cash": 10000000,
+ "quit": true,
+ "round": 50,
+ "frames": 2400,
+ "seed": 411003,
+ "towers": [
+  {
+   "id": "Desperado-040",
+   "x": -112.815414,
+   "y": -30.9,
+   "target": "Strong",
+   "marked": true
+  }
+ ]
+}

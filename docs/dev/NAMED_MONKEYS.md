@@ -45,5 +45,5 @@ every player has it. What the game does (decompiled, Steam build, 2026-11-28):
   key not a digit other than 1. Ported but for one quirk: the 11th, 21st... tower of a kind gets a pencil in the game too.
 - OPEN: for a hero the same code calls UpdateName(its skin's English name, no pencil), so the name banner should show over
   every hero, a skin's name included ("Cyber Quincy"). Here heroes have the plain name. Needs one picture of the real game.
-- Stats per bloon type, abilities used, times sacrificed, boss damage (need the towers to count them).
+- Golden Bloons popped stays 0 (not in this version). A sold tower's counters are lost when the game is saved and loaded.
 - The profanity check (PlayerStatsScreen.CheckForProfanity).

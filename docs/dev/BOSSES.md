@@ -72,6 +72,7 @@ Standard tier health and speed, with what's special beyond the shared behaviours
 | Dreadbloon | 7.5k, 25k, 120k, 260k, 1M | 1.25 to 1.6 | `GenerateArmourActionModel`, `SpawnBloonsUntilArmourBreaksActionModel`, `DamageReductionModel`, `ApplyTowerSetImmunityModel` |
 | Phayze | 9.5k, 35k, 160k, 350k, 1.45M | 0.8 | `PhayzeBehaviorModel`, `PhayzeTimerActionModel`, `DashForwardsActionModel`, `GenerateShieldActionModel`, `RedirectBloonSpawnActionModel`, `ThrowBloonsActionModel` |
 | Blastapopoulos | 17.5k, 65k, 300k, 650k, 3M | 1.0 to 1.25 | `OverheatTriggerModel`, `AddHeatActionModel`, `FireballActionModel`, `CreatePropsOnBloonActionModel`, `RangeReductionZoneModel`, `AbilityCooldownZoneModel`, `RemoveAllDotActionModel` |
+| Diamondback | 20k, 95k, 444k, 900k, 3.8M | 2.0 | `DiamondbackBehaviorModel` with head / middle / tail segment bloons: research/diamondback.md (not recorded yet) |
 
 Shared by all: `HealthPercentTriggerModel`, `PlayAnimTriggerActionModel`, `CreateSoundOnActionModel`,
 `SpawnDeathAnimModel`, `AnimDamageStateModel`, `DistributeCashModel`, `BadImmunityModel`,
@@ -116,7 +117,7 @@ Towers near it lose 8% range and abilities cool down 10% slower.
 **Lych.** No skulls from health. `LychBossSuperScriptModel` runs three timers: every 12 s it drains tower buffs in
 radius 100 and freezes those towers for 5 s, every 9 s it regrows (heals 1.5%, can also raise its skull count), and
 every 18 s it drops a tombstone. It also spawns Mini Lych souls, removes most mutators, slows and speeds itself,
-reacts to towers being sold, and makes its pops worth 35%. It reaches into towers the most, so it should come last.
+plays an animation as a tower is sold, and takes 0.35 off every sale share while it is out (P-LYCHWORTH). It reaches into towers the most, so it should come last.
 
 ## Suggested order
 

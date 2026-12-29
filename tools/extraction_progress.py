@@ -108,7 +108,10 @@ class Progress:
         self.show()
         def tick():
             while not self.stop_event.wait(5):
-                self.show()
+                try:
+                    self.show()
+                except MemoryError:
+                    pass  # (Out of memory for a moment. Without its line the launcher takes setup for stuck.)
         self.thread = threading.Thread(target=tick, daemon=True)
         self.thread.start()
 

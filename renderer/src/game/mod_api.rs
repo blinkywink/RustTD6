@@ -53,7 +53,7 @@ impl Game {
         let a = self.tier(t)?.abilities.get(index)?;
         let tw = &self.towers[t];
         let left = tw.ability_cd.get(&a.name).copied().unwrap_or(0.0) / FPS;
-        let ready = left <= 0.0 && self.ability_ready(t, a);
+        let ready = !self.ability_cooling(t, &a.name) && self.ability_ready(t, a);
         Some([left.max(0.0) as f64, a.cooldown as f64, ready as u8 as f64, tw.ability_round.get(&a.name).copied().unwrap_or(0) as f64])
     }
 

@@ -1,0 +1,72 @@
+{
+ "name": "sniper_paragon_target_strong",
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "cash": 10000000,
+ "quit": true,
+ "round": 63,
+ "frames": 3600,
+ "seed": 411030,
+ "towers": [
+  {
+   "id": "SniperMonkey-500",
+   "x": -112.815414,
+   "y": -30.9,
+   "upgrades": [
+    {
+     "frame": 60,
+     "path": 3
+    }
+   ],
+   "sets": [
+    {
+     "frame": 90,
+     "target": "Strong"
+    },
+    {
+     "frame": 1500,
+     "target": "Last"
+    }
+   ]
+  },
+  {
+   "id": "SniperMonkey-050",
+   "x": -96.815414,
+   "y": -30.9
+  },
+  {
+   "id": "SniperMonkey-005",
+   "x": -112.815414,
+   "y": -46.9
+  },
+  {
+   "id": "SniperMonkey",
+   "x": 20.0,
+   "y": -80.0,
+   "place_frame": 80,
+   "sets": [
+    {
+     "frame": 120,
+     "target": "SniperParagonElite"
+    },
+    {
+     "frame": 2700,
+     "target": "First"
+    }
+   ]
+  },
+  {
+   "id": "SniperMonkey-205",
+   "x": 20.0,
+   "y": 80.0,
+   "place_frame": 80,
+   "sets": [
+    {
+     "frame": 120,
+     "target": "SniperParagonElite"
+    }
+   ]
+  }
+ ]
+}

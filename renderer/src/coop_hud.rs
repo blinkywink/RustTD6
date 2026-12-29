@@ -18,7 +18,36 @@ pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_
     button_away:(bool,Option<f64>),slider_away:bool,
     muted:[bool;4],removing:Option<u8>,built_emotes:Vec<String>,
     /// Floating banner (UiCoopManager.RecievedDisplayMessage -> CoopMessageboardText).
-    board:Option<(u8,String,f64)>}
+    board:Option<(u8,String,f64)>,
+    asks:CashAsks,
+    /// CashRequestIndicator as the reminder shows it beside the button.
+    reminder:Option<Node>}
+/// The others' cash requests (CoopPlayerSliderPanel.ReceivedNotification @0x180d7faf0): the asker's row
+/// and, until the panel is opened, the button's notice and glow; with the panel closed a reminder follows
+/// after MoneyReminderTimer(30). A muted player's shows nothing.
+#[derive(Default)]
+struct CashAsks{last:[Option<u64>;4],row:[bool;4],unseen:bool,since:Option<f64>}
+/// MoneyReminderTimer's argument, seconds.
+const REMINDER_SECS:f64=30.0;
+impl CashAsks{
+    fn update(&mut self,requests:&[Option<u64>;4],me:u8,muted:&[bool;4],open:bool,was_open:bool,now:f64){
+        for p in 0..4{
+            if requests[p]!=self.last[p]{
+                self.last[p]=requests[p];
+                if requests[p].is_some()&&p!=me as usize&&!muted[p]{
+                    self.row[p]=true;
+                    if !open{self.unseen=true;self.since.get_or_insert(now);}
+                }
+            }
+            if requests[p].is_none()||muted[p]{self.row[p]=false;}
+        }
+        // Opening the panel clears the button's notice and the reminder (MoneyReminderDisable @0x180d7f180);
+        // the rows' notices stay while it is open.
+        if was_open&&!open{self.row=[false;4];}
+        if open||self.row==[false;4]{self.unseen=false;self.since=None;}
+    }
+    fn reminding(&self,now:f64)->bool{self.since.is_some_and(|t|now-t>=REMINDER_SECS)}
+}
 impl CoopHud{
     pub fn load(dir:&Path)->Self{
         let mut tree=Node::load(&dir.join("CoopManager.json"));
@@ -40,7 +69,7 @@ impl CoopHud{
         let emotes=std::fs::read_to_string(dir.join("../../game/emotes.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).unwrap_or_default()
             .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32,effect:e["effect"].as_str().map(str::to_owned)})).collect();
         Self{tree,open:std::env::var("RRBTD6_COOP_PANEL").is_ok_and(|v|v!="closed"),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
-            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),button_away:(false,None),slider_away:false,muted:[false;4],removing:None,built_emotes:Vec::new(),board:None}
+            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),button_away:(false,None),slider_away:false,muted:[false;4],removing:None,built_emotes:Vec::new(),board:None,asks:Default::default(),reminder:None}
     }
     pub fn blocks(&self,p:Vec2)->bool{
         self.active&&(self.removing.is_some()||(crate::hud::Hud::layout().map.contains(p)&&
@@ -73,14 +102,16 @@ impl Hud{
         self.coop.shown[slot as usize]=Some((id.to_owned(),get_time()));
         e.effect.clone().map(|fx|(fx,e.duration))
     }
+    /// Whether player `slot` is muted here (their cash requests make no sound either).
+    pub fn coop_muted(&self,slot:u8)->bool{self.coop.muted.get(slot as usize).copied().unwrap_or(false)}
     /// UiCoopManager.RecievedDisplayMessage: floats `text` with `slot`'s icon via CoopMessageboardText.
     pub fn coop_message(&mut self,slot:u8,text:&str){
         if (slot as usize)<4&&!text.is_empty(){self.coop.board=Some((slot,text.to_owned(),get_time()));}
     }
-    pub fn coop_blocks(&self,p:Vec2)->bool{!self.mode_popup.is_open()&&!self.powers.covers(p)&&self.coop.blocks(p)}
+    pub fn coop_blocks(&self,p:Vec2)->bool{self.coop_notice.is_open()||!self.mode_popup.is_open()&&!self.powers.covers(p)&&self.coop.blocks(p)}
     /// Co-op's part of the HUD: players, donations, cash requests, who is away.
     pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,placing:bool,out:&mut Vec<Action>){
-        self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
+        self.coop.active=setup.is_some();let Some(setup)=setup else{self.coop.asks=Default::default();return;};
         let Some(n)=&mut self.coop.tree else{return;};
         let l=Self::layout();let s=l.scale;
         let mut map=R{min:l.map.point()/s,size:l.map.size()/s};
@@ -109,8 +140,27 @@ impl Hud{
         if was_open!=self.coop.open{self.coop.changed=Some(get_time());}
         if self.coop.open&&!was_open&&self.tsm.active{out.push(Action::Close);}
         let slider=self.coop.open&&!slider_away;
-        let any_req=requests.is_some_and(|r|(0..4usize).any(|p|p!=slot as usize&&r[p].is_some_and(|at|frame.saturating_sub(at)<50)));
-        n.set_active("SliderPanel/CoopButton/Notice",!self.coop.open&&any_req);
+        let now=get_time();
+        self.coop.asks.update(requests.unwrap_or(&[None;4]),slot,&self.coop.muted,self.coop.open,was_open,now);
+        n.set_active("SliderPanel/CoopButton/Notice",self.coop.asks.unseen);
+        n.set_active("SliderPanel/CoopButton/ButtonGlow",self.coop.asks.unseen);
+        // The reminder: the game's cash-request bubble with its jiggle, beside the button. (Where the game
+        // puts it with the panel closed isn't read: ours is left of the button, looping.)
+        const INDICATOR:&str="SliderPanel/SliderGroup/PlayerSlider/CashRequestIndicator";
+        if self.coop.asks.reminding(now)&&!button_away{
+            if self.coop.reminder.is_none(){self.coop.reminder=n.find(INDICATOR).cloned();}
+            let jiggle=((now-self.coop.asks.since.unwrap_or(now)-REMINDER_SECS)%(5.0/3.0)) as f32;
+            if let Some(bubble)=&self.coop.reminder{
+                let mut bubble=bubble.clone();bubble.name="CashReminder".into();bubble.active=true;
+                if let Some(source)=n.find_mut(INDICATOR){source.active=true;}
+                crate::frontend::apply_animation(n,&self.coop.runtime,"RequestCashJiggle","RequestCashJiggle",Some(jiggle));
+                if let Some(source)=n.find_mut(INDICATOR){bubble.rt=source.rt.clone();source.active=false;}
+                bubble.rt.pivot=vec2(1.0,0.5);bubble.rt.pos=vec2(-175.0,0.0);
+                if let Some(button)=n.find_mut(BUTTON){
+                    button.children.retain(|c|c.name!="CashReminder");button.children.push(bubble);
+                }
+            }
+        }else if let Some(button)=n.find_mut(BUTTON){button.children.retain(|c|c.name!="CashReminder");}
         n.set_active(GROUP,slider);
         let since=self.coop.button_away.1.map(|t|(get_time()-t) as f32);
         if crate::frontend::apply_animation(n,&self.coop.runtime,"CoopButtonVisiblity",if button_away{"CoopButtonVisibiltyHide"}else{"CoopButtonVisibiltyShow"},since){self.coop.button_away.1=None;}
@@ -152,13 +202,17 @@ impl Hud{
             let give=format!("{detail}/GoldGiveBtn");
             let give_lbl = self.menus.loc.get("CoopGiveCashText").map(String::as_str).unwrap_or("Give");
             n.set_active(&give,player!=slot);n.set_text(&format!("{give}/Txt"),&format!("{give_lbl} {}",money(amount)));
-            n.set_active(&format!("{detail}/Notice"),requests.and_then(|r|r[player as usize]).is_some_and(|at|frame.saturating_sub(at)<50));
+            n.set_active(&format!("{detail}/Notice"),self.coop.asks.row[player as usize]);
             if interact_players&&!gone&&player!=slot&&amount>0.0&&n.clicked(&give){out.push(Action::Coop(rrbtd6_coop::Action::Donate{to:player,amount}));}
         }
         let request=format!("{PLAYERS}/RequestActionButton/Button");
         let req_lbl = self.menus.loc.get("Request").map(String::as_str).unwrap_or("Request $");
         n.set_text(&format!("{request}/Txt"),req_lbl);
-        if interact_players&&n.clicked(&request){
+        // CoopPlayerSliderPanel.AnimateIn @0x180d7e6a0: the request button is off in Deflation.
+        let can_ask=!deflation(&game.mode_name);
+        n.set_interactable(&request,can_ask);
+        n.set_img_gray(&request,!can_ask);n.set_img_gray(&format!("{request}/Icon"),!can_ask);
+        if interact_players&&can_ask&&n.clicked(&request){
             crate::ui_sound::play("MenuManager.buttonClickSound",1.0,"CoopPlayerSliderPanel.RequestCash");
             out.push(Action::Coop(rrbtd6_coop::Action::RequestCash));
         }
@@ -262,6 +316,8 @@ impl Hud{
     }
 }
 
+fn deflation(mode_name:&str)->bool{mode_name.ends_with("Deflation")}
+
 /// Where the button or the slider lies on the map when it's in (both hang from its top right corner), in
 /// canvas units, whatever its slide has done to it by now.
 fn resting(n:&Node,of:&str,map:R)->Option<R>{
@@ -319,6 +375,23 @@ fn sync_emote_buttons(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_cash_request_shows_until_the_panel_is_opened_and_a_muted_players_not_at_all() {
+        let mut asks = CashAsks::default();
+        let none = [false; 4];
+        asks.update(&[None, Some(5), None, None], 0, &[false, true, false, false], false, false, 0.0);
+        assert!(!asks.unseen && asks.row == [false; 4], "muted");
+        asks.update(&[Some(9), None, None, None], 0, &none, false, false, 0.0);
+        assert!(!asks.unseen, "our own");
+        asks.update(&[Some(9), Some(10), None, None], 0, &none, false, false, 1.0);
+        assert!(asks.unseen && asks.row[1]);
+        assert!(!asks.reminding(30.0) && asks.reminding(31.0));
+        asks.update(&[Some(9), Some(10), None, None], 0, &none, true, false, 40.0);
+        assert!(!asks.unseen && !asks.reminding(100.0) && asks.row[1], "opened: the row still says who");
+        asks.update(&[Some(9), Some(10), None, None], 0, &none, false, true, 41.0);
+        assert!(asks.row == [false; 4] && !asks.unseen);
+    }
 
     #[test]
     fn slider_tabs_hide_players_when_emotes_open_and_preserve_sorter_rects() {

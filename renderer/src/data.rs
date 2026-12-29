@@ -27,6 +27,8 @@ pub struct OverlayDef {
 
 #[derive(Deserialize, Clone)]
 pub struct GameData {
+    #[serde(skip)]
+    pub wave_boss: Option<crate::game::BossGame>,
     /// A co-op Custom match's rules (game/challenge.rs; set by the loader, not exported).
     #[serde(skip)]
     pub challenge: Option<rrbtd6_coop::Challenge>,
@@ -288,6 +290,9 @@ pub struct BloonDef {
     pub bar: Option<BossBar>,
     pub speed: f32,
     pub max_health: i32,
+    /// The health before a mod's crowd toughened it (what a boss's minions have: boss_event::dress_wave_bosses).
+    #[serde(default)]
+    pub normal_health: Option<i32>,
     pub radius: f32,
     pub leak_damage: f32,
     pub children: Vec<String>,
@@ -337,6 +342,9 @@ pub struct BloonDef {
     #[serde(default, rename = "pop_sound")]
     pub pop_sound: Option<PopSound>,
     /// CreateSoundOnDamageBloonModel: one of these when it takes damage without popping.
+    /// CreateSoundOnSpawnBloonModel: a boss's entrance.
+    #[serde(default)]
+    pub spawn_sounds: Vec<String>,
     #[serde(default, rename = "hit_sounds")]
     pub hit_sounds: Vec<String>,
     /// 3D display prefab (MOAB class), exported to models/bloons/<model>.
@@ -428,6 +436,18 @@ pub struct TowerSounds {
     pub god_moab_pop: Vec<String>,
     #[serde(default)]
     pub enter: HashMap<String, String>,
+    /// CreateSoundOnTowerPlaceModel.waterSound1 / 2: an amphibious tower's on water.
+    #[serde(default)]
+    pub water: Vec<String>,
+    /// Placed with another tower of a type and skin there: that type, that skin, the line, the one once that tower is transformed;
+    /// seconds until it.
+    #[serde(default)]
+    pub react: Vec<[String; 4]>,
+    #[serde(default)]
+    pub react_delay: f32,
+    /// Its other behaviours' ("Submerge.submergeSound": build_game_data.py's NAMED_SOUNDS).
+    #[serde(default)]
+    pub more: HashMap<String, String>,
 }
 
 /// One SpriteRenderer of the bloon's display prefab (size from SpriteRenderer.m_Size).
@@ -701,10 +721,15 @@ pub struct ParagonDegree {
     /// ParagonTower.GetTowerInvestment: cash earned counts this much as damage dealt.
     #[serde(default)]
     pub cash_earned_contribution_modifier: f32,
+    /// The slider's cash counts 1 / (1 + this) of the towers' (P-PARAPENALTY; 0.05 in 58.2).
+    #[serde(default = "paid_penalty")]
+    pub paid_contribution_penalty: f32,
     /// powerDegreeRequirements: total power needed for each degree (index 0 = degree 1).
     #[serde(rename = "requirements")]
     pub requirements: Vec<f32>,
 }
+
+fn paid_penalty() -> f32 { 0.05 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct MapPath {
@@ -1067,6 +1092,15 @@ pub struct HeroDef {
     pub xp_transform: Vec<f32>,
 }
 
+/// ScaleHeroXpWithTowerCountModel: hero XP + `percent` % for each tower of `towers` at `tier` or above, `max` % at most.
+#[derive(Deserialize, Clone, Debug, PartialEq, rrbtd6_snap::Snap)]
+pub struct XpByTowers {
+    pub towers: String,
+    pub tier: u8,
+    pub percent: i32,
+    pub max: i32,
+}
+
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct HeroLevel {
     /// The level this upgrade reaches (2..=20).
@@ -1223,6 +1257,12 @@ pub struct Tier {
     /// SilasIceFragmentsModel (Silas level 2+; Game::ice_fragments).
     #[serde(default)]
     pub ice_fragments: Option<Box<IceFragments>>,
+    /// ScaleHeroXpWithTowerCountModel (Silas level 8+; Game::hero_xp_by_towers).
+    #[serde(default)]
+    pub xp_by_towers: Option<XpByTowers>,
+    /// It puts SilasIceMonkeyUpgradeLock on every Ice Monkey (Silas level 13+; Game::tier5_locked).
+    #[serde(default)]
+    pub ice_tier5: bool,
     /// LightningRodManagerModel (Skywarden x-5-x): damageTypesToZap.
     #[serde(default)]
     pub rod_manager: Option<Vec<String>>,
@@ -1304,6 +1344,9 @@ pub struct Tier {
     /// The air unit's movement modes (Pointer = Follow Touch, Point = Lock In Place, Pursuit).
     #[serde(default)]
     pub air_modes: Vec<String>,
+    /// TowerModel.targetTypes: the game's targeting list and its order.
+    #[serde(default)]
+    pub target_types: Vec<String>,
     /// PursuitSettingModel.pursuitDistance, when it has the Pursuit mode.
     #[serde(default)]
     pub pursuit_distance: Option<f32>,
@@ -1765,6 +1808,9 @@ pub struct Attack {
     /// "Strong", "Pointer" = the cursor, "Point" = a point the player sets).
     #[serde(default)]
     pub targets: Vec<String>,
+    /// The mode "Independent" uses for this attack (its TargetIndependantModel.targetProvider).
+    #[serde(default)]
+    pub independent: Option<String>,
     /// "left" / "right": a Robo Monkey arm, targeting with that hand's mode.
     #[serde(default)]
     pub hand: Option<String>,
@@ -2239,6 +2285,11 @@ pub struct Weapon {
     /// CreateSoundOnProjectileCreatedModel: one of these per shot.
     #[serde(default)]
     pub fire_sounds: Vec<String>,
+    /// CreateSoundOnProjectileCreatedModel.type (its group and limits: sounds.rs), and (altProjectileId, altSound1-5, altType).
+    #[serde(default)]
+    pub fire_type: String,
+    #[serde(default)]
+    pub fire_alt: Option<(String, Vec<String>, String)>,
     /// SubTowerFilterModel: no shot while the tower has `max` live sub-towers with these ids.
     #[serde(default)]
     pub max_subs: Option<MaxSubs>,
@@ -3988,6 +4039,9 @@ pub struct Proj {
     pub sound_delay: f32,
     #[serde(default)]
     pub expire_sounds: Vec<String>,
+    /// CreateSoundOnProjectileExpireModel.limiter: frames between two.
+    #[serde(default)]
+    pub expire_limiter: i32,
     #[serde(default)]
     pub exhaust_sounds: Vec<String>,
     /// CreateSoundOnPickupModel: played when its cash is collected.
@@ -4085,6 +4139,12 @@ pub struct WallCash {
 /// EatBloonModel (Bloon Trap): bloons it touches vanish whole until `capacity` RBE is inside.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Eat {
+    #[serde(default)]
+    pub open_sound: Option<String>,
+    #[serde(default)]
+    pub close_sound: Option<String>,
+    #[serde(default)]
+    pub close_frames: i32,
     pub capacity: f32,
     pub cash_mult: f32,
     /// The Full trap's lifespan (seconds; EatBloonModel.projectile's AgeModel).
@@ -4099,6 +4159,9 @@ pub struct Eat {
     /// The Full trap's own display (GUID, an animated model under models/extra), display only.
     #[serde(default)]
     pub full_display: Option<String>,
+    /// EatBloonModel's animationStateOpen, animationStateClosed and timeUntilCloseFrames (visual).
+    #[serde(default)]
+    pub states: Option<[i32; 3]>,
     /// effectOnEatModel (prefab, scale), played at the trap on each eat (visual).
     #[serde(default)]
     pub fx: Option<(String, f32)>,
@@ -4125,6 +4188,12 @@ impl Ability {
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Ability {
+    /// CreateSoundOnAbilityModel.heroSound / heroSound2: a hero's lines for it.
+    #[serde(default)]
+    pub voice: Vec<String>,
+    /// Its behaviours' own sounds ("DoorGunner.pickupSound").
+    #[serde(default)]
+    pub more_sounds: HashMap<String, String>,
     /// AbilityModel.livesCost: lives the activation takes (Sacrificial Totem 10).
     #[serde(default)]
     pub lives_cost: f64,
@@ -4727,6 +4796,15 @@ pub struct SingleOut {
     pub per_second: f32,
     /// maximumPercentageThroughMapBeforeFiring.
     pub max_perc: f32,
+    /// animationStateWhileCharging (3 in 58.2, for a game.json from before it was exported).
+    #[serde(default = "SingleOut::charging")]
+    pub anim: i32,
+}
+
+impl SingleOut {
+    fn charging() -> i32 {
+        3
+    }
 }
 
 /// One AbilityDamageAllModel (see Ability::damage_all).
@@ -5281,6 +5359,9 @@ pub struct SubTowerSpec {
     /// CreateEffectOnAirUnitDestroyModel: the effect where its air unit goes (display only).
     #[serde(default)]
     pub air_destroy_fx: Option<String>,
+    /// P-DRONEEXPIRE: a Drone Swarm drone's own TowerExpireModel.lifespan, seconds (`lifespan` is the swarm's duration; 0: not in the data).
+    #[serde(default)]
+    pub expire_life: f32,
 }
 
 /// OverclockModel: the picked tower's weapon intervals x `rate` (a Village's range x
@@ -5482,6 +5563,8 @@ pub struct CorvusSpell {
     pub spirit_during_fx: Option<(String, f32)>,
     /// CorvusOnSpellEndEffectsModel: what plays as it ends, and the animation states then.
     pub corvus_end_fx: Option<(String, f32)>,
+    #[serde(default)]
+    pub end_sound: Option<String>,
     pub spirit_end_fx: Option<(String, f32)>,
     pub corvus_end_anim: i32,
     pub spirit_end_anim: i32,

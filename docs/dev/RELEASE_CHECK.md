@@ -9,7 +9,7 @@ pubsync has moved.
 |---|---|---|
 | Game data | many steps raised, so the update reads BTD6 again (`assets_revision` in `version.json`); the installed version stays playable until it succeeds | handled |
 | Old files an update keeps | maps without `has_id`, the old Ray of Doom beam (`drop_*` in `extract_all.py`) | fixed; not tested on a real install |
-| Update staging | 0.876's launcher seeds the same folders the current one does | checked by reading |
+| Update staging | 0.876's launcher seeds the same folders the current one does | tested on Windows and Linux with made-up data; what 0.876's launcher gets wrong and what setup now makes up for: `SETUP_CASES.md` |
 | Co-op | protocol `coop::VERSION` 34 -> 40: both players must update; old and new cannot play together | say so in the release notes |
 | Saved games | format 2; older saves are converted on load | unit tests only; load a real 0.876 save |
 | Settings | `show_mods` moved to `show_mods_button` (off); installed mods, their state and settings stay | unit test |
