@@ -21,7 +21,7 @@ RemovableToSimulation / RemoveablePropToSimulation, OnProjectileHitTrigger, Towe
   shaders' properties, plain parts' _Color / _BaseColor tint), and CycleAnimationsAction (logic "CycleAnim"). Still
   missing: PPtr curves (material / sprite swaps, Workshop's PowerCore), RectTransform / ParticleSystem / Animator /
   collider curves, objects inactive in the scene (not exported, so a clip can't show them), PlayAnimationOnRemoveableSold (instantiates an `animationPrefab`, batch 2); no click effects / sounds; no EnableEventObjects / SwapEventObject; obstacle-sold only
-  hides parts (`hide_parts`). Taps use a STAND-IN radius (14) because prop colliders aren't exported.
+  hides parts (`hide_parts`). Taps use the props' own BoxColliders since map_mechanics 35.
 - Stale lines in MAP_FEATURES.md to fix when that doc is next touched: FloodedValley "reveal missing (click)" and
   SulfurSprings / TheCabin "missing (click)": the tap + sequence path is now wired (map_floodedvalley_flood_tw MATCH).
 

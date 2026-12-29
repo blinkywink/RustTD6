@@ -5,9 +5,9 @@ pub fn needs_assets(release:&Value,assets:&Value)->bool{
 }
 /// A new build needs freshly extracted game data: update now (the installed version stays until
 /// it succeeds), or play the installed version and update next time.
-pub fn update_now(build:u64)->bool{
+pub fn update_now(version:&str)->bool{
     crate::ui::ask("A RustTD6 update is ready",
-        &format!("Build {build} needs to read your BTD6 files again, which takes a few minutes. Your current version stays playable until it finishes.\n\nCo-op needs everyone on the same version."),
+        &format!("{} needs to read your BTD6 files again, which can take 10 minutes to an hour. Your current version stays playable until it finishes.\n\nCo-op needs everyone on the same version.",format!("RustTD6 {version}").trim_end()),
         &["Update now","Play now, update later"])==0
 }
 

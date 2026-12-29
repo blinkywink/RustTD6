@@ -237,6 +237,9 @@ pub struct CorvusMgr {
     pub(super) will: i32,
     /// Attunement's multipliers once Attunement.Process activated it.
     pub(super) attune: Option<[f32; 2]>,
+    /// P-ATTUNEWAITS: the multipliers last activated, and the mana he had then: in effect from the next change of it on.
+    attune_next: Option<[f32; 2]>,
+    attune_at: i32,
     /// manaGenerationEquation once Balance.Process set it (its BalanceModel).
     pub(super) balance: Option<[f32; 4]>,
     /// hauntedBloonMana (-1: none).
@@ -287,6 +290,8 @@ impl Default for CorvusMgr {
             mana: 0,
             will: 0,
             attune: None,
+            attune_next: None,
+            attune_at: 0,
             balance: None,
             haunt_mana: -1,
             continuous: SpellDict::default(),
@@ -398,7 +403,7 @@ impl Game {
         if self.corvus.is_empty() {
             return None;
         }
-        self.corvus_of(id).and_then(|c| Some((c.attune?[1], c.mana)))
+        self.corvus_of(id).and_then(|c| Some((c.attune_now()?[1], c.mana)))
     }
 
     /// P-SPIRITMODELDMG (with P-ATTUNEMODEL, P-MODELCACHE; CorvusManager.UpdateAttunmentRates VERIFIED-DECOMP 58.2 @0x1812de0d0 writes
@@ -418,7 +423,7 @@ impl Game {
     }
 
     /// Whether a spell's attack `name` on tower `t` (Corvus or his Spirit) acts: its spell runs.
-    pub(super) fn corvus_attack_on(&self, t: usize, name: &str) -> bool {
+    pub(crate) fn corvus_attack_on(&self, t: usize, name: &str) -> bool {
         let Some(c) = self.corvus_of(self.towers[t].id) else { return false };
         if c.continuous.is_empty() && c.instant.is_empty() {
             return false;
@@ -438,8 +443,17 @@ impl Game {
         // and the 11 frames already counted go on then (4109). RRBTD6_NO_WILLSTUN.
         let stunned = !env_flag!("RRBTD6_NO_WILLSTUN") && (self.corvus_stunned(t) || self.corvus_spirit(id).is_some_and(|s| self.corvus_stunned(s)));
         let c = self.corvus_mut(id);
+        // VERIFIED-DECOMP P-ATTUNEWAITS: CorvusManager.ActivateAttunement (58.2 @0x1812d2520) only keeps the multipliers; UpdateAttunmentRates, which
+        // sets the speed and the damage by the mana, comes with the next change of it (AddMana @0x1812d2540 does nothing at 800). Recording
+        // exam_open/exam_a_059 rt 152967: level 11 with 800 mana, the Spirit still goes 1.667 a frame at 153591. RRBTD6_NO_ATTUNEWAITS.
+        c.attune = c.attune_now();
         if let Some(a) = cs.attune {
-            c.attune = Some(a);
+            if c.attune_next != Some(a) {
+                (c.attune_next, c.attune_at) = (Some(a), c.mana);
+            }
+            if c.mana == 0 || env_flag!("RRBTD6_NO_ATTUNEWAITS") {
+                c.attune = Some(a);
+            }
         }
         if let Some(b) = cs.balance {
             c.balance = Some(b);
@@ -462,7 +476,7 @@ impl Game {
     /// reads: it does nothing.
     pub(super) fn corvus_speed(&self, id: u64, v: f32) -> f32 {
         let Some(c) = self.corvus_of(id) else { return v };
-        let v = match c.attune {
+        let v = match c.attune_now() {
             Some([s, _]) => v * ((c.mana as f32 / 800.0) * (s - 1.0) + 1.0),
             None => v,
         };
@@ -1566,10 +1580,31 @@ impl Game {
         }
     }
 
+    /// The effects on Corvus and on each of his Spirits, and their animation states (display only).
+    fn corvus_show(&mut self, id: u64, spell: u8, during: bool, fx: [&Option<(String, f32)>; 2], anim: [i32; 2]) {
+        let spirits: Vec<usize> = [self.corvus_spirit(id), self.corvus.get(&id).and_then(|c| c.duplicate).and_then(|d| self.towers.iter().position(|t| t.id == d))].into_iter().flatten().collect();
+        let now = self.sim_elapsed;
+        for (k, t) in self.towers.iter().position(|t| t.id == id).map(|t| (0, t)).into_iter().chain(spirits.into_iter().map(|t| (1, t))).collect::<Vec<_>>() {
+            if anim[k] >= 1 {
+                self.towers[t].set_anim(anim[k], now);
+            }
+            if let Some((name, life)) = fx[k] {
+                self.spell_fx.push(super::SpellFx { corvus: id, spell, tower: self.towers[t].id, fx: name.clone(), life: *life, during });
+            }
+        }
+    }
+
     /// A spell's Cast() / ToggleOn().
     fn corvus_spell_on(&mut self, id: u64, m: &CorvusSpell) {
+        self.corvus_spell_begin(id, m);
+        // CorvusManager.AnimateSpellCast (VERIFIED-DECOMP 58.2 @0x1812d2840) and CorvusSpell.CreateCastingEffects (@0x1812f8960).
+        self.corvus_show(id, m.id, false, [&m.corvus_fx, &m.spirit_fx], [m.corvus_anim, m.spirit_anim]);
+        self.corvus_show(id, m.id, true, [&m.corvus_during_fx, &m.spirit_during_fx], [0, 0]);
+    }
+
+    fn corvus_spell_begin(&mut self, id: u64, m: &CorvusSpell) {
         if let Some(s) = m.sound.as_ref().filter(|s| !s.is_empty()) {
-            self.sound(std::slice::from_ref(s), None);
+            self.start_sound(s, Room::spell(m.id), 0.0);
         }
         match m.id {
             // (@0x1812feeb0)
@@ -1638,6 +1673,12 @@ impl Game {
 
     /// A spell's Expire() / ToggleOff().
     fn corvus_spell_off(&mut self, id: u64, m: &CorvusSpell) {
+        // CorvusSpell.OnSpellCastEnded (@0x1812f99a0: the during effects go), CorvusOnSpellEndEffects.DoEffects (@0x1812f8220).
+        self.spell_fx.push(super::SpellFx { corvus: id, spell: m.id, tower: id, fx: String::new(), life: 0.0, during: true });
+        self.corvus_show(id, m.id, false, [&m.corvus_end_fx, &m.spirit_end_fx], [m.corvus_end_anim, m.spirit_end_anim]);
+        if let Some(s) = &m.end_sound {
+            self.start_sound(s, Room::plain("CorvusSpellSounds", 1), 0.0);
+        }
         match m.id {
             // (@0x1812ff080: EndRecoveryState, the Spirit released.)
             spell::RECOVERY => {
@@ -1688,6 +1729,11 @@ impl CorvusMgr {
 
     /// CorvusManager.AddMana (VERIFIED-DECOMP @0x180f92fc0; manaGenerationEquation null): under 800
     /// it adds, capped at 800.
+    /// Attunement's multipliers in effect (P-ATTUNEWAITS).
+    fn attune_now(&self) -> Option<[f32; 2]> {
+        if self.attune_next.is_some() && self.mana != self.attune_at { self.attune_next } else { self.attune }
+    }
+
     pub(super) fn add_mana(&mut self, n: i32) {
         // Balance.ManaGenerationEquation (VERIFIED-DECOMP @0x180faf220) of availableMana / 800,
         // truncated to int, times the amount.
@@ -1714,6 +1760,7 @@ impl CorvusMgr {
             // Spirit's new model. Recording rt_0698 rt 1668: 132 mana since 1560, a body of 1573 from a model without it, 17 to a MOAB,
             // not 15. RRBTD6_NO_MANAZERO.
             self.att.wrote |= !env_flag!("RRBTD6_NO_MANAZERO");
+            self.attune = self.attune_next.or(self.attune);
             self.mana = (self.mana + n).dmin(CORVUS_MANA_MAX);
         }
     }
@@ -1787,7 +1834,7 @@ mod tests {
         assert_eq!(state(g, t, s), SpellState::Active);
         let c = g.corvus_mut(id);
         c.balance = None;
-        c.attune = None;
+        (c.attune, c.attune_next) = (None, None);
         steps(g, 5);
         assert!(g.corvus_cast(t, s), "off again");
         assert!(!g.corvus_attack_on(i, &name));
@@ -1920,7 +1967,7 @@ mod tests {
     });
     spell_test!(haste, |g, t, id| {
         let s = g.towers[spirit(&g, id)].id;
-        g.corvus_mut(id).attune = None;
+        (g.corvus_mut(id).attune, g.corvus_mut(id).attune_next) = (None, None);
         assert_eq!(g.corvus_speed(s, 2.0), 2.0);
         assert!(g.corvus_cast(t, HASTE));
         assert_eq!(g.corvus_speed(s, 2.0), 2.0 * model(&g, t, HASTE).speed);

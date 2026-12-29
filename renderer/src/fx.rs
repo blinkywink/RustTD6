@@ -28,8 +28,8 @@ pub struct FxShader {
     /// (material texture property, sampler slot)
     textures: Vec<(String, usize)>,
     texture_defaults: Value,
-    /// Drawn with `through_alpha`.
-    own_alpha: bool,
+    /// Drawn with `through_alpha`; this is the same with its own blend, for a picture whose alpha is read (`own_alpha`).
+    own: Option<Material>,
     /// Drawn after the opaque map (Unity's Transparent queue or no depth write).
     pub transparent: bool,
     pub queue: i32,
@@ -115,15 +115,14 @@ impl FxShader {
         let st = &j["state"];
         let (src, dst) = (st["src"].as_f64().unwrap_or(1.0) as u64, st["dst"].as_f64().unwrap_or(0.0) as u64);
         let name = j["name"].as_str().unwrap_or("");
-        // (ParticleAlphaNoZTest, the only such shader in the opaque queue, leaves none: the corner fog of Blastapopoulos and Dreadbloon is
-        // within 2 to 4 of 255 blended plainly, 27 to 36 off with it, seven real pictures.)
-        let opaque_queue = st["queue"].as_str().is_some_and(|q| q.starts_with("Geometry"));
-        // (Two write colours only, ColorMask RGB: they leave the alpha as it was.)
-        let rgb_only = matches!(name, "Lightning" | "NinjaKiwi/BTD6/VFX/Butterfly");
-        let own = !opaque_queue && !rgb_only && src == 5 && dst == 10 && st["src_prop"].as_str().is_none_or(|p| p == "<noninit>") && !name.starts_with("Shader Graphs/") && !name.starts_with("Universal Render Pipeline/");
+        // (These write colours only, ColorMask RGB: they leave the alpha as it was.)
+        let rgb_only = matches!(name, "Lightning" | "DartlingLightning" | "NinjaKiwi/BTD6/VFX/Butterfly");
+        let own = !rgb_only && src == 5 && dst == 10 && st["src_prop"].as_str().is_none_or(|p| p == "<noninit>") && !name.starts_with("Shader Graphs/") && !name.starts_with("Universal Render Pipeline/");
         let dark = own.then(|| through_alpha(j["fs"].as_str()?)).flatten();
         let src = if dark.is_some() { 1 } else { src };
         let blend = (!(src == 1 && dst == 0)).then(|| BlendState::new(Equation::Add, factor(src), factor(dst)));
+        // (The Shader Graphs' and URP's own factors for the alpha; two write no alpha.)
+        let alpha_blend = blend.map(|b| if rgb_only { BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One) } else if src == 5 { BlendState::new(Equation::Add, BlendFactor::One, factor(dst)) } else { b });
         let zwrite = st["zwrite"].as_f64().unwrap_or(1.0) != 0.0;
         let ztest = match st["ztest"].as_f64().unwrap_or(4.0) as u64 {
             0 | 8 => Comparison::Always,
@@ -147,7 +146,17 @@ impl FxShader {
             uniforms.push(UniformDesc::new(&c.uniform, UniformType::Float4).array(c.regs));
         }
         if dark.is_some() { uniforms.push(UniformDesc::new("u_plain", UniformType::Float1)); }
-        let own_alpha = dark.is_some();
+        let own = dark.is_some().then(|| {
+            let blend = Some(BlendState::new(Equation::Add, factor(5), factor(10)));
+            load_material(
+                ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: j["fs"].as_str()? },
+                MaterialParams {
+                    pipeline_params: PipelineParams { depth_test: ztest, depth_write: zwrite, color_blend: blend, alpha_blend: blend, ..Default::default() },
+                    uniforms: uniforms[..uniforms.len() - 1].to_vec(),
+                    textures: textures.iter().map(|(_, s)| format!("t{s}")).collect(),
+                },
+            ).ok()
+        }).flatten();
         let mat = load_material(
             ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: match &dark { Some(d) => d, None => j["fs"].as_str()? } },
             MaterialParams {
@@ -155,7 +164,7 @@ impl FxShader {
                     depth_test: ztest,
                     depth_write: zwrite,
                     color_blend: blend,
-                    alpha_blend: blend,
+                    alpha_blend,
                     ..Default::default()
                 },
                 uniforms,
@@ -169,7 +178,7 @@ impl FxShader {
                 return None;
             }
         };
-        Some(FxShader { own_alpha, texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
+        Some(FxShader { own, texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
     }
 }
 
@@ -189,6 +198,15 @@ thread_local! {
 
 thread_local! {
     static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While true, what blends its own alpha does so in the picture drawn into, instead of being darkened by it: `render3d::draw_night` reads it.
+pub fn set_own_alpha(on: bool) {
+    OWN.with(|p| p.set(on));
+}
+pub fn own_alpha() -> bool {
+    OWN.with(|p| p.get())
 }
 
 /// While true, what blends its own alpha is drawn as a plain blend: the boss screen's scenes, whose fog and ghosts the real screen shows
@@ -344,13 +362,34 @@ impl Fx {
         self.shader.fs.iter().any(|c| c.matrices.iter().any(|m| m.0 == "unity_WorldToObject"))
     }
 
-    /// From the drawn world into the object's own space, for the next draw (None: the same). Only the pixel's: the vertices come
-    /// posed in the world.
+    /// Whether it moves its vertices along the object's own axes: the flags' wave, sin(_Frequency (u - _Speed t)) u^_Stiffness _Amplitude along z.
+    pub fn waves(&self) -> bool {
+        self.shader.vs.iter().any(|c| c.vectors.iter().any(|v| v.0 == "_Stiffness"))
+    }
+
+    /// The vertices of a part that `waves` go to its shader in the object's own space.
+    pub fn to_object(&self, vertices: &mut [Vertex], m: Mat4) {
+        for v in vertices {
+            let p = m.transform_point3(vec3(v.position.x, v.position.y, -v.position.z));
+            v.position = vec3(p.x, p.y, -p.z);
+        }
+    }
+
+    /// From the drawn world into the object's own space, for the next draw (None: the same). The vertices come posed in the world, so it
+    /// is the pixel's matrix only, but for a part that `waves` (`to_object`).
     pub fn set_object(&self, m: Option<Mat4>) {
-        if !self.reads_object() {
+        let waves = self.waves();
+        if !waves && !self.reads_object() {
             return;
         }
         let mut all = self.regs.borrow_mut();
+        if waves {
+            for (c, regs) in self.shader.vs.iter().zip(all.iter_mut()) {
+                for (_, off) in c.matrices.iter().filter(|m| m.0 == "unity_ObjectToWorld") {
+                    put(regs, *off, &m.map_or(Mat4::IDENTITY, |m| m.inverse()).to_cols_array());
+                }
+            }
+        }
         for (c, regs) in self.shader.fs.iter().zip(all.iter_mut().skip(self.shader.vs.len())) {
             for (_, off) in c.matrices.iter().filter(|m| m.0 == "unity_WorldToObject") {
                 put(regs, *off, &m.unwrap_or(Mat4::IDENTITY).to_cols_array());
@@ -363,12 +402,16 @@ impl Fx {
         let t = [time, time.sin(), time.cos(), 0.0];
         let unity_time = [time / 20.0, time, time * 2.0, time * 3.0];
         let sh = &self.shader;
+        let mat = sh.own.as_ref().filter(|_| own_alpha()).unwrap_or(&sh.mat);
         let cam = CAMERA.with(|c| c.get());
         let mut all = self.regs.borrow_mut();
         for (c, regs) in sh.vs.iter().chain(&sh.fs).zip(all.iter_mut()) {
             for (name, off, _) in &c.vectors {
                 match name.as_str() {
                     "_TimeParameters" => put(regs, *off, &t),
+                    // (A shader graph's sprite variant: what Unity gives a renderer that is no sprite.)
+                    "_RendererColor" | "unity_SpriteColor" => put(regs, *off, &[1.0; 4]),
+                    "unity_SpriteProps" => put(regs, *off, &[1.0, 1.0, -1.0, 0.0]),
                     "_Time" => put(regs, *off, &unity_time),
                     "_SinTime" => put(regs, *off, &[(time / 8.0).sin(), (time / 4.0).sin(), (time / 2.0).sin(), time.sin()]),
                     "_CosTime" => put(regs, *off, &[(time / 8.0).cos(), (time / 4.0).cos(), (time / 2.0).cos(), time.cos()]),
@@ -388,13 +431,13 @@ impl Fx {
                     put(regs, *off, &cam.view.to_cols_array());
                 }
             }
-            sh.mat.set_uniform_array(&c.uniform, &regs[..]);
+            mat.set_uniform_array(&c.uniform, &regs[..]);
         }
-        if sh.own_alpha { sh.mat.set_uniform("u_plain", if PLAIN.with(|p| p.get()) { 1.0f32 } else { 0.0 }); }
+        if sh.own.is_some() && !own_alpha() { sh.mat.set_uniform("u_plain", if PLAIN.with(|p| p.get()) { 1.0f32 } else { 0.0 }); }
         for (name, tx) in &self.textures {
-            sh.mat.set_texture(name, tx.clone());
+            mat.set_texture(name, tx.clone());
         }
-        gl_use_material(&sh.mat);
+        gl_use_material(mat);
         draw_mesh(mesh);
         gl_use_default_material();
     }

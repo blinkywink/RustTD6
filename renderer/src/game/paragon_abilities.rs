@@ -16,6 +16,8 @@ pub struct State {
     /// CreateSequencedTypedTowerCurrentIndex's currentIndex.
     pub sentry_at: Option<[f32; 2]>,
     pub sentry_next: u32,
+    /// The Tower.Rotation that throw left (display only: its legs').
+    pub hull_rot: Option<f32>,
     /// Weapon.fractionalPierce of the ability's weapon (P-SENTRYPLACEFRAC).
     pub sentry_frac: f32,
     /// SniperParagonAbilityWeaponBehavior while its shot charges or is about to leave.
@@ -38,8 +40,6 @@ pub struct State {
     obyned: bool,
     /// The MutatorCashGen is in `model` too (P-WRATHZONE).
     cashless: bool,
-    /// The tower's last ability animation (display): the state and Simulation.time it was set.
-    pub anim: Option<(i32, u64)>,
     /// IncreaseAttackSpeedWhileAttacking: currentStack and framesUntilReset.
     pub stack: i32,
     pub stack_frames: i32,
@@ -59,6 +59,8 @@ pub struct SingleOutState {
     pub damage: i32,
     pub charging: bool,
     pub firing: bool,
+    /// Where its Target was as the tower was processed, before the bloons moved: its laser ends there. Display only.
+    pub aim: Option<[f32; 2]>,
 }
 
 /// Spikeageddon (Spike Factory Paragon): isPendingStart and the path projectiles made.
@@ -125,7 +127,7 @@ pub struct CarpetBomber {
     /// True: one of the strafing run's (bombersToAnimate). False: the drop from the Ace as the ability
     /// starts, an effect that stays where it was made (SpawnDropBomber -> Simulation.SpawnEffect).
     pub flying: bool,
-    /// Frames since it was made (a drop only; 0 in the run).
+    /// Frames since it was made.
     pub age: u64,
 }
 
@@ -209,6 +211,12 @@ fn no_cash(tier: &mut Tier) -> bool {
     }
     if let Some(e) = &mut tier.trade_empire {
         set(&mut e.per_ship, 0.0, &mut any);
+    }
+    // P-SYPHONWRATH: SyphonModel.multiplier 1 (and UpdateMutator @0x1815b2a10), so a bloon Benjamin's Syphon sends in the Wrath's zone keeps a
+    // mutator that adds nothing. Recording cov_boss_phayze_t3 rt 1824: MOAB 21055, sent at 1687 with the Wrath on since 1590, pays 76.2, not 228.6;
+    // cov_boss_vortex_elite_t3, no Druid, x 3. RRBTD6_NO_SYPHONWRATH.
+    if let Some(m) = tier.syphon_model.as_mut().filter(|_| !env_flag!("RRBTD6_NO_SYPHONWRATH")) {
+        set(&mut m.multiplier, 1.0, &mut any);
     }
     for s in tier.supports.iter_mut().filter(|s| s.kind == "income" || s.kind == "cash") {
         set(&mut s.mult, 0.0, &mut any);
@@ -612,7 +620,9 @@ impl Game {
         }
         let Some(model) = at.weapons.iter().find_map(|w| w.single_out.as_ref()) else { return true };
         let Some(mut st) = self.towers[t].pab.single_out else {
-            self.towers[t].pab.single_out = Some(SingleOutState { since: self.sim_elapsed as i64, damage: model.base, charging: true, firing: false });
+            self.towers[t].pab.single_out = Some(SingleOutState { since: self.sim_elapsed as i64, damage: model.base, charging: true, firing: false, aim: None });
+            self.towers[t].set_anim(model.anim, self.sim_elapsed);
+            self.named_sound(t, "SniperParagonAbilityWeaponBehavior.chargeSound", Room::plain("SniperChargeSounds", 1));
             self.single_out_target(t, at);
             return false;
         };
@@ -625,6 +635,7 @@ impl Game {
         }
         st.firing = true;
         self.towers[t].pab.single_out = Some(st);
+        self.single_out_rate(t);
         for w in self.towers[t].temp.iter_mut().filter(|x| x.until).flat_map(|x| &mut x.attack.weapons) {
             w.projectile.damage = st.damage as f32;
             // (Collide doesn't ask the projectile's damage modifiers.)
@@ -633,10 +644,37 @@ impl Game {
         false
     }
 
+    /// VERIFIED-DECOMP 58.2 P-SINGLEOUTRATE: the charged damage is a mutator on the whole tower: CanFire (@0x180fb6760) puts it on with
+    /// Tower.AddParagonMutator as the charge is over, ProjectilesCreated (@0x180fb7be0) takes it off (Mutable.RemoveMutatorsById) as the
+    /// shot leaves. Each is a new model, so the gun's rate is worked out there (LeakDangerAttackSpeed.GetRate @0x180fa0dc0) with the first
+    /// bloon where it is then. Recording va_SniperMonkey_paragon rt 901 / 902, `Q leak 7.5 5.9065676`, `7.5 5.901324`: 451 frames
+    /// become 354, so the gun, last fired at 575, does so again at 929; ours at 1026. RRBTD6_NO_SINGLEOUTRATE.
+    fn single_out_rate(&mut self, t: usize) {
+        if env_flag!("RRBTD6_NO_SINGLEOUTRATE") {
+            return;
+        }
+        let before = self.danger;
+        self.compute_danger();
+        self.towers[t].leak_rate = Some((self.sim_elapsed, self.danger));
+        self.danger = before;
+    }
+
     /// SniperParagonAbilityWeaponBehavior.Process (@0x180fb71b0), after its weapon's: the damage goes up by
     /// (int)(base x damageIncreasePerSecondPercentage / 60) a frame; from minimumShootingDelay on the charge ends as the
     /// Target is gone (another taken), is maximumPercentageThroughMapBeforeFiring along, has been charged at for over
     /// maximumShotingDelay, would be popped whole, or is a boss whose next skull the damage reaches.
+    /// The weapon that charges and its target's place, while it has one. Display only.
+    pub(super) fn single_out_aim(&self, t: usize) -> Option<(&crate::data::Weapon, [f32; 2])> {
+        let tw = &self.towers[t];
+        tw.pab.single_out.as_ref()?;
+        let at = &tw.temp.iter().find(|x| x.until)?.attack;
+        let held = tw.rot_held.get(&at.model_name)?.0;
+        let b = self.bloons.iter().find(|b| b.id == held && b.hp > 0)?;
+        // (Not where it has moved to since: real va_SniperMonkey_paragon 750, the reticle at -61.18 and the bloon at -60.18.)
+        let to = tw.pab.single_out.as_ref().and_then(|s| s.aim).unwrap_or(b.pos);
+        Some((at.weapons.iter().find(|w| w.single_out.is_some())?, to))
+    }
+
     pub(super) fn single_out_process(&mut self, t: usize) {
         let Some(at) = self.towers[t].temp.iter().find(|x| x.until).map(|x| x.attack.clone()) else {
             self.towers[t].pab.single_out = None;
@@ -649,6 +687,8 @@ impl Game {
             let k = self.towers[t].weapons.len().checked_sub(extra + 1);
             if k.is_some_and(|k| self.towers[t].weapons[k].last != NEVER) {
                 self.towers[t].pab.single_out = None;
+                self.stop_group(Room::plain("SniperChargeSounds", 1));
+                self.single_out_rate(t);
                 return;
             }
         }
@@ -656,9 +696,10 @@ impl Game {
         if st.charging {
             st.damage = st.damage.saturating_add((model.base as f32 * model.per_second * (1.0 / 60.0)) as i32);
         }
+        let held = self.towers[t].rot_held.get(&at.model_name).map(|h| h.0);
+        st.aim = held.and_then(|h| self.bloons.iter().find(|b| b.id == h && b.hp > 0)).map(|b| b.pos);
         let took = self.sim_elapsed as i64 - st.since;
         if took >= (model.min * 60.0) as i64 {
-            let held = self.towers[t].rot_held.get(&at.model_name).map(|h| h.0);
             let id = self.towers[t].id;
             match held.and_then(|h| self.bloons.iter().position(|b| b.id == h && b.hp > 0)).filter(|&i| !self.boss_set_immune(self.bloons[i].id, id)) {
                 None => {
@@ -730,6 +771,13 @@ impl Game {
         let rot = RAD2DEG * crt_atan2(to[0] - from[0], up_from(to[1], from[1]));
         let throw_rt = self.round_clock;
         let tw = &mut self.towers[t];
+        // (Display only: what stands on the tower turns with it until it aims again; real va_EngineerMonkey_paragon 721, legs 180 -> 108,
+        // body 240.7 -> 168.7.)
+        let turn = (rot - tw.pab.hull_rot.unwrap_or(0.0)) * DEG2RAD;
+        tw.pab.hull_rot = Some(rot);
+        for a in &mut tw.aims {
+            a.0 += turn;
+        }
         tw.game_rot = Some(rot);
         tw.angle = (rot - 90.0) * DEG2RAD;
         let (tiers, owner) = (tw.tiers, tw.id);
@@ -824,7 +872,7 @@ impl Game {
         let no_moab = attack_no_moab(attack);
         let ok = |g: &Game, b: &Bloon| b.hp > 0 && !g.bloon_nontarget(b) && g.visible_spot(b, pos, range, camo, no_moab, attack).is_some();
         let mut best: Option<(f32, u64, [f32; 2])> = None;
-        for id in self.first_targets_from(pos, range, &ok) {
+        for id in self.first_targets_from(pos, range, camo, &ok) {
             let Some(b) = self.bloons.iter().find(|b| b.id == id) else { continue };
             let danger = self.defs[b.kind].danger;
             if danger > best.map_or(0.0, |x| x.0) {
@@ -1025,8 +1073,11 @@ impl Game {
     fn magus_fx(&mut self, t: usize, child: &Option<String>, own: &Option<String>) {
         let id = self.towers[t].id;
         if let Some(fx) = child {
-            let at: Vec<[f32; 2]> = self.towers.iter().filter(|w| w.sub.as_ref().is_some_and(|s| s.parent == id)).map(|w| w.pos).collect();
-            self.place_fx.extend(at.into_iter().map(|p| (p, fx.clone(), 1.0)));
+            // (At the child's own height, the Dark Phoenix's 250: real va_WizardMonkey_paragon 243, 900.)
+            let at: Vec<usize> = (0..self.towers.len()).filter(|&w| self.towers[w].sub.as_ref().is_some_and(|s| s.parent == id)).collect();
+            for w in at {
+                self.fx_once(&Some((fx.clone(), 1.0)), self.towers[w].pos, self.tower_height(w), 0.0);
+            }
         }
         if let Some(fx) = own {
             let p = self.towers[t].pos;
@@ -1087,7 +1138,7 @@ impl Game {
             }
             self.magus_fx(t, &model.phoenix_fx[1], &model.fx[1]);
             if model.end_anim >= 0 {
-                self.towers[t].pab.anim = Some((model.end_anim, self.sim_elapsed));
+                self.towers[t].set_anim(model.end_anim, self.sim_elapsed);
             }
         }
     }
@@ -1108,8 +1159,12 @@ impl Game {
         let (ph_id, at) = (self.towers[ph].id, self.towers[ph].pos);
         self.towers[t].pab.rebirth = Some((model.clone(), self.sim_elapsed as i64 + (model.duration * FPS) as i64));
         let mut mana = std::mem::take(&mut self.towers[t].magus_pool) as i32;
+        // (ConsumeMana @0x181064930 with its text: textDisplayPrefab for 2 s, "-" and the mana, where there is any.)
+        if mana > 0 {
+            self.text_fx.push((pos, "MagusTextFloat".into(), format!("-{mana}"), 2.0, 0.0));
+        }
         if let Some(fx) = &model.phoenix_fx[0] {
-            self.place_fx.push((at, fx.clone(), 1.0));
+            self.fx_once(&Some((fx.clone(), 1.0)), at, self.tower_height(ph), 0.0);
         }
         self.tower_suspend(ph_id);
         if let Some(fx) = &model.fx {
@@ -1164,7 +1219,7 @@ impl Game {
             let (id, at) = (self.towers[ph].id, self.towers[ph].pos);
             self.tower_set_suspended(id, false);
             if let Some(fx) = &model.phoenix_fx[1] {
-                self.place_fx.push((at, fx.clone(), 1.0));
+                self.fx_once(&Some((fx.clone(), 1.0)), at, self.tower_height(ph), 0.0);
             }
         }
     }
@@ -1222,7 +1277,7 @@ impl Game {
         self.towers[t].pab.primordial = on.then(|| (model.clone(), 0));
         let i = !on as usize;
         let id = self.towers[t].id;
-        self.sound(&model.sounds[i], None);
+        self.sound(&model.sounds[i], Room::WRATH);
         if let Some(fx) = &model.tree_fx[i] {
             let trees: Vec<[f32; 2]> = self.towers.iter().filter(|w| w.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.id == model.tree)).map(|w| w.pos).collect();
             self.place_fx.extend(trees.into_iter().map(|p| (p, fx.clone(), 1.0)));
@@ -1306,7 +1361,10 @@ impl Game {
             self.towers[t].pab.primordial = Some((model.clone(), timer));
             if timer == 0 {
                 let (min, max) = (model.min as f32, model.max as f32);
-                let v = cash as f32 * model.percent;
+                // (x depletionAsMultiplier, depletionPercent / 100 (+0xe8): 1% of the cash, not all of
+                // it. Recording ctl_wrath_poor rt 660. RRBTD6_NO_WRATHPERCENT.)
+                let share = if env_flag!("RRBTD6_NO_WRATHPERCENT") { model.percent } else { model.percent * 0.01 };
+                let v = cash as f32 * share;
                 let v = if v < min { min } else if max < v { max } else { v };
                 self.coop_save_actor();
                 match self.cash_owner(id) {
@@ -1333,7 +1391,7 @@ impl Game {
                 pos: [p[0], p[1]], z: 250.0 + p[2], rot, flying: false, age: self.sim_elapsed.saturating_sub(at),
             }));
             let rot = run_rotation(st.dir);
-            out.extend(st.bombers.iter().map(|b| CarpetBomber { pos: [b[0], b[1]], z: 250.0 + b[2], rot, flying: true, age: 0 }));
+            out.extend(st.bombers.iter().map(|b| CarpetBomber { pos: [b[0], b[1]], z: 250.0 + b[2], rot, flying: true, age: self.sim_elapsed.saturating_sub(st.strafe_at.max(0) as u64) }));
         }
         out
     }
@@ -1559,7 +1617,8 @@ impl Game {
             return;
         }
         if self.projectiles.iter().any(|p| p.spec.pid.contains("SpikeageddonSpikePile") && p.frames_left > 0.0 && p.pierce > 0.0) {
-            self.towers[t].pab.anim = Some((st.model.explode_anim, now));
+            let n = st.model.explode_anim;
+            self.towers[t].set_anim(n, now);
             // VERIFIED-DECOMP P-SPIKEAGEDDONNOW: Expire is called there and then, in the projectile factory's list order: the
             // blasts and spikes are made in the cast's frame. Recording cov_bosses/cov_boss_phayze_t4 rt 5291: the second cast,
             // 13 blasts of 250 pierce that frame (ours came the frame after). RRBTD6_NO_SPIKEAGEDDONNOW.
@@ -1766,7 +1825,7 @@ impl Game {
                     if let Some((fx, k)) = &al.fire_fx {
                         self.place_fx.push((self.towers[t].pos, fx.clone(), *k));
                     }
-                    self.towers[t].pab.anim = Some((al.anim, now as u64));
+                    self.towers[t].set_anim(al.anim, now as u64);
                 }
             } else {
                 self.along_land(p, al, st);
@@ -1833,7 +1892,7 @@ impl Game {
         if st.queue.is_empty() {
             st.in_queue = false;
         }
-        self.sound(&al.sounds, None);
+        self.sound(&al.sounds, Room::ABILITY);
     }
 
     /// The projectiles from index `start` on begin at `from` and ArriveAtTarget at the segment point `to`
@@ -2055,6 +2114,35 @@ mod tests {
         assert!(!g.bloons.iter().any(|b| b.kind == kind), "popped whole");
     }
 
+    /// P-SINGLEOUTRATE: the gun, paused through the charge, comes back at the rate for how far the bloons have come meanwhile.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn single_out_remakes_the_guns_rate() {
+        let Some((mut g, t, a)) = paragon("SniperMonkey", "SingleOut", |a| a.activate.iter().any(|x| x.until_attacks > 0)) else { return };
+        g.start_round();
+        let kind = g.defs.iter().position(|d| d.base_id == "Bad").unwrap();
+        g.spawn(kind, 60.0);
+        for _ in 0..2 {
+            g.step();
+        }
+        let gun = |g: &Game| g.towers[t].weapons[0].rate_frames;
+        let before = gun(&g);
+        g.towers[t].ability_cd.clear();
+        assert!(g.activate_ability(&a.name));
+        // (Far along when the charge ends.)
+        for b in g.bloons.iter_mut() {
+            b.dist += 200.0;
+        }
+        for _ in 0..179 {
+            g.step();
+        }
+        assert_eq!(gun(&g), before, "not while it charges");
+        for _ in 0..5 {
+            g.step();
+        }
+        assert!(gun(&g) < before, "{} frames, {before} before", gun(&g));
+    }
+
     /// The Engineer Paragon's sentries: Green, Red, Blue in turn; a second Green takes the first one's place.
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
@@ -2198,7 +2286,11 @@ mod tests {
         let p = g.tier(t).unwrap().attacks[0].weapons[0].projectile.primordial.clone().unwrap();
         assert!(p.active && p.after.len() == 1);
         assert_eq!([(0.0, 0), (29_999.0, 0), (30_000.0, 0), (0.0, 1), (1e7, 0)].map(|(r, s)| p.multiplier(r, s)), [1.0, 1.0, 1.5, 1.5, 5.0]);
-        for (frames, cash) in [(60, 21_500.0), (1, 11_500.0), (61, 1_500.0), (61, 0.0)] {
+        // (1% of the cash, 1000 at least and 10000 at most, every 61 frames: recording ctl_wrath_poor.)
+        for (frames, set, cash) in [(60, None, 21_500.0), (1, None, 20_500.0), (61, Some(600_000.0), 594_000.0), (61, Some(1_500.0), 500.0)] {
+            if let Some(c) = set {
+                g.cash = c;
+            }
             for _ in 0..frames {
                 g.step();
             }

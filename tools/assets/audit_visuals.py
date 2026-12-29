@@ -33,6 +33,15 @@ def load(p, default=None):
         return default
 
 
+def open_decoded(name, base="local_extracted/decoded"):
+    """A table of the decoded model, packed (X.zst, as setup leaves it) or plain."""
+    path = os.path.join(base, "named", name)
+    if os.path.isfile(path):
+        return open(path, encoding="utf-8")
+    import zstandard
+    return zstandard.open(path + ".zst", "rt", encoding="utf-8")
+
+
 def main():
     every = "--all" in sys.argv[1:]
     only = set(a for a in sys.argv[1:] if a != "--all")
@@ -112,10 +121,10 @@ def main():
     # 3: model behaviours the builder never mentions
     builder = open(os.path.join(ROOT, "tools", "assets", "build_game_data.py"), encoding="utf-8").read()
     objs = {}
-    for line in open(os.path.join(L, "decoded", "named", "objects.jsonl"), encoding="utf-8"):
+    for line in open_decoded("objects.jsonl", os.path.join(L, "decoded")):
         r = json.loads(line)
         objs[r["i"]] = r
-    vals = {int(k): v for k, v in load(os.path.join(L, "decoded", "values.json"), {}).items()}
+    vals = {int(k): v for k, v in json.load(open_decoded("containers.json", os.path.join(L, "decoded"))).items()}
     visual = re.compile(r"Effect|Display|^Line|Ray|Lightning|Beam|Trail|Flame|Fire")
 
     def deref(v):

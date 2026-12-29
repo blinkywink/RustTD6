@@ -75,8 +75,8 @@ impl Game{
         let mut sink=Sink{h:blake3::Hasher::new(),trace:Some(Vec::new()),label:""};self.coop_digest_into(&mut sink);sink.trace.unwrap_or_default()
     }
     fn coop_digest_into(&self,h:&mut Sink){
-        let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.debt_rate),|w|(w.total(),w.debt(),0.0));
-        self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners,self.match_players);}
+        let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.loans.first().map_or(0.0,|l|l.rate as f64)),|w|(w.total(),w.debt(),0.0));
+        self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{for l in &w.loans{feed!(h,l.slot,l.tower,l.left,l.rate);}feed!(h,w.players,w.balances,w.debts,w.actor,w.owners,self.match_players);}
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
             self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue.iter().map(|q|(q.0,q.1)).collect::<Vec<_>>(),self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);
@@ -89,10 +89,10 @@ impl Game{
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);
         for t in &self.towers{
-            feed!(h,t.id,t.def,t.pos,t.tiers,t.invested,t.target.label(),t.point,t.weapons.iter().map(|w|(w.last as u64,w.anim as u64,w.missed,w.round_shots)).collect::<Vec<_>>(),t.shots,t.bank,t.pops,t.xp,t.auto_t,t.focus,t.weapon_b,t.mute,t.ultra,t.overclock,t.range_up,t.rage,t.angle);
+            feed!(h,t.id,t.def,t.pos,t.tiers,t.invested,t.target.label(),t.point,t.weapons.iter().map(|w|(w.last as u64,w.anim as u64,w.missed,w.round_shots)).collect::<Vec<_>>(),t.shots,t.bank,t.pops,t.xp,t.auto_t,t.focus,t.weapon_b,t.ability_swap,t.ability_charges,t.mute,t.ultra,t.overclock,t.range_up,t.rage,t.angle);
             feed!(h,t.peel_credit,t.regrow_link,t.regrow_count,t.tech_manual,t.tech_bots,t.tech_spawn,t.tech_select,t.tech_zone,t.tech_go_last,t.tech_x2_last,t.tech_x2_at,t.area_on,t.hover_target,t.hover_carry,t.hover_deploy,t.redeploying);
             let mut abilities:Vec<_>=t.ability_cd.iter().collect();abilities.sort_unstable_by_key(|(key,_)|*key);abilities.feed(h);
-            t.air.is_some().feed(h);if let Some(a)=&t.air{feed!(h,a.pos,a.vel,a.angle,a.phase,a.height,a.dive,a.grab,a.wait,a.tick,a.on_path,a.bank,a.pitch,a.scale,a.tt,a.age);}
+            t.air.is_some().feed(h);if let Some(a)=&t.air{feed!(h,a.pos,a.vel,a.angle,a.phase,a.height,a.dive,a.grab,a.wait,a.tick,a.on_path,a.bank,a.pitch,a.scale,a.tt,a.age,a.rm_pursuit,a.rm_jump,a.rm_jump_dest);}
         }
         self.bloons.len().feed(h);
         for b in &self.bloons{
@@ -105,7 +105,7 @@ impl Game{
                     EffectKind::Brittle{damage}=>{feed!(h,3u8,damage);},
                     EffectKind::Emit{interval,tick,..}=>{feed!(h,4u8,interval,tick);},EffectKind::PopEmit{..}=>5u8.feed(h),EffectKind::DestroyEmit{..}=>13u8.feed(h),
                     EffectKind::Mark{damage_mult,cash_mult,ign}=>{feed!(h,6u8,damage_mult,cash_mult,ign);},EffectKind::Strip=>7u8.feed(h),
-                    EffectKind::Worth{per_tier}=>{feed!(h,8u8,per_tier);},
+                    EffectKind::Worth{per_tier,cash}=>{feed!(h,8u8,per_tier,cash);},
                     EffectKind::Trance(t)=>{let (tw,rot,el,o,en,sq,ea)=(&t.tower,&t.rotation,&t.elapsed,&t.orig,&t.entered,&t.in_seq,&(t.ended_at as i32));feed!(h,9u8,tw,rot,el,o,en,sq,ea);},EffectKind::Cooldown=>10u8.feed(h),
                     EffectKind::Unarmor{bits}=>{feed!(h,11u8,bits);},
                     EffectKind::Knock{m}=>{feed!(h,12u8,m[0].to_bits());feed!(h,m[1].to_bits());feed!(h,m[2].to_bits());},
@@ -131,11 +131,17 @@ impl Game{
         }
         // Only with a boss, so checksums without one are unchanged.
         if let Some(b)=&self.boss_game{
+            if b.wave{b.next.feed(h);}
             feed!(h,b.family,b.elite,b.spawn_rounds,b.current,b.spawn_times,b.timers,b.waits,b.invulnerable,b.round_ending,b.death_end,b.immunity,b.rock_spawn,b.emit_imm,b.emit_seq,b.armour.len(),b.flights.len());
             let mut anims:Vec<_>=b.anim_index.iter().map(|(k,v)|(*k,*v)).collect();anims.sort_unstable();
             let mut immune:Vec<_>=b.set_immune.iter().map(|(k,v)|(*k,*v)).collect();immune.sort_unstable();
             feed!(h,anims,immune,b.heat.level,b.heat.active,b.heat.cooldown,b.heat.last,b.pierce_add);
             b.reflect.len().feed(h);for r in &b.reflect{feed!(h,r.0,r.1);}
+            if b.diamond.on{
+                let d=&b.diamond;feed!(h,"diamondback",d.all.iter().map(|&s|d.segs[s].id).collect::<Vec<_>>(),d.middles.len(),d.broken_at,d.until,d.damage_mult,d.invulnerable,d.shield);
+                for s in &d.segs{feed!(h,s.id,s.death_end,s.gone,s.counted,s.max_count);}
+                for l in &b.armour{l.hp.feed(h);}
+            }
             b.tombs.len().feed(h);for t in &b.tombs{feed!(h,t.id,t.enabled,t.tier,t.last,t.spawns,t.speed_mod,t.destroy_at,t.timers);}
         }
         // Only while a Paragon's own ability runs, so checksums without one are unchanged.

@@ -13,12 +13,34 @@ attribute vec2 texcoord;
 attribute vec4 color0;
 varying lowp vec4 color;
 varying highp vec2 uv;
+varying highp vec2 at;
 uniform mat4 Model;
 uniform mat4 Projection;
 void main() {
-    gl_Position = Projection * Model * vec4(position, 1.0);
+    vec4 p = Model * vec4(position, 1.0);
+    gl_Position = Projection * p;
     color = color0 / 255.0;
     uv = texcoord;
+    at = p.xy;
+}
+"#;
+
+// Pictures inside a soft-edged mask (SoftEdge).
+const SOFT_FS: &str = r#"#version 100
+precision highp float;
+varying lowp vec4 color;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+varying highp vec2 at;
+uniform highp vec4 Soft;
+uniform highp vec4 SoftK;
+highp float soft_edge() {
+    highp vec2 m = clamp(min(at - Soft.xy, Soft.zw - at) * SoftK.xy, 0.0, 1.0);
+    return m.x * m.y;
+}
+void main() {
+    vec4 c = texture2D(Texture, uv) * color;
+    gl_FragColor = vec4(c.rgb, c.a * soft_edge());
 }
 "#;
 
@@ -34,6 +56,13 @@ uniform vec4 FaceColor;
 uniform vec4 OutlineColor;
 uniform vec4 UnderlayColor;
 uniform vec4 U;
+varying highp vec2 at;
+uniform highp vec4 Soft;
+uniform highp vec4 SoftK;
+highp float soft_edge() {
+    highp vec2 m = clamp(min(at - Soft.xy, Soft.zw - at) * SoftK.xy, 0.0, 1.0);
+    return m.x * m.y;
+}
 void main() {
     float c = texture2D(Texture, uv).a;
     float sd = (P0.y - c) * P0.x;
@@ -55,7 +84,7 @@ void main() {
         ul *= color.a;
         face += ul * clamp(d - U.w, 0.0, 1.0) * (1.0 - face.a);
     }
-    gl_FragColor = face;
+    gl_FragColor = face * soft_edge();
 }
 "#;
 
@@ -81,6 +110,13 @@ uniform vec4 G0;
 uniform vec4 G1;
 uniform vec4 G2;
 uniform vec4 G3;
+varying highp vec2 at;
+uniform highp vec4 Soft;
+uniform highp vec4 SoftK;
+highp float soft_edge() {
+    highp vec2 m = clamp(min(at - Soft.xy, Soft.zw - at) * SoftK.xy, 0.0, 1.0);
+    return m.x * m.y;
+}
 vec2 st(vec2 g, vec4 t) {
     vec2 v = vec2(g.x, 1.0 - g.y) * t.xy + t.zw;
     return vec2(v.x, 1.0 - v.y);
@@ -112,7 +148,7 @@ void main() {
         ul *= tint.a;
         face += ul * clamp(d - U.w, 0.0, 1.0) * (1.0 - face.a);
     }
-    gl_FragColor = face;
+    gl_FragColor = face * soft_edge();
 }
 "#;
 
@@ -139,6 +175,9 @@ pub struct TmpStyle {
     pub ratio_c: f32,
     pub weight_normal: f32,
     pub weight_bold: f32,
+    /// TMP FontStyles 2 (the text's, not the material's): each letter's quad leans by the font asset's
+    /// italicStyle, 35 in the game's fonts.
+    pub italic: bool,
 }
 
 impl Default for TmpStyle {
@@ -156,6 +195,7 @@ impl Default for TmpStyle {
             ratio_c: 1.0,
             weight_normal: 0.0,
             weight_bold: 0.75,
+            italic: false,
         }
     }
 }
@@ -259,11 +299,14 @@ fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> Glyphs {
     for (k, (_, meta)) in chain.iter().enumerate() {
         let scale = point / (meta["point_size"].as_f64().unwrap_or(point as f64) as f32).max(1e-3);
         let pad = meta["padding"].as_f64().unwrap_or(0.0) as f32;
+        // (TMP_Text.CalculatePreferredValues @0x183da4b70: every letter's own font adds its normalSpacingOffset,
+        // in hundredths of the text's size; Luckiest Guy has 1.2.)
+        let offset = meta["spacing"].as_f64().unwrap_or(0.0) as f32 * 0.01 * point;
         let Some(table) = meta["glyphs"].as_object() else { continue };
         for (key, g) in table {
             let Some(c) = key.parse::<u32>().ok().and_then(char::from_u32) else { continue };
             let f = |i: usize| g[i].as_f64().unwrap_or(0.0) as f32;
-            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale, tex: k, scale, pad });
+            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale + offset, tex: k, scale, pad });
         }
     }
     for (form, letter) in crate::lang::presentation_bases() {
@@ -325,8 +368,14 @@ impl SdfFont {
         })
     }
 
+    /// A text's character spacing in font units: TMP's is in hundredths of the size.
+    fn spacing(&self, spacing: f32) -> f32 {
+        spacing * 0.01 * self.point
+    }
+
     /// Width of one line in font units (multiply by size / point).
     pub fn line_width(&self, text: &str, spacing: f32) -> f32 {
+        let spacing = self.spacing(spacing);
         text.chars().map(|c| if c == WORDMARK_CHAR { self.wordmark_size().x + spacing } else { self.glyphs.get(&c).map_or(0.0, |g| g.advance + spacing) }).sum()
     }
 
@@ -350,6 +399,73 @@ const CUSTOM_SLOTS: [(&str, &[u8]); 2] = [
     ("CustomBannerSlot", include_bytes!("../../assets/brand/custom-banner-slot.png")),
 ];
 const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-640.png");
+
+/// A RectMask2D's soft edges (m_Softness; UI-Default.shader's _UIMaskSoftness: a pixel's alpha is
+/// twice its distance to the nearest edge over the softness, per axis), for everything drawn while set.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct SoftEdge {
+    /// The mask's rect and softness, in screen px.
+    pub rect: Rect,
+    pub soft: Vec2,
+}
+impl SoftEdge {
+    fn uniforms(edge: Option<SoftEdge>) -> (Vec4, Vec4) {
+        let k = |s: f32| if s > 0.0 { 2.0 / s } else { 1e4 };
+        match edge {
+            Some(e) => (vec4(e.rect.x, e.rect.y, e.rect.right(), e.rect.bottom()), vec4(k(e.soft.x), k(e.soft.y), 0.0, 0.0)),
+            None => (vec4(-1e6, -1e6, 1e6, 1e6), vec4(1.0, 1.0, 0.0, 0.0)),
+        }
+    }
+    /// How much of a point shows (the shader's sum).
+    #[cfg(test)]
+    fn alpha(self, at: Vec2) -> f32 {
+        let (r, k) = Self::uniforms(Some(self));
+        let m = ((at - vec2(r.x, r.y)).min(vec2(r.z, r.w) - at) * vec2(k.x, k.y)).clamp(Vec2::ZERO, Vec2::ONE);
+        m.x * m.y
+    }
+}
+thread_local! {
+    static SOFT: std::cell::Cell<Option<SoftEdge>> = const { std::cell::Cell::new(None) };
+    static SOFT_MAT: std::cell::OnceCell<Option<Material>> = const { std::cell::OnceCell::new() };
+}
+/// The soft edge from here on (None: none); the one before it.
+pub(crate) fn soft_edge(edge: Option<SoftEdge>) -> Option<SoftEdge> {
+    let old = SOFT.replace(edge);
+    if old != edge {
+        plain_material();
+    }
+    old
+}
+/// Gives `mat` (a material with the Soft / SoftK uniforms) the soft edge now set.
+pub(crate) fn set_soft_edge(mat: &Material) {
+    let (rect, k) = SoftEdge::uniforms(SOFT.get());
+    mat.set_uniform("Soft", rect);
+    mat.set_uniform("SoftK", k);
+}
+/// The UI's plain picture material: the default one, or its copy with soft edges inside a soft mask.
+pub(crate) fn plain_material() {
+    if SOFT.get().is_none() {
+        gl_use_default_material();
+        return;
+    }
+    SOFT_MAT.with(|m| {
+        let m = m.get_or_init(|| load_material(ShaderSource::Glsl { vertex: SDF_VS, fragment: SOFT_FS }, MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
+                ..Default::default()
+            },
+            uniforms: ["Soft", "SoftK"].map(|u| UniformDesc::new(u, UniformType::Float4)).to_vec(),
+            ..Default::default()
+        }).ok());
+        match m {
+            Some(m) => {
+                set_soft_edge(m);
+                gl_use_material(m);
+            }
+            None => gl_use_default_material(),
+        }
+    });
+}
 
 pub struct Fonts {
     pub fonts: HashMap<String, SdfFont>,
@@ -426,6 +542,8 @@ impl Fonts {
                     UniformDesc::new("OutlineColor", UniformType::Float4),
                     UniformDesc::new("UnderlayColor", UniformType::Float4),
                     UniformDesc::new("U", UniformType::Float4),
+                    UniformDesc::new("Soft", UniformType::Float4),
+                    UniformDesc::new("SoftK", UniformType::Float4),
                 ],
                 ..Default::default()
             },
@@ -440,7 +558,7 @@ impl Fonts {
                     color_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
                     ..Default::default()
                 },
-                uniforms: ["P0", "FaceColor", "OutlineColor", "UnderlayColor", "U", "Tint", "FaceST", "OutlineST", "G0", "G1", "G2", "G3"]
+                uniforms: ["P0", "FaceColor", "OutlineColor", "UnderlayColor", "U", "Tint", "FaceST", "OutlineST", "G0", "G1", "G2", "G3", "Soft", "SoftK"]
                     .map(|u| UniformDesc::new(u, UniformType::Float4)).to_vec(),
                 textures: vec!["FaceTex".to_string(), "OutlineTex".to_string()],
                 ..Default::default()
@@ -535,7 +653,8 @@ impl Fonts {
         // The material's gradient scale (padding + 1) is for the Latin atlases (padding 5); another
         // language's font keeps its own spread (its folder's same-named material, padding 7-8 for CJK titles / Arabic).
         let gradient_scale = s.gradient_scale * (f.padding + 1.0) / 6.0;
-        let scale = k * dpi * gradient_scale;
+        // (The shader's scale is 1 / length(pixelSize), and a pixel's size is 1/2 on both axes there: the root of 2.)
+        let scale = k * dpi * gradient_scale * std::f32::consts::SQRT_2;
         let weight = ((if b.bold { s.weight_bold } else { s.weight_normal }) / 4.0 + s.face_dilate) * s.ratio_a * 0.5;
         let bias = (0.5 - weight) + 0.5 / scale;
         let outline = s.outline_width * s.ratio_a * scale;
@@ -560,6 +679,7 @@ impl Fonts {
         mat.set_uniform("OutlineColor", vec4(s.outline.r, s.outline.g, s.outline.b, s.outline.a));
         mat.set_uniform("UnderlayColor", vec4(ucol.r, ucol.g, ucol.b, ucol.a));
         mat.set_uniform("U", uoff);
+        set_soft_edge(mat);
         if let Some((m, ft)) = textured {
             m.set_uniform("Tint", vec4(b.color.r, b.color.g, b.color.b, b.color.a));
             m.set_uniform("FaceST", ft.face.1);
@@ -594,11 +714,15 @@ impl Fonts {
             _ => b.rect.y + (b.rect.h - block_h) / 2.0,
         };
         let p = f.padding;
-        // A gradient text's letters go to the batch together, not one mesh each.
+        // TMP_Text.SaveGlyphVertexInfo's italic lean: 0.35 of the height over the middle of the capitals.
+        let lean = if s.italic { 0.35 } else { 0.0 };
+        let mid = f.glyphs.get(&'H').map_or(f.point * 0.7, |g| g.bearing.y) * k / 2.0;
+        let corner_colors = b.gradient.or(s.italic.then_some([WHITE; 4]));
+        // A gradient (or italic) text's letters go to the batch together, not one mesh each.
         let mut run = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
         let mut run_tex = usize::MAX;
         let mut run_size = (1.0f32, 1.0f32);
-        if b.gradient.is_some() && textured.is_none() {
+        if corner_colors.is_some() && textured.is_none() {
             run.vertices.reserve(b.text.len() * 4);
             run.indices.reserve(b.text.len() * 6);
         }
@@ -623,10 +747,10 @@ impl Fonts {
                     // The wordmark inline: capital height, centred on the capitals, in its own colours.
                     let size = f.wordmark_size() * k;
                     let cap = f.glyphs.get(&'H').map_or(f.point * 0.7, |g| g.bearing.y) * k;
-                    gl_use_default_material();
+                    plain_material();
                     draw_texture_ex(&self.wordmark, pen, baseline - cap / 2.0 - size.y / 2.0, Color::new(1.0, 1.0, 1.0, b.color.a), DrawTextureParams { dest_size: Some(size), ..Default::default() });
                     gl_use_material(mat);
-                    pen += size.x + b.spacing * k;
+                    pen += size.x + f.spacing(b.spacing) * k;
                     continue;
                 }
                 let Some(g) = f.glyphs.get(&c) else { continue };
@@ -652,7 +776,7 @@ impl Fonts {
                             indices: vec![0, 1, 2, 1, 3, 2],
                             texture: Some(tex.clone()),
                         });
-                    } else if let Some(corners) = b.gradient {
+                    } else if let Some(corners) = corner_colors {
                         let mul = |c: Color| Color::new(c.r * b.color.r, c.g * b.color.g, c.b * b.color.b, c.a * b.color.a);
                         if run_tex != g.tex || run.vertices.len() > 4000 {
                             flush(&mut run);
@@ -664,11 +788,12 @@ impl Fonts {
                         let (w, h) = (src.w * k, src.h * k);
                         let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
                         let at = run.vertices.len() as u16;
+                        let (hi, lo) = ((baseline - y - mid) * lean, (baseline - y - h - mid) * lean);
                         run.vertices.extend_from_slice(&[
-                            Vertex::new(x, y, 0.0, u0, v0, mul(corners[0])),
-                            Vertex::new(x + w, y, 0.0, u1, v0, mul(corners[1])),
-                            Vertex::new(x, y + h, 0.0, u0, v1, mul(corners[2])),
-                            Vertex::new(x + w, y + h, 0.0, u1, v1, mul(corners[3])),
+                            Vertex::new(x + hi, y, 0.0, u0, v0, mul(corners[0])),
+                            Vertex::new(x + w + hi, y, 0.0, u1, v0, mul(corners[1])),
+                            Vertex::new(x + lo, y + h, 0.0, u0, v1, mul(corners[2])),
+                            Vertex::new(x + w + lo, y + h, 0.0, u1, v1, mul(corners[3])),
                         ]);
                         run.indices.extend_from_slice(&[at, at + 1, at + 2, at + 1, at + 3, at + 2]);
                     } else {
@@ -679,11 +804,11 @@ impl Fonts {
                         });
                     }
                 }
-                pen += (g.advance + b.spacing) * k;
+                pen += (g.advance + f.spacing(b.spacing)) * k;
             }
         }
         flush(&mut run);
-        gl_use_default_material();
+        plain_material();
     }
 }
 
@@ -1230,6 +1355,24 @@ mod ability_icon_tests {
                 "missing or mismatched icon for ability {name:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod soft_edge_tests {
+    use super::*;
+    #[test]
+    fn a_soft_mask_fades_over_half_its_softness() {
+        // Play Social's banner: softness 100 x 500.
+        let e = SoftEdge { rect: Rect::new(0.0, 0.0, 1000.0, 2000.0), soft: vec2(100.0, 500.0) };
+        assert_eq!(e.alpha(vec2(500.0, 1000.0)), 1.0);
+        assert_eq!(e.alpha(vec2(500.0, 1750.0)), 1.0);
+        assert!((e.alpha(vec2(500.0, 1875.0)) - 0.5).abs() < 1e-5);
+        assert!((e.alpha(vec2(25.0, 1000.0)) - 0.5).abs() < 1e-5);
+        assert_eq!(e.alpha(vec2(500.0, 2001.0)), 0.0);
+        // An axis without softness ends sharply.
+        let hard = SoftEdge { soft: vec2(0.0, 80.0), ..e };
+        assert_eq!(hard.alpha(vec2(0.5, 1000.0)), 1.0);
     }
 }
 

@@ -64,6 +64,8 @@ pub(crate) struct Profile {
     /// ProfileModel.instaTowers: by base tower id, each tier combination ever collected
     /// (InstaTowerModel; entries are never removed, a used-up one stays at quantity 0).
     pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
+    /// ProfileModel (+0x720): by tower id, the highest Paragon degree predicted as one was bought.
+    pub paragon_degrees:std::collections::BTreeMap<String,u32>,
     /// What a newer version saved that this one doesn't know, kept as it is.
     #[serde(flatten)] pub other:serde_json::Map<String,Value>,
 }
@@ -72,7 +74,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),other:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),paragon_degrees:Default::default(),other:Default::default()}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
@@ -254,7 +256,22 @@ pub(crate) fn money_reward(p:&Profile,map:&str,mode:&str,coop:bool,tier:usize)->
     let base=match (difficulty,variant){("Hard","Impoppable"|"Clicks")=>300.0,("Hard",_)=>200.0,("Medium",_)=>125.0,_=>75.0};
     let packed=p.maps[map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][variant].as_u64().unwrap_or(0);
     let first=((packed>>20)&65535)+((packed>>36)&65535)==0;
-    (base*(tier.min(3)+1) as f64/if first{1.0}else{5.0}).round() as u64
+    money_amount(base*(tier.min(3)+1) as f64,first,variant=="Clicks",has_more_money(p)) as u64
+}
+/// Game.GetMonkeyMoneyReward (VERIFIED-DECOMP 58.2 @0x1816e6390): the map's and mode's amount, x 1.1 with the
+/// knowledge "Mo' Monkey Money" (MonkeyMoneyModModel, P-MOMONEY; none in CHIMPS, which has no
+/// knowledge), a fifth and rounded (Math.Round) on a replay, cut to a whole number.
+/// RRBTD6_NO_MOMONEY.
+pub(crate) fn money_amount(base:f64,first:bool,chimps:bool,more:bool)->u32{
+    let v=if more&&!chimps{base as f32*1.1}else{base as f32};
+    if first{v as u32}else{(v*0.2).round_ties_even() as u32}
+}
+fn has_more_money(p:&Profile)->bool{
+    !p.knowledge_disabled&&!p.knowledge_off.contains("MoMonkeyMoney")&&std::env::var_os("RRBTD6_NO_MOMONEY").is_none()
+}
+/// `has_more_money` of the profile in use (false before it is loaded).
+pub(crate) fn more_money()->bool{
+    LOCAL.get().is_some_and(|p|has_more_money(&p.lock().unwrap_or_else(|e|e.into_inner())))
 }
 /// Btd6Player.AddInstaTower (VERIFIED-DISASM @0x181432fa0) through GetInstaTower (@0x18143d010:
 /// the entry with these tiers, else a new one at 0): the first time a combination is collected
@@ -531,6 +548,14 @@ fn preview_of(p:Profile)->Value {
 }
 
 #[cfg(test)] mod tests {
+    #[test]
+    fn more_monkey_money_pays_a_tenth_more(){
+        assert_eq!(super::money_amount(75.0,true,false,false),75);
+        assert_eq!(super::money_amount(75.0,true,false,true),82);
+        assert_eq!(super::money_amount(300.0,true,false,true),330);
+        assert_eq!(super::money_amount(300.0,true,true,true),300,"no knowledge in CHIMPS");
+        assert_eq!((super::money_amount(200.0,false,false,false),super::money_amount(200.0,false,false,true)),(40,44));
+    }
     /// A profile whose map entries aren't objects (older, hand-edited) records a medal anyway
     /// (assigning through them panicked, on the end-of-game thread holding the profile lock).
     #[test] fn medals_record_over_malformed_map_entries(){

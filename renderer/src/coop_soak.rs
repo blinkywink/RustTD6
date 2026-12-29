@@ -172,7 +172,7 @@ fn run()->Result<(),String>{
                 Event::Hosting{invite}=>{std::fs::write(dir.join("invite.txt"),&invite).map_err(|e|e.to_string())?;log.event(&format!("INVITE {invite}"));},
                 Event::Joined{slot}=>{me=slot;log.event(&format!("JOINED slot={slot}"));
                     let profile=rrbtd6_coop::PlayerProfile{hero:HEROES[(slot as usize*5+3+env_num("SOAK_HERO",0usize))%HEROES.len()].into(),level:1,..Default::default()};
-                    client.send(Command::Profile(profile))?;},
+                    client.send(Command::Profile(profile)).map_err(|e|ended(&client,&mut log,e))?;},
                 Event::Room(room)=>{
                     players=room.players.iter().map(|p|p.slot).collect();
                     if hosting&&!started{
@@ -187,19 +187,19 @@ fn run()->Result<(),String>{
                                 let body=format!(r#"{{"api_version":1,"id":"soak-cash","name":"Soak cash","version":"1","content":[{}]}}"#,set.join(","));
                                 mods.push(rrbtd6_coop::ModPackage::new(body)?);
                             }
-                            if !mods.is_empty(){client.send(Command::Mods(mods))?;}
+                            if !mods.is_empty(){client.send(Command::Mods(mods)).map_err(|e|ended(&client,&mut log,e))?;}
                             configured=true;
                         }
                         if configured&&room.players.len()==players_wanted&&room.players.iter().filter(|p|p.slot!=me).all(|p|p.ready){
-                            if !room.players.iter().any(|p|p.slot==me&&p.ready){client.send(Command::Ready(true))?;}else{client.send(Command::Start)?;started=true;log.event("START MATCH");}
+                            if !room.players.iter().any(|p|p.slot==me&&p.ready){client.send(Command::Ready(true)).map_err(|e|ended(&client,&mut log,e))?;}else{client.send(Command::Start).map_err(|e|ended(&client,&mut log,e))?;started=true;log.event("START MATCH");}
                         }
-                    }else if !hosting&&!running&&!room.players.iter().any(|p|p.slot==me&&p.ready)&&room.players.len()>1{client.send(Command::Ready(true))?;}
+                    }else if !hosting&&!running&&!room.players.iter().any(|p|p.slot==me&&p.ready)&&room.players.len()>1{client.send(Command::Ready(true)).map_err(|e|ended(&client,&mut log,e))?;}
                 },
                 Event::Prepare(setup)=>{
                     let (g,replica)=build_game(&root,&setup,me)?;
                     let digest=replica.digest(&g);
                     log.event(&format!("PREPARE seed={} players={} digest={}",setup.seed,setup.room.players.len(),hex(&digest)));
-                    client.send(Command::Loaded(digest))?;states.ready(&replica);game=Some((g,replica));frames.clear();
+                    client.send(Command::Loaded(digest)).map_err(|e|ended(&client,&mut log,e))?;states.ready(&replica);game=Some((g,replica));frames.clear();
                     let _=std::fs::write(dir.join("start.json"),serde_json::json!({"me":me,"setup":&setup}).to_string());
                     inputs=Some(std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(dir.join("frames.jsonl")).map_err(|e|e.to_string())?));
                 },
@@ -285,7 +285,7 @@ fn run()->Result<(),String>{
                     for (i,c) in chaos.iter().enumerate(){
                         if fired[i]{continue;}
                         match c{
-                            Chaos::Drop(at) if *at==f=>{fired[i]=true;log.event(&format!("CHAOS drop at {f}"));client.send(Command::DropConnection)?;},
+                            Chaos::Drop(at) if *at==f=>{fired[i]=true;log.event(&format!("CHAOS drop at {f}"));client.send(Command::DropConnection).map_err(|e|ended(&client,&mut log,e))?;},
                             Chaos::Crash(at) if *at==f=>{
                                 log.event(&format!("CHAOS crash at {f}"));let _=log.digests.flush();
                                 let t=ticket.clone().ok_or("no ticket to crash with")?;

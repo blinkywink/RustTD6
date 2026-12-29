@@ -6,6 +6,8 @@ pub struct DisplayAnimations {
     tiers: [u8; 3],
     /// Per attack: (step, state) of its last throws, oldest first.
     slots: Vec<Vec<(u64, i32)>>,
+    /// Each slot's last state named and its step.
+    held: Vec<(u64, i32)>,
 }
 
 impl DisplayAnimations {
@@ -15,12 +17,24 @@ impl DisplayAnimations {
         }
         if self.tiers != tiers {
             self.slots.clear();
+            self.held.clear();
             self.tiers = tiers;
         }
         if self.slots.len() <= index {
             self.slots.resize(index + 1, Vec::new());
         }
         let slot = &mut self.slots[index];
+        // (A state named frame after frame plays once, as `set_tower_anim`.)
+        if self.held.len() <= index {
+            self.held.resize(index + 1, (0, 0));
+        }
+        let held = std::mem::replace(&mut self.held[index], (frame, state));
+        if held.1 == state && held.0 + 1 == frame {
+            return;
+        }
+        if held.0 == frame && held.1 > state {
+            self.held[index] = held;
+        }
         match slot.last_mut() {
             Some(e) if e.0 == frame => e.1 = e.1.max(state),
             _ => {

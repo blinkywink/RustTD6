@@ -211,14 +211,16 @@ def settled_clip(af, go):
     return chain[-1]["clip"] if chain else None
 
 
-def state_chain(af, go):
+def state_chain(af, go, value=None):
     """The states an Animator on `go` plays on its own, as settled_clip follows them: from the
     controller's default state along the first transition taken at its exit time with no condition,
     out of each state that doesn't loop, to the one it stays in (a looping state, or one nothing
     leaves on its own, held at its clip's end). Each: {"clip": clip object, "speed": the state's
     speed, "leave": the transition's data taken out of it (None for the last)}. A
     PlayableAnimatorSimple beside the Animator plays its one clip (playbackSpeed). None: no
-    Animator, no controller, a state without one clip, or a cycle."""
+    Animator, no controller, a state without one clip, or a cycle.
+    `value`: the chain from the state the Animator jumps to when its int parameter (DisplayNode's
+    AnimationState) becomes that; "all": those values instead, [1, 2...]."""
     an = mb = None
     for c in go["m_Component"]:
         o = af.objects.get(c["component"]["m_PathID"])
@@ -236,6 +238,8 @@ def state_chain(af, go):
     if an is None or not an.get("m_Enabled", 1):
         return None
     if mb is not None and mb["animationClip"]["m_PathID"]:
+        if value is not None:
+            return None
         clip = resolve(af, mb["animationClip"])
         return [{"clip": clip, "speed": mb.get("playbackSpeed", 1.0), "leave": None, "simple": mb}] if clip is not None else None
     ctl = resolve(af, an["m_Controller"])
@@ -258,6 +262,15 @@ def state_chain(af, go):
     sm = machines[0]["data"]
     states = sm["m_StateConstantArray"]
     index, seen, chain = sm.get("m_DefaultState", 0), set(), []
+    if value is not None:
+        jumps = {}
+        for t in sm.get("m_AnyStateTransitionConstantArray", []):
+            on = t["data"]["m_ConditionConstantArray"]
+            if len(on) == 1 and on[0]["data"]["m_ConditionMode"] == 6:  # Equals
+                jumps[int(on[0]["data"]["m_EventThreshold"])] = t["data"]["m_DestinationState"]
+        if value == "all":
+            return sorted(jumps)
+        index = jumps.get(value, -1)
     while 0 <= index < len(states) and index not in seen:
         seen.add(index)
         st = states[index]["data"]
@@ -697,11 +710,34 @@ def sold_roots(env):
     return roots
 
 
-def created_roots(env):
+STARTED = "ShowObjectOnRoundRemoveableStarted"
+
+
+def switched_roots(env):
+    """The inactive objects a map event's EnableGameObjectAction switches on (Quarry's fossils): shown by map_props.rs."""
+    roots = set()
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            s = o.read_typetree()
+        except Exception:
+            continue
+        if not all(k in s for k in ("gameObjects", "turnOn", "turnOff")) or not s["turnOn"]:
+            continue
+        for g in s["gameObjects"]:
+            if not g["m_FileID"] and g["m_PathID"] in o.assets_file.objects \
+                    and not o.assets_file.objects[g["m_PathID"]].read_typetree().get("m_IsActive", 1):
+                roots.add((o.assets_file.name, g["m_PathID"]))
+    return roots
+
+
+def created_roots(env, classes=("CreateObjectOnRemoveableSold", STARTED)):
     """CreateObjectOnRemoveableSold.obj of every such script in the scene that is inactive there
     (High Finance's BuildingDone<n>: shown `delay` s after the sale, recording
     obstacle_buy_highfinance). Same fields as HideObjectOnRemoveableSold, so told apart by the
-    script's class name."""
+    script's class name. ShowObjectOnRoundRemoveableStarted.obj too (Three Mines Around's miners, shown
+    while an ore vein is being mined)."""
     roots = set()
     for o in env.objects:
         if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
@@ -717,7 +753,7 @@ def created_roots(env):
         except Exception:
             continue
         pid = s["obj"]["m_PathID"]
-        if cls == "CreateObjectOnRemoveableSold" and pid in o.assets_file.objects \
+        if cls in classes and pid in o.assets_file.objects \
                 and not o.assets_file.objects[pid].read_typetree().get("m_IsActive", 1):
             roots.add((o.assets_file.name, pid))
     return roots
@@ -1019,7 +1055,7 @@ def main(env=None):
         # Optional 5th argument "cab:<CAB-name>": only that scene file of a multi-scene bundle.
         only = sys.argv[5][4:].lower() if len(sys.argv) > 5 and sys.argv[5].startswith("cab:") else None
         SOLD_ROOTS.clear()
-        SOLD_ROOTS.update(sold_roots(env) | created_roots(env))
+        SOLD_ROOTS.update(sold_roots(env) | created_roots(env) | switched_roots(env))
         EVENTS.clear()
         EVENTS.update(event_rules(env))
         for o in env.objects:

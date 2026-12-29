@@ -112,6 +112,15 @@ pub fn stop_children() {
     }
 }
 
+/// Ends a setup program and everything it started. The whole tree first: Windows finds a program's children
+/// through it, so with the program itself gone its exporters ran on, kept using memory and wrote files into
+/// the update that was being removed.
+fn stop(child: &mut std::process::Child) {
+    stop_children();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -241,13 +250,20 @@ fn app() {
         Ok(Install::Here) => dir,
         Ok(Install::CarryOnIn(folder)) => folder,
         Err(e) => {
-            system::ask("RustTD6", &format!("RustTD6 couldn't install itself.\n\n{e}\n\nTry running it again. If it keeps happening, ask for help on Discord: {DISCORD}"), false);
+            let text = format!("{e}\n\nTry running it again. If it keeps happening, ask for help on Discord: {DISCORD}");
+            if unattended() { eprintln!("{text}"); } else { ui::ask("RustTD6 couldn't install itself", &text, &["Close"]); }
             std::process::exit(1);
         }
     };
     open_log(&dir);
     follow_moved_install(&dir);
     crash_report::set_install(&dir);
+    if let Some(given) = btd6_argument() {
+        match system::btd6_near(&given) {
+            Some(game) => if let Err(e) = save_btd6_folder(&dir, &game) { say!("Couldn't save the BTD6 folder: {}", write_problem(&e, &dir)); },
+            None => { say!("--btd6: {} isn't a BTD6 folder", given.display()); }
+        }
+    }
     // Listed in Windows' installed apps first; size is measured after setup/updates finish so
     // transient staging folders aren't counted.
     let _ = uninstall::register_entry(&dir);
@@ -294,7 +310,7 @@ rrbtd6 launcher failed: {error}");
         }
         let mut buttons = vec!["Try again"];
         if problem.pick_folder {
-            buttons.insert(0, "Find BTD6 myself");
+            buttons.insert(problem.pick_place(), "Find BTD6 myself");
             // A Mac: the Steam command, copied, and the console to paste it into.
             #[cfg(target_os = "macos")]
             { buttons.insert(0, "Open Steam console"); buttons.insert(0, "Copy command"); }
@@ -303,25 +319,11 @@ rrbtd6 launcher failed: {error}");
         let mut note = "";
         buttons.extend(["Open setup log", "Close"]);
         loop {
-            // The error itself only when it says more than the heading.
-            let detail = error.to_string();
-            let body = if detail.to_ascii_lowercase().starts_with(&problem.heading.to_ascii_lowercase()) {
-                problem.body.to_string()
-            } else {
-                format!("{}\n\nWhat went wrong: {}", problem.body, short(&detail))
-            };
+            let body = problem.text(&error.to_string(), setup_complete(&dir));
             let body = if note.is_empty() { body } else { format!("{body}\n\n{note}") };
             let choice = buttons[ui::ask(problem.heading, &body, &buttons)];
             match choice {
-                "Find BTD6 myself" => match system::pick_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)")
-                    .map(|p| system::btd6_near(&p).ok_or(p)) {
-                    Some(Ok(p)) => match save_btd6_folder(&dir, &p) {
-                        Ok(()) => break,
-                        Err(e) => { ui::ask("Couldn't save your choice", &format!("RustTD6 couldn't write to its folder, {}: {}.", dir.display(), write_problem(&e, &dir)), &["OK"]); }
-                    },
-                    Some(Err(_)) => { ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]); }
-                    None => {}
-                },
+                "Find BTD6 myself" => if pick_btd6(&dir) { break },
                 // Both copy the command, so opening the console is enough to be ready to paste.
                 "Copy command" | "Open Steam console" => {
                     let copied = system::copy_text(&depot_command());
@@ -347,6 +349,38 @@ rrbtd6 launcher failed: {error}");
     }
 }
 
+/// "Find BTD6 myself": the player shows where it is, and that is kept. False: no folder was chosen.
+fn pick_btd6(dir: &Path) -> bool {
+    let Some(picked) = choose_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)") else { return false };
+    let Some(game) = system::btd6_near(&picked) else {
+        ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]);
+        return false;
+    };
+    match save_btd6_folder(dir, &game) {
+        Ok(()) => true,
+        Err(e) => {
+            ui::ask("Couldn't save your choice", &format!("RustTD6 couldn't write to its folder, {}: {}.", dir.display(), write_problem(&e, dir)), &["OK"]);
+            false
+        }
+    }
+}
+
+/// The system's folder chooser. A Linux system without one says what to install, instead of a button
+/// that does nothing.
+fn choose_folder(title: &str) -> Option<PathBuf> {
+    if !system::has_folder_chooser() {
+        ui::ask("No folder chooser found", "RustTD6 asks for folders with zenity or kdialog, and neither is installed here. Install one of them (your system's software app has both) and try again.\n\nFor your BTD6 folder you can also start RustTD6 from a terminal with:  --btd6 \"/path/to/BloonsTD6\"", &["OK"]);
+        return None;
+    }
+    system::pick_folder(title)
+}
+
+/// `--btd6 <folder>`: where BTD6 is, without the folder chooser.
+fn btd6_argument() -> Option<PathBuf> {
+    let mut args = std::env::args_os().skip_while(|a| a != "--btd6").skip(1);
+    args.next().map(PathBuf::from)
+}
+
 /// The Steam console command that downloads BTD6's Windows files (a Mac).
 fn depot_command() -> String {
     format!("download_depot {} {}", system::BTD6_APP, system::BTD6_WINDOWS_DEPOT)
@@ -356,15 +390,34 @@ pub fn unattended() -> bool {
     std::env::args().any(|a| a == "--unattended")
 }
 
-fn short(e: &str) -> String {
-    let e = e.trim();
-    if e.chars().count() > 300 { format!("{}...", e.chars().take(300).collect::<String>()) } else { e.to_string() }
-}
-
 /// What to tell the player about an error, and whether to retry it automatically.
 struct Problem { heading: &'static str, body: &'static str, retry: bool, pick_folder: bool }
 
+/// The end of a message whose setup keeps what it finished. An update that stops starts over instead
+/// (its half-made data is deleted, so the installed version has the room), and leaves this out.
+const CARRIES_ON: &str = " It carries on from where it stopped.";
+
 impl Problem {
+    /// Where "Find BTD6 myself" goes among the buttons: first (the highlighted one), unless BTD6 was found
+    /// and updating it is what helps.
+    fn pick_place(&self) -> usize {
+        usize::from(self.heading == "Update Bloons TD 6 first")
+    }
+
+    /// The screen's text. The error itself is for setup.log; only setup's own sentences (which folder,
+    /// which version, how much space) are added, never a program's raw error.
+    fn text(&self, error: &str, updating: bool) -> String {
+        let body = if updating { self.body.replace(CARRIES_ON, "") } else { self.body.to_string() };
+        let own = ["Not enough free disk space", "BTD6 is out of date", "BTD6's files are incomplete"]
+            .iter().find_map(|start| error.find(start)).map(|at| error[at..].lines().next().unwrap_or("").trim())
+            // (What to do about it is in the body.)
+            .map(|line| line.find(" Let Steam").map_or(line, |end| &line[..end]));
+        match own {
+            Some(sentence) => format!("{body}\n\n{sentence}"),
+            None => body,
+        }
+    }
+
     /// `of`, for a launcher in `dir`: a folder called "GitHub" or "network" says nothing about the error.
     fn in_folder(error: &str, dir: &Path) -> Problem {
         let dir = dir.display().to_string();
@@ -395,9 +448,19 @@ impl Problem {
             return Problem { heading: "Couldn't find Bloons TD 6", retry: false, pick_folder: true,
                 body: "RustTD6 needs BTD6 installed on this PC (Steam or Epic), because it reads the game's art and sounds from your own copy. Install BTD6 and press Try again, or show RustTD6 where it is." };
         }
+        // A Mac's copy is a download_depot from before BTD6's update: only downloading it again helps.
+        #[cfg(target_os = "macos")]
         if has(&["btd6 is out of date"]) {
-            return Problem { heading: "Update Bloons TD 6 first", retry: false, pick_folder: false,
-                body: "Your BTD6 is older than the version RustTD6 is built for, so your copy lacks art RustTD6 uses. Update BTD6, then press Try again. Steam: restart Steam, or right-click Bloons TD 6 > Properties > Updates. Epic: open the Epic Games Launcher; it updates BTD6 from your Library." };
+            return Problem { heading: "Download BTD6's files again", retry: false, pick_folder: true,
+                body: "The BTD6 files on this Mac are from an older BTD6 than RustTD6 is built for. Let Steam download today's version.
+
+1. Press Open Steam console (Steam must be running). It copies the command below for you.
+2. Paste it there (Command+V) and press Enter:  download_depot 960090 960091
+3. Wait until Steam says the depot download is complete, then press Try again." };
+        }
+        if has(&["btd6 is out of date"]) {
+            return Problem { heading: "Update Bloons TD 6 first", retry: false, pick_folder: true,
+                body: "Your BTD6 is older than the version RustTD6 is built for, so your copy lacks art RustTD6 uses. Update BTD6, then press Try again. Steam: restart Steam, or right-click Bloons TD 6 > Properties > Updates. Epic: open the Epic Games Launcher; it updates BTD6 from your Library. If you have another, newer copy, press Find BTD6 myself." };
         }
         // The launcher's own check, or the disk filling up mid-download or mid-extraction (Rust's
         // and Python's wording; the OS error numbers because Windows words its message in the
@@ -405,7 +468,7 @@ impl Problem {
         let disk_full_code = if cfg!(windows) { "os error 112" } else { "os error 28" };
         if has(&["not enough free disk space", "no space left on device", "not enough space on the disk", "errno 28", "winerror 112", "disk quota exceeded", disk_full_code]) {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
-                body: "Setup needs about 16 GB free the first time and 13 GB to read BTD6 again (about 3 GB stay in use). Free up some space, then press Try again." };
+                body: "Setup needs room while it reads BTD6, and gives most of it back at the end (about 3 GB stay in use). Free up some space, then press Try again." };
         }
         // A drive that refuses every write (a read-only mount, a disk image, a write-protected USB stick).
         // The plain "permission denied" of one locked file is the access case further down.
@@ -414,13 +477,13 @@ impl Problem {
             return Problem { heading: "RustTD6's folder can't be written to", retry: false, pick_folder: false,
                 body: "RustTD6's folder is on a drive that can't be changed (a read-only or write-protected drive, or a mounted disk image). Move RustTD6 to a folder on your main drive, such as your home folder, and start it from there." };
         }
-        if has(&["memoryerror", "out of memory", "0xc0000017", "unable to allocate", "not enough memory"]) {
+        if has(&["memoryerror", "out of memory", "0xc0000017", "unable to allocate", "not enough memory", "os error 1455", "winerror 1455"]) {
             return Problem { heading: "Your PC ran out of memory", retry: false, pick_folder: false,
                 body: "Setup uses a lot of memory. Close other programs (browsers and games especially), then press Try again. It carries on from where it stopped." };
         }
-        if has(&["stuck"]) {
+        if has(&["setup got stuck"]) {
             return Problem { heading: "Setup got stuck", retry: true, pick_folder: false,
-                body: "Setup stopped making progress, so RustTD6 stopped it. Press Try again, or close RustTD6 and open it again: it carries on from where it stopped." };
+                body: "Setup stopped making progress, so RustTD6 stopped it. Press Try again, or restart your PC and open RustTD6 again. It carries on from where it stopped." };
         }
         if has(&["btd6's files are incomplete"]) {
             return Problem { heading: "BTD6 isn't fully downloaded", retry: true, pick_folder: false,
@@ -437,27 +500,27 @@ impl Problem {
         }
         // "status code 5..": any server error (GitHub's own outages: 500, 504 as much as 502, 503).
         // A garbled answer ("decoding chunks", "bad status") is the network's doing too.
-        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed",
+        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "error 403", "error 429", "error 50", "status code 403", "status code 429", "certificate", "tls", "response body closed",
             "status code 5", "decoding chunks", "bad status",
             // Windows' network errors, 10050 to 10065, in whatever language it words them.
             "os error 1005", "os error 1006"]) {
             return Problem { heading: "Couldn't download RustTD6", retry: true, pick_folder: false,
                 body: "RustTD6 couldn't reach GitHub, where it downloads from. Check your internet connection, then press Try again. School and work networks sometimes block GitHub." };
         }
-        if has(&["os error 5", "access is denied", "permission", "os error 32", "being used by another process", "os error 225", "virus"]) {
+        if has(&["os error 5", "winerror 5]", "access is denied", "permission", "os error 32", "winerror 32]", "being used by another process", "os error 225", "winerror 225", "virus"]) {
             if cfg!(windows) {
                 return Problem { heading: "Windows blocked a file", retry: true, pick_folder: false,
                     body: "Windows or an antivirus program stopped RustTD6 from using one of its files. Press Try again. If it keeps happening, allow RustTD6's folder in your antivirus." };
             }
             return Problem { heading: "Couldn't access a file", retry: true, pick_folder: false,
-                body: "RustTD6 wasn't allowed to run or change one of its files. Press Try again, or check Open setup log to see which file failed." };
+                body: "RustTD6 wasn't allowed to run or change one of its files. Press Try again. If it keeps happening, check that you own RustTD6's folder and can change files in it; Open setup log shows which file failed." };
         }
         if has(&["another launcher is installing"]) {
             return Problem { heading: "RustTD6 is already setting up", retry: false, pick_folder: false,
                 body: "Another RustTD6 window is already setting up. Let that one finish, or close it and press Try again." };
         }
         Problem { heading: "Setup couldn't finish", retry: true, pick_folder: false,
-            body: "Something went wrong while setting up RustTD6. Press Try again: it carries on from where it stopped. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC) and attach setup.log." }
+            body: "Something went wrong while setting up RustTD6. Press Try again. It carries on from where it stopped. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC) and attach setup.log." }
     }
 }
 
@@ -492,7 +555,9 @@ mod game_files_tests {
 /// extracted data and finished stages are kept.
 fn repair(dir: &Path) {
     say!("Repairing: fresh tools and Python packages on the next try.");
+    // (The whole runtime: a file an antivirus took out of it doesn't come back by installing over it.)
     let _ = fs::remove_file(dir.join("python/requirements.installed"));
+    let _ = fs::remove_dir_all(dir.join("python"));
     if dir.join(GAME).is_file() {
         // An unreadable version.json makes the update step download the release again.
         let _ = fs::remove_file(dir.join("version.json"));
@@ -516,21 +581,62 @@ fn save_btd6_folder(dir: &Path, game: &Path) -> io::Result<()> {
 }
 
 /// The update failed and the installed build is still there to play. What it had downloaded and
-/// unpacked (gigabytes) goes, and an update the player was watching says why it failed. Returns whether
+/// unpacked (gigabytes) goes, and an update the player agreed to says why it failed. Returns whether
 /// to try the update again.
 fn update_failed(dir: &Path, e: &dyn std::error::Error) -> bool {
     say!("Update check skipped: {e}");
-    let begun = transaction::staging(dir).exists();
     if let Err(e) = transaction::recover(dir) {
         say!("Couldn't remove the unfinished update: {e}");
     }
-    if !begun || !ui::is_open() {
+    // No window: only the check at the start failed (offline, say), which nobody waited for.
+    if !ui::is_open() {
         return false;
     }
     let error = e.to_string();
     let problem = Problem::in_folder(&error, dir);
-    ui::ask("The update didn't finish", &format!("{}. You can still play the version you have; RustTD6 tries the update again next time it starts.\n\nWhat went wrong: {}", problem.heading, short(&error)),
-        &["Try again", "Play now"]) == 0
+    let what = if problem.heading == "Setup couldn't finish" { String::new() } else { format!("{}. ", problem.heading) };
+    let body = format!("{what}{}\n\nYou can still play the version you have. RustTD6 tries the update again next time it starts.",
+        problem.text(&error, true));
+    let mut buttons = vec!["Try again", "Play now"];
+    if problem.pick_folder {
+        buttons.insert(problem.pick_place(), "Find BTD6 myself");
+    }
+    loop {
+        match buttons[ui::ask("The update didn't finish", &body, &buttons)] {
+            "Try again" => return true,
+            "Find BTD6 myself" => if pick_btd6(dir) { return true },
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the game in `dir` is open: the system refuses to write to a program that is running.
+fn game_running(dir: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if macos_game_binary(None).is_some_and(|b| Command::new("pgrep").arg("-f").arg(&b).stdout(Stdio::null()).status().is_ok_and(|s| s.success())) {
+        return true;
+    }
+    // (Asked a few times: a virus scanner reading the file looks the same for a moment.)
+    (0..4).all(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        fs::OpenOptions::new().write(true).open(dir.join(GAME)).err().and_then(|e| e.raw_os_error()) == Some(if cfg!(windows) { 32 } else { 26 })
+    })
+}
+
+/// An update replaces the game's files, which Windows refuses while the game is open (and a match
+/// played meanwhile would lose its save): waits until the player closed it. False: not now.
+fn game_closed(dir: &Path) -> bool {
+    while game_running(dir) {
+        if unattended() {
+            return false;
+        }
+        if ui::ask("Close the game to update it", "The game is still open. Finish or save your match, close the game (not this window), then press Continue.", &["Continue", "Update later"]) != 0 {
+            return false;
+        }
+    }
+    true
 }
 
 fn resolve_btd6(dir: &Path) -> Result<PathBuf> {
@@ -598,9 +704,40 @@ fn ensure_current_shaders(dir: &Path) {
     }
 }
 
+/// Whether the game data's last part, RustTD6's own numbers (tools/hosted_data.json), is the one these
+/// tools name. Setup carries on without it when its download fails.
+fn hosted_data_missing(dir: &Path) -> bool {
+    let sha = |file: PathBuf| fs::read_to_string(file).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["sha256"].as_str().map(str::to_owned));
+    sha(dir.join("tools/hosted_data.json")).is_some_and(|want| sha(dir.join("local_extracted/hosted_data_applied.json")) != Some(want))
+}
+
+/// Fetches that part when an earlier setup couldn't: without it a player's towers can follow another
+/// BTD6 version's numbers than everyone else's. Never stops the game from starting.
+fn ensure_hosted_data(dir: &Path) {
+    let python = python_bin(&dir.join("python"));
+    if uninstall::is_dev_folder(dir) || !python.is_file() || !hosted_data_missing(dir) || game_running(dir) {
+        return;
+    }
+    ui::open();
+    ui::stage("Downloading game data that was missing");
+    if let Err(e) = check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/data_pack.py")).arg("fetch")
+        .arg(dir.join("local_extracted")).current_dir(dir))
+    {
+        say!("Not this time: {e}");
+    }
+}
+
 fn run(dir: &Path) -> Result<bool> {
     let _install_lock = transaction::lock(dir)?;
-    transaction::recover(dir)?;
+    if let Err(e) = transaction::recover(dir) {
+        // Leftovers of a finished update that something still holds don't stop the game.
+        if transaction::pending(dir) {
+            return Err(e);
+        }
+        say!("Couldn't remove an old update's files yet: {e}");
+    }
     let skip_update = std::env::args().any(|a| a == "--offline");
     let refresh_assets=std::env::args().any(|a|a=="--refresh-assets");
     let first_run = !setup_complete(dir);
@@ -611,6 +748,7 @@ fn run(dir: &Path) -> Result<bool> {
         let _ = resolve_btd6(dir)?;
     }
 
+    let mut online = !skip_update;
     if !skip_update {
         loop { match update(dir,refresh_assets) {
             Ok(Update::Installed) => {
@@ -624,6 +762,8 @@ fn run(dir: &Path) -> Result<bool> {
             Err(e) if dir.join(GAME).exists() && !transaction::pending(dir) && !first_run => if update_failed(dir, e.as_ref()) {
                 ui::stage("Trying again");
                 continue;
+            } else {
+                online = false;
             },
             Err(e) => return Err(e),
         } break; }
@@ -637,6 +777,9 @@ fn run(dir: &Path) -> Result<bool> {
         drop_depot_download(&game);
     } else {
         ensure_current_shaders(dir);
+    }
+    if online {
+        ensure_hosted_data(dir);
     }
 
     // The first setup ends on a "ready" screen: where to put shortcuts, then Play.
@@ -783,7 +926,10 @@ fn write_problem(e: &std::io::Error, folder: &Path) -> String {
             Some(file) => format!("{} is a file, not a folder", file.display()),
             None => "a file is in the way".into(),
         },
-        _ => e.to_string(),
+        _ => match e.raw_os_error() {
+            Some(32 | 225) if cfg!(windows) => "Windows or an antivirus program is holding a file there".into(),
+            _ => { say!("{}: {e}", folder.display()); "the system refused it".into() }
+        },
     }
 }
 
@@ -868,26 +1014,31 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         return Ok(Install::Here);
     }
     // A first install asks where to go (the recommended per-user folder, or the player's own).
-    if !target.join(LAUNCHER).is_file() && !unattended() {
-        let text = format!("RustTD6 will be installed to:\n{}\n\nYou can move the RustTD6 folder somewhere else later (close RustTD6 first; the shortcuts then need making again).", target.display());
-        match ui::ask("Install RustTD6", &text, &["Install here", "Choose another folder", "Cancel"]) {
-            0 => {}
-            1 => match system::pick_folder("Choose where to install RustTD6 (a RustTD6 folder is made inside it)") {
-                Some(p) => target = p.join("RustTD6"),
-                None => std::process::exit(0),
-            },
-            _ => std::process::exit(0),
+    let mut ask = !target.join(LAUNCHER).is_file() && !unattended();
+    loop {
+        if ask {
+            let text = format!("RustTD6 will be installed to:\n{}\n\nYou can move the RustTD6 folder somewhere else later (close RustTD6 first; the shortcuts then need making again).", target.display());
+            match ui::ask("Install RustTD6", &text, &["Install here", "Choose another folder", "Cancel"]) {
+                0 => {}
+                1 => match choose_folder("Choose where to install RustTD6 (a RustTD6 folder is made inside it)") {
+                    Some(p) => target = p.join("RustTD6"),
+                    None => continue,
+                },
+                _ => std::process::exit(0),
+            }
         }
-    }
-    while let Some(problem) = folder_problem(&target) {
+        let Some(problem) = folder_problem(&target) else { break };
+        if unattended() {
+            return Err(problem.into());
+        }
         let text = format!("RustTD6 can't install to {}.\n\n{problem}\n\n{}", target.display(), folder_tip(cfg!(windows)));
-        if system::ask("RustTD6 Setup", &text, true) != 6 {
+        if ui::ask("RustTD6 can't go there", &text, &["Choose another folder", "Cancel"]) != 0 {
             std::process::exit(0);
         }
-        match system::pick_folder("Choose where to install RustTD6") {
-            Some(p) => target = p.join("RustTD6"),
-            None => std::process::exit(0),
+        if let Some(p) = choose_folder("Choose where to install RustTD6 (a RustTD6 folder is made inside it)") {
+            target = p.join("RustTD6");
         }
+        ask = false;
     }
     fs::create_dir_all(&target)?;
     remember_folder(&recommended, &target);
@@ -903,9 +1054,9 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         fs::copy(&me, &stage)
             .and_then(|_| {
                 make_executable(&stage);
-                fs::rename(&stage, &copy)
+                transaction::rename(&stage, &copy)
             })
-            .map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
+            .map_err(|e| format!("Couldn't copy RustTD6 into {}: {}.", target.display(), write_problem(&e, &target)))?;
     }
     // On macOS, ensure RustTD6.app itself is installed in Applications (or ~/Applications) so
     // Spotlight / Finder can find it easily, and stay inside the .app unless the installed launcher
@@ -932,7 +1083,9 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         return Ok(Install::CarryOnIn(target));
     }
     // --here: a folder the player chose isn't the recommended one, and that copy mustn't offer to install again.
-    Command::new(&copy).arg("--here").current_dir(&target).spawn()?;
+    let btd6 = btd6_argument().into_iter().flat_map(|p| [std::ffi::OsString::from("--btd6"), p.into()]);
+    Command::new(&copy).arg("--here").args(btd6).current_dir(&target).spawn()
+        .map_err(|e| { say!("{}: {e}", copy.display()); format!("The system or an antivirus program stopped {} from starting.", copy.display()) })?;
     Ok(Install::HandedOver)
 }
 
@@ -955,6 +1108,22 @@ fn chosen_folder(recommended: &Path) -> Option<PathBuf> {
     folder.join(LAUNCHER).is_file().then_some(folder)
 }
 
+/// Where RustTD6 is installed, for an uninstall started from elsewhere.
+#[cfg(not(windows))]
+pub fn installed_dir() -> Option<PathBuf> {
+    let recommended = recommended_dir()?;
+    Some(chosen_folder(&recommended).unwrap_or(recommended))
+}
+
+/// After an uninstall: the note of a chosen folder, and the recommended folder when only that was in it.
+#[cfg(not(windows))]
+pub fn forget_folder() {
+    if let Some(recommended) = recommended_dir() {
+        let _ = fs::remove_file(recommended.join(CHOSEN_FOLDER));
+        let _ = fs::remove_dir(recommended);
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent().filter(|p| p.file_name().is_some_and(|n| n == "MacOS"))?;
@@ -973,7 +1142,7 @@ fn app_was_moved(app: &Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_applications_dirs() -> Vec<PathBuf> {
+pub fn macos_applications_dirs() -> Vec<PathBuf> {
     let mut out = vec![PathBuf::from("/Applications/RustTD6.app")];
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         out.push(home.join("Applications/RustTD6.app"));
@@ -1140,17 +1309,84 @@ enum Install {
 /// Linux's shortcut file for the launcher in `dir`.
 #[cfg(any(not(windows), test))]
 fn desktop_entry(launcher: &Path, dir: &Path) -> String {
+    let exec = exec_quoted(launcher);
+    let text = |p: &Path| p.display().to_string().replace('\\', "\\\\");
     format!("[Desktop Entry]
 Type=Application
 Name=RustTD6
 Comment=Bloons TD 6, built to go further
-Exec=\"{}\"
+Exec={exec}
 Path={}
 Icon={}
 Terminal=false
 Categories=Game;
+Actions=uninstall;
+
+[Desktop Action uninstall]
+Name=Uninstall RustTD6
+Exec={exec} --uninstall
 ",
-        launcher.display(), dir.display(), dir.join("rusttd6.png").display())
+        text(dir), text(&dir.join("rusttd6.png")))
+}
+
+/// A program's path as a .desktop file's Exec wants it: in quotes, with `"`, `` ` ``, `$` and `\` escaped
+/// for the quotes, every backslash doubled again for the file, and `%` doubled.
+#[cfg(any(not(windows), test))]
+fn exec_quoted(program: &Path) -> String {
+    let mut out = String::from("\"");
+    for c in program.display().to_string().chars() {
+        match c {
+            '\\' => out.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => { out.push_str("\\\\"); out.push(c); }
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The program a .desktop file of ours starts (`exec_quoted` undone).
+#[cfg(any(not(windows), test))]
+pub fn exec_target(entry: &str) -> Option<PathBuf> {
+    let line = entry.lines().find_map(|l| l.strip_prefix("Exec=\""))?;
+    // (Files made before the escaping hold the path as it is, which reads the same here.)
+    let (mut out, mut rest) = (String::new(), line);
+    loop {
+        let c = rest.chars().next()?;
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '"' => return Some(PathBuf::from(out)),
+            '%' => { rest = rest.strip_prefix('%').unwrap_or(rest); out.push('%'); }
+            '\\' if rest.starts_with("\\\\\\") => { rest = &rest[3..]; out.push('\\'); }
+            '\\' if rest.starts_with('\\') => { rest = &rest[1..]; let c = rest.chars().next()?; rest = &rest[c.len_utf8()..]; out.push(c); }
+            _ => out.push(c),
+        }
+    }
+}
+
+/// The folder a Linux desktop shows: `XDG_DESKTOP_DIR` in user-dirs.dirs ("Bureau", "Schreibtisch"), else
+/// Desktop. None when that system shows no desktop files (it names the home folder itself).
+#[cfg(any(not(windows), test))]
+fn desktop_folder(home: &Path, user_dirs: Option<&str>) -> Option<PathBuf> {
+    let named = user_dirs.and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR=")))
+        .map(|v| v.trim().trim_matches('"').trim_end_matches('/'));
+    let folder = match named {
+        Some(v) if v == "$HOME" => return None,
+        Some(v) => match v.strip_prefix("$HOME/") { Some(under) => home.join(under), None => PathBuf::from(v) },
+        None => home.join("Desktop"),
+    };
+    (folder != home && folder.is_absolute()).then_some(folder)
+}
+
+/// Where Linux shortcuts go: the app menu, then the desktop.
+#[cfg(not(windows))]
+pub fn shortcut_places() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    let user_dirs = fs::read_to_string(config.join("user-dirs.dirs")).ok();
+    std::iter::once(data.join("applications")).chain(desktop_folder(&home, user_dirs.as_deref())).collect()
 }
 
 /// After the install folder was moved: the shortcuts in `places` that start a launcher which is no
@@ -1160,8 +1396,7 @@ fn repoint_shortcuts(dir: &Path, places: &[PathBuf]) {
     for place in places {
         let file = place.join("rusttd6.desktop");
         let Ok(text) = fs::read_to_string(&file) else { continue };
-        let target = text.lines().find_map(|l| l.strip_prefix("Exec=\"")?.split('"').next());
-        if target.is_some_and(|t| !Path::new(t).is_file()) {
+        if exec_target(&text).is_some_and(|t| !t.is_file()) {
             let _ = fs::write(&file, desktop_entry(&dir.join(LAUNCHER), dir));
         }
     }
@@ -1174,10 +1409,7 @@ fn follow_moved_install(dir: &Path) {
         return;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-        repoint_shortcuts(dir, &[data.join("applications"), home.join("Desktop")]);
-    }
+    repoint_shortcuts(dir, &shortcut_places());
     if let Some(recommended) = recommended_dir()
         && dir != recommended
         && !recommended.join(LAUNCHER).is_file()
@@ -1192,46 +1424,35 @@ fn follow_moved_install(dir: &Path) {
 #[cfg(not(windows))]
 fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, menu: bool) {
     // Linux: a .desktop entry in the app menu and/or on the desktop.
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
     // RustTD6's icon (renderer/assets/icon/icon.png, tools/assets/make_icon.py) beside the launcher.
+    if !(menu || desktop) || cfg!(target_os = "macos") {
+        return;
+    }
     let icon = dir.join("rusttd6.png");
     let _ = fs::write(&icon, include_bytes!("../../renderer/assets/icon/icon.png"));
     let entry = desktop_entry(launcher, dir);
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-    let mut places = Vec::new();
-    if menu {
-        places.push(data.join("applications"));
-    }
-    if desktop {
-        places.push(home.join("Desktop"));
-    }
+    let places = shortcut_places().into_iter().enumerate().filter(|(i, _)| if *i == 0 { menu } else { desktop }).map(|(_, p)| p);
     for place in places {
         let file = place.join("rusttd6.desktop");
         if fs::create_dir_all(&place).and_then(|_| fs::write(&file, &entry)).is_ok() {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o755));
+            // GNOME opens a desktop shortcut as text until it is marked as trusted.
+            let _ = Command::new("gio").arg("set").arg(&file).args(["metadata::trusted", "true"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
     }
 }
 
 #[cfg(windows)]
 fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, start_menu: bool) {
-    let places: Vec<&str> = [("'Desktop'", desktop), ("'Programs'", start_menu)].iter().filter(|p| p.1).map(|p| p.0).collect();
-    if places.is_empty() {
-        return;
+    for (menu, wanted) in [(false, desktop), (true, start_menu)] {
+        if wanted
+            && let Some(folder) = system::shortcut_folder(menu)
+            && !system::make_shortcut(&folder.join("RustTD6.lnk"), launcher, dir, &dir.join(GAME))
+        {
+            say!("Couldn't make a shortcut in {}", folder.display());
+        }
     }
-    let q = |p: &Path| p.display().to_string().replace('\'', "''");
-    let script = format!(
-        "foreach($f in {}){{$d=[Environment]::GetFolderPath($f);if($d){{$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'RustTD6.lnk'));$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.IconLocation='{}';$s.Save()}}}}",
-        places.join(","),
-        q(launcher),
-        q(dir),
-        q(&dir.join(GAME))
-    );
-    let mut ps = Command::new("powershell.exe");
-    ps.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    hide_console(&mut ps);
-    let _ = ps.status();
 }
 
 fn agent() -> &'static ureq::Agent {
@@ -1485,9 +1706,19 @@ fn content_range_start(header: Option<&str>) -> Option<u64> {
     header?.trim().strip_prefix("bytes")?.trim_start().split('-').next()?.trim().parse().ok()
 }
 
+/// The newest release's description. Debug builds take RRBTD6_TEST_RELEASE instead, for the update test with
+/// a made-up release (tools/tests/test_launcher_update.py).
+fn release_url() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("RRBTD6_TEST_RELEASE") {
+        return url;
+    }
+    format!("https://api.github.com/repos/{REPO}/releases/latest")
+}
+
 /// Installs the latest release when it is newer than version.json. Returns whether it changed.
 fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
-    let latest = read_json(get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?)?;
+    let latest = read_json(get(&release_url())?)?;
     let assets = latest["assets"].as_array().ok_or("release has no assets")?;
     let asset = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["browser_download_url"].as_str());
     let size = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["size"].as_u64());
@@ -1507,11 +1738,27 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let assets:serde_json::Value=fs::read(dir.join("local_extracted/assets_version.json")).ok()
         .and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let needs_assets=compatibility::needs_assets(&remote,&assets);
-    if needs_assets && dir.join(GAME).is_file() && !refresh_assets && !compatibility::update_now(build) {
+    if needs_assets && dir.join(GAME).is_file() && !refresh_assets && !compatibility::update_now(remote["version"].as_str().unwrap_or("")) {
         say!("Keeping installed build until its replacement assets have been extracted.");
         return Ok(Update::KeepInstalled);
     }
+    let updating = setup_complete(dir);
+    if dir.join(GAME).is_file() && !game_closed(dir) {
+        say!("The game is open: updating another time.");
+        return Ok(Update::KeepInstalled);
+    }
     ui::open();
+    ui::updating(updating);
+    // Debug builds: fail here with this error, to see its screen.
+    #[cfg(debug_assertions)]
+    if let Ok(error) = std::env::var("RRBTD6_TEST_PROBLEM") {
+        return Err(error.into());
+    }
+    if needs_assets && updating {
+        // What would stop the update after its downloads is said before them.
+        btd6_too_old(&resolve_btd6(dir)?, remote["btd6"].as_str().unwrap_or(compatibility::SUPPORTED_BTD6).trim())?;
+        check_space(dir, SPACE)?;
+    }
     ui::stage(if dir.join(GAME).is_file() { "Downloading the RustTD6 update" } else { "Downloading RustTD6" });
     say!("Installing build {}...", remote["build"]);
     let payload = transaction::prepare(dir)?;
@@ -1538,9 +1785,21 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let tools_new = staging.join("tools_new");
     zip::ZipArchive::new(fs::File::open(staging.join("tools.zip"))?)?.extract(&tools_new)?;
     let extracted_tools = if tools_new.join("tools").exists() { tools_new.join("tools") } else { tools_new.clone() };
-    fs::rename(extracted_tools, payload.join("tools"))?;
+    transaction::rename(&extracted_tools, &payload.join("tools"))?;
     fs::write(payload.join("version.json"), serde_json::to_string(&remote)?)?;
     let mut extracted_game = None;
+    let copy_player_files = |payload: &Path| -> Result<()> {
+        // Preserve only user-owned state, never copy stale generated assets into the new tree.
+        for name in ["settings.json","settings.backup.json","local-profile.json","local-profile.backup.json","player-name.json",
+                     "tower-xp.json","tower-xp.backup.json","custom_presets.json","community_favourites.json","mod_shaders_hang.json"] {
+            let old=dir.join("local_extracted").join(name);
+            if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
+        }
+        for name in ["online","saved-games"] {
+            preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;
+        }
+        Ok(())
+    };
     if needs_assets {
         let game = resolve_btd6(dir)?;
         ui::stage("Updating game data");
@@ -1552,18 +1811,18 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         extract(&payload,&python,&game,&supported)?;
         let staged:serde_json::Value=serde_json::from_slice(&fs::read(payload.join("local_extracted/assets_version.json"))?)?;
         if compatibility::needs_assets(&remote,&staged){return Err("New extraction did not satisfy this build's asset requirements".into());}
-        // Preserve only user-owned state, never copy stale generated assets into the new tree.
-        for name in ["settings.json","settings.backup.json","local-profile.json","local-profile.backup.json","player-name.json",
-                     "tower-xp.json","tower-xp.backup.json","custom_presets.json","community_favourites.json","mod_shaders_hang.json"] {
-            let old=dir.join("local_extracted").join(name);
-            if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
-        }
-        for name in ["online","saved-games"] {
-            preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;
-        }
         extracted_game = Some(game);
     }
+    // Opened again while the update was being prepared: that work isn't thrown away without asking.
+    if dir.join(GAME).is_file() && !game_closed(dir) {
+        let _ = transaction::recover(dir);
+        return Ok(Update::KeepInstalled);
+    }
+    if extracted_game.is_some() {
+        copy_player_files(&payload)?;
+    }
     transaction::install(dir)?;
+    ui::updating(false);
     if let Some(g) = extracted_game {
         drop_depot_download(&g);
     }
@@ -1649,7 +1908,7 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
             fs::create_dir_all(&unpack)?;
             check(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&unpack))?;
             fs::remove_dir_all(&root)?;
-            fs::rename(unpack.join("python"), &root)?;
+            transaction::rename(&unpack.join("python"), &root)?;
             fs::remove_dir_all(&unpack)?;
             fs::remove_file(&archive)?;
         }
@@ -1681,7 +1940,7 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
         let get_pip = root.join("get-pip.py");
         download("https://bootstrap.pypa.io/get-pip.py", &get_pip)?;
         let mut pip = Command::new(&python);
-        pip.current_dir(&root).arg(&get_pip).arg("--no-warn-script-location");
+        own_packages_only(&mut pip).current_dir(&root).arg(&get_pip).arg("--no-warn-script-location");
         hide_console(&mut pip);
         check(&mut pip)?;
     }
@@ -1689,12 +1948,21 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
     // Embeddable Python's ._pth intentionally ignores PYTHONPATH, including
     // pip's temporary build environment. tpk_ar ships as a source distribution:
     // give its backend an explicit home instead of relying on build isolation.
-    check(Command::new(&python).current_dir(&root).args(["-m", "pip", "install", "--no-warn-script-location",
+    check(own_packages_only(&mut Command::new(&python)).current_dir(&root).args(["-m", "pip", "install", "--no-warn-script-location",
         "setuptools==80.9.0", "wheel==0.45.1"]))?;
-    check(Command::new(&python).current_dir(&root).args(["-m", "pip", "install", "--no-warn-script-location", "--no-build-isolation", "-r"])
+    check(own_packages_only(&mut Command::new(&python)).current_dir(&root).args(["-m", "pip", "install", "--no-warn-script-location", "--no-build-isolation", "-r"])
         .arg(tools.join("requirements.txt")))?;
     fs::write(&stamp, requirements)?;
     Ok(python)
+}
+
+/// Python and pip without the player's own Python settings and packages. Setup's scripts run isolated
+/// (-I), so a package pip found in ~/.local and left out here would be missing for them every time.
+fn own_packages_only(cmd: &mut Command) -> &mut Command {
+    for name in ["PYTHONHOME", "PYTHONPATH", "PIP_TARGET", "PIP_PREFIX", "PIP_REQUIRE_VIRTUALENV"] {
+        cmd.env_remove(name);
+    }
+    cmd.env("PYTHONNOUSERSITE", "1").env("PIP_USER", "0")
 }
 
 /// The Python executable inside a runtime folder.
@@ -1760,7 +2028,7 @@ fn bundled_python(root: &Path, requirements: &str) -> Result<bool> {
         if root.exists() {
             fs::remove_dir_all(root)?;
         }
-        fs::rename(&unpack, root)?;
+        transaction::rename(&unpack, root)?;
         Ok(())
     })();
     let _ = fs::remove_file(&archive);
@@ -1771,17 +2039,25 @@ fn bundled_python(root: &Path, requirements: &str) -> Result<bool> {
 }
 
 /// Space the extraction needs free on the install drive, in GB. Measured 2026-12-27: a first setup peaks at
-/// 14.5 GB of data (6 GB of it the temporary unpacked bundles, removed at the end; 3 GB stay). An update or a
-/// re-read after a BTD6 update starts with those 3 GB there and unpacks the bundles again.
-fn check_space(dir: &Path) -> Result<()> {
-    let first = !dir.join("local_extracted/game/game.json").is_file();
-    let need: u64 = if first { 16 } else { 13 } << 30;
+/// 14.5 GB of data (6 GB of it the temporary unpacked bundles, removed at the end; 3 GB stay). An update makes
+/// all of it beside the installed 3 GB.
+const SPACE: u64 = 16;
+
+/// `space_to_go` for the setup in `dir`: what an earlier, interrupted one already wrote needs no room again.
+fn space_needed(dir: &Path) -> u64 {
+    let data = dir.join("local_extracted");
+    let kept = if data.join("game/game.json").is_file() { data.join("_bundle_cache") } else { data.clone() };
+    // (Setup that got as far as game.json, or data made again: 3 GB are there already.)
+    let need = if data.join("game/game.json").is_file() { SPACE - 3 } else { SPACE };
+    need.saturating_sub(uninstall::size_kb(&kept) as u64 >> 20).max(3)
+}
+
+fn check_space(dir: &Path, need: u64) -> Result<()> {
     if let Some(free) = system::free_bytes(dir)
-        && free < need
+        && free < need << 30
     {
         return Err(format!(
-            "Not enough free disk space: setup needs about {} GB free on the drive with {} and {:.1} GB are free. Free up some space and start RustTD6 again.",
-            need >> 30,
+            "Not enough free disk space: setup needs about {need} GB free on the drive with {}, and {:.1} GB are free.",
             dir.display(),
             free as f64 / (1u64 << 30) as f64
         )
@@ -1793,11 +2069,14 @@ fn check_space(dir: &Path) -> Result<()> {
 /// tools/extract_all.py skips finished steps and invalidates them by game fingerprint/output version.
 fn extract(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()> {
     btd6_version_gate(game, supported)?;
-    check_space(dir)?;
+    check_space(dir, space_needed(dir))?;
+    let _awake = system::keep_awake();
     ui::stage("Reading your BTD6 files");
     say!("Checking game data (the first run extracts it from your BTD6 install; this takes a while)...");
     // -X utf8: text as UTF-8 whatever the Windows code page (-I ignores PYTHONUTF8).
-    check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py"))
+    // RRBTD6_LAUNCHER_ASKS: this launcher itself asks to close the game, checks the space and says what failed
+    // (tools/old_launcher.py does it for the ones up to 0.876).
+    check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py")).env("RRBTD6_LAUNCHER_ASKS", "1")
         .arg("--game").arg(game).arg("--root").arg(dir).current_dir(dir))
 }
 
@@ -1812,9 +2091,11 @@ fn btd6_version_gate(game: &Path, supported: &str) -> Result<()> {
         return Ok(());
     };
     say!("BTD6 version {installed}; RustTD6 matches {supported}");
+    btd6_too_old(game, supported)?;
+    // Said once, not again on every retry.
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     match compatibility::compare_btd6(&installed, supported) {
-        std::cmp::Ordering::Less => Err(format!("BTD6 is out of date: this PC has version {installed}, RustTD6 needs {supported} or newer. Update BTD6 (in Steam, or the store you got it from), then run RustTD6 setup again.").into()),
-        std::cmp::Ordering::Greater if !unattended() => {
+        std::cmp::Ordering::Greater if !unattended() && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) => {
             ui::ask("Your BTD6 is newer than RustTD6",
                 &format!("You have BTD6 {installed}; RustTD6 is currently built for BTD6 {supported}. Everything works as it does in BTD6 {supported}: the towers, rounds and rules are RustTD6's own copy of {supported}, with the art from your game.\n\nWhat BTD6 {installed} added or changed (new towers, balance changes) won't be in RustTD6 until a RustTD6 update adds it. RustTD6 updates itself when that's released."),
                 &["Continue"]);
@@ -1824,11 +2105,57 @@ fn btd6_version_gate(game: &Path, supported: &str) -> Result<()> {
     }
 }
 
+fn btd6_too_old(game: &Path, supported: &str) -> Result<()> {
+    match compatibility::installed_btd6(game) {
+        Some(installed) if compatibility::compare_btd6(&installed, supported).is_lt() => Err(format!(
+            "BTD6 is out of date: the copy in {} is version {installed}, and RustTD6 needs {supported} or newer.", game.display()).into()),
+        _ => Ok(()),
+    }
+}
+
 /// How long setup may go without any output, or without its progress line changing, before it
 /// counts as stuck. The progress line repeats every 5 s while a stage works, so silence means the
-/// process itself hung; an unchanged percentage means a stage stopped moving.
-const SILENT: Duration = Duration::from_secs(3 * 60);
+/// process itself hung (3 minutes ended an update whose programs were only paused, 2026-12-29); an unchanged percentage means a stage stopped moving.
+const SILENT: Duration = Duration::from_secs(10 * 60);
 const UNCHANGED: Duration = Duration::from_secs(30 * 60);
+
+/// Setup's signs of life. Time the computer slept doesn't count: Windows' clock runs on during sleep, so a
+/// laptop opened again after a break looked like a setup that had been silent for all of it.
+struct Watch { heard: Instant, moved: Instant, tick: Instant }
+
+impl Watch {
+    fn new(now: Instant) -> Watch {
+        Watch { heard: now, moved: now, tick: now }
+    }
+
+    /// Called about once a second; a much longer gap was sleep.
+    fn tick(&mut self, now: Instant) {
+        let gap = now.saturating_duration_since(self.tick);
+        self.tick = now;
+        if gap > Duration::from_secs(20) {
+            self.heard = (self.heard + gap).min(now);
+            self.moved = (self.moved + gap).min(now);
+        }
+    }
+
+    fn stuck(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard) > SILENT || now.saturating_duration_since(self.moved) > UNCHANGED
+    }
+}
+
+/// The line of a failed program's last output that says why. Python ends with the outermost error, which
+/// for setup is only "Command ... returned non-zero exit status 1"; the script's own error stands before it.
+/// (tar names the full disk first and ends with "exiting due to previous errors".)
+fn failure_reason(tail: &[String]) -> String {
+    let last = |test: &dyn Fn(&str) -> bool| tail.iter().rev().find(|l| test(l)).cloned();
+    let wrapper = |l: &str| l.contains("CalledProcessError") || l.contains("returned non-zero exit status");
+    last(&|l| l.contains("No space left on device"))
+        .or_else(|| last(&|l| l.contains("BTD6's files are incomplete")))
+        .or_else(|| last(&|l| !wrapper(l) && l.split(':').next().is_some_and(|n| !n.contains(' ') && (n.ends_with("Error") || n.ends_with("Exception")))))
+        .or_else(|| last(&|l| !wrapper(l) && (l.contains("Error") || l.contains("error") || l.contains("Exception"))))
+        .or_else(|| tail.last().cloned())
+        .unwrap_or_default()
+}
 
 /// Runs a setup program with no console window: its output goes to setup.log and moves the setup
 /// window's bar. Fails if it fails, or if it gets stuck (then it's stopped).
@@ -1855,11 +2182,13 @@ fn check(cmd: &mut Command) -> Result<()> {
     }
     drop(send);
     let mut tail: Vec<String> = Vec::new();
-    let (mut heard, mut moved, mut last_progress) = (Instant::now(), Instant::now(), String::new());
+    let (mut watch, mut last_progress) = (Watch::new(Instant::now()), String::new());
     loop {
-        match lines.recv_timeout(Duration::from_secs(1)) {
+        let next = lines.recv_timeout(Duration::from_secs(1));
+        watch.tick(Instant::now());
+        match next {
             Ok(line) => {
-                heard = Instant::now();
+                watch.heard = Instant::now();
                 log(&line);
                 ui::line(&line);
                 // "[###---]  12.3% | Preparing maps | ETA..." : the part that changes when work moves.
@@ -1867,14 +2196,14 @@ fn check(cmd: &mut Command) -> Result<()> {
                     let key: String = line.split('|').take(2).collect();
                     if key != last_progress {
                         last_progress = key;
-                        moved = Instant::now();
+                        watch.moved = Instant::now();
                     }
                 } else {
-                    moved = Instant::now();
+                    watch.moved = Instant::now();
                 }
                 if !line.trim().is_empty() {
                     tail.push(line);
-                    if tail.len() > 12 {
+                    if tail.len() > 60 {
                         tail.remove(0);
                     }
                 }
@@ -1882,22 +2211,16 @@ fn check(cmd: &mut Command) -> Result<()> {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
-        if heard.elapsed() > SILENT || moved.elapsed() > UNCHANGED {
+        if watch.stuck(Instant::now()) {
             say!("No progress for a long time: stopping it.");
-            let _ = child.kill();
-            stop_children();
-            let _ = child.wait();
+            stop(&mut child);
             return Err("Setup got stuck".into());
         }
     }
     let status = child.wait()?;
     CHILDREN.lock().unwrap().retain(|&p| p != child.id());
     if !status.success() {
-        // The last error lines say what went wrong (a Python traceback ends with it).
-        // (tar names the full disk first and ends with "exiting due to previous errors".)
-        let reason = tail.iter().rev().find(|l| l.contains("No space left on device"))
-            .or_else(|| tail.iter().rev().find(|l| l.contains("Error") || l.contains("error") || l.contains("Exception")))
-            .cloned().unwrap_or_else(|| tail.last().cloned().unwrap_or_default());
+        let reason = failure_reason(&tail);
         return Err(format!("{:?} stopped ({status}): {reason}", cmd.get_program().to_string_lossy().rsplit(['\\', '/']).next().unwrap_or("")).into());
     }
     Ok(())
@@ -1919,6 +2242,26 @@ mod update_tests{
         let state:serde_json::Value=serde_json::from_slice(&fs::read(stage.join("local_extracted/.extract_state.json")).unwrap()).unwrap();
         assert_eq!(state["done"]["game_data"],1);assert!(state["done"]["dedupe"].is_null());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program started by the stopped one kept its file open, and the unfinished update couldn't be removed.
+    #[test]
+    #[cfg(windows)]
+    fn stopping_setup_ends_what_it_started(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-stop-{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let out=dir.join("held.txt");
+        let mut child=Command::new("cmd").args(["/c","cmd /c ping -n 60 127.0.0.1 > held.txt"]).current_dir(&dir).spawn().unwrap();
+        CHILDREN.lock().unwrap().push(child.id());
+        let until=Instant::now()+Duration::from_secs(20);
+        while fs::metadata(&out).map_or(true,|m|m.len()==0)&&Instant::now()<until{std::thread::sleep(Duration::from_millis(100));}
+        assert!(fs::metadata(&out).unwrap().len()>0);
+        stop(&mut child);
+        std::thread::sleep(Duration::from_secs(3));
+        let size=fs::metadata(&out).unwrap().len();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(fs::metadata(&out).unwrap().len(),size,"it still writes");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2479,6 +2822,124 @@ mod update_tests{
         let windows=Path::new(r"D:\GitHub\RustTD6");
         assert_eq!(Problem::in_folder(r#"FileNotFoundError: 'D:\\GitHub\\RustTD6\\tools\\x.py'"#,windows).heading,"Setup couldn't finish");
         assert_eq!(Problem::in_folder("D:\\GitHub\\RustTD6: connection timed out",windows).heading,"Couldn't download RustTD6");
+    }
+
+    /// Python's last lines when an exporter failed: the launcher's screen follows the exporter's own error.
+    #[test]
+    fn the_reason_is_the_scripts_own_error_not_the_wrapper(){
+        let tail=|own:&str|->Vec<String>{vec!["Traceback (most recent call last):".into(),"  File \"export.py\", line 3, in <module>".into(),own.into(),
+            "Traceback (most recent call last):".into(),"  File \"extract_all.py\", line 140, in _run".into(),
+            "subprocess.CalledProcessError: Command '['C:\\\\x\\\\python.exe', '-I']' returned non-zero exit status 1.".into()]};
+        for (own,heading) in [("MemoryError","Your PC ran out of memory"),
+            ("numpy._core._exceptions._ArrayMemoryError: Unable to allocate 1.2 GiB","Your PC ran out of memory"),
+            ("OSError: [WinError 1455] Die Auslagerungsdatei ist zu klein","Your PC ran out of memory"),
+            ("OSError: [Errno 28] No space left on device","Not enough disk space"),
+            ("PermissionError: [WinError 32] Der Prozess kann nicht zugreifen: 'x'",if cfg!(windows){"Windows blocked a file"}else{"Couldn't access a file"}),
+            // (A bundle's name with 403 or 502 in it is no network error.)
+            ("KeyError: 'towers_assets_all_40350250342900.bundle'","Setup couldn't finish")]{
+            let error=format!("\"python.exe\" stopped (exit code: 1): {}",failure_reason(&tail(own)));
+            assert_eq!(Problem::of(&error).heading,heading,"{error}");
+        }
+        assert_eq!(failure_reason(&["plain words".to_string()]),"plain words");
+        assert_eq!(failure_reason(&[]),"");
+    }
+
+    #[test]
+    fn a_screen_never_shows_a_raw_error(){
+        for error in ["\"python.exe\" stopped (exit code: 1): KeyError: 'x'","MemoryError","connection timed out (os error 10060)","PermissionError: [WinError 5] x"]{
+            for updating in [false,true]{
+                let text=Problem::of(error).text(error,updating);
+                assert!(!text.contains("Error")&&!text.contains("os error")&&!text.contains("exit"),"{text}");
+                assert!(!updating||!text.contains("carries on"),"an update starts over: {text}");
+            }
+        }
+        let own="\"python\" stopped (exit status: 1): BTD6's files are incomplete in /games/BTD6 (missing: catalog.bin). Then try again.";
+        let text=Problem::of(own).text(own,false);
+        assert!(text.ends_with("BTD6's files are incomplete in /games/BTD6 (missing: catalog.bin). Then try again."),"{text}");
+    }
+
+    #[test]
+    fn time_asleep_is_not_a_stuck_setup(){
+        let start=Instant::now();
+        let at=|s:u64|start+Duration::from_secs(s);
+        let mut w=Watch::new(start);
+        for s in 1..60{w.tick(at(s));}
+        // Eight hours asleep.
+        w.tick(at(60+28800));
+        assert!(!w.stuck(at(60+28800)));
+        // Awake again and silent: stuck after the usual ten minutes in all, no sooner.
+        for s in 1..=500{w.tick(at(28860+s));}
+        assert!(!w.stuck(at(28860+500)));
+        for s in 501..=560{w.tick(at(28860+s));}
+        assert!(w.stuck(at(28860+560)));
+    }
+
+    #[test]
+    fn an_interrupted_setup_needs_only_the_room_that_is_left(){
+        let dir=download_dir("space");
+        assert_eq!(space_needed(&dir),16);
+        fs::create_dir_all(dir.join("local_extracted/game")).unwrap();
+        let f=fs::File::create(dir.join("local_extracted/half")).unwrap();
+        #[cfg(unix)]
+        { f.set_len(5<<30).unwrap(); assert_eq!(space_needed(&dir),11); f.set_len(0).unwrap(); }
+        drop(f);
+        fs::write(dir.join("local_extracted/game/game.json"),"{}").unwrap();
+        assert_eq!(space_needed(&dir),13);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The system refuses to write to a running program, which is how an open game is noticed.
+    #[cfg(any(windows,target_os="linux"))]
+    #[test]
+    fn an_open_game_is_noticed(){
+        let dir=download_dir("running");
+        let (tool,args):(PathBuf,&[&str])=if cfg!(windows){(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe"),&["-n","30","127.0.0.1"])}else{("/bin/sleep".into(),&["30"])};
+        assert!(!game_running(&dir),"no game file");
+        fs::copy(tool.canonicalize().unwrap(),dir.join(GAME)).unwrap();
+        make_executable(&dir.join(GAME));
+        assert!(!game_running(&dir),"not started");
+        // (BusyBox and uutils pick the tool by its name; then there is nothing to test here.)
+        let mut child=Command::new(dir.join(GAME)).args(args).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        if child.try_wait().unwrap().is_none(){assert!(game_running(&dir));}
+        let _=child.kill();
+        let _=child.wait();
+        assert!(!game_running(&dir),"closed again");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_hosted_numbers_are_noticed(){
+        let dir=download_dir("hosted");
+        fs::create_dir_all(dir.join("tools")).unwrap();
+        fs::create_dir_all(dir.join("local_extracted")).unwrap();
+        assert!(!hosted_data_missing(&dir),"none named");
+        fs::write(dir.join("tools/hosted_data.json"),r#"{"sha256":"aa"}"#).unwrap();
+        assert!(hosted_data_missing(&dir));
+        fs::write(dir.join("local_extracted/hosted_data_applied.json"),r#"{"sha256":"bb"}"#).unwrap();
+        assert!(hosted_data_missing(&dir));
+        fs::write(dir.join("local_extracted/hosted_data_applied.json"),r#"{"sha256":"aa"}"#).unwrap();
+        assert!(!hosted_data_missing(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn linux_shortcuts_take_any_folder_name(){
+        for path in ["/home/zo\u{eb}/My Games/RustTD6/rrbtd6-launcher","/mnt/100% $fun/a\"b`c/x","/odd/back\\slash/x"]{
+            let entry=desktop_entry(Path::new(path),Path::new("/d"));
+            assert_eq!(exec_target(&entry),Some(PathBuf::from(path)),"{entry}");
+        }
+        assert!(desktop_entry(Path::new("/a%b\\c$d"),Path::new("/d")).contains("Exec=\"/a%%b\\\\\\\\c\\\\$d\"\n"));
+        // A shortcut made by an older version.
+        assert_eq!(exec_target("Name=RustTD6\nExec=\"/old place/rrbtd6-launcher\"\n"),Some("/old place/rrbtd6-launcher".into()));
+    }
+
+    #[test]
+    fn the_linux_desktop_folder_has_its_own_name_in_every_language(){
+        let home=if cfg!(windows){Path::new("C:/home/p")}else{Path::new("/home/p")};
+        assert_eq!(desktop_folder(home,None),Some(home.join("Desktop")));
+        assert_eq!(desktop_folder(home,Some("# x\nXDG_DESKTOP_DIR=\"$HOME/Bureau\"\n")),Some(home.join("Bureau")));
+        assert_eq!(desktop_folder(home,Some("XDG_DESKTOP_DIR=\"$HOME/\"\n")),None);
     }
 
     #[test]

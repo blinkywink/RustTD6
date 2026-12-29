@@ -46,6 +46,24 @@ pub struct Wander {
     at: Option<u64>,
 }
 
+/// A tower model's AttackModels, its abilities' ActivateAttacks' too.
+fn item_attacks(tier: &crate::data::Tier) -> impl Iterator<Item = &crate::data::Attack> {
+    tier.attacks.iter().chain(tier.abilities.iter().flat_map(|a| a.activate.iter().flat_map(|x| x.attacks.iter())))
+}
+
+/// It has a DamageModel whose immuneBloonProperties is the stone's sharpProperty: Lead and Frozen, no more.
+pub(super) fn item_sharp(tier: &crate::data::Tier) -> bool {
+    const SHARP: u32 = 17;
+    fn proj(p: &Proj) -> bool {
+        p.immune == SHARP || p.nested_immunes.contains(&SHARP)
+            || p.on_contact.iter().any(|c| proj(&c.projectile)) || p.on_exhaust.iter().any(|c| proj(&c.projectile))
+            || p.windlash.as_ref().and_then(|w| w.arrow.as_ref()).is_some_and(proj)
+    }
+    item_attacks(tier).flat_map(|a| a.weapons.iter())
+        .any(|w| proj(&w.projectile) || w.alternate.iter().any(|a| proj(&a.projectile)) || w.alternates.iter().any(|a| proj(&a.projectile)))
+        || tier.scrapper.as_ref().and_then(|s| s.shred_hit.as_ref()).is_some_and(|p| proj(p))
+}
+
 impl Game {
     /// VERIFIED-DECOMP P-RABBITWANDER: the Pet Rabbit's PetModelSynced has a WanderModel with useSyncedRandom, so Wander.get_Rng
     /// (@0x180c34d90) gives it the simulation's synced random: Next(240, 600) as it is placed and at the end of each walk, two
@@ -394,7 +412,7 @@ impl Game {
             }),
             "track" => self.for_level(&it.projectiles).is_some() && self.track_within(p, 10.0),
             "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
-                (Some(t), Some(spec)) => self.towers[t].sub.is_none()
+                (Some(t), Some(spec)) => self.towers[t].sub.is_none() && self.item_takes(i, t)
                     && !self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == self.towers[t].id && s.spec.name == spec.name)),
                 _ => false,
             },
@@ -404,12 +422,67 @@ impl Game {
             },
             "rejuv" => true,
             "cape" => self.tower_at(p).is_some_and(|t| {
-                self.tower_defs[self.towers[t].def].0 == it.params.get("targetTowerBaseId").and_then(|v| v.as_str()).unwrap_or("DartMonkey")
+                self.item_takes(i, t) && self.tower_defs[self.towers[t].def].0 == it.params.get("targetTowerBaseId").and_then(|v| v.as_str()).unwrap_or("DartMonkey")
                     && (0..3).all(|k| self.towers[t].tiers[k] as f32 <= self.param(i, &format!("path{}TierMax", k + 1)))
                     && self.tower_defs.iter().any(|(n, _)| n == it.params.get("resultingTowerName").and_then(|v| v.as_str()).unwrap_or("SuperMonkey"))
             }),
-            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_at(p).is_some_and(|t| self.towers[t].sub.is_none()),
+            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_at(p).is_some_and(|t| self.towers[t].sub.is_none() && self.item_takes(i, t)),
             _ => false,
+        }
+    }
+
+    /// The version of a boost's mutator Geraldo at `level` gives (GetMutator's index, by the item's own levels).
+    fn item_version(&self, i: usize, level: u32) -> u8 {
+        let from = |k: &str| { let at = self.param(i, k); at > 0.0 && level as f32 >= at };
+        match self.geraldo_items[i].kind.as_str() {
+            "pickles" => if from("bonusFortDamageAtV2") { 2 } else { from("bonusFortDamageAt") as u8 },
+            "potion" => if from("upgradeV3At") { 2 } else { from("upgradeV2At") as u8 },
+            "stone" => from("bonusPierceAtLevel") as u8,
+            _ => 0,
+        }
+    }
+
+    /// VERIFIED-DECOMP P-ITEMTAKES: the towers the shop lets an item be used on, its behaviour's IsPositionValid (58.2: JarOfPickles
+    /// @0x1812e3ef0 and IsTowerValid @0x1812e4190, SharpeningStone @0x1812e7e70, @0x1812e8060 and the model's @0x1814943e0,
+    /// SeeInvisibilityPotion @0x1812e7580, Fertilizer @0x1812e15c0 and the model's @0x181482620, BottleHotSauceBehaviorModel
+    /// @0x18147bb50, GeraldoChangeTowerBehavior.CheckLocation @0x180fa2f20). None on a Paragon, none on a tower that has as good a
+    /// one. Pickles: a tower with a weapon, or a Beast Handler with a beast, but no Banana Farm; the stone: one with damage that
+    /// Lead and Frozen are immune to; the potion below level 14: one that can't see all Camo; fertilizer: a Banana Farm; the
+    /// cape: the new tower must be allowed too. Bought by the recorder it isn't asked (`purchase_item`).
+    /// RRBTD6_NO_ITEMTAKES: any tower.
+    fn item_takes(&self, i: usize, t: usize) -> bool {
+        if env_flag!("RRBTD6_NO_ITEMTAKES") {
+            return true;
+        }
+        let (tw, it) = (&self.towers[t], &self.geraldo_items[i]);
+        let name = self.tower_defs[tw.def].0.as_str();
+        let kind = it.kind.as_str();
+        if kind == "cape" {
+            let to = it.params.get("resultingTowerName").and_then(|v| v.as_str()).unwrap_or("SuperMonkey");
+            return self.tower_defs.iter().position(|(n, _)| n == to)
+                .is_some_and(|d| self.challenge_room(d) != Some(0) && !self.locked.iter().any(|x| x == to)) && self.challenge_tiers_left();
+        }
+        let old = tw.items.iter().any(|(k, _)| *k == i).then(|| self.item_version(i, self.item_levels.get(&(tw.id, i)).copied().unwrap_or(0)));
+        if self.paragon_rooted(t) || old.is_some_and(|v| v >= self.item_version(i, self.geraldo_level())) {
+            return false;
+        }
+        let Some(tier) = self.tier(t) else { return false };
+        // (IgnoreAllMutatorsTowerModel.)
+        if matches!(kind, "stone" | "sauce" | "fertilizer") && self.power_ignore_mutators.contains(&tw.def) {
+            return false;
+        }
+        if kind != "fertilizer" && matches!(name, "DungeonStatue" | "TranceTotem") {
+            return false;
+        }
+        // (A Beast Handler: its beasts.)
+        let models = || std::iter::once(tier).chain(tier.pets.iter().map(|p| p.tier.as_ref()));
+        match kind {
+            "pickles" => name != "BananaFarm" && item_attacks(tier).any(|a| !a.weapons.is_empty()) || name == "BeastHandler" && !tier.pets.is_empty(),
+            "stone" => models().any(item_sharp),
+            "potion" => (name == "BeastHandler" || item_attacks(tier).any(|a| !a.weapons.is_empty()))
+                && (self.item_version(i, self.geraldo_level()) > 0 || models().any(|m| item_attacks(m).any(|a| !a.camo))),
+            "fertilizer" => name == "BananaFarm",
+            _ => true,
         }
     }
 
@@ -418,7 +491,7 @@ impl Game {
     /// CreateSoundOnGeraldoItemModel.
     fn item_sound(&mut self, i: usize) {
         if let Some(name) = self.geraldo_items[i].sound.clone() {
-            self.sound(&[name], None);
+            self.start_sound(&name, Room::ITEM, 0.0);
         }
     }
 
@@ -436,7 +509,8 @@ impl Game {
         }
         // (The shop only sends a cape aimed where its CheckLocation allows: IsPositionValid.)
         // (The Pet Rabbit's too, P-RABBITANYWHERE.)
-        if matches!(self.geraldo_items[i].kind.as_str(), "cape" | "rabbit") && !self.item_spot_ok(i, p) {
+        // (The boosts': P-ITEMTAKES.)
+        if matches!(self.geraldo_items[i].kind.as_str(), "cape" | "rabbit" | "pickles" | "stone" | "potion" | "fertilizer" | "sauce") && !self.item_spot_ok(i, p) {
             return false;
         }
         self.ensure_stock();
@@ -457,7 +531,7 @@ impl Game {
     /// the shop places those like a bought tower: GeraldoShopMenuUi.StartPlacement): bought this
     /// way it is only paid for (recordings geraldo_item_ShootyTurret / GenieBottle /
     /// dart_paragon_totem*: no such tower). False when it couldn't be bought.
-    /// (Activate also adds the cost to Geraldo's additionalCashSpent (+0x18c), a statistic.)
+    /// (Activate also adds the cost to Geraldo's additionalCashSpent (+0x18c), a statistic: `pay_item`.)
     pub fn purchase_item(&mut self, i: usize, p: [f32; 2]) -> bool {
         if self.geraldo().is_none() || self.item_stock(i) == 0 || self.cash < self.item_cost(i) {
             return false;
@@ -481,6 +555,10 @@ impl Game {
         self.cash -= cost;
         if cost > 0.0 {
             self.stats.cash_spent += cost;
+            // (Geraldo's additionalCashSpent: P-ADDSPENT, `cash_spent_on`.)
+            if let Some(id) = self.geraldo().map(|g| self.towers[g].id) {
+                self.tower_counts.entry(id).or_default().extra_spent += cost;
+            }
         }
         let (slot, max, round) = (self.stock_slot(), self.geraldo_items[i].max, self.round as i32);
         if let Some(s) = self.geraldo_stock.get_mut(slot).and_then(|v| v.get_mut(i)) {
@@ -525,7 +603,7 @@ impl Game {
                         0.0
                     };
                     let dir = 0.0;
-                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+                    let single = Emission { closest_anim: 0, closest_fx: None, track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_end_shares: false, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: None, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
                     let tiers = self.towers[g].tiers;
                     let saved = self.emit_rot;
                     self.emit_rot = Some(rot);

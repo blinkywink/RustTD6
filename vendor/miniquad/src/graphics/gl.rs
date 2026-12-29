@@ -82,7 +82,7 @@ impl TextureFormat {
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Depth => GL_DEPTH_COMPONENT16,
             #[cfg(not(target_arch = "wasm32"))]
-            TextureFormat::Depth => GL_DEPTH_COMPONENT24,
+            TextureFormat::Depth => GL_DEPTH24_STENCIL8, // (With a stencil: the towers' outlines test it.)
             TextureFormat::Depth32 => GL_DEPTH_COMPONENT32,
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => GL_ALPHA,
@@ -102,7 +102,7 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
             #[cfg(not(target_arch = "wasm32"))]
-            TextureFormat::Depth => (GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT),
+            TextureFormat::Depth => (GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => (GL_ALPHA, GL_ALPHA, GL_UNSIGNED_BYTE),
@@ -1271,11 +1271,15 @@ impl RenderingBackend for GlContext {
             }
             if let Some(depth_img) = depth_img {
                 let texture = self.textures.get(depth_img);
+                #[cfg(target_arch = "wasm32")]
+                let attachment = GL_DEPTH_ATTACHMENT;
+                #[cfg(not(target_arch = "wasm32"))]
+                let attachment = if texture.params.format == TextureFormat::Depth { GL_DEPTH_STENCIL_ATTACHMENT } else { GL_DEPTH_ATTACHMENT };
                 if texture.params.sample_count > 1 {
                     let raw = texture.raw.renderbuffer().unwrap();
                     glFramebufferRenderbuffer(
                         GL_FRAMEBUFFER,
-                        GL_DEPTH_ATTACHMENT,
+                        attachment,
                         GL_RENDERBUFFER,
                         raw,
                     );
@@ -1283,7 +1287,7 @@ impl RenderingBackend for GlContext {
                     let raw = texture.raw.texture().unwrap();
                     glFramebufferTexture2D(
                         GL_FRAMEBUFFER,
-                        GL_DEPTH_ATTACHMENT,
+                        attachment,
                         GL_TEXTURE_2D,
                         raw,
                         0,
@@ -1801,7 +1805,8 @@ impl RenderingBackend for GlContext {
             }
         }
 
-        if let Some(v) = stencil {
+        // (RustTD6: the stencil goes with the depth. Every pipeline here writes all of its bits, so the mask is open.)
+        if let Some(v) = stencil.or(depth.map(|_| 0)) {
             bits |= GL_STENCIL_BUFFER_BIT;
             unsafe {
                 glClearStencil(v);

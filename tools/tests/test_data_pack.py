@@ -122,6 +122,22 @@ class DataPackTests(unittest.TestCase):
             self.assertIn(name, shipped)
             self.assertFalse(data_pack.is_data(name), name)
 
+    def test_replay_data_is_never_packed_or_applied_and_leaves_installs(self):
+        rel = "game/mk/0_0_0_0_1fff_0.json"
+        self.assertFalse(data_pack.is_data(rel))
+        with tempfile.TemporaryDirectory() as t:
+            for home, left in (("install", False), ("checkout", True)):
+                root = Path(t, home, "local_extracted")
+                (root / "game/mk").mkdir(parents=True)
+                (root / rel).write_text("{}")
+                (root / "game/game.json").write_text("{}")
+                if left:
+                    (root.parent / "Cargo.toml").write_text("")
+                self.assertEqual(list(data_pack.unlisted(root)), [])
+                data_pack.remove_shipped(root)
+                self.assertEqual((root / "game/mk").exists(), left)
+                self.assertTrue((root / "game/game.json").exists())
+
     def test_nothing_is_taken_from_a_checkout_or_a_linked_folder(self):
         with tempfile.TemporaryDirectory() as t:
             keep = data_pack.STRAYS

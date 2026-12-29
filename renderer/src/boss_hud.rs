@@ -58,17 +58,32 @@ struct Play {
     shown: Option<(bool, f32)>,
     waits: Option<(bool, f32)>,
     armour: Option<f32>,
+    /// Since when the Diamondback's tail shield is broken.
+    emptied: Option<f32>,
     /// The armour last seen, and until when its edge plays (UpdateArmourUI: 60 frames after it changed).
     filled: f32,
     edge: Option<(f32, f32)>,
     immune: (i32, f32),
     heat: Option<f32>,
+    /// The Lych's regrow icon: whether it is on, and since when.
+    regrow: Option<(bool, f32)>,
     /// Health last seen, since when the green pluses rise.
     health: i32,
     healed: Option<f32>,
     /// Since when each skull burns.
     burns: Vec<Option<f32>>,
     alive: bool,
+}
+
+/// The regrow icon's scale curve (BossUi.json, Regrow/On and /Disabled: keys of time, value and tangent).
+fn icon_scale(t: f32) -> f32 {
+    const K: [[f32; 3]; 3] = [[0.0, 0.0, 2.435_621], [0.387_984, 0.944_982, 1.262_758_7], [1.0, 1.0, 0.089_896_45]];
+    let t = t.clamp(0.0, 1.0);
+    let [a, b] = if t < K[1][0] { [K[0], K[1]] } else { [K[1], K[2]] };
+    let d = b[0] - a[0];
+    let u = (t - a[0]) / d;
+    let (u2, u3) = (u * u, u * u * u);
+    (2.0 * u3 - 3.0 * u2 + 1.0) * a[1] + (u3 - 2.0 * u2 + u) * d * a[2] + (3.0 * u2 - 2.0 * u3) * b[1] + (u3 - u2) * d * b[2]
 }
 
 /// A panel's slide Animator on its bool "VisibleState": the clip and the time into it; None: not (or no longer) on the screen.
@@ -82,7 +97,7 @@ fn slide(was: &mut Option<(bool, f32)>, open: bool, now: f32) -> Option<f32> {
 }
 
 /// Animator clips from a UI prefab's runtime export, their paths as `Node::find` wants them (without the prefab's root).
-fn clips(ui: &Path, name: &str, root: &str) -> Value {
+pub(crate) fn clips(ui: &Path, name: &str, root: &str) -> Value {
     let mut all: Value = std::fs::read_to_string(ui.join(format!("runtime/{name}.json"))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     for animator in all["animators"].as_array_mut().into_iter().flatten() {
         for clip in animator["clips"].as_array_mut().into_iter().flatten() {
@@ -181,7 +196,7 @@ impl BossHud {
     }
 
     pub fn draw(&mut self, game: &Game, placing: bool, map: R, ctx: &mut Ctx) {
-        if game.boss_game.is_none() {
+        if game.boss_event().is_none() {
             return self.draw_waves(game, placing, map, ctx);
         }
         let Some(n) = &mut self.tree else { return };
@@ -194,11 +209,11 @@ impl BossHud {
                 *p = Play::default();
             }
             p.step = game.sim_elapsed;
-            p.clock += 1.0 / 60.0;
+            p.clock += crate::particles::real_clock_dt(p.step).unwrap_or(1.0 / 60.0);
         }
         let now = p.clock;
         let clips = &self.clips;
-        let boss = game.boss_game.as_ref();
+        let boss = game.boss_event();
         // BossUI.Initialise (<Initialise>d__95 @0x180ec7c60): Battle Mode shows what it is played for (the
         // small timer, the tiers or the cash used) and the penalty timer.
         let ranked = boss.is_some_and(|b| b.ranked);
@@ -254,7 +269,7 @@ impl BossHud {
             return;
         };
         if fresh {
-            (p.health, p.healed, p.armour, p.edge, p.immune, p.heat) = (health, None, None, None, (0, now), None);
+            (p.health, p.healed, p.armour, p.emptied, p.edge, p.immune, p.heat) = (health, None, None, None, None, (0, now), None);
             p.burns.clear();
         }
         // OnTargetHealed: the "HealthGain" clip from its start.
@@ -274,7 +289,7 @@ impl BossHud {
         // UpdateHealthAndShield (@0x180eb8460): the boss's own armour bar (BossArmourUI.bossID) while it has armour, filled with
         // what is left, its edge at width x fill - width / 2; UpdateHeat (@0x180eb8e50); the immunity badge with its text.
         let (heat, armour, immune, regrow) = game.boss_bar_state();
-        if let Some(b) = &game.boss_game {
+        if let Some(b) = game.boss_event() {
             let bar = format!("{OBJ}/{}ArmourBar", b.family);
             n.set_active(&bar, armour.is_some());
             if let Some(a) = armour {
@@ -326,6 +341,11 @@ impl BossHud {
         let (shown, on) = regrow.unwrap_or_default();
         n.set_active(&format!("{OBJ}/HPBar/Regrow/On"), shown && on);
         n.set_active(&format!("{OBJ}/HPBar/Regrow/Disabled"), shown && !on);
+        // (Each comes with its CustomScaleAnimator, in half a second.)
+        p.regrow = shown.then(|| p.regrow.filter(|r| r.0 == on).unwrap_or((on, now)));
+        if let Some(x) = p.regrow.and_then(|(on, t)| Some((n.find_mut(&format!("{OBJ}/HPBar/Regrow/{}", if on { "On" } else { "Disabled" }))?, now - t))) {
+            x.0.rt.scale = macroquad::prelude::Vec2::splat(icon_scale(x.1 * 2.0));
+        }
         n.set_active(&format!("{OBJ}/BossImmunityObject"), immune != 0);
         let set = match immune { 1 => "Primary", 2 => "Military", 4 => "Magic", _ => "Support" };
         if immune != 0 {
@@ -343,6 +363,36 @@ impl BossHud {
         n.set_sprite(&format!("{OBJ}/BossIcon"), icon);
         // (Data from before frontend 20 has no ui/runtime/boss_ui.json: no icon rather than the Image's plain white.)
         n.set_active(&format!("{OBJ}/BossIcon"), icon.is_some());
+        // BossUI.UpdateTail (VERIFIED-DECOMP 58.2 @0x180eb9340): the Diamondback's tail bar, filled by its shield's share,
+        // gone without its behaviour. At 0 both of the boss's bars get "Empty", back at 1 "Refill" (isShieldEmptyTriggered).
+        // UpdateHealthAndShield (@0x180eb8460): its armour bar shows the boss's health (currentHealthProportion).
+        let shield = game.diamond_shield();
+        let (tail, own) = (format!("{OBJ}/DiamondbackTailBar"), format!("{OBJ}/DiamondbackHealthBar"));
+        n.set_active(&tail, shield.is_some());
+        n.set_active(&own, shield.is_some());
+        if let Some((left, whole)) = shield {
+            let share = left as f32 / whole.max(1) as f32;
+            if share <= 0.0 {
+                p.emptied.get_or_insert(now);
+            } else if share >= 1.0 {
+                p.emptied = None;
+            }
+            for (bar, fill) in [(format!("{tail}/InnerBar"), share), (format!("{own}/AnimatedArmour/ArmourInnerBar"), if max > 0 { health.max(0) as f32 / max as f32 } else { 0.0 })] {
+                if let Some(img) = n.find_mut(&bar).and_then(|x| x.img.as_mut()) {
+                    img.fill_amount = fill;
+                }
+            }
+            match p.emptied.map(|t| now - t) {
+                None => {
+                    apply_animation(n, clips, "FortifiedBar", "FortfiedBarIdle", None);
+                    apply_animation(n, clips, "DiamondbackHealthBar", "DiamondbackFortifiedON", None);
+                }
+                Some(t) => {
+                    apply_animation(n, clips, "FortifiedBar", if t < 0.5 { "FortfiedBarEmpty" } else { "FortfiedBarEmptyIdle" }, (t < 0.5).then_some(t));
+                    apply_animation(n, clips, "DiamondbackHealthBar", "DiamondbackFortifiedOFF", Some(t));
+                }
+            }
+        }
         for s in 1..=5 {
             // starColorOn / starColorOff.
             n.set_img_color(&format!("{OBJ}/StarsOn/Star{s}"), if s > tier { macroquad::prelude::Color::new(0.0, 0.0, 0.0, 0.396) } else { macroquad::prelude::WHITE });

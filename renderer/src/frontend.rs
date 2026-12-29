@@ -216,16 +216,16 @@ pub struct MapEntry {
 }
 
 #[derive(Clone, Copy, Default)]
-struct ScrollState { offset: f32, velocity: f32 }
+pub(crate) struct ScrollState { pub(crate) offset: f32, velocity: f32 }
 
-struct ScrollDrag { region: usize, start: Vec2, last: Vec2, moved: bool }
+pub(crate) struct ScrollDrag { region: usize, start: Vec2, last: Vec2, moved: bool }
 
 #[derive(Clone, Copy)]
-struct ScrollInput { pointer: Vec2, pressed: bool, held: bool, released: bool, wheel: f32, dt: f32, scale: f32 }
+pub(crate) struct ScrollInput { pub(crate) pointer: Vec2, pub(crate) pressed: bool, pub(crate) held: bool, pub(crate) released: bool, pub(crate) wheel: f32, pub(crate) dt: f32, pub(crate) scale: f32 }
 
 impl ScrollState {
     /// Drag ownership prevents a drag in one viewport from activating another list.
-    fn update(&mut self, drag: &mut Option<ScrollDrag>, region: usize, area: Rect, limit: f32, input: ScrollInput) -> bool {
+    pub(crate) fn update(&mut self, drag: &mut Option<ScrollDrag>, region: usize, area: Rect, limit: f32, input: ScrollInput) -> bool {
         let inside = area.w > 0.0 && area.h > 0.0 && area.contains(input.pointer);
         let dt = input.dt.clamp(0.0001, 0.1);
         let mut click = false;
@@ -265,10 +265,52 @@ impl ScrollState {
     }
 }
 
-fn scroll_limit(tree: &Node, viewport: &str, content: &str, scale: f32) -> f32 {
+pub(crate) fn scroll_limit(tree: &Node, viewport: &str, content: &str, scale: f32) -> f32 {
     let Some(view) = tree.rect(viewport) else { return 0.0 };
     let Some(content) = tree.find(content) else { return 0.0 };
     ((content.unclipped_screen.h - view.h) / scale).max(0.0)
+}
+
+/// The map select's search panel (MapSelectTransition.ToggleSearchUI @0x18086b4e0).
+struct MapSearch {
+    text: String,
+    focused: bool,
+    /// When the panel opened (its MapSearchBar clip), and when "nothing found" came up (InfoBoxFade).
+    began: f64,
+    nothing: Option<f64>,
+}
+
+/// The map page after (or before) `page` of difficulty `tier`, of `counts` maps each: round at both ends.
+fn turn_map_page(counts: &[usize], tier: usize, page: usize, next: bool) -> (usize, usize) {
+    let pages = |t: usize| counts[t].div_ceil(6).max(1);
+    if next {
+        if page + 1 < pages(tier) { (tier, page + 1) } else { ((tier + 1) % counts.len(), 0) }
+    } else if page > 0 { (tier, page - 1) }
+    else { let t = (tier + counts.len() - 1) % counts.len(); (t, pages(t) - 1) }
+}
+
+/// MapSelectTransition.IsCommandMatch @0x18086a720: `typed` (after the "/") is a command's name, in
+/// the player's language or English, as shown, without its spaces or with dots for them.
+fn map_command(typed: &str, key: &str, local: Option<&str>) -> bool {
+    let typed = typed.to_lowercase();
+    [Some(key), local].into_iter().flatten().any(|name| {
+        let name = name.to_lowercase();
+        typed == name || typed == name.replace(' ', "") || typed == name.replace(' ', ".")
+    })
+}
+
+/// MapSelectTransition.FilterMaps @0x180868640 for one map: `name` as shown, `status` its
+/// GetMapCompletionStatus. The commands of the removed events (GoldenBloons, MonkeyTeams,
+/// CollectionEvent, Events) are left out: DEVIATIONS.md.
+fn map_found(text: &str, name: &str, status: u8, local: &dyn Fn(&str) -> Option<String>) -> bool {
+    if let Some(typed) = text.trim().strip_prefix('/') {
+        let is = |key: &str| map_command(typed.trim(), key, local(key).as_deref());
+        for (key, fits) in [("Incomplete", status < 4), ("NoMedals", status == 0), ("Bronze", status == 2), ("Silver", status == 3),
+            ("Gold", status == 4), ("Black", status == 5), ("Complete", status > 3), ("AllMedals", status > 3)] {
+            if is(key) { return fits; }
+        }
+    }
+    name.to_lowercase().contains(&text.to_lowercase())
 }
 
 /// ScrollRect.UpdateScrollbars / Scrollbar.UpdateVisuals (BottomToTop): the handle's anchors in its
@@ -326,7 +368,8 @@ fn advanced_sections(tree:&mut Node,selected:usize,rows:&[crate::advanced::Row])
         let mut y=ADV_ROW_GAP;
         for row in &mut content.children{
             if row.name==ADV_LIST{continue;}
-            row.active=advanced_row_section(&row.name,rows).0==selected;
+            // (Stereo: the game's TurnOffOnPlatform destroys the row on PC, so it takes no room.)
+            row.active=row.name!="Stereo"&&advanced_row_section(&row.name,rows).0==selected;
             if !row.active{continue;}
             row.ignore_layout=true;
             row.rt.amin=vec2(0.0,1.0);row.rt.amax=vec2(0.0,1.0);row.rt.pivot=vec2(0.0,1.0);
@@ -675,6 +718,8 @@ pub struct FrontEnd {
     map: usize,
     map_wheel: f32,
     map_wheel_t: f64,
+    /// MapSelectTransition.searchMode: the map select's open search panel.
+    map_search: Option<MapSearch>,
     coop_setup:bool,
     /// Rejoin Co-op was asked for and hasn't got back in (or failed) yet.
     pub rejoining:bool,
@@ -1014,6 +1059,9 @@ impl FrontEnd {
         self.tier = tier.min(TIERS.len() - 1);
         self.page = page;
     }
+    pub fn set_map_search(&mut self, text: String) {
+        self.map_search = Some(MapSearch { text, focused: false, began: get_time(), nothing: None });
+    }
     pub fn preview_custom_match(&mut self) {
         let map = self.list.first().map(|(_, k)| k.clone()).unwrap_or_default();
         self.solo_custom = Some(SoloCustom { rules: rrbtd6_coop::Challenge::default(), mods: Vec::new(), map });
@@ -1220,6 +1268,7 @@ impl FrontEnd {
             map: 0,
             map_wheel: 0.0,
             map_wheel_t: 0.0,
+            map_search: None,
             coop_setup:std::env::var_os("RRBTD6_COOP_SETUP").is_some(),rejoining:false,
             net:Default::default(),
             difficulty: 1,
@@ -1298,9 +1347,7 @@ impl FrontEnd {
                     for n in ["RogueLoadout", "DescriptionPopup", "RightSideGroup/BuyHeroStoreBundle",
                         "UpgradeDescriptions/UpgradesScrollExpand/Viewport/Upgrades/DescriptionPanel",
                         "HeroDetail/HeroPortraitDouble", "HeroDetail/BuyHeroStoreBundleLarge",
-                        "HeroSelectCosts/Hero Requirements", "HeroSelectCosts/Buy Hero Requirements", "HeroSelectCosts/Quest",
-                        "LeftSideGroup/VerticalGroup/Fade",
-                        "LeftSideGroup/VerticalGroup/HeroSelectButtons/Scrollbar"] {
+                        "HeroSelectCosts/Hero Requirements", "HeroSelectCosts/Buy Hero Requirements", "HeroSelectCosts/Quest"] {
                         m.set_active(&format!("{HERO}/{n}"), false);
                     }
                     self.hero_level = std::env::var("RRBTD6_HERO_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1,20);
@@ -1326,7 +1373,8 @@ impl FrontEnd {
             Screen::Maps if self.maps.is_none() => {
                 self.maps = scene(&d.join(if self.coop_setup{"CoopMapSelectPrepared.json"}else{"MapSelectUI.json"}));
                 if let Some(m) = self.maps.as_mut() {
-                    for n in ["SearchBtnObject", "DifficultyLockFillbar", "EditorMaps"] {
+                    // (The event filters' events are removed: DEVIATIONS.md.)
+                    for n in ["LayoutGroup/SearchPanel/Bg/EventFilterButtons", "DifficultyLockFillbar", "EditorMaps"] {
                         m.set_active(&format!("{MAPS}/{n}"), false);
                     }
                     // Per-map account state: medals, unlock locks, "new", saved games.
@@ -1359,6 +1407,9 @@ impl FrontEnd {
                     // Account / platform parts.
                     for n in ["Panel/Buttons/LogoutButton", "Panel/Buttons/BackupButton/BackingDataInfo",
                         "Panel/Buttons/Notifications",
+                        // (SettingsScreen.Open: additionalSettingsContainer is off on PC; left on, its spacing
+                        // made the panel 13px taller.)
+                        "Panel/MainPanel/AddtionalSettings",
                         "ButtonsBottomRight", "UpdateButton", "FrontierGroup", "ScreenSizePanel"] {
                         m.set_active(&format!("{SETTINGS}/{n}"), false);
                     }
@@ -1666,7 +1717,7 @@ impl FrontEnd {
         };
         if let Some(mut data)=std::fs::read(self.root.join(format!("ui/runtime/{}.json",spec.0))).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()){
             let buttons=button_motion::ButtonMotion::from_runtime(&data);
-            if let Some(animators)=data["animators"].as_array_mut(){animators.retain(|a|a["controller"]==spec.1 || (self.screen==Screen::Monkeys && a["controller"]=="MonkeyGroupAnimation") || (self.screen==Screen::Maps && a["controller"]=="MapGroup"));}
+            if let Some(animators)=data["animators"].as_array_mut(){animators.retain(|a|a["controller"]==spec.1 || (self.screen==Screen::Monkeys && a["controller"]=="MonkeyGroupAnimation") || (self.screen==Screen::Maps && matches!(a["controller"].as_str(),Some("MapGroup"|"MapSearchBar"|"InfoBoxFade"))));}
             self.screen_motions.push((self.screen,data,buttons,spec.1,spec.2));
         }
     }
@@ -1956,6 +2007,8 @@ impl Hud {
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
                     m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton"),!fe.adv.hide_mailbox);
                     if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_entry=0;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
+                    // (The game shows it on computers only; the prefab has it off.)
+                    m.set_active(&format!("{MAIN}/ExitButton/Button"),cfg!(not(any(target_os="ios",target_os="android"))));
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
                     // The Mailbox stays, empty for now: no new-mail glow or pip.
                     for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
@@ -2563,6 +2616,8 @@ impl Hud {
                     let roster_click = fe.hero_scrolls[0].update(&mut fe.hero_drag, 0,
                         m.rect(&roster_view).unwrap_or_default(), limit, input);
                     if let Some(grid) = m.find_mut(HERO_GRID) { grid.rt.pos.y = fe.hero_scrolls[0].offset; }
+                    let view_h = m.rect(&roster_view).map_or(1.0, |r| r.h / s);
+                    scroll_bar(m, &format!("{HERO}/LeftSideGroup/VerticalGroup/HeroSelectButtons/Scrollbar"), fe.hero_scrolls[0].offset, limit, view_h);
                     for (i, h) in fe.heroes.iter().enumerate() {
                         let p = format!("{HERO_GRID}/Hero{i}");
                         if roster_click && m.rect(&p).is_some_and(|r| r.contains(input.pointer)) {
@@ -2609,7 +2664,9 @@ impl Hud {
                                     out = Some(FrontAction::SelectSkin { hero:h.id.clone(), skin:id.into() });
                                 }
                             let current = selected_skin(&fe.hero_data, &fe.hero_skins, &h.id);
+                            // HeroSkinButton.UpdateVisuals @0x180c1e920: the tick and the glow ring (selectedHeroEffect).
                             m.set_active(&format!("{path}/SelectedIcon"), current["id"] == skin["id"]);
+                            m.set_active(&format!("{path}/NewGlow"), current["id"] == skin["id"]);
                         }
                         let skin = selected_skin(&fe.hero_data, &fe.hero_skins, &h.id);
                         let short = skin["short_description"].as_str().and_then(|k| loc.get(k)).map(String::as_str).unwrap_or("");
@@ -2620,7 +2677,8 @@ impl Hud {
                             if let Some(name) = skin["font_material"].as_str().and_then(|s| s.split(',').nth(1))
                                 && let (Some(style), Some(text)) = (fe.hero_materials.get(name),
                                     m.find_mut(&format!("{HERO}/TopDetail/HeroName/TextName")).and_then(|n| n.txt.as_mut())) {
-                                    text.style = crate::ui::TmpStyle::from_json(style);
+                                    // (Named, for its face texture: fonts/faces/faces.json.)
+                                    text.style = crate::ui::TmpStyle { name: name.to_owned(), ..crate::ui::TmpStyle::from_json(style) };
                                 }
                             let bg = skin["background"].as_str().and_then(|file| {
                                 Node::load(&fe.dir.join(file.replace(".prefab", ".json")))
@@ -2680,7 +2738,7 @@ impl Hud {
                         m.set_text(&format!("{HERO}/HeroSelectCosts/SelectHero/Text"), loc.get("Select").map(String::as_str).unwrap_or("Select"));
                         m.set_text(&format!("{HERO}/HeroSelectCosts/Selected Text"), loc.get("Selected").map(String::as_str).unwrap_or("Selected"));
                         for p in ["InGameCost", "Selected Text/InGameCost"] {
-                            m.set_text(&format!("{HERO}/HeroSelectCosts/{p}/InGameCostText"), &crate::hud::money(h.cost));
+                            m.set_text(&format!("{HERO}/HeroSelectCosts/{p}/InGameCostText"), crate::hud::money(h.cost).trim_start_matches('$'));
                         }
                         if !selected && m.clicked(&format!("{HERO}/HeroSelectCosts/SelectHero")) {
                             fe.selected_hero = Some(h.id.clone());
@@ -2698,7 +2756,16 @@ impl Hud {
             }
             // SECTION: Screen::Maps
             Screen::Maps => {
-                let maps = fe.tier_maps();
+                // A search looks through every difficulty's maps, in order (blank: no filter).
+                let found: Option<Vec<usize>> = fe.map_search.as_ref().filter(|q| !q.text.trim().is_empty()).map(|q| {
+                    (0..TIERS.len()).flat_map(|t| fe.tier_maps_of(t)).filter(|&i| {
+                        let e = &fe.list[i].0;
+                        let name = loc.get(&e.id).cloned().unwrap_or_else(|| crate::spaced(&e.id));
+                        !e.browser && map_found(&q.text, &name, account_preview::map_status(&e.id, fe.coop_setup), &|key| loc.get(key).cloned())
+                    }).collect()
+                });
+                let filtering = found.is_some();
+                let maps = found.unwrap_or_else(|| fe.tier_maps());
                 let tier_counts: Vec<usize> = (0..TIERS.len()).map(|t| fe.tier_maps_of(t).len()).collect();
                 let pages = maps.len().div_ceil(6).max(1);
                 fe.page = fe.page.min(pages - 1);
@@ -2719,6 +2786,7 @@ impl Hud {
                         // (Not while its map is being picked.)
                         let shown=fe.adv.custom_match_button&&fe.solo_custom.is_none();
                         m.set_active(&format!("{MAPS}/{CUSTOM_BTN}"),shown);
+                        m.set_text(&format!("{MAPS}/{CUSTOM_BTN}/Btn/Text"),&crate::lang::ours("Custom Match"));
                         // MapSelectScreen.OpenMapBrowser: the Content Browser ("map select"), as Browse
                         // Community; back returns here.
                         let community=!fe.coop_setup&&fe.solo_custom.is_none();
@@ -2736,8 +2804,48 @@ impl Hud {
                             next=Some(Screen::Difficulty);
                         }
                     }
+                    // The search panel: its button opens and closes it, its red cross closes it. Open, the
+                    // difficulties are hidden; closing goes back to the first one (ToggleSearchUI).
+                    let panel = format!("{MAPS}/LayoutGroup/SearchPanel");
+                    if m.clicked(&format!("{MAPS}/SearchBtnObject/SearchButton")) || (fe.map_search.is_some() && m.clicked(&format!("{panel}/Bg/CancelButton"))) {
+                        fe.map_search = match fe.map_search.take() {
+                            Some(_) => { fe.tier = 0; None }
+                            None => Some(MapSearch { text: String::new(), focused: false, began: get_time(), nothing: None }),
+                        };
+                        fe.page = if fe.map_search.is_some() { fe.page } else { 0 };
+                    }
+                    m.set_active(&panel, fe.map_search.is_some());
+                    if let Some(q) = fe.map_search.as_mut() {
+                        if is_mouse_button_pressed(MouseButton::Left) { q.focused = false; }
+                        if m.clicked(&format!("{panel}/Bg/SearchBar/GamepadButton")) {
+                            q.focused = true;
+                            while get_char_pressed().is_some() {}
+                        }
+                        if q.focused && !crate::uitree::input_blocked() {
+                            let command = crate::text_input::command_down();
+                            let before = q.text.clone();
+                            while let Some(c) = get_char_pressed() { if !command && !c.is_control() { q.text.push(c); } }
+                            if command && is_key_pressed(KeyCode::V)
+                                && let Some(text) = macroquad::miniquad::window::clipboard_get() { q.text.extend(text.chars().filter(|c| !c.is_control())); }
+                            if crate::text_input::backspace_repeat() { q.text.pop(); }
+                            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) { q.focused = false; }
+                            // FilterMaps runs on every change, from the first page of the first difficulty.
+                            if q.text != before { fe.page = 0; fe.tier = 0; }
+                        }
+                        let caret = if q.focused && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+                        m.set_active(&format!("{panel}/Bg/SearchBar/Text Area/SearchPlaceholder"), q.text.is_empty());
+                        m.set_text(&format!("{panel}/Bg/SearchBar/Text Area/SearchText"), &format!("{}{caret}", q.text));
+                        q.nothing = (filtering && maps.is_empty()).then(|| q.nothing.unwrap_or_else(get_time));
+                        if let Some((_, data, ..)) = fe.screen_motions.iter().find(|(s, ..)| *s == Screen::Maps) {
+                            apply_animation(m, data, "MapSearchBar", "MapSearchBar", Some((get_time() - q.began) as f32));
+                            if let Some(t) = q.nothing { apply_animation(m, data, "InfoBoxFade", "InfoBoxFade", Some((get_time() - t) as f32)); }
+                        }
+                    }
+                    m.set_active(&format!("{MAPS}/FoundNothingTxt"), fe.map_search.as_ref().is_some_and(|q| q.nothing.is_some()));
+                    let typing = fe.map_search.as_ref().is_some_and(|q| q.focused);
                     for (t, name) in TIERS.iter().enumerate() {
                         let p = format!("{MAPS}/MapDifficulties/{name}");
+                        m.set_active(&p, fe.map_search.is_none());
                         m.set_active(&format!("{p}/BgSelectedGlow"), t == fe.tier);
                         if m.clicked(&p) {
                             fe.tier = t;
@@ -2815,24 +2923,20 @@ impl Hud {
                     if wheel_right || wheel_left {
                         fe.map_wheel = 0.0;
                     }
-                    let right = m.clicked(&format!("{MAPS}/PageRightBtn/Button")) || is_key_pressed(KeyCode::Right) || wheel_right;
-                    let left = m.clicked(&format!("{MAPS}/PageLeftBtn/Button")) || is_key_pressed(KeyCode::Left) || wheel_left;
-                    if right{
-                        if fe.page+1<pages{fe.page+=1;}
-                        else if fe.tier+1<TIERS.len(){fe.tier+=1;fe.page=0;}
-                    }else if left{
-                        if fe.page>0{fe.page-=1;}
-                        else if fe.tier>0{
-                            fe.tier-=1;fe.page=tier_counts[fe.tier].div_ceil(6).saturating_sub(1);
-                        }
+                    let right = m.clicked(&format!("{MAPS}/PageRightBtn/Button")) || (!typing && is_key_pressed(KeyCode::Right)) || wheel_right;
+                    let left = m.clicked(&format!("{MAPS}/PageLeftBtn/Button")) || (!typing && is_key_pressed(KeyCode::Left)) || wheel_left;
+                    // MapSelectTransition.NextPage @0x18086a960 / PrevPage @0x18086ac50: on into the next
+                    // difficulty and round from the last to the first; a search's pages by themselves.
+                    if right||left {
+                        let counts=if filtering{vec![maps.len()]}else{tier_counts.clone()};
+                        (fe.tier,fe.page)=turn_map_page(&counts,if filtering{0}else{fe.tier},fe.page,right);
                     }
-                    m.set_active(&format!("{MAPS}/PageRightBtn"),fe.page+1<pages || fe.tier+1<TIERS.len());
-                    m.set_active(&format!("{MAPS}/PageLeftBtn"),fe.page>0 || fe.tier>0);
                     // One pip per page of every difficulty (the game's MapPips run on across the
                     // tiers: the selected tier's pages sit at their place in the whole row).
-                    let tier_pages:Vec<usize>=tier_counts.iter().map(|c|c.div_ceil(6).max(1)).collect();
+                    // (A search's: its own pages.)
+                    let tier_pages:Vec<usize>=if filtering{vec![maps.len()]}else{tier_counts}.iter().map(|c|c.div_ceil(6).max(1)).collect();
                     let all_pages:usize=tier_pages.iter().sum();
-                    let at=tier_pages[..fe.tier.min(TIERS.len())].iter().sum::<usize>()+fe.page;
+                    let at=tier_pages[..fe.tier.min(tier_pages.len()-1)].iter().sum::<usize>()+fe.page;
                     let pips_path = format!("{MAPS}/LayoutGroup/MapsAndPipsGroup/MapPips");
                     if let Some(pips) = m.find_mut(&pips_path) {
                         pips.active = all_pages > 1;
@@ -2859,6 +2963,7 @@ impl Hud {
                         }
                     }
                 }
+                if back || next.is_some() { fe.map_search = None; }
                 if back && fe.solo_custom.is_some() {
                     // (Picking the Custom match's map: back to its rules.)
                     fe.solo_open = true;
@@ -2877,12 +2982,15 @@ impl Hud {
                     Some(code)=>format!("Custom Map {code}"),
                     None=>fe.list.iter().find(|(_,k)|*k==sc.map).map(|(e,_)|loc.get(&e.id).cloned().unwrap_or_else(||crate::spaced(&e.id))).unwrap_or_default(),
                 };
-                let mods=match sc.mods.len(){0=>"no mods".to_owned(),1=>"1 mod".to_owned(),n=>format!("{n} mods")};
+                let summary=match sc.mods.len(){0=>format!("{map_name}  -  {}",crate::lang::ours("No mods")),1=>crate::lang::ours_fmt("{0} + 1 Mod",&[&map_name]),n=>crate::lang::ours_fmt("{0} + {1} Mods",&[&map_name,&n])};
                 if let Some(m)=fe.diff.as_mut(){
                     custom_match_nodes(m);
                     m.set_active(&format!("{DIFF}/Difficulties"),false);
                     for n in ["CustomTitle","CustomSummary","EditMatch","StartMatch"]{m.set_active(&format!("{DIFF}/{n}"),true);}
-                    m.set_text(&format!("{DIFF}/CustomSummary"),&format!("{map_name}  -  {mods}"));
+                    m.set_text(&format!("{DIFF}/CustomTitle"),&crate::lang::ours("Custom Match"));
+                    m.set_text(&format!("{DIFF}/EditMatch/Label"),&crate::lang::ours("Edit Match"));
+                    m.set_text(&format!("{DIFF}/StartMatch/Label"),loc.get("Start").map(String::as_str).unwrap_or("Start"));
+                    m.set_text(&format!("{DIFF}/CustomSummary"),&summary);
                     let base=format!("{DIFF}/ContinueSavedGame");
                     m.set_active(&base,saved.is_some());
                     if let Some(saved)=saved.as_ref(){
@@ -2987,9 +3095,13 @@ impl Hud {
                             && let Some(r) = m.rect(&format!("{sl}/Handle Slide Area")) {
                                 fe.sliders[k] = ((mx - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                             }
+                        if m.clicked(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/Icon")) { fe.sliders[k] = crate::menus::toggle_mute(k, fe.sliders[k]); }
                         crate::menus::set_slider(m, &sl, fe.sliders[k]);
                         let pct = fe.sliders[k] * 100.0;
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
+                        // MusicVolumeControl / FXVolumeControl (SettingsUI: mutedImage, unMutedImage): struck through at nothing.
+                        let icon = if pct.round() == 0.0 { ["SoundOffIcon", "VolumeOffIcon", "HeroVolumeOffIcon"][k] } else { ["SoundIcon", "VolumeIcon", "HeroVolumeOnIcon"][k] };
+                        m.set_sprite(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/Icon/Image"), Some(icon));
                     }
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
@@ -3761,6 +3873,39 @@ mod animation_tests {
         runtime["animators"][0]["clips"][0]["bindings"][0]["curves"]=json!([[[0.0,0.0,0.0,0.0,0.0]]]);
         apply_animation(&mut node,&runtime,"Loading","Idle",Some(0.5));
         assert_eq!(node.find("Background").unwrap().img.as_ref().unwrap().color.a,0.0);
+    }
+}
+
+#[cfg(test)]
+mod map_select_tests {
+    use super::*;
+
+    #[test]
+    fn the_arrows_run_through_every_tier_and_round_again() {
+        // (Pages: 3, 1, 1; an empty tier still has its page.)
+        let counts = [14, 6, 0];
+        let mut at = (0, 0);
+        let mut seen = vec![at];
+        for _ in 0..5 { at = turn_map_page(&counts, at.0, at.1, true); seen.push(at); }
+        assert_eq!(seen, [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0), (0, 0)]);
+        for want in seen.iter().rev().skip(1) {
+            at = turn_map_page(&counts, at.0, at.1, false);
+            assert_eq!(at, *want);
+        }
+    }
+
+    #[test]
+    fn map_search_takes_names_and_medal_commands() {
+        let local = |key: &str| (key == "NoMedals").then(|| "Keine Medaillen".to_string());
+        assert!(map_found("mead", "Monkey Meadow", 0, &local));
+        assert!(!map_found("logs", "Monkey Meadow", 0, &local));
+        assert!(map_found("", "Monkey Meadow", 0, &local));
+        for typed in ["/nomedals", "/Keine Medaillen", "/keinemedaillen", "/keine.medaillen"] {
+            assert!(map_found(typed, "Logs", 0, &local), "{typed}");
+            assert!(!map_found(typed, "Logs", 3, &local), "{typed}");
+        }
+        assert!(map_found("/black", "Logs", 5, &local) && !map_found("/black", "Logs", 4, &local));
+        assert!(map_found("/complete", "Logs", 4, &local) && !map_found("/incomplete", "Logs", 4, &local));
     }
 }
 

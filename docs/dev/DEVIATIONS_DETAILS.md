@@ -332,8 +332,8 @@ old file.
 - A boss is part of the match rules (`Challenge::boss`: family, Normal / Elite, the tiers' rounds),
   so every peer builds the same boss game from the room state. BTD6 has co-op boss events too, but
   ours aren't its online ones. The boss event's play panel's Co-op button opens a co-op room hosted
-  here on the event's map, with its mode and rules and the boss. A boss RustTD6 doesn't have yet
-  (Diamondback) says so instead of starting a game without it.
+  here on the event's map, with its mode and rules and the boss. A boss the data on this computer
+  lacks (Diamondback before the update that brings it) says so instead of starting a game without it.
 - The Custom rules editor (single player and the co-op room: host edits, guests see it greyed)
   has a Boss option in the free room right of Special Conditions and Round Set: a "Boss" checkbox
   and an "Elite" one (the editor's own SpecialConditionAutoToggle box), and under them a dropdown

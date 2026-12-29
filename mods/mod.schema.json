@@ -11,7 +11,7 @@
   ],
   "properties": {
     "api_version": {
-      "enum": [1, 2]
+      "enum": [1, 2, 3]
     },
     "id": {
       "type": "string",
@@ -453,6 +453,41 @@
                 "type": [
                   "boolean",
                   "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "field",
+              "to"
+            ],
+            "description": "Raises a limit in every state of a tower: a field to at least a number, wherever it is found. A higher one stays. Needs api_version 3.",
+            "properties": {
+              "op": {
+                "const": "raise"
+              },
+              "tower": {
+                "type": "string",
+                "description": "The tower whose states change."
+              },
+              "field": {
+                "type": "string",
+                "description": "The field to raise (max_stacks)."
+              },
+              "has": {
+                "type": "string",
+                "description": "Raise it in every object that has this field, also where `field` itself is missing; `field` when not given."
+              },
+              "to": {
+                "description": "At least this.",
+                "anyOf": [
+                  {"type": "number", "minimum": 0, "maximum": 1000000000},
+                  {"type": "object", "additionalProperties": false, "required": ["setting"], "properties": {"setting": {"type": "string"}}}
                 ]
               }
             }
@@ -1475,6 +1510,7 @@
                 "maximum": 40
               },
               "weave": { "type": "number", "minimum": 0, "maximum": 40 },
+              "boss_screens": { "description": "0: bosses' effects that cover the whole map aren't drawn.", "type": "integer", "minimum": 0, "maximum": 1 },
               "strays": {
                 "type": "integer",
                 "minimum": 0,

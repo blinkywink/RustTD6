@@ -87,10 +87,21 @@ pub struct Rig {
     overlays: HashMap<String, usize>,
     inner: Vec<(usize, usize, f32)>,
     spin: Vec<(usize, Vec3, f32)>,
+    /// The nodes a script turns outside those groups (the Diamondback's propellers and sand).
+    turns: Vec<Turner>,
     /// OffsetTowardsCamera: (node, how far toward the camera it stands from its parent).
     toward: Vec<(usize, f32)>,
     /// Each node's path from the prefab's root ("LychGeo/Bones/..."), as the attach paths of its particle systems.
     paths: Vec<String>,
+}
+
+/// A CustomRotationAnimator or CustomRotationSimple: it sets `node`'s local rotation by its own clock, which runs while `host`, the object it
+/// is on, is on (VERIFIED-DECOMP CustomAnimationComponent.Update @0x1804e2830, OnEnable @0x180521770: `reset` starts it over).
+struct Turner {
+    node: usize,
+    host: usize,
+    turn: crate::render3d::TweenAnim,
+    reset: bool,
 }
 
 impl Rig {
@@ -195,11 +206,14 @@ impl Rig {
         let overlays = j["overlays"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), node(v)?))).collect();
         let inner = j["inner"].as_array().into_iter().flatten().filter_map(|i| Some((node(&i[0])?, i[1].as_u64()? as usize, f(&i[2])))).collect();
         let spin = j["spin"].as_array().into_iter().flatten().filter_map(|s| Some((node(&s[0])?, vec3(f(&s[1]), f(&s[2]), f(&s[3])).try_normalize()?, f(&s[4])))).collect();
+        let turns = j["turns"].as_array().into_iter().flatten().filter_map(|t| {
+            Some(Turner { node: node(&t["node"])?, host: node(&t["host"])?, turn: crate::render3d::TweenAnim::parse(t)?, reset: t["reset"].as_bool().unwrap_or(false) })
+        }).collect();
         let toward = j["toward"].as_array().into_iter().flatten().filter_map(|s| Some((node(&s[0])?, f(&s[1])))).collect();
         let part_object = meta_parts.as_array()?.iter().zip(&part_node).map(|(p, &own)| {
             (p["object"].as_u64().map(|x| x as usize).filter(|&x| x < n).unwrap_or(own), p["skinned"].as_bool().unwrap_or(false))
         }).collect();
-        Some(Rig { part_object, overlays, inner, spin, toward, active: nodes.iter().map(|x| x[2].as_bool().unwrap_or(true)).collect(), names, parent, base: j["base"].as_u64()? as usize, rest, slots, clips, layers, params, data,
+        Some(Rig { part_object, overlays, inner, spin, turns, toward, active: nodes.iter().map(|x| x[2].as_bool().unwrap_or(true)).collect(), names, parent, base: j["base"].as_u64()? as usize, rest, slots, clips, layers, params, data,
             materials: j["materials"].as_array()?.clone(), part_node, paths })
     }
 
@@ -270,6 +284,8 @@ pub struct Look {
     /// Steps so far, and the one each `inner` Animator outside the overlay groups came on at.
     steps: u64,
     woke: HashMap<usize, u64>,
+    /// Per `Rig::turns`: steps its clock ran before, and the step it came on at.
+    clocks: Vec<(u64, Option<u64>)>,
 }
 
 /// What a boss's model shows this frame.
@@ -294,6 +310,7 @@ impl Look {
             turn: Quat::IDENTITY,
             steps: 0,
             woke: HashMap::new(),
+            clocks: vec![(0, None); rig.turns.len()],
         }
     }
 
@@ -388,6 +405,17 @@ impl Look {
             let c = l.states[r.state].clip.and_then(|c| rig.clip(c))?;
             Some((c.name.as_str(), if c.looping && c.dur > 0.0 { r.t % c.dur } else { r.t.min(c.dur) }))
         }).collect()
+    }
+
+    /// The turning nodes' clocks, by what `pose` found switched on.
+    fn clock(&mut self, rig: &Rig, active: &[bool]) {
+        for (t, c) in rig.turns.iter().zip(&mut self.clocks) {
+            match (active[t.host], c.1) {
+                (true, None) => *c = (if t.reset { 0 } else { c.0 }, Some(self.steps)),
+                (false, Some(since)) => *c = (c.0 + (self.steps - since), None),
+                _ => {}
+            }
+        }
     }
 
     /// `on`: the overlay groups shown, each with how many seconds it has been.
@@ -490,6 +518,10 @@ impl Look {
             for &(k, axis, turns) in rig.spin.iter().filter(|s| within(s.0)) {
                 loc[k].1 *= Quat::from_axis_angle(axis, (turns * age).fract() * std::f32::consts::TAU);
             }
+        }
+        for (t, c) in rig.turns.iter().zip(&self.clocks) {
+            let steps = c.1.map_or(if t.reset { 0 } else { c.0 }, |since| c.0 + (self.steps - since));
+            loc[t.node].1 = t.turn.turn(steps as f32 / 60.0);
         }
         let mut world: Vec<Mat4> = Vec::with_capacity(n);
         for i in 0..n {
@@ -611,9 +643,12 @@ impl Looks {
             look.step(rig, if look.begun || *at > *born + 1 + wait { 1.0 / 60.0 } else { 0.0 });
         }
         // An Animator of its own inside the model starts as its node comes on (Bloonarius' FogLayer).
-        let free: Vec<usize> = rig.inner.iter().map(|i| i.0).filter(|&k| !rig.overlays.values().any(|&g| rig.within(k, g))).collect();
+        let mut free: Vec<usize> = rig.inner.iter().map(|i| i.0).filter(|&k| !rig.overlays.values().any(|&g| rig.within(k, g))).collect();
+        free.dedup(); // (one entry per layer)
         if free.is_empty() {
-            return look.pose(rig, overlays);
+            let posed = look.pose(rig, overlays);
+            look.clock(rig, &posed.active);
+            return posed;
         }
         let first = look.pose(rig, &[]);
         let steps = look.steps;
@@ -626,7 +661,9 @@ impl Looks {
                 look.woke.remove(&k);
             }
         }
-        look.pose(rig, &on)
+        let posed = look.pose(rig, &on);
+        look.clock(rig, &posed.active);
+        posed
     }
 
     pub fn playing<'a>(&self, rig: &'a Rig, id: u64) -> Vec<(&'a str, f32)> {
@@ -699,5 +736,28 @@ mod tests {
         let (state, t) = play(false);
         assert!(state == 1 && (t - 0.0066667).abs() < 1e-5, "{state} {t}");
         assert_eq!(play(true).0, 0);
+    }
+
+    /// A node a script turns: its clock stands while its object is off and goes on after, or starts over (resetOnEnable).
+    #[test]
+    fn turning_nodes_run_only_while_their_object_is_on() {
+        let angle = |reset: bool, seen: &[(u64, bool)]| {
+            let mut r = rig();
+            let turn = serde_json::json!({"axis": [0.0, 0.0, 1.0], "keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "turns": 1.0, "duration": 1.0, "loop": true});
+            r.turns.push(Turner { node: 1, host: 2, turn: crate::render3d::TweenAnim::parse(&turn).unwrap(), reset });
+            let mut l = Look::new(&r);
+            for &(step, on) in seen {
+                l.steps = step;
+                let mut active = vec![true; r.names.len()];
+                active[2] = on;
+                l.clock(&r, &active);
+            }
+            let w = l.pose(&r, &[]).world[1];
+            w.x_axis.y.atan2(w.x_axis.x).to_degrees()
+        };
+        assert!((angle(false, &[(0, true), (15, true)]) - 90.0).abs() < 0.01);
+        assert!((angle(false, &[(0, true), (15, false), (40, false)]) - 90.0).abs() < 0.01, "it stands while off");
+        assert!((angle(false, &[(0, true), (10, false), (40, true), (45, true)]) - 90.0).abs() < 0.01, "it goes on");
+        assert!((angle(true, &[(0, true), (10, false), (40, true), (55, true)]) - 90.0).abs() < 0.01, "or starts over");
     }
 }

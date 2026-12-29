@@ -46,6 +46,20 @@ const EDGE:f32=50.0;
 pub(super) fn fit_scale(canvas:Vec2)->f32{
     ((canvas.x-2.0*EDGE)/PANEL.x).min((canvas.y-TOP_RESERVE-EDGE)/PANEL.y).max(0.1)
 }
+/// A screen's root grafted into BASE, itself inside the safe area: the root's own insets (25 left,
+/// right and below) would count twice.
+fn unsafe_area(root:&mut Node){root.rt.size+=vec2(50.0,25.0);root.rt.pos.y-=12.5;}
+/// A page arrow that leads nowhere stays, greyed (its Button not interactable: the real screen's colours).
+fn page_arrow(node:&mut Node,path:&str,on:bool){
+    let Some(n)=node.find_mut(path) else{return};
+    n.active=true;n.alpha=if on{1.0}else{0.7};
+    if let Some(i)=n.find_mut("Image").and_then(|i|i.img.as_mut()){i.tint=if on{WHITE}else{Color::new(0.784,0.784,0.784,1.0)};}
+}
+/// The game's "Page {0} of {1}".
+fn page_x_of_y(page:usize,pages:usize)->String{
+    crate::uitree::game_text("PageXofY").unwrap_or_else(||"Page {0} of {1}".into()).replace("{0}",&page.to_string()).replace("{1}",&pages.to_string())
+}
+
 /// Lines `text` takes wrapped at `per_line` characters (words kept whole).
 fn wrapped_lines(text:&str,per_line:usize)->usize{
     text.split('\n').map(|para|{
@@ -1108,10 +1122,14 @@ impl Browser {
         let Some(card)=Node::load(&self.root.join("ui/prefabs/ContentBrowserModPanel.json")) else{return false};
         let Some(mut cb)=scene.find("Canvas/ContentBrowser").cloned() else{return false};
         cb.common=None;cb.active=false;
+        unsafe_area(&mut cb);
+        // (Its Open clip, not in the prefab, leaves the panel 20 units above the prefab's place: the real screen.)
+        if let Some(n)=cb.find_mut("Container"){n.rt.pos.y=0.0;}
         cb.children.retain(|c|c.name!="AccoladeNotificationsPanel");
         let c="Container";let vl=format!("{c}/CenterGroup/VerticalLayout");
-        for part in ["JewelBar","CenterGroup/AdvancedSearchPanel","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
-        for part in ["SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
+        for part in ["JewelBar","AccoladeNexusBtnGroup","CenterGroup/AdvancedSearchPanel","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
+        // (Advanced search filters aren't built, NOT_BUILT.md: their gear is hidden.)
+        for part in ["SearchBar/AdvancedSearchBtn","SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
         // The filter tabs: FiltersLayout's children expand (childForceExpandWidth), so it is
         // flexible in FiltersBar and fills the bar, a quarter for each tab. Mods and Challenges
         // (when setup exported its card) are the ones this browser has: the others show dimmed
@@ -1153,7 +1171,7 @@ impl Browser {
     fn graft_hub(&mut self,node:&mut Node){
         let Some(scene)=Node::load(&self.root.join("ui/prefabs/CreatorHubUI.json")) else{return};
         let Some(mut hub)=scene.find("Canvas/CreatorHub").cloned() else{return};
-        hub.common=None;hub.active=false;hub.name=HUB.into();
+        hub.common=None;hub.active=false;hub.name=HUB.into();unsafe_area(&mut hub);
         hub.children.retain(|c|c.name!="AccoladeNotificationsPanel"&&c.name!="PopupLayer");
         for p in ["Content/TopInfo/InfoPanelButton","Content/AccoladeNexusBtnGroup"]{hub.set_active(p,false);}
         let root="Content/Panel/HubRoot";
@@ -1678,9 +1696,9 @@ impl Browser {
         else{Some("No data found.".to_owned())};
         node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),nothing.is_some());
         if let Some(t)=&nothing{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),t);}
-        node.set_text(&format!("{c}/Pagination/PageTxt"),&format!("Page: {} of {}",self.extra.cb_page+1,pages));
-        node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
-        node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
+        page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
+        page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
         node.set_active(&format!("{BASE}/ContentBrowser/{MOD_PAGE}"),false);
         self.refresh_rules(node);
     }
@@ -1781,11 +1799,12 @@ impl Browser {
             node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/BgSelected"),on);
             node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/Bg"),!on);
         }
-        // Search: the game's "Code / Search..." field (a 7-letter code adds that mod, or opens
+        // Search: the game's "Search/Mod Code..." field (a 7-letter code adds that mod, or opens
         // that challenge).
         let q=&self.extra.cb_query;
         node.set_active(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),q.is_empty()&&!self.extra.cb_focus);
-        node.set_text(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),"Code / Search...");
+        let (key,english)=if maps{("MapSearch","Search/Map Code...")}else if chal{("ChallengeSearch","Search/Challenge Code...")}else{("ModSearch","Search/Mod Code...")};
+        node.set_text(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),&crate::uitree::game_text(key).unwrap_or_else(||english.into()));
         node.set_text(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchText"),&if self.extra.cb_focus{format!("{q}|")}else{q.clone()});
         // Sort (the flavor dropdown): its label; a press moves to the next.
         let label=if chal{crate::community_index::SORTS[self.extra.chal_sort].1}else{cm::Sort::ALL.iter().find(|(s,_,_)|*s==self.extra.listing_sort).map_or("",|(_,_,l)|*l)};
@@ -1858,9 +1877,9 @@ impl Browser {
             _=>None};
         node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),nothing.is_some());
         if let Some(t)=&nothing{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),t);}
-        node.set_text(&format!("{c}/Pagination/PageTxt"),&format!("Page: {} of {}",self.extra.cb_page+1,pages));
-        node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
-        node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
+        page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
+        page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
         if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
         if let Some(cont)=node.find_mut(&c) {
             cont.children.retain(|x|x.name!="Notice");
@@ -1929,9 +1948,9 @@ impl Browser {
             _=>None};
         node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),nothing.is_some());
         if let Some(t)=&nothing{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),t);}
-        node.set_text(&format!("{c}/Pagination/PageTxt"),&format!("Page: {} of {}",self.extra.cb_page+1,pages));
-        node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
-        node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
+        page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
+        page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
         self.refresh_mod_page(node);
     }
     /// A controller's LB and RB, or its hand past the page's edge: the Content Browser's page before or after, where
@@ -1939,7 +1958,7 @@ impl Browser {
     pub fn turn_page(&mut self,node:&mut Node,step:i32)->bool{
         if !self.extra.cb||self.extra.cb_page_of.is_some()||self.extra.chal_open.is_some(){return false;}
         let arrow=format!("{BASE}/ContentBrowser/Container/{}",if step<0{"Pagination/PreviousPageBtn"}else{"Pagination/NextPageBtn"});
-        if !node.find(&arrow).is_some_and(|n|n.active){return false;}
+        if !node.find(&arrow).is_some_and(|n|n.active&&n.alpha==1.0){return false;}
         self.extra.cb_page=(self.extra.cb_page as i64+step as i64).max(0) as usize;self.refresh_browser(node);true
     }
     fn click_browser(&mut self,node:&mut Node,pointer:Vec2)->bool{
@@ -1973,7 +1992,7 @@ impl Browser {
             self.extra.cb_page=0;self.refresh_browser(node);return true;
         }
         for (btn,step) in [("PreviousPageBtn",-1i64),("NextPageBtn",1)]{
-            if hit(node,&format!("{c}/Pagination/{btn}")){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
+            if hit(node,&format!("{c}/Pagination/{btn}"))&&node.find(&format!("{c}/Pagination/{btn}")).is_some_and(|n|n.alpha==1.0){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
         }
         if hit(node,&format!("{c}/RefreshBtn")){
             self.notice=None;
@@ -2806,7 +2825,7 @@ mod tests {
         let name=|node:&Node,k:usize|node.find(&format!("{grid}/Card{k}/Background/ChalNameTxt")).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(name(&node,0).as_deref(),Some("Mod 0"));assert!(name(&node,8).is_none());
         assert_eq!(node.find(&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).unwrap().txt.as_ref().unwrap().text,"MODAAXY");
-        assert_eq!(node.find(&format!("{cb}/Pagination/PageTxt")).unwrap().txt.as_ref().unwrap().text,"Page: 1 of 3");
+        assert_eq!(node.find(&format!("{cb}/Pagination/PageTxt")).unwrap().txt.as_ref().unwrap().text,"Page 1 of 3");
         // A heart is its own action and favourites survive offline paging.
         let heart=format!("{grid}/Card0/Background/SecondaryActions/FavouriteToggle");
         click(&mut browser,&mut node,&heart);
@@ -2898,7 +2917,7 @@ mod tests {
         assert_eq!(node.find(&format!("{grid}/Card0/Background/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_ref()).and_then(|i|i.sprite.clone()).as_deref(),Some("MapSelectMonkeyMeadowButton"));
         assert!(!node.find(&format!("{cb}/ButtonsGroup")).unwrap().active);
         // The whole sort pages (10 = 2 pages); page 2 waits for its chunk (spinner, no cards).
-        assert_eq!(txt(&node,&format!("{cb}/Pagination/PageTxt")).as_deref(),Some("Page: 1 of 2"));
+        assert_eq!(txt(&node,&format!("{cb}/Pagination/PageTxt")).as_deref(),Some("Page 1 of 2"));
         click(&mut browser,&mut node,&format!("{cb}/Pagination/NextPageBtn"));
         assert!(node.find(&format!("{grid}/Card8")).is_none());
         assert!(node.find(&format!("{vl}/ScrollArea/SearchingImg")).unwrap().active);

@@ -51,7 +51,13 @@ fn target_mode_label(loc: &HashMap<String, String>, mode: TargetMode, air: bool)
         TargetMode::AutoTrack => "TT_AutoTrack",
         TargetMode::Submerge => "TT_Submerge",
         TargetMode::Elite => "TT_Elite",
+        TargetMode::Independent => "TT_TargetIndependant",
+        TargetMode::SniperParagon => "TT_SniperParagonElite",
         TargetMode::Patrol => "TT_PatrolPoints",
+        TargetMode::DivideAndConquer => "TT_DivideAndConquer",
+        TargetMode::ZoneDefense => "TT_ZoneDefense",
+        TargetMode::AmbushPoints => "TT_AmbushPoints",
+        TargetMode::NoAmbushPoints => "TT_NoAmbushPoints",
     };
     let fallback = if air { mode.air_label() } else { mode.label() };
     loc.get(key).cloned().unwrap_or_else(|| fallback.to_string())
@@ -59,6 +65,32 @@ fn target_mode_label(loc: &HashMap<String, String>, mode: TargetMode, air: bool)
 
 /// The upgrade panel for TowerModel.towerSelectionMenuThemeId: TowerSelectionMenu loads that theme's
 /// own prefab, with its own layout ("ActionButton" is TSMThemeWithActionButton).
+/// Hides every pressable part of a tower menu theme but its own close, info and hero-levels buttons (both
+/// only show text; the game's rule for the levels one is not read) and the named monkey banner, which
+/// `can_edit` handles, noting what was hidden in `out`.
+fn hide_owner_buttons(n: &mut Node, at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    for (i, c) in n.children.iter_mut().enumerate() {
+        if !c.active || matches!(c.name.as_str(), "CloseButton" | "InfoToggleButton" | "UpgradeToggleButton" | "TSMNamedMonkeysInput") {
+            continue;
+        }
+        at.push(i);
+        if c.pressable() {
+            c.active = false;
+            out.push(at.clone());
+        } else {
+            hide_owner_buttons(c, at, out);
+        }
+        at.pop();
+    }
+}
+fn show_again(n: &mut Node, hidden: &[Vec<usize>]) {
+    for path in hidden {
+        let mut c = Some(&mut *n);
+        for &i in path { c = c.and_then(|c| c.children.get_mut(i)); }
+        if let Some(c) = c { c.active = true; }
+    }
+}
+
 fn theme_path(id: &str) -> String {
     let file = match id {
         "" => "Default",
@@ -70,7 +102,7 @@ fn theme_path(id: &str) -> String {
 
 /// Themes whose TSMActionButton (a TSMWithActionButton) sets a point: shown while the tower has that
 /// input (TSMThemeWithActionButton.UpdateActionButton, InGame.HasCustomInput).
-const POINT_THEMES: [&str; 5] = ["ActionButton", "MortarMonkey", "SelectPointInput", "TechBotAmbushTech", "TechBotAmbushNetwork"];
+const POINT_THEMES: [&str; 6] = ["TechBotPrime", "ActionButton", "MortarMonkey", "SelectPointInput", "TechBotAmbushTech", "TechBotAmbushNetwork"];
 const INFO: &str = "Ratio/Scaler/InfoPanel";
 /// TowerSelectionMenu.GetAdvancedStat's rows.
 const ADV_STATS: usize = 7;
@@ -91,9 +123,13 @@ pub fn special_buttons(theme: &str, second: bool) -> &'static [&'static str] {
     const CAMO: [&str; 2] = ["CamoTargetPriorityToggle", "ButtonGroup/CamoTargetPriorityToggle"];
     match (theme, second) {
         (t, false) if t.starts_with("AmmoSwap") || t.starts_with("Bloonscrapper") || t.starts_with("Sheriff") || t == "Camo" => &CAMO,
-        ("AmbidextrousRangs" | "Rosalia", false) => &["LeftHandButton", "RightHandButton"],
+        ("AmbidextrousRangs", false) => &["LeftHandButton", "RightHandButton"],
+        ("Rosalia", false) => &["ButtonGroup/LeftHandButton", "ButtonGroup/RightHandButton"],
+        ("Rosalia", true) => &["ButtonGroup/JumpButton"],
+        ("AmmoSwap", true) => &["AmmoSwapAbilityToggle"],
         ("BananaFarm" | "BananaFarmDeposit", false) => &["BankButtonGroup/BankCollect/BankCollectBtn"],
         ("BananaFarm" | "BananaFarmDeposit", true) => &["BankButtonGroup/BankDeposit/BankDepositBtn"],
+        ("BloonscrapperDeposit", true) => &["BankDeposit/BankDepositBtn"],
         ("BananaFarmer", false) => &["ButtonLayout/TSMActionButton"],
         ("BeastHandler", false) => &["ButtonGroup/SelectPointButton", "ButtonGroup/MoveButtonSecond"],
         ("BeastHandler", true) => &["ButtonGroup/MoveButton"],
@@ -122,6 +158,8 @@ pub enum Action {
     /// A tower pulled sideways out of the shop: placed where the mouse is released.
     Drag(usize),
     Go,
+    /// The hero panel's upgrades button: this hero's (Tower.id) level screen.
+    HeroLevels(u64),
     /// Apopalypse's warning popup Play: start the rounds (UnityToSimulation.StartRound).
     StartRounds,
     /// Co-op load popup's OK: flash the green placement zone helper (PlaceTowerHere).
@@ -168,8 +206,20 @@ pub enum Action {
     Insta(usize, [u8; 3]),
     /// The camo priority toggle (TSMThemeCamo...): flip it on the selected tower.
     CamoPrio,
+    /// The Desperado's bounty hunter toggle (TSMThemeDesperado): marked bloons first.
+    MarkedPrio,
     /// AmbidextrousRangs: throw with the left (true) or right hand.
     Hand(bool),
+    /// Rosalia's weapon: grenades (true) or the laser.
+    SwapWeapon(bool),
+    /// Rosalia's pursuit on or off.
+    Pursuit(bool),
+    /// Rosalia's Jump: pick the point.
+    Jump,
+    /// Sniper 0-4-0+: Supply Drop / Ammo Swap.
+    ToggleAbility,
+    /// The Recharge button (Super Monkey Beacon, Monkey Boost Pro, Energising Totem).
+    Recharge,
     /// TSMThemeMonkeySub's submerge button: submerge / surface the selected Sub.
     Submerge,
     /// TSMThemeMonkeyAce's reverse button.
@@ -224,6 +274,8 @@ pub struct Hud {
     /// The panel text's localisation key (Removeable.textKey, else "Removable Cost"), kept while
     /// the panel closes.
     pub removeable_text: String,
+    /// A RoundRemoveable's rounds left, reward, and whether its removal runs.
+    pub removeable_rounds: Option<(i32, i32, bool)>,
     /// A selected map machine's button (MapGizmoToSimulation: GetButtonText, IsConfirmable): the
     /// same TowerSelectionMenu RemoveBtn as a removeable's.
     pub gizmo_button: Option<(String, bool)>,
@@ -288,6 +340,7 @@ pub struct Hud {
     ability_button: Option<Node>,
     /// The AbilityMenu's VisibleState 1: the abilities slid away by its arrow button.
     abilities_hidden: bool,
+    ability_slide: AbilitySlide,
     paragon_portraits: HashMap<String, String>,
     pub(crate) sandbox: crate::sandbox::SandboxUi,
     /// Named Monkeys: each tower's key, the panel's name banner and the SetNamePopup.
@@ -307,6 +360,11 @@ pub struct Hud {
     shader_dialog: crate::rejoin_popup::RejoinPopup,
     /// Removing a disconnected co-op player: sure? (CoopInGamePlayerPanel.RemoveClicked)
     pub(crate) remove: crate::rejoin_popup::RejoinPopup,
+    /// Co-op: "Game Restarted" / "Game Continued", and Home's "Quit Game?".
+    pub(crate) coop_notice: crate::rejoin_popup::RejoinPopup,
+    pub(crate) coop_quit_ask: crate::rejoin_popup::RejoinPopup,
+    /// The selected theme's buttons hidden for a teammate's tower (theme path, child indices).
+    tsm_hidden: (String, Vec<Vec<usize>>),
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
     pub(crate) coop_mods: crate::coop_mods_popup::ModsPopup,
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
@@ -366,6 +424,97 @@ pub(crate) fn wheel_notches() -> f32 {
 const STATS_SLIDE: [f32; 11] = [22.0, 225.6, 429.2, 632.8, 836.4, 1040.0, 1034.2, 1019.5, 999.7, 978.6, 960.0];
 const STATS_SLIDE_LEN: f32 = 0.1667;
 
+/// AbilitiesPanel's Animators (ui/runtime/AbilitiesPanel.json). As the bar appears both the panel and the row of buttons in it play
+/// AbilityPanelShow (AbilityPanelHide backwards): the panel on the real clock, the row on the game's (real vb_HeliPilot_050's `VA` lines); the
+/// arrow plays the row's Hide and Show and its own flip.
+struct AbilitySlide {
+    /// The clips of the panel, of the row of buttons, and of the arrow, by the ratio's prefix; of AbilitiesShifter and of Row1.
+    clips: [serde_json::Value; 5],
+    /// The upgrade menu's side (AbilityPanelShifter's Side and Row1's VisibleState, `ability_row`), the one before it, and seconds since.
+    side: (i32, i32),
+    was: (i32, i32),
+    sided: f32,
+    /// Seconds since the bar appeared, on the real clock.
+    shown: Option<f32>,
+    /// Seconds the row and the arrow have been in their state, on the game's clock.
+    turned: f32,
+    step: u64,
+}
+
+impl AbilitySlide {
+    fn load(prefabs: &Path) -> Self {
+        let all = prefabs.parent().map(|ui| boss_hud::clips(ui, "AbilitiesPanel", "AbilitiesPanel")).unwrap_or_default();
+        let of = |end: &str| {
+            let list: Vec<_> = all["animators"].as_array().into_iter().flatten().filter(|a| a["path"].as_str().is_some_and(|p| p.ends_with(end))).cloned().collect();
+            serde_json::json!({ "animators": list })
+        };
+        let mut panel = of("16:9/Abilities");
+        if let (Some(l), Some(more)) = (panel["animators"].as_array_mut(), of("Panel/Abilities4:3")["animators"].as_array()) {
+            l.extend(more.iter().cloned());
+        }
+        Self { clips: [panel, of("/AbilitiesContainer"), of("/AbilitiesButton/Image"), of("/AbilitiesShifter"), of("/Row1")],
+            side: (0, 0), was: (0, 0), sided: 1.0, shown: None, turned: 1.0, step: 0 }
+    }
+
+    /// The clocks at this picture: `on` while there are abilities, `side` the upgrade menu's (`ability_row`).
+    fn run(&mut self, on: bool, step: u64, side: (i32, i32)) {
+        let steps = step.saturating_sub(self.step);
+        self.step = step;
+        self.sided += get_frame_time();
+        if side != self.side {
+            (self.was, self.side, self.sided) = (self.side, side, 0.0);
+        }
+        if !on {
+            self.shown = None;
+        } else if let Some(t) = self.shown.as_mut() {
+            *t += crate::particles::real_clock_dt(step).map_or_else(get_frame_time, |dt| if steps > 0 { dt } else { 0.0 });
+            self.turned += steps as f32 / 60.0;
+        } else {
+            (self.shown, self.turned) = (Some(1.0 / 60.0), 1.0 / 60.0);
+        }
+    }
+
+    fn pose(&self, panel: &mut Node, hidden: bool, four_three: bool) {
+        let suffix = if four_three { "4_3" } else { "" };
+        let mut play = |k: usize, controller: &str, clip: &str, long: f32, t: f32, back: bool| {
+            crate::frontend::apply_animation(panel, &self.clips[k], controller, clip, Some(if back { (long - t).max(0.0) } else { t }));
+        };
+        let (c, clip) = (format!("AbilityPanel{suffix}"), format!("AbilityPanelHide{suffix}"));
+        play(0, &c, &clip, 0.25, self.shown.unwrap_or(1.0), true);
+        play(1, &c, &clip, 0.25, self.turned, !hidden);
+        play(2, "AbilityButton", "AbilityButtonFlip", 0.1, self.turned, !hidden);
+        // AbilityPanelLeft out (and back once the menu has closed); on the right the bar stays.
+        let (left, closed) = (self.side.0 == 1, self.side.0 == 0 && self.was.0 == 1);
+        let t = if left && self.was.0 == 1 { 1.0 } else { self.sided };
+        if left || closed {
+            play(3, "AbilityPanelShifter", "AbilityPanelLeft", ROW_SLIDE, t, closed);
+        } else {
+            play(3, "AbilityPanelShifter", "AbilityPanelIdle", 0.0, 0.0, false);
+        }
+        // Row1 gives up the room the menu takes.
+        if four_three {
+            let clip = match self.side.1 { 0 | 1 => "4_3_Slide_In", 2 => "4_3_Slide_In_1", _ => "4_3_Slide_In_2" };
+            play(4, "4_3_Slider", clip, ROW_SLIDE, self.sided, false);
+        } else {
+            let open = self.side.1 > 0;
+            play(4, "16_9_Slider", "16_9_Slide_In", ROW_SLIDE, if open == (self.was.1 > 0) { 1.0 } else { self.sided }, !open);
+        }
+    }
+}
+
+/// AbilityPanelLeft and the Row1 clips' length.
+const ROW_SLIDE: f32 = 1.0 / 6.0;
+
+/// TowerSelectionMenu.Show @0x180edcfb0: AbilityMenu.OpenLeft(the tower's abilities) @0x180eb1c40 or OpenRight(0) @0x180eb1cf0;
+/// closed, ResetPanelPosition @0x180eb2590. The shifter's Side and Row1's VisibleState.
+fn ability_row(open_right: Option<bool>, abilities: usize) -> (i32, i32) {
+    match open_right {
+        None => (0, 0),
+        Some(true) => (2, 1),
+        Some(false) => (1, abilities as i32 + 1),
+    }
+}
+
 fn stats_slide_x(t: f32) -> f32 {
     let f = (t / STATS_SLIDE_LEN).clamp(0.0, 1.0) * (STATS_SLIDE.len() - 1) as f32;
     let i = (f as usize).min(STATS_SLIDE.len() - 2);
@@ -383,6 +532,11 @@ pub fn money(v: f64) -> String {
         out.push(c);
     }
     out
+}
+
+/// UpgradeObject.CheckBlockedPath @0x180ef4780: the highest tier a path can still reach beside the others.
+fn reachable_tier(tiers: [u8; 3], path: usize) -> usize {
+    if (0..3).any(|p| p != path && tiers[p] > 2) { 2 } else { 5 }
 }
 
 fn hide(n: &mut Node, paths: &[&str]) {
@@ -549,7 +703,7 @@ impl Hud {
             let Some(name) = f.strip_prefix("TSMTheme").and_then(|x| x.strip_suffix(".json")) else { continue };
             let Some(mut theme) = Node::load(&e.path()) else { continue };
             hide(&mut theme, &["TSMCoopPlayerID", "TargetType/Bar",
-                "TargetType/Count", "UpgradeToggleButton"]);
+                "TargetType/Count"]);
             theme.set_sprite("BackgroundImage", Some("PortraitContainerPrimary"));
             theme.name = format!("TSMTheme{name}");
             theme.active = false;
@@ -633,6 +787,9 @@ impl Hud {
             coop_pending_hero: false,
             review: false,
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            coop_notice: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            coop_quit_ask: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            tsm_hidden: Default::default(),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
             challenge_editor: crate::challenge_editor::ChallengeEditor::load(root, menus.loc.clone()),
@@ -673,6 +830,7 @@ impl Hud {
             },
             removeable: None,
             removeable_text: "Removable Cost".into(),
+            removeable_rounds: None,
             removable_panel: crate::removable_panel::RemovablePanel::load(root),
             gizmo_button: None,
             tsm,
@@ -715,6 +873,7 @@ impl Hud {
             }),
             ability_button: Node::load(&dir.join("StackedAbilityButton.json")),
             abilities_hidden: false,
+            ability_slide: AbilitySlide::load(&dir),
             paragon_portraits,
             sandbox,temple,support,geraldo,spellbook,
         })
@@ -883,7 +1042,7 @@ impl Hud {
     /// Numerical Ability Timers on and cooldown left, TimerCount shows the seconds
     /// (LocalizationManager.FormatFloat "F1" below 100 s, "F0" from 100) beside its "s"
     /// SecondsText, both Color.Lerp(white, red, remaining / total).
-    fn draw_abilities(&mut self, game: &Game, out: &mut Vec<Action>) {
+    fn draw_abilities(&mut self, game: &Game, side: (i32, i32), out: &mut Vec<Action>) {
         self.ability_rects.clear();
         let (Some(mut panel), Some(tpl)) = (self.ability_panel.take(), self.ability_button.clone()) else { return };
         let groups = game.ability_menu();
@@ -905,7 +1064,11 @@ impl Hud {
         if let Some(n) = panel.find_mut(&format!("{arrow}/Image")) {
             n.rt.rot = if self.abilities_hidden { 180.0 } else { 0.0 };
         }
-        panel.set_active(&format!("{shifter}/AbilitiesContainer"), !self.abilities_hidden);
+        self.ability_slide.run(panel.active, game.sim_elapsed as u64, side);
+        self.ability_slide.pose(&mut panel, self.abilities_hidden, l.bottom);
+        // (Once away, and for data from before these Animators at once.)
+        let known = self.ability_slide.clips[1]["animators"].as_array().is_some_and(|a| !a.is_empty());
+        panel.set_active(&format!("{shifter}/AbilitiesContainer"), !self.abilities_hidden || known && self.ability_slide.turned < 0.25);
         let mut buttons = Vec::with_capacity(groups.len());
         for (i, g) in groups.iter().enumerate() {
             let mut b = tpl.clone();
@@ -915,7 +1078,7 @@ impl Hud {
             b.set_sprite("Icon", icon.as_deref());
             b.set_img_color("Icon", if ready { WHITE } else { Color::new(0.5, 0.5, 0.5, 1.0) });
             if let Some(img) = b.find_mut("CooldownEffect").and_then(|n| n.img.as_mut()) {
-                img.fill_amount = if ready { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
+                img.fill_amount = if ready || g.off { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
             }
             b.set_interactable("", ready);
             // ActiveEffect follows AbilityToSimulation.IsActive, the MaxGraveyardPip the Wizard
@@ -951,6 +1114,7 @@ impl Hud {
             }
             if panel.clicked(&arrow) {
                 self.abilities_hidden = !self.abilities_hidden;
+                self.ability_slide.turned = 0.0;
             }
             for (i, g) in groups.iter().enumerate() {
                 let path = format!("{row}/B{i}");
@@ -1173,6 +1337,36 @@ impl Hud {
         self.link.draw(full, &mut ctx)
     }
 
+    /// Draws one of the co-op popups (`coop_notice`, `coop_quit_ask`): the answer on the frame it closes.
+    pub fn draw_coop_popup(&mut self, quit: bool) -> Option<crate::rejoin_popup::RejoinChoice> {
+        let popup = if quit { &mut self.coop_quit_ask } else { &mut self.coop_notice };
+        if !popup.is_open() { return None; }
+        let l = Self::layout();
+        let s = l.scale;
+        let canvas = vec2(screen_width() / s, screen_height() / s);
+        let full = R { min: vec2(l.ui.x / s, canvas.y - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
+        let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+        popup.draw(full, &mut ctx)
+    }
+
+    /// NetworkedUnityToSimulation.CoopShowPopUpForOtherPlayers @0x1807ef310: another player restarted or
+    /// continued. (Both bodies are the game's "continued" text.)
+    pub fn coop_resumed(&mut self, continued: bool) {
+        let text = |k: &str, d: &str| self.menus.loc.get(k).cloned().unwrap_or_else(|| d.to_owned());
+        let title = if continued { text("GameContinuedTitle", "Game Continued") } else { text("GameRestartedTitle", "Game Restarted") };
+        let (body, ok) = (text("GameContinuedDescription", "Game has been continued by another player."), text("OK", "OK"));
+        self.coop_notice.ask_ok(&title, &body, &ok);
+    }
+
+    /// Pause > Home in a co-op match (PauseScreen.TryQuitToMenu @0x180904d80): "Quit Game?" with OK / Cancel.
+    /// The body is ours: leaving this way is for good, and what was theirs goes to the others.
+    pub fn coop_ask_quit(&mut self) {
+        let text = |k: &str, d: &str| self.menus.loc.get(k).cloned().unwrap_or_else(|| d.to_owned());
+        let (title, ok, cancel) = (text("Quit Game", "Quit Game?"), text("OK", "OK"), text("Cancel", "Cancel"));
+        let body = crate::lang::ours("If you leave now, you can't rejoin this game, and your towers and cash go to the other players. Are you sure?");
+        self.coop_quit_ask.ask(&title, &body, &ok, &cancel);
+    }
+
     /// CoopDisconnectedPopup over the stopped co-op match: the choice on the frame it's made.
     pub fn draw_coop_lost(&mut self) -> Option<crate::coop_lost::LostChoice> {
         if !self.coop_lost.is_open() { return None; }
@@ -1235,7 +1429,7 @@ impl Hud {
         self.cash_spent(game);
         let round = (game.round + 1).min(game.total_rounds());
         // RoundDisplay.OnUpdate (@0x180e34c80): a boss match shows the round alone, without the last one.
-        let round_text=if game.sandbox||game.freeplay||game.boss_game.is_some(){round.to_string()}else{format!("{round}/{}",game.total_rounds())};
+        let round_text=if game.sandbox||game.freeplay||game.boss_event().is_some(){round.to_string()}else{format!("{round}/{}",game.total_rounds())};
         self.right.set_text("Anim/RoundPanel/RoundGroup/Round/Value", &round_text);
 
         // Shop: Go / fast-forward state, affordability, hovered tower name. Below 14:9 the game
@@ -1506,6 +1700,9 @@ impl Hud {
                 theme_id.clear();
             }
             let th = theme_path(&theme_id);
+            // (A teammate's tower last drawn hid buttons: back as they were, for the code below to set.)
+            let (hidden_in, hidden) = std::mem::take(&mut self.tsm_hidden);
+            if let Some(n) = self.tsm.find_mut(&hidden_in) { show_again(n, &hidden); }
             if let Some(n) = self.tsm.find_mut(THEMES) {
                 for c in &mut n.children {
                     c.active = th.ends_with(&format!("/{}", c.name));
@@ -1602,7 +1799,7 @@ impl Hud {
             if point_theme {
                 // (Tech Bot Prime 0-0-x: the ambush bot's point, TechAmbushBotSpawner's custom input.)
                 let spawner = game.tier(t).is_some_and(|x| x.ambush_spawner.is_some());
-                self.tsm.set_active(&format!("{th}/TSMActionButton"), only_point || game.uses_point(t) || spawner);
+                self.tsm.set_active(&format!("{th}/TSMActionButton"), only_point || game.uses_point(t) || spawner || game.ambush_tech(t) && tw.target != TargetMode::NoAmbushPoints);
             }
             for b in ["ForwardsButton", "BackwardsButton"] {
                 self.tsm.set_active(&format!("{th}/TargetType/{b}"), modes.len() > 1);
@@ -1648,16 +1845,82 @@ impl Hud {
             }
             // SECTION: tower panel themes: Sniper's ammo, Monkey Ace, Monkey Sub
             // Sniper Monkey 040/050 (TSMThemeAmmoSwap.UpdateFromSimInfo @0x180b8c4b0):
-            // AmmoSwapAbilityToggle stays hidden without the SniperAmmoSwapBehavior toggle sim info.
+            // AmmoSwapAbilityToggle shows with the toggle's sim info (P-ABILITYTOGGLE), its icon the ability in use: CashSwapIcon
+            // with ToggeableAbilityBehavior's info off, else AmmoSwapIcon. HYPOTHESIS: the info of the tower's last one, Ammo Swap.
             if theme_id == "AmmoSwap" {
-                self.tsm.set_active(&format!("{th}/AmmoSwapAbilityToggle"), false);
+                let b = format!("{th}/AmmoSwapAbilityToggle");
+                let can = !not_mine && game.can_toggle_ability(t);
+                self.tsm.set_active(&b, can);
+                self.tsm.set_sprite(&format!("{b}/Image"), Some(if tw.ability_swap { "AmmoSwapIcon" } else { "CashSwapIcon" }));
+                if can && self.tsm.clicked(&b) {
+                    out.push(Action::ToggleAbility);
+                }
+            }
+            // Rosalia (TSMThemeRosalia.UpdateFromSimInfo, VERIFIED-DECOMP 58.2 @0x180eeafe0): the pursuit button of the other
+            // state; Jump, shaded for 120 frames; from level 2 the weapon to switch to (left, the grenades, while the laser is
+            // in use), shaded for 120 frames too. Only the owner's.
+            if theme_id == "Rosalia"
+                && let Some((pursuit, jump)) = game.rosalia_menu(t) {
+                    let g = format!("{th}/ButtonGroup");
+                    let shade = |n: &mut Node, fade: f32| {
+                        n.active = fade > 0.0;
+                        if let Some(i) = n.img.as_mut() {
+                            i.fill_amount = fade;
+                        }
+                    };
+                    for (b, on) in [("PursuitOnButton", true), ("PursuitOffButton", false)] {
+                        let b = format!("{th}/{b}");
+                        let shown = !not_mine && pursuit != on;
+                        self.tsm.set_active(&b, shown);
+                        if shown && self.tsm.clicked(&b) {
+                            out.push(Action::Pursuit(on));
+                        }
+                    }
+                    let b = format!("{g}/JumpButton");
+                    self.tsm.set_active(&b, !not_mine);
+                    self.tsm.set_interactable(&b, jump == 0.0);
+                    if let Some(n) = self.tsm.find_mut(&format!("{b}/CooldownEffect")) {
+                        shade(n, jump);
+                    }
+                    if !not_mine && jump == 0.0 && self.tsm.clicked(&b) {
+                        out.push(Action::Jump);
+                    }
+                    let swap = game.has_weapon_swap(t);
+                    let fade = if swap { game.weapon_swap_fade(t) } else { 0.0 };
+                    if let Some(n) = self.tsm.find_mut(&format!("{g}/CooldownEffectHands")) {
+                        shade(n, fade);
+                    }
+                    for (b, grenades) in [("LeftHandButton", true), ("RightHandButton", false)] {
+                        let b = format!("{g}/{b}");
+                        let shown = !not_mine && swap && tw.weapon_b != grenades;
+                        self.tsm.set_active(&b, shown);
+                        self.tsm.set_interactable(&b, fade == 0.0);
+                        if shown && fade == 0.0 && self.tsm.clicked(&b) {
+                            out.push(Action::SwapWeapon(grenades));
+                        }
+                    }
+                }
+            // The Pro Powers' Recharge (TSMThemeSuperMonkeyBeacon.UpdateFromSimInfo, VERIFIED-DECOMP 58.2 @0x180eec930: pressable
+            // while charges are missing, hidden without any; TSMThemeEnergisingTotem's @0x180ee8c80: shown while rounds are). Its
+            // price is Monkey Money, never spent here: 0.
+            if matches!(theme_id.as_str(), "SuperMonkeyBeacon" | "EnergisingTotem") {
+                let totem = theme_id == "EnergisingTotem";
+                let b = format!("{th}/{}TSMActionButton", if totem { "" } else { "ButtonLayout/" });
+                let can = game.recharge_menu(t).filter(|_| !not_mine);
+                self.tsm.set_active(&b, can.is_some_and(|on| on || !totem));
+                self.tsm.set_interactable(&b, can == Some(true));
+                self.tsm.set_text(&format!("{b}/MmIcon/TextCount"), "0");
+                self.tsm.set_active(&format!("{th}/ButtonLayout/PowerProXpFillbar"), false);
+                if can == Some(true) && self.tsm.clicked(&b) {
+                    out.push(Action::Recharge);
+                }
             }
             // Bloonscrapper (TSMThemeBloonscrapper / x3x / Deposit): `actionButton` has
             // showOnlyIfTargetTypeActionable = 1, `CashInfo` tracks cash_earned, and unused scrap /
             // deposit counters stay hidden rather than displaying prefab placeholder `"9999999"` / `"999"`.
             if matches!(theme_id.as_str(), "Bloonscrapper" | "Bloonscrapperx3x" | "BloonscrapperDeposit") {
                 // (PatrolPointsSettingModel's "Patrol Points" is actionable too: P-PATROL.)
-                let point = game.uses_point(t) || (tw.target == TargetMode::Patrol && game.patrol_model(t).is_some());
+                let point = game.takes_point(t);
                 self.tsm.set_active(&format!("{th}/TSMActionButton"), point);
                 if point && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                     out.push(Action::SetPoint);
@@ -1665,15 +1928,36 @@ impl Hud {
                 let cash_path = format!("{th}/TSMPopInfoAll/CashAndScrapInfo/CashInfo");
                 self.tsm.set_active(&cash_path, tw.cash_earned > 0.0);
                 self.tsm.set_text(&format!("{cash_path}/CountText"), &(tw.cash_earned.floor() as i64).to_string());
-                self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo/ScrapInfo"), false);
-                self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo"), tw.cash_earned > 0.0);
-                self.tsm.set_active(&format!("{th}/BankDeposit"), false);
+                // The deposit button (BloonscrapperDeposit): its cost, and the scrap held.
+                let deposit = game.scrap_deposit_amount(t);
+                let scrap_path = format!("{th}/TSMPopInfoAll/CashAndScrapInfo/ScrapInfo");
+                let scrap_mode = game.tier(t).is_some_and(|x| x.scrapper.as_ref().is_some_and(|m| m.scrap_mode));
+                self.tsm.set_active(&scrap_path, scrap_mode);
+                // "held/capacity" (the held bloons count too), in scrapTextColorOverfill from the
+                // capacity on (TSMThemeBloonscrapper.UpdateFromSimInfo @0x180ee54c0).
+                let (held, capacity) = game.scrap_count(t);
+                self.tsm.set_text(&format!("{scrap_path}/CountText"), &format!("{held}/{capacity}"));
+                let colour = if held < capacity { Color::new(1.0, 1.0, 1.0, 1.0) } else { Color::new(1.0, 0.365, 0.176, 1.0) };
+                self.tsm.set_text_color(&format!("{scrap_path}/CountText"), colour);
+                self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo"), scrap_mode || tw.cash_earned > 0.0);
+                self.tsm.set_active(&format!("{th}/BankDeposit"), deposit.is_some());
+                if let Some(v) = deposit {
+                    self.tsm.set_text(&format!("{th}/BankDeposit/Cost/Text"), &money(v as f64));
+                    if self.tsm.clicked(&format!("{th}/BankDeposit/BankDepositBtn")) {
+                        out.push(Action::BankDeposit);
+                    }
+                }
             }
             // GeraldoShopContainer: while the shop is open its X stands where the Shop button was.
             const SHOP: &str = "Ratio/Scaler/TowerElements/GeraldoShopContainer";
             let shop_open = theme_id == "Geraldo" && self.geraldo.is_open();
             self.tsm.set_active(SHOP, shop_open);
             self.tsm.set_active(&format!("{SHOP}/CloseButtonContainer/CloseButtonAnimation/CloseButton"), shop_open);
+            // TowerSelectionMenu.SelectTower @0x180edb520: a teammate's shop and spellbook don't open.
+            if not_mine {
+                self.geraldo.set_open(false);
+                self.spellbook.set_open(false);
+            }
             if theme_id == "Geraldo" {
                 self.tsm.set_active(&format!("{th}/TSMActionButton"), !shop_open);
                 if let Some(n) = self.tsm.find_mut(&format!("{SHOP}/CloseButtonContainer")) {
@@ -1683,7 +1967,7 @@ impl Hud {
                     if self.tsm.clicked(&format!("{SHOP}/CloseButtonContainer/CloseButtonAnimation/CloseButton")) {
                         self.geraldo.set_open(false);
                     }
-                } else if self.tsm.clicked(&format!("{th}/TSMActionButton")) {
+                } else if !not_mine && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                     self.geraldo.set_open(true);
                 }
             }
@@ -1743,8 +2027,10 @@ impl Hud {
             for (id, mode) in [("MonkeyAce", TargetMode::Centered), ("HeliPilot", TargetMode::Point)] {
                 if theme_id == id {
                     let b = format!("{th}/TSMActionButton");
-                    self.tsm.set_active(&b, tw.target == mode);
-                    if tw.target == mode && self.tsm.clicked(&b) {
+                    // (The Heli's Patrol Points too: P-HELIPATROL.)
+                    let takes = tw.target == mode || (id == "HeliPilot" && game.takes_point(t));
+                    self.tsm.set_active(&b, takes);
+                    if takes && self.tsm.clicked(&b) {
                         out.push(Action::SetPoint);
                     }
                 }
@@ -1853,7 +2139,16 @@ impl Hud {
                 let beam = format!("{th}/DrainingBeamToggleButton");
                 self.tsm.set_active(&format!("{beam}/DrainSetOn"), on);
                 self.tsm.set_active(&format!("{beam}/DrainSetOff"), !on);
-                self.tsm.set_active(&format!("{beam}/CooldownEffect"), false);
+                // (The cooldown's shade, emptying over the 60 frames; the button works when the game's does.)
+                let shade = format!("{beam}/CooldownEffect");
+                let left = 1.0 - (game.sim_elapsed.saturating_sub(tw.magus_toggled) as f32 / 60.0).min(1.0);
+                self.tsm.set_active(&shade, left > 0.0);
+                if let Some(i) = self.tsm.find_mut(&shade).and_then(|n| n.img.as_mut()) {
+                    i.fill_amount = left;
+                }
+                if game.magus_can_toggle(t) && self.tsm.clicked(&beam) {
+                    out.push(Action::ThemeUpgrade);
+                }
                 let bars = format!("{th}/GraveyardFillbars");
                 self.tsm.set_active(&format!("{bars}/UsingObject"), using);
                 self.tsm.set_active(&format!("{bars}/DrainingObject"), draining);
@@ -1880,9 +2175,13 @@ impl Hud {
             let has_camo = if theme_id == "Desperado" { attacks.iter().any(|a| a.desperado_camo) } else { attacks.iter().any(|a| a.prio_camo) };
             if theme_id == "Desperado" {
                 let bounty = format!("{th}/BountyHunterToggle");
-                self.tsm.set_active(&bounty, attacks.iter().any(|a| a.desperado_marked));
-                // STAND-IN: targeting marked bloons isn't simulated, so its tick stays off.
-                self.tsm.set_active(&format!("{bounty}/Tick"), false);
+                // (P-BOUNTYHUNTER: TargetDesperado's info, canTargetMarked and prioritiseMarked.)
+                let can = game.can_target_marked(t);
+                self.tsm.set_active(&bounty, can);
+                self.tsm.set_active(&format!("{bounty}/Tick"), can && tw.marked_prio);
+                if can && self.tsm.clicked(&bounty) {
+                    out.push(Action::MarkedPrio);
+                }
             }
             // Mermonkey (TSMThemeSelectInputOrDefault.UpdateFromSimInfo, "SelectInputOrDefault" sim
             // info from TargetSelectedPointOrDefaultModel): Select Target shows while it uses its
@@ -1915,7 +2214,7 @@ impl Hud {
             if theme_id == "Corvus" {
                 self.tsm.set_text(&format!("{th}/TSMPopInfoAll/ManaCount/ManaText"), &format!("{}/800", game.corvus_mana(tw.id)));
                 // Its "Spells" button (TSMButton "ShopButton"): the spellbook shown / hidden.
-                if self.tsm.clicked(&format!("{th}/TSMActionButton")) {
+                if !not_mine && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                     let open = !self.spellbook.open;
                     self.spellbook.set_open(open);
                 }
@@ -2005,8 +2304,10 @@ impl Hud {
             // TSMThemeDefault.TowerInfoChanged loads TowerModel.portrait; a few exported files are
             // named differently from it ("000-Wizard" is 000-WizardMonkey.png), so the guesses follow.
             let model_portrait = game.tier(t).map(|x| x.portrait.clone()).filter(|p| !p.is_empty());
+            let god = game.tier(t).filter(|_| tw.sun_god).and_then(|x| x.sun_god_look.as_ref()).map(|l| l.portrait.clone()).filter(|p| !p.is_empty());
             let portrait = paragon_portrait
                 .into_iter()
+                .chain(god)
                 .chain(model_portrait)
                 .chain(hero_portrait)
                 .chain([format!("{key}-{name}"), format!("{key}-{}{}", name.get(..1).unwrap_or(""), name.get(1..).unwrap_or("").to_lowercase())])
@@ -2223,14 +2524,20 @@ impl Hud {
                 };
                 self.tsm.set_sprite(&n, Some(arrow));
                 let style = if unlocked { &self.green } else { &self.brown };
-                for p in ["UpgradeName", "Cost", "LockedText"] {
+                // (LockedText, "Max Upgrades", keeps its own OutlineBlue: real 58.2 pictures.)
+                for p in ["UpgradeName", "Cost"] {
                     if let Some(t) = self.tsm.find_mut(&format!("{n}/{p}")).and_then(|x| x.txt.as_mut()) {
                         t.style = style.clone();
                     }
                 }
+                // UpgradeObject.SetTier @0x180ab5620: past what the crosspath (CheckBlockedPath
+                // @0x180ef4780) or the rules still allow, a slot is TierObject.Inactive: faint.
+                let reach = reachable_tier(tw.tiers, path).max(cur).min((game.challenge_max_tier(tw.def, path) as usize).max(cur));
                 for k in 1..=5 {
-                    self.tsm.set_active(&format!("{u}/TierIndicators/Tier {k}/TierOn"), k <= cur);
-                    self.tsm.set_active(&format!("{u}/TierIndicators/Tier {k}/TierOff"), k > cur);
+                    let tier = format!("{u}/TierIndicators/Tier {k}");
+                    self.tsm.set_active(&format!("{tier}/TierOn"), k <= cur);
+                    self.tsm.set_active(&format!("{tier}/TierOff"), k > cur && k <= reach);
+                    self.tsm.set_active(&format!("{tier}/Restricted"), k > reach);
                 }
                 if afford && self.tsm.clicked(&n) {
                     out.push(Action::Upgrade(path));
@@ -2239,9 +2546,20 @@ impl Hud {
             // SECTION: tower panel: sell, statistics
             let sell = game.sale_value(t);
             self.tsm.set_text("Ratio/Scaler/TowerElements/SelectedTowerWorth/SellTxt", &money(sell));
-            if self.tsm.clicked("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell") && !not_mine {
+            // UpdateTower @0x180edfb80: Sell greyed for a teammate's tower; UpdateTargetType @0x180ee7e70 and
+            // the themes' UpdateFromSimInfo: their arrows, action and toggle buttons hidden.
+            const SELL: &str = "Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell";
+            self.tsm.set_interactable(SELL, !not_mine);
+            self.tsm.set_img_gray(SELL, not_mine);
+            if self.tsm.clicked(SELL) && !not_mine {
                 out.push(Action::Sell);
             }
+            if not_mine && !theme_id.is_empty()
+                && let Some(n) = self.tsm.find_mut(&th) {
+                    let mut hidden = Vec::new();
+                    hide_owner_buttons(n, &mut Vec::new(), &mut hidden);
+                    self.tsm_hidden = (th.clone(), hidden);
+                }
             if self.tsm.clicked(&format!("{th}/TargetType/ForwardsButton")) {
                 out.push(Action::Target(game.cycle_target(t, false)));
             }
@@ -2253,6 +2571,12 @@ impl Hud {
             }
             if self.tsm.clicked(&format!("{th}/InfoToggleButton")) {
                 self.info_open = !self.info_open;
+            }
+            // The upgrades button: heroes only (TSMThemeDefault.UpdateFromSimInfo @0x180ee76b0).
+            let levels = format!("{th}/UpgradeToggleButton");
+            self.tsm.set_active(&levels, hero && self.menus.hero_in_game.available());
+            if hero && self.tsm.clicked(&levels) {
+                out.push(Action::HeroLevels(tw.id));
             }
             // Our input (DEVIATIONS.md; the game shows it on hover): held for BaseUpgrade's 0.2 s,
             // that path's UpgradeInfoPopup shows the owned upgrade (forCurrent) until the mouse is
@@ -2280,7 +2604,7 @@ impl Hud {
                     ("PopIcon", "Pops", tw.pops.to_string()),
                     ("StartRoundIconSmall", "RoundPlaced", tw.placed_round.to_string()),
                     ("CoinIcon", "CurrentValue", money(sell)),
-                    ("CoinLoseIcon", "CashSpent", money(tw.invested)),
+                    ("CoinLoseIcon", "CashSpent", money(game.cash_spent_on(t))),
                     ("CoinGainIcon", "CashEarnt", money(tw.cash_earned.floor())),
                     ("LivesIcon", "LivesGained", format!("{}", tw.lives_gained.floor())),
                 ];
@@ -2396,7 +2720,8 @@ impl Hud {
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
             self.helper.draw(full, &mut ctx);
         }
-        if !self.review {self.draw_abilities(game, &mut out);}
+        let side = ability_row(tw.map(|_| open_right), tw.and_then(|(t, _)| game.tier(t)).map_or(0, |x| x.abilities.len()));
+        if !self.review {self.draw_abilities(game, side, &mut out);}
         // (Over the abilities slid away to the left.)
         self.draw_black_bars(&l, |b| b == "BlackBarL");
         self.draw_temple(full, canvas.y, s, &mut out);
@@ -2430,15 +2755,19 @@ impl Hud {
             }
         // The selected removeable's RemovablePanel over the HUD (its Background tints the whole UIRect).
         {
-            let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at });
+            let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at, rounds: self.removeable_rounds });
             // costTxt: the localized Removeable.textKey, by default "Removable Cost" ("Remove for
             // ${0}"; High Finance's "Build Map Object" = "Build for ${0}"), the cost as N0.
             let cost = want.map(|w| w.cost).or(self.removable_panel.cost()).map(|c| money(c as f64)).unwrap_or_default();
             let label = self.menus.loc.get(&self.removeable_text)
                 .map(|t| t.replace("${0}", &cost).replace("{0}", cost.trim_start_matches('$')))
                 .unwrap_or_else(|| format!("Remove for {cost}"));
+            let (left, reward, _) = want.map_or(self.removable_panel.rounds(), |w| w.rounds).unwrap_or_default();
+            let text = |k: &str, or: &str| self.menus.loc.get(k).cloned().unwrap_or_else(|| or.to_owned());
+            let rounds = text("RemovesInXRounds", "Removes in {0} Rounds").replace("{0}", &left.to_string());
+            let earns = format!("{} {}", text("Earns", "Earns:"), money(reward as f64));
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
-            match self.removable_panel.draw(want, &label, full, &mut ctx) {
+            match self.removable_panel.draw(want, &label, (&rounds, &earns), full, &mut ctx) {
                 Some(crate::removable_panel::Press::Confirm) => out.push(Action::SellRemoveable),
                 Some(crate::removable_panel::Press::Cancel) => out.push(Action::CancelRemoveable),
                 None => {}
@@ -2466,7 +2795,36 @@ fn drawn_over(n: &crate::uitree::Node, p: Vec2) -> bool {
 }
 
 #[cfg(test)]
+mod ability_row_tests {
+    use super::ability_row;
+
+    #[test]
+    fn the_bar_makes_room_for_a_menu_on_the_left() {
+        assert_eq!([ability_row(None, 2), ability_row(Some(true), 2), ability_row(Some(false), 0), ability_row(Some(false), 2)],
+            [(0, 0), (2, 1), (1, 1), (1, 3)]);
+    }
+}
+
+#[cfg(test)]
 mod shop_tap_tests {
+    #[test]
+    fn a_teammates_tower_menu_hides_its_buttons_and_gives_them_back() {
+        let part = |name: &str, button: bool, children: serde_json::Value| serde_json::json!({"name": name, "active": true,
+            "comps": if button { serde_json::json!([{"type": "Button", "enabled": true}]) } else { serde_json::json!([]) }, "children": children});
+        let none = serde_json::json!([]);
+        let mut theme = crate::uitree::Node::from_json(&part("Theme", false, serde_json::json!([
+            part("CloseButton", true, none.clone()),
+            part("TargetType", false, serde_json::json!([part("Text", false, none.clone()), part("ForwardsButton", true, none.clone())])),
+            part("TSMActionButton", true, none.clone())])));
+        let mut hidden = Vec::new();
+        super::hide_owner_buttons(&mut theme, &mut Vec::new(), &mut hidden);
+        let on = |n: &crate::uitree::Node, p: &str| n.find(p).is_some_and(|c| c.active);
+        assert!(on(&theme, "CloseButton") && on(&theme, "TargetType/Text"));
+        assert!(!on(&theme, "TargetType/ForwardsButton") && !on(&theme, "TSMActionButton"));
+        super::show_again(&mut theme, &hidden);
+        assert!(on(&theme, "TargetType/ForwardsButton") && on(&theme, "TSMActionButton"));
+    }
+
     use super::ShopTap;
     #[test]
     fn same_tile_double_tap_opens_once_and_drag_or_scroll_cancels(){

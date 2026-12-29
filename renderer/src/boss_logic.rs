@@ -273,6 +273,15 @@ impl HealthTrigger {
         damage
     }
 
+    /// HealthPercentTrigger.GetDamageUntilNextSkull(false) (VERIFIED-DISASM 58.2 @0x181352050), not
+    /// repeating: the first p <= lowestHealth / max gives max(0, health - (int)(max x p)) (0 while
+    /// health stands exactly on a skull); past the last one 999999999.
+    pub fn until_next(&self, health: i32) -> i32 {
+        let max = self.max as f32;
+        let low = self.lowest as f32 / max;
+        self.percentages.iter().find(|&&p| p <= low).map_or(999_999_999, |&p| (health - (max * p) as i32).max(0))
+    }
+
     /// Whether `modified_damage` cuts this hit: GetModifiedDamage then sets
     /// preventFurtherModifications, so the behaviours after it (OverheatTrigger) don't see it.
     pub fn cuts(&self, health: i32, damage: f32) -> bool {
@@ -622,11 +631,12 @@ mod tests {
         if bosses.is_empty() {
             return;
         }
-        assert_eq!(bosses.len(), 60);
+        // (70 with the Diamondback, exported from bloon_models step 12 on.)
+        assert!(matches!(bosses.len(), 60 | 70), "{}", bosses.len());
         for (id, boss) in &bosses {
             assert_eq!(&bloon_id(&boss.family, boss.elite, boss.tier as usize - 1), id);
             assert!(boss.health > 0, "{id}");
-            assert!(root.join("models/bosses").join(&boss.model).join("meta.json").exists(), "{id} model");
+            assert!(boss.family == "Diamondback" || root.join("models/bosses").join(&boss.model).join("meta.json").exists(), "{id} model");
             let triggers = boss.health_triggers();
             // Lych runs on LychBossSuperScriptModel instead.
             assert_eq!(triggers.is_empty(), boss.family == "Lych", "{id}");

@@ -27,12 +27,12 @@ fn heap() -> usize {
     0
 }
 
-fn root() -> String {
+pub(super) fn root() -> String {
     std::env::var("RRBTD6_REC_DATA").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted").into())
 }
 
 /// Each field's size in a co-op snapshot, in bytes.
-fn sizes(g: &Game) -> std::collections::BTreeMap<&'static str, usize> {
+pub(super) fn sizes(g: &Game) -> std::collections::BTreeMap<&'static str, usize> {
     let known = rrbtd6_snap::Known::default();
     let mut w = rrbtd6_snap::Writer::new(&known);
     w.marks = Some(Vec::new());

@@ -15,6 +15,8 @@ rig.json
   overlays  {overlayType: node}: the groups for fire, glue, stuns, marks (the "...Overlays" node's keysToGameObjects), switched off at rest;
           inner [[node, clip, speed]]: an Animator inside one, its default state's clip; spin [[node, axis x, y, z, turns a second]]:
           CustomRotationSimple in one. Both run from the moment the group is switched on
+  turns   [{node, host, axis, keys, turns, duration, speed, loop, offset, reset}]: the nodes a script turns outside the overlay groups
+          (`turners`); reset: it starts over whenever its host comes on
           "mask": the nodes a layer's transforms are kept to; "add": an additive layer (its clips count from their own first frame: no reference pose is set in any)
 """
 import json
@@ -73,6 +75,44 @@ def spins(T, af, order, groups):
             if "rotationAxis" in t and "speed" in t and t.get("m_Enabled", 1) and t.get("isEnabled", 1):
                 a = t["rotationAxis"]
                 out.append((tid, [a["x"], a["y"], a["z"]], t["speed"]))
+    return out
+
+
+def turners(T, af, order, groups, keyed):
+    """The nodes a script turns outside the overlay groups (the Diamondback's propellers and sand): CustomRotationAnimator (its target's
+    local rotation, VERIFIED-DECOMP UpdateAnimation @0x1804e3600) and CustomRotationSimple (its own, @0x18051cab0). One whose rotation a
+    clip keys is the Animator's: it writes last."""
+    out = []
+    for tid in order:
+        if under(T, tid, groups):
+            continue
+        for c in T[tid]["go"]["m_Component"]:
+            mb = af.objects.get(c["component"]["m_PathID"])
+            f = mb.read_typetree() if mb is not None and mb.type.name == "MonoBehaviour" else {}
+            simple = "rotationAxis" in f and "minStartingOffset" in f
+            if not (simple or "rotationsPerDuration" in f) or not f.get("m_Enabled", 1) or not f.get("isEnabled" if simple else "isPlaying", 1):
+                continue
+            target = em.resolve(af, f["target"]) if isinstance(f.get("target"), dict) else None
+            if target is not None and target.type.name == "GameObject":
+                target = next(o for x in target.read_typetree()["m_Component"]
+                              if (o := af.objects.get(x["component"]["m_PathID"])) is not None and o.type.name in ("Transform", "RectTransform"))
+            node = tid if simple or target is None else target.path_id
+            if node not in T or node in keyed or not f.get("useLocalCoordinates" if simple else "useLocalCoordinateSustem", 1):
+                print(f"  rig: turn {T[tid]['name']}: {'keyed by a clip' if node in keyed else 'world space or outside the prefab'}; left out", flush=True)
+                continue
+            if simple:
+                a = np.array([f["rotationAxis"][k] for k in "xyz"], dtype=np.float64)
+                if not np.linalg.norm(a) or not f["speed"]:
+                    continue
+                # (As a looping curve from 0 to 1, a turn per 1 / speed.)
+                turn = {"axis": (a / np.linalg.norm(a)).tolist(), "offset": float(f["minStartingOffset"]), "keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]],
+                        "turns": float(np.sign(f["speed"])), "duration": 1.0 / abs(f["speed"]), "speed": 1.0, "loop": True, "reset": False}
+            else:
+                turn = {"axis": [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]][int(f.get("axis", 1))], "offset": float(f.get("angleOffset", 0.0)),
+                        "keys": [[k["time"], k["value"], k["inSlope"], k["outSlope"]] for k in f["curve"]["m_Curve"]],
+                        "turns": float(f["rotationsPerDuration"]), "duration": float(f["duration"]), "speed": float(f.get("speedMultiplier", 1.0)),
+                        "loop": bool(f.get("loop")), "reset": bool(f.get("resetOnEnable"))}
+            out.append((node, tid, turn))
     return out
 
 
@@ -234,6 +274,7 @@ def write(out, af, T, order, a_tid, by_hash, clips, clip_objs, slots, parts, des
         data.append(block.tobytes())
     if unknown:
         print("  rig: curves of things not exported:", len(unknown), sorted(unknown)[:6], flush=True)
+    keyed = {order[n] for c in table if c for n, what in c["t"] if what == "q"}
     import zstandard
     with open(os.path.join(out, "rig.bin.zst"), "wb") as f:
         f.write(zstandard.ZstdCompressor(level=12, write_checksum=True).compress(b"".join(data)))
@@ -243,6 +284,7 @@ def write(out, af, T, order, a_tid, by_hash, clips, clip_objs, slots, parts, des
            "clips": table, "materials": materials, "params": params, "layers": layers,
            "overlays": {k: at[t] for k, t in overlays(T, af).items()}, "inner": [[at[p["tid"]], len(objs) + i, p["speed"]] for i, p in enumerate(inner)],
            "spin": [[at[t], *a, s] for t, a, s in spins(T, af, order, set(overlays(T, af).values()))],
+           "turns": [{"node": at[t], "host": at[h], **x} for t, h, x in turners(T, af, order, set(overlays(T, af).values()), keyed)],
            "toward": [[at[t], o] for t, o in towards(T, af, order)]}
     with open(os.path.join(out, "rig.json"), "w", encoding="utf-8") as f:
         json.dump(rig, f, separators=(",", ":"))

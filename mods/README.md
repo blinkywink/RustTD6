@@ -25,7 +25,7 @@ not individual local enabled lists.
 
 ## Manifest
 
-`mods/<folder>/mod.json` is strict JSON. `api_version: 1` or `2` (2 adds field names and the entity calls of "Mod API 2" below), unique lowercase `id` (1-64 ASCII
+`mods/<folder>/mod.json` is strict JSON. `api_version: 1`, `2` or `3` (2 adds field names and the entity calls of "Mod API 2" below; 3 adds the `raise` edit), unique lowercase `id` (1-64 ASCII
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
@@ -135,6 +135,9 @@ the pair so players can choose which one to disable.
   edits written after it reach it by its digits (a 5-5-0 includes the middle path's tier 3-5
   upgrades). Not for heroes. Three paths and five tiers stay the limit.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
+- `raise` (`api_version: 3`): `{op,tower,field,to,has?}` lifts a limit in every state of one tower. `field` becomes at
+  least `to` in every object that has `has` (`field` itself when left out), however deep; a higher value stays.
+  Example: `{"op":"raise","tower":"MonkeyVillage","field":"stacks","to":100}` lets Village buffs add up.
   The SDK uses this for reusable projectile templates, e.g.
   `bomb = mod.projectile("bomb", base_tower="BombShooter", damage=10)` and
   `tower.projectile(bomb, pierce=30)`. No runtime script or registry lookup is needed.
@@ -277,17 +280,19 @@ into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it
 
 Four operations for large battles. They work together or alone; each does nothing to a game without it.
 
-- `world`: `{op,scale,lanes?,gap?,strays?,weave?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
+- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
   heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
   at 4 looks like the same map with everything on it a quarter as big. `lanes` (odd, to 9) splits each track
   into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
   road. The player zooms with the mouse wheel over the map and drags it with the right or middle button. Moving map
   parts and events (removables, gates) are left out of a larger world.
   `strays` (0 to 50, with lanes): about that many bloons of a hundred leave the road for a stretch and cut a bend.
+  Blimps, bosses and rocks never leave the road or weave, and no lane ever runs against it.
   `weave` (0 to 40): each lane wanders that far to either side as it goes, so the lanes cross and look like a crowd.
+  `boss_screens` (0 or 1, default 1): 0 leaves out a boss's map-covering effects (drawing only).
   A crowd's `push` `{platoons,size,from,ahead,bosses?}` sends rounds as an army's pushes: each group splits into up to
   `platoons` of `size` or more, from round `from` on the strongest bloon known up to `ahead` rounds later leads them, and
-  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's).
+  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's). It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
 - `crowd`: `{op,count,gap?,moab_gap?,speed?,health?,cash?,endless?,push?}` turns each bloon a round sends into `count` (to 50). Together they pay
   what the one paid; lives are `count` times as many, so a leaked crowd costs the same share. A group is made
   longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class). Bosses stay single.

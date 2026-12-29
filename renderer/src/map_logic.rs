@@ -32,6 +32,15 @@ pub struct LogicDef {
     /// Map props the player taps (map_clicks.rs).
     #[serde(default)]
     pub clicks: Vec<ClickDef>,
+    /// Every prop the player can tap, those of `clicks` too.
+    #[serde(default)]
+    pub props: Vec<ClickHandlerDef>,
+    /// The scene's objects that events switch on and off (map_props.rs).
+    #[serde(default)]
+    pub toggles: Vec<ToggleDef>,
+    /// SetOpenAnimationDuringRound (VERIFIED-DECOMP 58.2 @0x180527540): the Animators whose "RoundIsActive" follows the round.
+    #[serde(default)]
+    pub round_anims: Vec<String>,
     /// MapGizmos (map_gizmos.rs).
     #[serde(default)]
     pub gizmos: Vec<super::map_gizmos::GizmoDef>,
@@ -64,6 +73,54 @@ pub struct ClickHandlerDef {
     /// SetTrigger(trigger) on each Animator under it (map_clicks.rs `anims`, map_motion.rs).
     #[serde(default)]
     pub anim: Option<ClickAnimDef>,
+    #[serde(default, rename = "box")]
+    pub collider: Option<BoxDef>,
+    /// The toggles it is under: tappable while they are all on.
+    #[serde(default)]
+    pub under: Vec<i64>,
+    #[serde(default)]
+    pub fx: Option<TapFxDef>,
+    #[serde(flatten)]
+    pub sound: PlayedDef,
+}
+
+/// The handler's BoxCollider in Unity's world: centre, rotation, half its size.
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct BoxDef {
+    pub center: [f32; 3],
+    pub rot: [f32; 4],
+    pub half: [f32; 3],
+}
+
+/// PlayEffectOnClick's effect and the prop's place.
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct TapFxDef {
+    pub effect: String,
+    pub pos: [f32; 3],
+}
+
+/// The sounds of a tap or an event (audio/map_sounds.json has their names under its id): every clip of a track,
+/// or one of `any`. `same_speed`: PlayInteractableAudio.ignoreFastForward.
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct PlayedDef {
+    #[serde(default)]
+    pub track: Vec<PlayedClip>,
+    #[serde(default)]
+    pub any: Vec<PlayedClip>,
+    #[serde(default)]
+    pub same_speed: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct PlayedClip {}
+
+/// A scene object that events switch: on as a match starts, the map model's parts below it.
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct ToggleDef {
+    pub id: i64,
+    pub on: bool,
+    #[serde(default)]
+    pub parts: Vec<usize>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
@@ -84,7 +141,19 @@ pub struct ClickDef {
     pub steps: Vec<ClickHandlerDef>,
     #[serde(default, rename = "break")]
     pub break_after: f32,
-    /// Untappable until an event's ClickActive turns it on (HYPOTHESIS P-CLICKGATE, see
+    #[serde(default)]
+    pub id: i64,
+    /// A sequence the simulation isn't told about (syncToSimulation off).
+    #[serde(default)]
+    pub local: bool,
+    /// A sequence's sounds: per right step, a tap out of turn at its start, one that breaks it.
+    #[serde(default)]
+    pub step_sounds: Vec<Vec<PlayedClip>>,
+    #[serde(default)]
+    pub regular_sound: Vec<PlayedClip>,
+    #[serde(default)]
+    pub fail_sound: Vec<PlayedClip>,
+    /// Untappable until an event's ClickActive turns it on (VERIFIED-DECOMP P-CLICKGATE, SetToOriginalState @0x181824200, see
     /// `map_click`).
     #[serde(default)]
     pub inactive: bool,
@@ -169,7 +238,7 @@ pub(crate) fn curve_eval(keys: &[[f32; 4]], t: f32) -> f32 {
     }
     let dx = (rhs[0] - lhs[0]).max(0.0001);
     let dy = rhs[1] - lhs[1];
-    // P-CURVEINV (VERIFIED-RECORDING, more_combo/cmb2681: the 59 frames Sanctuary's PlatformLH1 carries a Spike Factory,
+    // P-CURVEINV (VERIFIED-DISASM UnityPlayer.dll of 58.2 @0x18057e2dc, the curve's cached segment: divss once, then its square; more_combo/cmb2681: the 59 frames Sanctuary's PlatformLH1 carries a Spike Factory,
     // every position exact; 1 / (dx x dx) and the division by dx gave 44): 1 / dx once, squared. RRBTD6_NO_CURVEINV.
     let inv = 1.0 / dx;
     let old = env_flag!("RRBTD6_NO_CURVEINV");
@@ -246,6 +315,23 @@ pub struct RemoveableDef {
     pub show: Vec<usize>,
     #[serde(default)]
     pub show_delay: f32,
+    /// RoundRemoveable (Three Mines Around's ore): the rounds it takes after the sale (durationRounds; 0: a plain
+    /// one), what it pays then (cashReward), and where and how long its text shows (display only).
+    #[serde(default)]
+    pub rounds: i32,
+    #[serde(default)]
+    pub reward: i32,
+    #[serde(default)]
+    pub reward_secs: f32,
+    #[serde(default)]
+    pub reward_pos: [f32; 3],
+    /// The scene's inactive objects that are there while it is removed, playing from its start
+    /// (ShowObjectOnRoundRemoveableStarted: the miners).
+    #[serde(default)]
+    pub start_anims: Vec<SoldAnim>,
+    /// CustomMushroomGrottoRemoveable: for sale once no plain removeable is left.
+    #[serde(default)]
+    pub after_others: bool,
 }
 
 /// PlayAnimationOnRemoveableSold (PerformAction VERIFIED-DECOMP @0x181829630, Update @0x181829ad0):
@@ -253,7 +339,7 @@ pub struct RemoveableDef {
 /// quaternion x y z w), its PlayableAnimatorSimple clip played from 0, and deactivated once
 /// `length` seconds have passed.
 #[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
-pub struct SoldAnim { pub path: String, pub pos: [f32; 3], pub rot: [f32; 4], pub length: f32 }
+pub struct SoldAnim { pub path: String, pub pos: [f32; 3], pub rot: [f32; 4], #[serde(default)] pub length: f32 }
 
 /// PlayEffectOnRemoveableSold: the effect (effects/<effect>) at world `pos` / rotation `rot` (Unity
 /// quaternion x y z w; PerformAction @0x181829e60 keeps both) after `delay` seconds. Peninsula's
@@ -307,6 +393,9 @@ pub enum Trigger {
     /// MapItemVsProjectileBehavior circle at `at`; each projectile with the chip tag that enters it
     /// adds 1 to hitCount, and min <= hitCount <= max triggers.
     ProjHit { at: [f32; 2], radius: f32, min: i32, max: i32, tag: String },
+    /// TowerInAreaTrigger.CheckTower (VERIFIED-DECOMP 58.2 @0x1812d0370), as TowerPlaced for a tower that stands in `area`
+    /// (AreaModel.IsPointInside).
+    TowerInArea { area: i64, tower: String, tiers: Vec<i32>, #[serde(default)] mutators: Vec<String> },
     /// EncryptedTrigger (`encrypted_sacrificed` / `encrypted_temple`): areas and graves in the order
     /// primary, military, magic, support.
     Encrypted { areas: [i64; 4], water: i64, middle: i64, graves: [i64; 4] },
@@ -335,7 +424,7 @@ pub struct TargetZoneDef {
 pub enum Action {
     /// EnableGameObjectAction (delay 0) over a tappable prop's GameObject: SetActive(turnOn) at once
     /// (PerformAction / ShowGameObjects, VERIFIED-DECOMP 58.2 @0x181824100 / @0x1818242c0), so the
-    /// prop can be tapped from then (HYPOTHESIS P-CLICKGATE, `map_click`).
+    /// prop can be tapped from then (VERIFIED-DECOMP P-CLICKGATE, SetToOriginalState @0x181824200, `map_click`).
     ClickActive { name: String, active: bool },
     /// DarkDungeonsFireTriggerAction: the statue notes fire `fire` (0 left, 1 right) lit for
     /// `duration` seconds of real time (DarkDungeonsStatue.OnFireActivated @0x1812a4170,
@@ -368,6 +457,33 @@ pub enum Action {
     RegenActive { id: i64, active: bool },
     /// MovingPlatformAction: LogicDef::platforms' `id`.
     MovingPlatform { id: i64 },
+    /// Shown or sounded by the renderer only (map_props.rs), through `LogicState::cues`: EnableGameObjectAction,
+    /// PlayEffectAction, and PlaySoundUnityAction every `every` rounds from `offset`.
+    Show {
+        ids: Vec<i64>,
+        on: bool,
+        #[serde(default)]
+        delay: f32,
+    },
+    Effect {
+        ids: Vec<i64>,
+        #[serde(default)]
+        delay: f32,
+    },
+    Sound {
+        id: i64,
+        #[serde(default)]
+        offset: i32,
+        #[serde(default)]
+        every: i32,
+        #[serde(flatten)]
+        played: PlayedDef,
+    },
+    /// ChangeSimTimeElapsedTriggerAction.PerformAction (VERIFIED-DECOMP 58.2 @0x1812ba570): SimTimeElapsedTrigger.ReduceTime.
+    CutTime { event: i64, frames: u32 },
+    /// ChangeEmitProjectileAction.PerformAction (VERIFIED-DECOMP 58.2 @0x1812ba2b0): the event's EmitProjectileActions
+    /// make this action's newProjectile (game.json map_projectiles "<the Emit's key>:<id>").
+    ChangeEmit { event: i64, id: i64 },
     /// PlayMusicUnityAction: InGameMusicFactory.SwitchNewMusicTrack(id) (`LogicState::music`).
     Music { id: String },
     /// PlayAnimationAction (VERIFIED-DECOMP 58.2): PerformAction (@0x181829480) is the Animator at
@@ -425,6 +541,8 @@ pub enum Action {
 struct RemoveableState {
     active: bool,
     sold: bool,
+    /// RoundRemoveable.isRemoving with its roundsRemaining.
+    removing: Option<i32>,
 }
 
 /// VERIFIED-DECOMP P-TURNRAD2DEG: Tower.RotateTower (58.2 @0x180d13750) adds the angle x SMath.Math.get_Rad2Deg (57.29578), one
@@ -467,6 +585,13 @@ pub struct LogicState {
     /// Every Animator.SetTrigger the map's PlayAnimationActions made, (animator path, label), in
     /// order: the renderer plays the ones it hasn't (map_motion.rs). Nothing in the simulation reads it.
     pub anims: Vec<(String, String)>,
+    /// Every Show, Effect and Sound of the map's events, in order, and whether its event was only caught up at the
+    /// start (GotoPostAction): the renderer plays the ones it hasn't (map_props.rs).
+    pub cues: Vec<(Action, bool)>,
+    /// ChangeSimTimeElapsedTriggerAction: frames taken off an event's (its index) SimTimeElapsedTriggers.
+    time_cut: Vec<(usize, u32)>,
+    /// ChangeEmitProjectileAction: an event's id and the action whose projectile its EmitProjectileActions now make.
+    emit_new: Vec<(i64, i64)>,
     /// Lives leaked since the last step's check (a leak happens while its bloon is borrowed).
     pub lives_lost: f64,
     /// RotateAreaAction per action id: (area, pivot, rotationPerFrame (radians), durationFrames,
@@ -557,7 +682,7 @@ impl LogicState {
     pub fn new(map: &crate::data::MapData, paths: Vec<MapPath>, splitter_ids: Vec<i64>, reversed: bool) -> Self {
         let def = map.logic.clone().unwrap_or_default();
         LogicState {
-            removeables: def.removeables.iter().map(|r| RemoveableState { active: r.active, sold: false }).collect(),
+            removeables: def.removeables.iter().map(|r| RemoveableState { active: r.active && !r.after_others, ..Default::default() }).collect(),
             events_active: def.events.iter().map(|e| e.active).collect(),
             triggered: def.events.iter().map(|e| vec![false; e.triggers.len()]).collect(),
             round_skip: Vec::new(),
@@ -607,6 +732,9 @@ impl LogicState {
             hide_parts: Vec::new(),
             music: None,
             anims: Vec::new(),
+            cues: Vec::new(),
+            time_cut: Vec::new(),
+            emit_new: Vec::new(),
             lives_lost: 0.0,
             def: def.into(),
         }
@@ -735,8 +863,7 @@ impl Game {
     ///   cooldownSpeedScale + (multiplier - 1);
     /// - DamageTypeAreaBuffModel.MutatorTower.Mutate (@0x181106000): every DamageModel's
     ///   immuneBloonProperties & the damage type's mask.
-    /// Not modelled: HeroXpAreaBuff (MutatorTower.Mutate @0x181106be0: HeroModel.xpRatio +
-    /// multiplier - 1; Ancient Portal's hero zone only). STAND-IN: the mutators go in this fixed
+    /// HeroXpAreaBuff is in add_hero_xp (P-AREAXP). STAND-IN: the mutators go in this fixed
     /// order with the tower's other buffs, not by their priority among the tower's mutators.
     pub(crate) fn apply_area_buffs(&self, t: usize, b: &mut Buff) {
         if env_flag!("RRBTD6_NO_AREABUFFS") {
@@ -857,8 +984,57 @@ impl Game {
         hits
     }
 
+    /// VERIFIED-DECOMP P-ROUNDREMOVE: RoundRemoveable.OnRoundEnd (58.2 @0x1812b0ea0, on the OnEarlyRoundEnd event): while it
+    /// is being removed, one round less; at 0 AddSharedCash(cashReward) (not doubled by Double Cash), its "$n" text, the
+    /// sold event and Map.DestroyRemoveable.
+    fn logic_round_removeables(&mut self) {
+        for i in 0..self.logic.removeables.len() {
+            let Some(left) = self.logic.removeables[i].removing.map(|n| n - 1) else { continue };
+            self.logic.removeables[i].removing = Some(left);
+            if left > 0 {
+                continue;
+            }
+            self.logic.removeables[i].removing = None;
+            let (reward, p, secs) = { let d = &self.logic.def.removeables[i]; (d.reward, d.reward_pos, d.reward_secs) };
+            self.earn(reward as f64);
+            self.text_fx.push(([p[0], p[2]], "CashUpThreeMines".into(), format!("${}", crate::tower_xp::format_n0(reward as f64)), secs, p[1]));
+            self.logic_destroy_removeable(i);
+        }
+    }
+
+    /// CustomMushroomGrottoRemoveable.OnRemoveableSold / LoadStartingLight (VERIFIED-DECOMP P-LASTMUSHROOM, 58.2 @0x18128c240 /
+    /// @0x18128bed0): for sale once no removeable but its own kind is left. RRBTD6_NO_LASTMUSHROOM: never.
+    fn logic_last_mushroom(&mut self) {
+        let left = self.logic.def.removeables.iter().zip(self.logic.removeables.iter()).any(|(d, s)| !d.after_others && !s.sold);
+        for i in 0..self.logic.removeables.len() {
+            if self.logic.def.removeables[i].after_others && !env_flag!("RRBTD6_NO_LASTMUSHROOM") {
+                self.logic.removeables[i].active = !left;
+            }
+        }
+    }
+
+    /// The rounds removeable `i` still needs, once bought (RoundRemoveable).
+    pub fn removeable_rounds(&self, i: usize) -> Option<i32> {
+        self.logic.removeables.get(i)?.removing
+    }
+
+    /// Those being removed, with the rounds they still need (a map save's).
+    pub(crate) fn removing_removeables(&self) -> Vec<(usize, i32)> {
+        self.logic.removeables.iter().enumerate().filter_map(|(i, r)| Some((i, r.removing?))).collect()
+    }
+
+    /// A loaded save's removeable `i`, still `left` rounds from gone.
+    pub(crate) fn restore_removing(&mut self, i: usize, left: i32) -> bool {
+        let known = self.logic.def.removeables.get(i).is_some_and(|d| d.rounds > 0) && !self.logic.removeables[i].sold;
+        if known {
+            self.logic.removeables[i].removing = Some(left);
+        }
+        known
+    }
+
     /// AfterRoundTrigger.OnRoundEnd: TriggerCond(1) is the round index that just finished.
     pub(super) fn logic_round_end(&mut self) {
+        self.logic_round_removeables();
         // (Pre-increment here: self.round is the round index that just ended; the Spawner's round is
         // already the next one, 1-based: + 2.)
         let round = self.round as i32 + ar_spawner_offset(2);
@@ -1051,9 +1227,11 @@ impl Game {
         self.logic_releases_process();
         // SimTimeElapsedTrigger.Process (VERIFIED-DECOMP @0x1812cf210): clock - startedCountingAt >= timeFrames.
         let starts = std::mem::take(&mut self.logic.sim_start);
+        let cut = self.logic.time_cut.clone();
+        let cut = |e: usize| cut.iter().filter(|c| c.0 == e).map(|c| c.1).sum::<u32>();
         let since = |e: usize, i: usize| starts.iter().find(|s| s.0 == (e, i)).map_or((0, 0), |s| s.1);
         self.logic_trigger_at(|e, i, t| {
-            matches!(t, Trigger::SimTime { frames, round_time: rt } if { let s = since(e, i); if *rt { round_time.saturating_sub(s.1) } else { play.saturating_sub(s.0) } } >= *frames)
+            matches!(t, Trigger::SimTime { frames, round_time: rt } if { let s = since(e, i); if *rt { round_time.saturating_sub(s.1) } else { play.saturating_sub(s.0) } } >= frames.saturating_sub(cut(e)))
         });
         if self.logic.sim_start.is_empty() {
             self.logic.sim_start = starts;
@@ -1090,7 +1268,7 @@ impl Game {
             return false;
         }
         let key = name.replace(' ', "_");
-        // HYPOTHESIS P-CLICKGATE: a prop only an event's EnableGameObjectAction turns on starts
+        // VERIFIED-DECOMP P-CLICKGATE (SetToOriginalState @0x181824200): a prop only an event's EnableGameObjectAction turns on starts
         // inactive (EnableGameObjectAction.SetToOriginalState @0x181824200 turns a turnOn action's
         // objects off) and can't be tapped (SimRecorder: "# mapitem click DoorClick ... active 0" and
         // "# mapclick_inactive" before Luminous Cove's cave is ready, mapmech_luminouscove_*) until
@@ -2143,8 +2321,16 @@ impl Game {
             self.logic.events_active[e] = false;
         }
         self.logic.triggered[e].iter_mut().for_each(|f| *f = false);
-        for a in actions {
+        let (id, cues) = (self.logic.def.events[e].id, self.logic.cues.len());
+        let new = self.logic.emit_new.iter().find(|x| x.0 == id).map(|x| x.1);
+        for mut a in actions {
+            if let (Action::Emit { proj, .. }, Some(new)) = (&mut a, new) {
+                *proj = format!("{proj}:{new}");
+            }
             self.logic_action(a);
+        }
+        if self.logic.catch_up.as_ref().is_some_and(|c| c.iter().any(|x| x.0 == id)) {
+            self.logic.cues[cues..].iter_mut().for_each(|c| c.1 = true);
         }
     }
 
@@ -2169,7 +2355,20 @@ impl Game {
             });
             if near {
                 self.towers[a].sun_god = true;
+                // (AdoraSunGodTransformation.PlaySound, VERIFIED-DISASM 58.2: her line four seconds on.)
+                let line = self.named_of(a, &["AdoraTransformSound.transformSound"]);
+                self.sound_later(&line, Room::plain("HeroSpeech", 1).spoken(), 4.0);
+                self.sun_god_shown(a);
             }
+        }
+    }
+
+    /// AdoraSunGodTransformation.Transform's looks (@0x18100c3e0): the new model in its upgradeAnimation, effectModel at her place.
+    pub(crate) fn sun_god_shown(&mut self, t: usize) {
+        let Some(look) = self.tier(t).and_then(|tr| tr.sun_god_look.clone()) else { return };
+        self.towers[t].show = Some((format!("@state{}", look.anim), crate::anim::NEW_DISPLAY));
+        if let Some(fx) = look.fx {
+            self.place_fx.push((self.towers[t].pos, fx, 1.0));
         }
     }
 
@@ -2177,14 +2376,27 @@ impl Game {
     /// for tower `t`. RRBTD6_NO_TOWERPLACEDTRIG: none.
     pub(crate) fn logic_tower_placed(&mut self, t: usize) {
         self.adora_sun_god(t);
-        if env_flag!("RRBTD6_NO_TOWERPLACEDTRIG") || !self.logic.def.events.iter().any(|e| e.triggers.iter().any(|x| matches!(x, Trigger::TowerPlaced { .. }))) {
+        let ours = |x: &Trigger| matches!(x, Trigger::TowerPlaced { .. } | Trigger::TowerInArea { .. });
+        if env_flag!("RRBTD6_NO_TOWERPLACEDTRIG") || !self.logic.def.events.iter().any(|e| e.triggers.iter().any(ours)) {
             return;
+        }
+        // P-TOWERINAREA (Lotus Island's middle platform). RRBTD6_NO_TOWERINAREA.
+        let mut standing: Vec<i64> = Vec::new();
+        if !env_flag!("RRBTD6_NO_TOWERINAREA") {
+            let at = self.towers[t].pos;
+            standing.extend(self.logic.def.events.iter().flat_map(|e| &e.triggers).filter_map(|x| match x {
+                Trigger::TowerInArea { area, .. } if self.logic_area_holds(*area, at) => Some(*area),
+                _ => None,
+            }));
         }
         let base = self.tower_defs[self.towers[t].def].0.clone();
         let tiers = self.towers[t].tiers;
         let active = self.logic.events_active.clone();
         self.logic_trigger_at(|e, _, x| {
-            let Trigger::TowerPlaced { tower, tiers: need, mutators, .. } = x else { return false };
+            let (Trigger::TowerPlaced { tower, tiers: need, mutators, .. } | Trigger::TowerInArea { tower, tiers: need, mutators, .. }) = x else { return false };
+            if matches!(x, Trigger::TowerInArea { area, .. } if !standing.contains(area)) {
+                return false;
+            }
             // (CheckTower: the tier loop stops at the shorter list.)
             active[e] && (tower.is_empty() || *tower == base) && mutators.is_empty()
                 && need.iter().zip(tiers.iter()).all(|(n, &h)| h as i32 >= *n)
@@ -2426,6 +2638,11 @@ impl Game {
                 }
             }
             Action::Music { id } => self.logic.music = Some(id),
+            // (PlaySoundUnityAction.UpdateRound, VERIFIED-DECOMP 58.2 @0x18182a700: skipRound.)
+            Action::Sound { offset, every, .. } if self.logic.anim_round >= 0 && (self.logic.anim_round - offset) % every.max(1) != 0 => {}
+            action @ (Action::Show { .. } | Action::Effect { .. } | Action::Sound { .. }) => {
+                self.logic.cues.push((action, false));
+            }
             Action::Anim { id, path, trigger, post } => {
                 // Caught up at the start (like RotateArea's GotoPostAction below): the post label.
                 let ev = self.logic.def.events.iter().find(|e| e.actions.iter().any(|x| matches!(x, Action::Anim { id: i, .. } if *i == id))).map(|e| e.id);
@@ -2605,6 +2822,35 @@ impl Game {
                     f.1 = duration;
                 }
             }
+            Action::ChangeEmit { event, id } => {
+                self.logic.emit_new.retain(|x| x.0 != event);
+                self.logic.emit_new.push((event, id));
+                // (A shot still waiting is made from the model as it is then: the new projectile.)
+                let old: Vec<String> = self.logic.def.events.iter().filter(|e| e.id == event).flat_map(|e| &e.actions)
+                    .filter_map(|a| if let Action::Emit { proj, .. } = a { Some(proj.clone()) } else { None }).collect();
+                for (_, a) in &mut self.logic.emit_at {
+                    let Action::Emit { proj, .. } = a else { continue };
+                    if let Some(o) = old.iter().find(|o| proj == *o || proj.starts_with(&format!("{o}:"))) {
+                        *proj = format!("{o}:{id}");
+                    }
+                }
+            }
+            Action::CutTime { event, frames } => {
+                let Some(e) = self.logic.def.events.iter().position(|ev| ev.id == event) else { return };
+                let before: u32 = self.logic.time_cut.iter().filter(|c| c.0 == e).map(|c| c.1).sum();
+                // ReduceTime (VERIFIED-DECOMP 58.2 @0x1812cf280): one with more than the new time still to go counts from now.
+                for (i, trigger) in self.logic.def.events[e].triggers.iter().enumerate() {
+                    let Trigger::SimTime { frames: time, round_time } = trigger else { continue };
+                    let (time, clock) = (time.saturating_sub(before), (self.steps as u32, self.round_clock as u32));
+                    let now = |c: (u32, u32)| if *round_time { c.1 } else { c.0 };
+                    let since = self.logic.sim_start.iter().find(|s| s.0 == (e, i)).map_or(0, |s| now(s.1));
+                    if time.saturating_sub(frames) < (time + since).saturating_sub(now(clock)) {
+                        self.logic.sim_start.retain(|s| s.0 != (e, i));
+                        self.logic.sim_start.push(((e, i), clock));
+                    }
+                }
+                self.logic.time_cut.push((e, frames));
+            }
             Action::Event { id, active } => {
                 if let Some(e) = self.logic.def.events.iter().position(|ev| ev.id == id) {
                     // MapEvent.SetActive (VERIFIED-DECOMP @0x1812c6500): a change on runs each trigger's
@@ -2713,6 +2959,11 @@ impl Game {
         self.logic.def.removeables.get(i)?.text_key.as_deref()
     }
 
+    /// Whether removeable index `i` can still be selected (RemovablePanel.UpdateText closes over one that is gone).
+    pub fn removeable_there(&self, i: usize) -> bool {
+        self.logic.removeables.get(i).is_none_or(|s| s.active && !s.sold)
+    }
+
     /// What the buy button shows for removeable index `i` (a RegenRemovable past the Removeables):
     /// its cost.
     pub fn removeable_price(&self, i: usize) -> Option<i32> {
@@ -2759,6 +3010,16 @@ impl Game {
         self.logic.removeables.iter().enumerate().filter(|(_, r)| r.sold).map(|(i, _)| i).collect()
     }
 
+    /// A removeable a loaded save had sold (one that takes rounds goes at once, unpaid).
+    pub(crate) fn resell_removeable(&mut self, i: usize) -> bool {
+        if self.logic.def.removeables.get(i).is_none_or(|d| d.rounds == 0) {
+            return self.sell_removeable(i);
+        }
+        let ok = !self.logic.removeables[i].sold;
+        self.logic_destroy_removeable(i);
+        ok
+    }
+
     /// Map.SellRemoveable: false without the cash.
     pub fn sell_removeable(&mut self, i: usize) -> bool {
         let n = self.logic.def.removeables.len();
@@ -2767,11 +3028,20 @@ impl Game {
         }
         let Some(cost) = self.logic.def.removeables.get(i).map(|r| r.cost as f64) else { return false };
         let s = self.logic.removeables[i];
-        if !s.active || s.sold || self.cash < cost {
+        if !s.active || s.sold || s.removing.is_some() || self.cash < cost {
+            return false;
+        }
+        let rounds = self.logic.def.removeables[i].rounds;
+        if rounds > 0 && env_flag!("RRBTD6_NO_ROUNDREMOVE") {
             return false;
         }
         self.cash -= cost;
         self.stats.cash_spent += cost;
+        // Map.SellRemoveable (VERIFIED-DECOMP 58.2 @0x18129e130): a RoundRemoveable begins its removal: no sold event yet.
+        if rounds > 0 {
+            self.logic.removeables[i].removing = Some(rounds);
+            return true;
+        }
         self.logic_destroy_removeable(i);
         true
     }
@@ -2789,6 +3059,7 @@ impl Game {
             }
         }
         self.logic.hide_parts.extend(def.hide);
+        self.logic_last_mushroom();
         self.logic_trigger(|t| matches!(t, Trigger::RemoveableSold { id } if *id == def.id));
     }
 
@@ -2843,6 +3114,7 @@ impl Game {
                     }
                 }
             }
+            self.temples_on_terrain();
             // Map.DestroyArea (VERIFIED-DECOMP @0x180f55750): every tower placed on the area is checked with
             // Map.CanPlace where it stands; one that can't stay is sold (TowerManager.SellTower), the others
             // take the area under them now. HYPOTHESIS P-AREASELL: only sub-towers here (Ezili's Sacrificial
@@ -3088,6 +3360,23 @@ impl Game {
         let at = base + area_insert_index(&self.areas[base..], area.height);
         self.areas.insert(at, area);
         self.logic_rebuild_blockers();
+        self.temples_on_terrain();
+    }
+
+    /// VERIFIED-DECOMP P-TEMPLEZ: KeepTowerZAtTerrainHeight.OnAreasChanged (58.2 @0x181060d90, on Map.OnAreasChanged), a behaviour of the
+    /// ten Super Monkey 4-x-x and 5-x-x models alone: Position.z = Map.GetTerrainHeight there (passing over isInputBlocking areas) as any
+    /// area comes or goes. Recording and pictures vq5_Blastapopoulos: a True Sun God stands and shoots 100 higher while one of the boss's
+    /// rocks covers its middle (1110 to 1800 and three times more). RRBTD6_NO_TEMPLEZ.
+    fn temples_on_terrain(&mut self) {
+        if env_flag!("RRBTD6_NO_TEMPLEZ") {
+            return;
+        }
+        for t in 0..self.towers.len() {
+            if self.towers[t].sub.is_none() && self.towers[t].paragon.is_none() && self.tier(t).is_some_and(|x| x.temple.is_some()) {
+                let z = self.terrain_height(self.towers[t].pos, true);
+                (self.towers[t].z_fixed, self.towers[t].z_area) = (None, Some(z));
+            }
+        }
     }
 
     /// Map.CreateArea -> InsertArea.
@@ -3133,6 +3422,7 @@ impl Game {
         self.areas.insert(at, area);
         self.random_pos_areas_changed();
         self.logic_rebuild_blockers();
+        self.temples_on_terrain();
     }
 
     /// Map.CreateBlockers / DestroyArea: the blockers of the areas on the map now.
@@ -3385,7 +3675,7 @@ mod tests {
     fn game_with(logic: LogicDef, areas: Vec<Area>) -> Game {
         let mut g = super::tests_support::game();
         g.logic = LogicState {
-            removeables: logic.removeables.iter().map(|r| RemoveableState { active: r.active, sold: false }).collect(),
+            removeables: logic.removeables.iter().map(|r| RemoveableState { active: r.active && !r.after_others, ..Default::default() }).collect(),
             events_active: logic.events.iter().map(|e| e.active).collect(),
             triggered: logic.events.iter().map(|e| vec![false; e.triggers.len()]).collect(),
             regen_active: logic.regens.iter().map(|r| (r.id, r.active)).collect(),
@@ -3404,7 +3694,7 @@ mod tests {
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
         let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![], ..Default::default() };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0), area(11, 1.0)]);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
         g.cash = 499.0;
         assert!(!g.sell_removeable(0), "not enough cash");
@@ -3420,12 +3710,45 @@ mod tests {
 
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn an_ore_vein_pays_after_its_rounds() {
+        let mut g = game_with(LogicDef { removeables: vec![RemoveableDef { id: 7, cost: 435, active: true, rounds: 3, reward: 870, hide: vec![4], ..Default::default() }], ..Default::default() }, vec![]);
+        g.cash = 1000.0;
+        assert!(g.sell_removeable(0));
+        assert_eq!((g.cash, g.removeable_rounds(0), g.logic.hide_parts.len()), (565.0, Some(3), 0));
+        assert!(!g.sell_removeable(0), "it is being mined already");
+        assert_eq!(g.removing_removeables(), vec![(0, 3)]);
+        g.logic_round_end();
+        g.logic_round_end();
+        assert_eq!((g.cash, g.removeable_rounds(0)), (565.0, Some(1)));
+        // (As a loaded save has it.)
+        let mut g = game_with(LogicDef { removeables: vec![RemoveableDef { id: 7, cost: 435, active: true, rounds: 3, reward: 870, hide: vec![4], ..Default::default() }], ..Default::default() }, vec![]);
+        g.cash = 565.0;
+        assert!(g.restore_removing(0, 1));
+        g.logic_round_end();
+        assert_eq!((g.cash, g.removeable_rounds(0), g.logic.hide_parts.clone()), (1435.0, None, vec![4]));
+        assert!(!g.removeable_there(0) && g.sold_removeables() == vec![0]);
+        g.logic_round_end();
+        assert_eq!(g.cash, 1435.0, "once");
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn the_last_mushroom_waits_for_the_others() {
+        let one = |id, after_others| RemoveableDef { id, cost: 250, active: true, after_others, ..Default::default() };
+        let mut g = game_with(LogicDef { removeables: vec![one(1, false), one(2, false), one(3, true)], ..Default::default() }, vec![]);
+        g.cash = 1e9;
+        assert!(!g.sell_removeable(2) && g.sell_removeable(0) && !g.sell_removeable(2) && g.sell_removeable(1));
+        assert!(g.sell_removeable(2) && !g.sell_removeable(2));
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_play_music_action_switches_the_map_music_when_its_event_fires() {
         // Skull Peak: selling the volcano's removeable erupts it, and its PlayMusicUnityAction
         // switches the music (SwitchNewMusicTrack).
         let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![], ..Default::default() };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Music { id: "MusicTribesJaloonMix".into() }] };
-        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0)]);
         assert_eq!(g.logic.music, None);
         g.cash = 10.0;
         assert!(g.sell_removeable(0));
@@ -3439,7 +3762,7 @@ mod tests {
     fn after_round_fires_at_the_end_of_that_round_index() {
         let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![], ..Default::default() };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0)]);
         g.round = 36;
         g.logic_round_end();
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
@@ -3455,7 +3778,7 @@ mod tests {
     fn missed_after_round_fires_once_at_a_later_start() {
         let mk = |missed| EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 18, nth: 0, primes: false, missed }], actions: vec![Action::Area { ids: vec![10], create: false }] };
         for missed in [false, true] {
-            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
+            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0)]);
             g.round = 40;
             g.logic_start();
             assert_eq!(g.areas.iter().any(|a| a.id == 10), !missed, "missed {missed}");
@@ -3600,7 +3923,7 @@ mod tests {
     fn start_round_and_lives_triggers_fire_at_their_moment() {
         let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![], ..Default::default() };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.round = 3;
         g.logic_round_start(0);
@@ -3609,7 +3932,7 @@ mod tests {
         g.logic_round_start(0);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
 
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.lives = 60.0;
         g.logic_lives_lost(10.0, 100.0);
@@ -3632,7 +3955,7 @@ mod tests {
         let lid = area(10, 45.0);
         let off = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::StartMap], actions: vec![Action::AreaActive { id: 10, active: false }] };
         let on = EventDef { id: 3, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 6, nth: 10, primes: false, missed: false }], actions: vec![Action::AreaActive { id: 10, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![lid, water]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![lid, water]);
         assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(10));
         assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
         g.logic_start();
@@ -3651,7 +3974,7 @@ mod tests {
         // Polyphemus's eye lid: 0 + 500 at rounds 16, 26, 36 (<= GetCurrentRound + 1 = 40).
         let lid = RegenDef { id: 1, name: "Lid".into(), active: true, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
         let ev = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::RegenRemoved { id: 1 }], actions: vec![Action::AreaActive { id: 11, active: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0), area(11, 1.0)]);
         g.round = 39;
         assert_eq!(g.regen_cost(0), Some(1500.0));
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
@@ -3695,7 +4018,7 @@ mod tests {
     fn gated_click_opens_with_click_active() {
         let ready = EventDef { id: 1, once: true, all: false, active: true, triggers: vec![Trigger::Click { name: "Debris1".into(), cd: 0 }], actions: vec![Action::ClickActive { name: "DoorClick".into(), active: true }] };
         let door = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::Click { name: "DoorClick".into(), cd: 0 }], actions: vec![Action::Area { ids: vec![10], create: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ready, door], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ready, door], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0)]);
         g.logic.clicks_off = vec!["DoorClick".into()];
         assert!(!g.map_click("DoorClick"), "inactive at the start");
         assert!(g.areas.iter().any(|a| a.id == 10));
@@ -3711,7 +4034,7 @@ mod tests {
         // turned on by the click counts its 60 s from then (SimTimeElapsedTrigger.Init).
         let click = EventDef { id: 1, once: false, all: false, active: true, triggers: vec![Trigger::Click { name: "Fire Left".into(), cd: 3600 }], actions: vec![Action::Event { id: 2, active: true }] };
         let cool = EventDef { id: 2, once: false, all: false, active: false, triggers: vec![Trigger::SimTime { frames: 3600, round_time: true }], actions: vec![Action::AreaActive { id: 10, active: false }, Action::Event { id: 2, active: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![click, cool], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![click, cool], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0)]);
         g.round_clock = 300;
         assert!(g.map_click("Fire_Left"), "first click, any time");
         g.round_clock = 1000;
@@ -3722,6 +4045,33 @@ mod tests {
         assert!(!g.areas.iter().any(|a| a.id == 10));
         g.round_clock = 3900;
         assert!(g.map_click("Fire Left"));
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_tower_on_the_platform_cuts_a_cooldown() {
+        // Lotus Island: a 5-x-x Super Monkey on the platform takes 60 s off the trees' cooldowns.
+        let d = super::tests_support::game().tower_defs.iter().position(|x| x.0 == "DartMonkey").unwrap();
+        for (inside, tier, cut) in [(true, 3, true), (true, 2, false), (false, 3, false)] {
+            let stand = EventDef { id: 1, once: true, all: false, active: true,
+                triggers: vec![Trigger::TowerInArea { area: 10, tower: "DartMonkey".into(), tiers: vec![3, 0, 0], mutators: vec![] }],
+                actions: vec![Action::CutTime { event: 2, frames: 3600 }] };
+            let cool = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::SimTime { frames: 7200, round_time: true }], actions: vec![] };
+            // (Placed on the test map as it is; then these events are its map's.)
+            let mut g = super::tests_support::game();
+            let t = super::tests_support::place_near(&mut g, d, 300.0);
+            g.logic = game_with(LogicDef { events: vec![stand, cool], ..Default::default() }, vec![]).logic;
+            let p = g.towers[t].pos;
+            let q = if inside { p } else { [p[0] + 100.0, p[1]] };
+            let square = vec![[q[0] - 5.0, q[1] - 5.0], [q[0] + 5.0, q[1] - 5.0], [q[0] + 5.0, q[1] + 5.0], [q[0] - 5.0, q[1] + 5.0]];
+            g.logic.pool = vec![Area { points: square, ..area(10, 0.0) }].into();
+            g.towers[t].tiers = [tier, 0, 0];
+            g.round_clock = 1000;
+            g.logic_tower_placed(t);
+            assert_eq!(!g.logic.time_cut.is_empty(), cut, "inside {inside}, tier {tier}");
+            // 6200 frames to go is more than the new 3600: they count from now.
+            assert_eq!(g.logic.sim_start.iter().any(|s| s.0 == (1, 0) && s.1.1 == 1000), cut);
+        }
     }
 
     #[test]

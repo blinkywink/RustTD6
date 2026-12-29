@@ -19,7 +19,13 @@ is stopped and retried. If it still can't finish, the window says what happened 
 (no BTD6, disk space, memory, network, antivirus, an unsupported BTD6 build) with Try again, Open setup
 log and, when BTD6 wasn't found, Find BTD6 myself. Closing the window mid-setup asks first; finished
 stages are kept for next time. An update that needs new game data asks "Update now" or "Play now,
-update later". `--unattended` (tests) turns off the window, retries and questions.
+update later". An update waits until the game is closed. `--unattended` (tests) turns off the window, retries and questions.
+
+What happens in each case (no space, asleep, BTD6 updating, antivirus...): `docs/dev/SETUP_CASES.md`.
+
+`--btd6 "<folder>"` names the BTD6 folder without the folder chooser. `--uninstall` removes RustTD6 on every
+system, offering a backup first (Linux: "Uninstall RustTD6" on the app's menu; a Mac:
+`open -a RustTD6 --args --uninstall`).
 
 # Launcher updates
 

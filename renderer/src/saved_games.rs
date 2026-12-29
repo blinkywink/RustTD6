@@ -106,6 +106,9 @@ pub struct TowerSave {
     pub damage: u64,
     pub cash_earned: f64,
     pub pops: u64,
+    /// Its named monkey's counters so far (the game's saved analytics).
+    #[serde(default)]
+    pub counts: crate::game::TowerCounts,
     pub lives_gained: f64,
     /// heroXpInCurrentLevel.
     pub hero_xp: f32,
@@ -119,6 +122,9 @@ pub struct TowerSave {
     pub point: Option<[f32; 2]>,
     #[serde(default)]
     pub camo_prio: bool,
+    /// (TargetDesperado's second flag; saves from before it have it off.)
+    #[serde(default)]
+    pub marked_prio: bool,
     #[serde(default)]
     pub left_hand: bool,
     #[serde(default)]
@@ -130,6 +136,15 @@ pub struct TowerSave {
     /// SwapProjectile's isProjectileBActive (Rosalia).
     #[serde(default)]
     pub weapon_b: bool,
+    /// ToggeableAbilityBehavior's toggled, flipped (Sniper 0-4-0+: Ammo Swap on).
+    #[serde(default)]
+    pub ability_swap: bool,
+    /// Ability's stored charges (Pro Powers).
+    #[serde(default)]
+    pub ability_charges: i32,
+    /// RosaliaMovement's metaData: where she is, pursuit, a jump under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rosalia: Option<crate::game::RosaliaSave>,
     /// MutatorSaveDataModel (towerId, framesLeft): the tower's timed mutators (id, kind, value,
     /// frames left); their effects are read from this list, so restoring it restores them.
     #[serde(default)]
@@ -149,6 +164,11 @@ pub struct TowerSave {
     pub tech_manual: bool,
     #[serde(default)]
     pub tech_spawn: Option<[f32; 2]>,
+    /// A Tech Bot's linked towers and its Ambush Tech spot (P-SAVETECHLINKS).
+    #[serde(default)]
+    pub tech_links: Vec<u64>,
+    #[serde(default)]
+    pub tech_ambush: Option<[f32; 2]>,
     /// rotation (Tower.SetSaveData puts it back: @0x180d14270, TowerSaveDataModel+0x5c): the
     /// game-frame rotation emissions start from, and the body's aim.
     #[serde(default)]
@@ -249,9 +269,12 @@ pub struct Save {
     /// The RustTD6 version that wrote it (empty: a format 1 save, from before versions were kept).
     #[serde(default)]
     pub version: String,
-    /// The game data and Monkey Knowledge the save was made with (`fingerprint`); other ones are
-    /// refused (`same_game`). Empty: a format 1 save, whose fingerprint can't be checked any more.
+    /// Of the Monkey Knowledge it was made with (`fingerprint`): read by RustTD6 versions before `knowledge` only.
     pub fingerprint: String,
+    /// MapSaveDataModel.activeKnowledge: the Monkey Knowledge the match is played with, whatever the profile's is
+    /// now. None (saves before 2026-12-28): the profile's, as the game does for a save without it.
+    #[serde(default)]
+    pub knowledge: Option<Vec<String>>,
     /// Map directory key (mapName), the game.json mode, and BTD6's mapDifficulty / modeName.
     pub map: String,
     pub mode: String,
@@ -278,12 +301,18 @@ pub struct Save {
     pub cash: f64,
     /// loans (the IMF Loan's debt).
     pub debt: f64,
+    /// Each loan with its tower and rate (older saves: only `debt`).
+    #[serde(default)]
+    pub loans: Vec<rrbtd6_coop::economy::Loan>,
     pub freeplay: bool,
     pub freeplay_seed: i32,
     pub towers: Vec<TowerSave>,
     /// The map's sold removeables (activeRemoveablesByName: the ones left), by index.
     #[serde(default)]
     pub removeables_sold: Vec<usize>,
+    /// Those being removed over some rounds (RoundRemoveable's save data), with the rounds left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removeables_removing: Vec<(usize, i32)>,
     /// The bloons on screen (rounds sent early), in order.
     #[serde(default)]
     pub bloons: Vec<BloonSave>,
@@ -332,6 +361,8 @@ pub struct Meta {
     pub mode: String,
     pub hero: Option<String>,
     pub fingerprint: String,
+    /// The items this match is played with, sorted.
+    pub knowledge: Vec<String>,
     pub mods: ModSetup,
     pub mod_history: Vec<(usize, ModSetup)>,
     /// A Custom match or a boss event's game: its setup, saved in its own slot.
@@ -471,6 +502,7 @@ pub fn after_step(root: &Path, meta: &Meta, g: &Game, round_before: usize, over_
     // (A match on stand-in map data never replaces the save made on the real map.)
     if g.round != round_before && saves_now_as(g, meta.custom.is_some()) && !MAP_BROKEN.load(std::sync::atomic::Ordering::Relaxed) {
         let mut s = snapshot(g, &meta.map, &meta.mode, meta.hero.as_deref(), &meta.fingerprint);
+        s.knowledge = Some(meta.knowledge.clone());
         s.mods = meta.mods.clone();
         s.mod_history = meta.mod_history.clone();
         s.custom = meta.custom.clone();
@@ -549,17 +581,22 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 damage: t.damage,
                 cash_earned: t.cash_earned,
                 pops: t.pops,
+                counts: crate::game::TowerCounts { credit: 0, ..g.tower_counts.get(&t.id).copied().unwrap_or_default() },
                 lives_gained: t.lives_gained,
                 hero_xp: t.xp,
                 cooldowns,
                 bank: meta_float(t.bank),
                 point: t.point.map(meta_point),
                 camo_prio: t.camo_prio,
+                marked_prio: t.marked_prio,
                 left_hand: t.flip,
                 left_target: crate::coop_game::target_code(t.left_target),
                 submerged: t.submerged,
                 focus: t.focus,
                 weapon_b: t.weapon_b,
+                ability_swap: t.ability_swap,
+                ability_charges: t.ability_charges,
+                rosalia: g.rosalia_save(ti),
                 mutators: t.timed_muts.clone(),
                 patrol: t.patrol_set.then_some(t.patrol.map(meta_point)),
                 // (SetSaveMetaData, VERIFIED-DECOMP 58.2 @0x181162f00: AddSavedTower only with a point.)
@@ -568,6 +605,8 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 regrow_link: t.regrow_link,
                 tech_manual: t.tech_manual,
                 tech_spawn: t.tech_spawn,
+                tech_links: g.tech_links.iter().find(|l| l.0 == t.id).map_or(Vec::new(), |l| l.1.clone()),
+                tech_ambush: g.tech_links.iter().find(|l| l.0 == t.id).and_then(|l| l.2).map(meta_point),
                 rotation: if turns_by_pointer(g, ti) { t.game_rot.map(meta_float) } else { t.game_rot },
                 gun_rots: t.aim_rots.iter().map(|r| meta_float(r.0)).collect(),
                 aim: t.aim,
@@ -585,6 +624,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         format: FORMAT,
         version: env!("RRBTD6_VERSION").into(),
         fingerprint: fingerprint.into(),
+        knowledge: None,
         map: map.into(),
         mode: mode.into(),
         map_difficulty,
@@ -599,10 +639,12 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         extra_shield: g.extra_shield,
         cash: g.cash,
         debt: g.debt,
+        loans: g.loans.clone(),
         freeplay: g.freeplay,
         freeplay_seed: g.freeplay_seed,
         towers,
         removeables_sold: g.sold_removeables(),
+        removeables_removing: g.removing_removeables(),
         next_id: g.next_id,
         corvus: g.corvus_save(),
         geraldo: g.geraldo_save(),
@@ -613,7 +655,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         round_time: g.round_clock,
         cash_spent: g.stats.cash_spent,
         tiers_used: g.stats.tiers_used,
-        boss: g.boss_save(&g.bloons.iter().filter(|b| g.bloon_name(b.kind).is_some()).map(|b| b.id).collect::<Vec<_>>()).filter(|_| std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none()),
+        boss: g.boss_save(&g.bloons.iter().filter(|b| !g.diamond_segment(b.id) && g.bloon_name(b.kind).is_some()).map(|b| b.id).collect::<Vec<_>>()).filter(|_| std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none()),
         subs: g
             .towers
             .iter()
@@ -662,6 +704,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .bloons
             .iter()
             .filter(|_| g.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some())
+            .filter(|b| !g.diamond_segment(b.id))
             .filter_map(|b| {
                 Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) })
             })
@@ -701,7 +744,12 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     g.cash = 1e12;
     // The removeables bought before (their areas free for the towers on them).
     for &i in &s.removeables_sold {
-        if !g.sell_removeable(i) {
+        if !g.resell_removeable(i) {
+            return Err(format!("removeable {i} can't be removed again"));
+        }
+    }
+    for &(i, left) in &s.removeables_removing {
+        if !g.restore_removing(i, left) {
             return Err(format!("removeable {i} can't be removed again"));
         }
     }
@@ -727,6 +775,10 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         // A hero: its level through the level-up path (Game::add_hero_xp with exactly the XP the
         // levels cost; the level-ups' unlocks, abilities and pets as in play), then its XP.
         if let Some(h) = g.hero_def(def).cloned() {
+            // (Empowered Heroes and Fast Track lift the first hero placed: a later one, saved below that, starts from level 1.)
+            if g.towers[i].tiers[0] > t.tiers[0] {
+                g.towers[i].tiers = [1, 0, 0];
+            }
             let need: f32 = h.levels.iter().filter(|l| l.level > g.towers[i].tiers[0] && l.level <= t.tiers[0]).map(|l| l.xp).sum();
             if need > 0.0 {
                 let rate = g.towers[i].mod_xp_rate;
@@ -747,6 +799,16 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 }
             }
         }
+        // (What it brought along, Etienne's drones, goes: the save has its own below. With another id than the saved one they stayed, of
+        // no tower that is there: a drone more after each Continue. Hunt seeds 2006 and 2018. A save without sub-towers: they're its.)
+        let made = g.towers[i].id;
+        if s.subs.is_empty() || std::env::var_os("RRBTD6_NO_SAVESUBS").is_some() {
+            for sub in g.towers.iter_mut().filter_map(|x| x.sub.as_mut()).filter(|x| x.parent == made) {
+                sub.parent = t.id;
+            }
+        } else {
+            g.towers.retain(|x| x.sub.as_ref().is_none_or(|b| b.parent != made));
+        }
         g.towers[i].id = t.id;
         // P-SAVEPARAGON. RRBTD6_NO_SAVEPARAGON: the tier 5 it was.
         if let Some(p) = t.paragon.as_ref().filter(|_| std::env::var_os("RRBTD6_NO_SAVEPARAGON").is_none()) {
@@ -759,17 +821,21 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.damage = t.damage;
         x.cash_earned = t.cash_earned;
         x.pops = t.pops;
+        if t.counts != Default::default() {
+            g.tower_counts.insert(x.id, t.counts);
+        }
         x.lives_gained = t.lives_gained;
         x.xp = t.hero_xp;
         if let Some(m) = crate::coop_game::target_from_code(t.target) {
             x.target = m;
         }
-        for (name, cd) in &t.cooldowns {
-            x.ability_cd.insert(name.clone(), *cd);
-        }
+        // (Ability.GetSaveMetaData, VERIFIED-DECOMP 58.2 @0x181125f50, writes every ability's cooldownTimeRemaining, 0 too; SetSaveMetaData
+        // @0x181127d80 sets it. Ours has no entry for a ready one: no new tower's start cooldown then.)
+        x.ability_cd = t.cooldowns.iter().cloned().collect();
         x.bank = t.bank;
         x.point = t.point;
         x.camo_prio = t.camo_prio;
+        x.marked_prio = t.marked_prio;
         x.flip = t.left_hand;
         if let Some(m) = crate::coop_game::target_from_code(t.left_target) {
             x.left_target = m;
@@ -802,7 +868,18 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.regrow_link = t.regrow_link;
         x.tech_manual = t.tech_manual;
         x.weapon_b = t.weapon_b;
+        (x.ability_swap, x.ability_charges) = (t.ability_swap, t.ability_charges);
         x.tech_spawn = t.tech_spawn;
+        // VERIFIED-DECOMP P-SAVETECHLINKS: TechBotLink.GetSaveMetaData / LateSetSaveMetaData (58.2 @0x181195d50, @0x181196870) and
+        // AmbushTech's (@0x181146990, @0x181146e20) keep the links and the zone. RRBTD6_NO_SAVETECHLINKS: lost on load.
+        if (!t.tech_links.is_empty() || t.tech_ambush.is_some()) && std::env::var_os("RRBTD6_NO_SAVETECHLINKS").is_none() {
+            let id = x.id;
+            // (LateSetSaveMetaData goes through the towers in order.)
+            let mut links = t.tech_links.clone();
+            links.sort_unstable();
+            g.tech_links.push((id, links, t.tech_ambush));
+        }
+        let x = &mut g.towers[i];
         // P-SAVEROTATION. RRBTD6_NO_SAVEROTATION: the new tower's own.
         if std::env::var_os("RRBTD6_NO_SAVEROTATION").is_none() {
             x.game_rot = t.rotation;
@@ -817,6 +894,9 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         let x = &mut g.towers[i];
         if x.focus != t.focus {
             g.toggle_stance(i);
+        }
+        if let Some(r) = &t.rosalia {
+            g.rosalia_restore(i, r);
         }
         // RRBTD6_NO_SAVEHOVER: the hover starts again from the tower's spot.
         if let Some((p, heading, speed, cd)) = t.hover
@@ -866,9 +946,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             x.damage = u.damage;
             x.cash_earned = u.cash_earned;
             x.pops = u.pops;
-            for (name, cd) in &u.cooldowns {
-                x.ability_cd.insert(name.clone(), *cd);
-            }
+            x.ability_cd = u.cooldowns.iter().cloned().collect();
             if let Some(sb) = x.sub.as_mut() {
                 sb.frames_left = u.frames_left;
                 sb.age = u.age;
@@ -952,6 +1030,12 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     g.extra_shield = s.extra_shield;
     g.cash = s.cash;
     g.debt = s.debt;
+    g.loans = s.loans.clone();
+    // (An older save: one loan at the IMF Loan's rate.)
+    if g.loans.is_empty() && s.debt > 0.0 {
+        g.add_loan(0, s.debt, 0.5);
+    }
+    g.debt = rrbtd6_coop::economy::owed(&g.loans, 0);
     g.freeplay = s.freeplay;
     g.round_active = false;
     g.block_auto = true;
@@ -1067,11 +1151,6 @@ pub fn upgrade(mut value: serde_json::Value) -> Result<serde_json::Value, Unread
     object.insert("format".into(), FORMAT.into());
     Ok(value)
 }
-/// Whether the save was made with this game data and Monkey Knowledge (`fingerprint` now). A
-/// converted format 1 save has no fingerprint left to compare, and counts as the same.
-pub fn same_game(save: &Save, fingerprint: &str) -> bool {
-    save.fingerprint.is_empty() || save.fingerprint == fingerprint
-}
 /// The Custom match's save (its slot holds only saves that carry a setup).
 #[cfg(test)]
 pub fn load_custom(root: &Path) -> Option<Save> {
@@ -1110,8 +1189,8 @@ pub fn remove(root: &Path, map: &str) {
     set_summary(map, None);
 }
 
-/// What must match for a save to load: the profile's Monkey Knowledge. Not the game data or the
-/// RustTD6 version (BTD6 keeps its saves across updates, and `restore` refuses a tower or bloon the
+/// The Monkey Knowledge's fingerprint: an older RustTD6 loads a save only where its own is the same. This one goes by
+/// `Save::knowledge`. The game data or the RustTD6 version don't have to match (BTD6 keeps its saves across updates, and `restore` refuses a tower or bloon the
 /// data no longer has), and the mods are the player's choice, `mod_choice`.
 pub fn fingerprint(knowledge: &[String]) -> String {
     let mut k = knowledge.to_vec();
@@ -1396,6 +1475,56 @@ mod tests {
         }
     }
 
+    /// A ready ability is ready after Continue, and a sentry from before its Engineer's upgrade comes back.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn ready_abilities_and_an_older_tiers_sentries_come_back() {
+        let mut g = fresh();
+        let def = |g: &Game, id: &str| g.tower_defs.iter().position(|x| x.0 == id).unwrap();
+        let (sauda, engineer) = (def(&g, "Sauda"), def(&g, "EngineerMonkey"));
+        let t = tests_support::place_near(&mut g, sauda, 300.0);
+        g.towers[t].tiers = [3, 0, 0];
+        g.towers[t].ability_cd.clear();
+        let hero = g.towers[t].id;
+        let t = tests_support::place_near(&mut g, engineer, 180.0);
+        g.towers[t].tiers = [2, 0, 0];
+        let (id, pos) = (g.towers[t].id, g.towers[t].pos);
+        let spec = g.tier(t).unwrap().attacks.iter().flat_map(|a| &a.weapons).flat_map(|w| w.projectile.create_tower.iter()).next().cloned().expect("his sentry");
+        g.spawn_sub(spec, [pos[0] + 12.0, pos[1]], id, false);
+        let t = g.towers.iter().position(|x| x.id == id).unwrap();
+        g.towers[t].tiers = [3, 0, 0];
+        let s = snapshot(&g, "test", "Medium", None, "fp");
+        assert!(s.towers.iter().find(|x| x.id == hero).unwrap().cooldowns.is_empty() && s.subs.len() == 1);
+        let mut back = fresh();
+        restore(&mut back, &through_the_file(&s)).unwrap();
+        let sauda = back.towers.iter().find(|x| x.id == hero).unwrap();
+        assert!(sauda.ability_cd.values().all(|&cd| cd <= 0.0), "{:?}", sauda.ability_cd);
+        assert_eq!(back.towers.iter().filter(|x| x.sub.as_ref().is_some_and(|b| b.parent == id)).count(), 1);
+    }
+
+    /// Etienne placed after another tower was sold: his id is another one than the load's first, and he comes back with one drone.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn etienne_comes_back_with_one_drone() {
+        for sold in [0, 1, 3] {
+            let mut g = fresh();
+            let (dart, etienne) = (g.tower_defs.iter().position(|x| x.0 == "DartMonkey").unwrap(), g.tower_defs.iter().position(|x| x.0 == "Etienne").unwrap());
+            for _ in 0..sold {
+                let t = crate::game::tests_support::place_near(&mut g, dart, 300.0);
+                g.sell(t);
+            }
+            crate::game::tests_support::place_near(&mut g, etienne, 300.0);
+            for _ in 0..30 {
+                g.step();
+            }
+            let drones = |g: &Game| g.towers.iter().filter_map(|t| t.sub.as_ref().map(|s| (t.id, s.parent))).collect::<Vec<_>>();
+            assert_eq!(drones(&g).len(), 1);
+            let mut back = fresh();
+            restore(&mut back, &through_the_file(&snapshot(&g, "test", "Medium", None, "fp"))).unwrap();
+            assert_eq!(drones(&back), drones(&g), "{sold} sold before");
+        }
+    }
+
     /// What a load sets from the match's clock is right at any clock: the same save with the match 100000 frames older plays
     /// on the same, frame by frame.
     #[test]
@@ -1617,6 +1746,7 @@ mod tests {
         g.towers[1].ultra = (4, 0.96, 1.015);
         g.towers[0].mopolis_done = true;
         g.towers[0].mopolis_cash = Some(37.5);
+        g.towers[0].marked_prio = true;
         let mut shop = g.geraldo_save();
         assert!(!shop.is_empty(), "Geraldo stocked his shop");
         shop[0].stock[0].0 = 0;
@@ -1630,6 +1760,7 @@ mod tests {
         assert_eq!(back.towers[1].items, vec![(0, 3)]);
         assert_eq!(back.towers[1].ultra, (4, 0.96, 1.015));
         assert_eq!((back.towers[0].mopolis_done, back.towers[0].mopolis_cash), (true, Some(37.5)));
+        assert!(back.towers[0].marked_prio && !back.towers[1].marked_prio);
         let tier = |g: &Game| g.towers[0].temple.as_ref().map(|(_, t)| (t.attacks.len(), t.supports.len(), t.range));
         assert_eq!(tier(&back), tier(&g));
     }
@@ -1646,13 +1777,14 @@ mod tests {
     fn a_format_1_save_is_converted_and_keeps_everything() {
         let s = parse(FORMAT_1_SAVE.as_bytes()).expect("an older save loads");
         assert_eq!((s.format, s.version.as_str(), s.fingerprint.as_str()), (FORMAT, "", ""));
-        assert!(same_game(&s, &fingerprint(&["x".into()])), "an older save isn't refused for the game data or build it was made with");
+        assert_eq!(s.knowledge, None, "an older save plays with the profile's Knowledge");
         assert_eq!((s.map.as_str(), s.mode.as_str(), s.hero.as_deref(), s.round), ("MonkeyMeadow", "Medium", Some("Quincy"), 12));
         assert_eq!((s.health, s.cash), (150.0, 845.5));
         assert_eq!(s.mods.mods, vec!["mod-a".to_owned()]);
         let t = &s.towers[0];
         assert_eq!((t.kind.as_str(), t.tiers, t.position, t.worth), ("DartMonkey", [2, 0, 3], [120.0, 88.5], 615.0));
         assert_eq!(t.cooldowns, vec![("Ability".to_owned(), 4.5)]);
+        assert!(!t.marked_prio, "the bounty hunter toggle came later: off");
         assert_eq!((s.removeables_sold.clone(), s.bloons[0].model.as_str()), (vec![1], "Red"));
         // Written back, it is a current save.
         let again = parse(&serde_json::to_vec(&s).unwrap()).unwrap();
@@ -1667,12 +1799,13 @@ mod tests {
         assert_eq!(a, fingerprint(&["a".into(), "b".into()]));
         assert_ne!(a, fingerprint(&["a".into()]));
         let mut s = plain_save("x");
-        s.fingerprint = a.clone();
+        s.fingerprint = a;
         // A format 2 save's fingerprint (it hashed the game data) is dropped as it loads.
         s.format = 2;
         assert_eq!(parse(&serde_json::to_vec(&s).unwrap()).unwrap().fingerprint, "");
         s.format = FORMAT;
-        assert!(same_game(&s, &a) && !same_game(&s, "other"));
+        s.knowledge = Some(vec!["a".into(), "b".into()]);
+        assert_eq!(parse(&serde_json::to_vec(&s).unwrap()).unwrap().knowledge, s.knowledge);
     }
 
     #[test]

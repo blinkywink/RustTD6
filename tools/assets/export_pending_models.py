@@ -82,7 +82,8 @@ EFFECT_FIELDS = {
 
 
 # Prefabs wanted as models that are really sprite effects (no mesh): also exported as effects/<name>.
-WRATH_DISPLAYS = [f"RootOfAllNatureWrathLvl{i}" for i in range(1, 6)]
+# A paragon's whole look while an ability is on, one per display level (Druid: Primordial Wrath; Wizard: Arcane Metamorphosis).
+MORPH_DISPLAYS = [f"{n}Lvl{i}" for n in ("RootOfAllNatureWrath", "WingsMagusPerfectus") for i in range(1, 6)]
 SPRITE_EFFECTS = {"BeastLineMarkerIn", "BeastLineMarkerOut", "PatrolPointMarker", "PatrolPointLineMarker", "PatrolPointLineMarkerGreen", "PatrolPointLineMarkerRed"}
 
 
@@ -150,9 +151,9 @@ def main():
     only = [n for n in only.split(",") if n]
     for n in only:
         wanted[n] = ("extra", set())
-    # The Druid Paragon's look while Primordial Wrath is on (PrimordialWrathModel.displayDegreePaths, one per display level):
+    # PrimordialWrathModel's and ArcaneMetamorphosisModel's displayDegreePaths:
     # mesh prefabs reached only through AssetPathModel, which is otherwise an effect field.
-    for n in WRATH_DISPLAYS:
+    for n in MORPH_DISPLAYS:
         if not (L / "models/extra" / n / "meta.json").exists():
             wanted[n] = ("extra", set())
     with (open(L / "decoded/named/objects.jsonl", encoding="utf-8") if not only else open(os.devnull, encoding="utf-8")) as stream:
