@@ -59,6 +59,10 @@ release's setup, so `tools/old_launcher.py` makes up for part of it (only for an
   release address changed): Linux; on Windows with a small made-up install, with the game open (without our wait the update is
   lost with "Access is denied", with it the update installs and a match saved meanwhile is kept) and with a failing setup.
 - `test_old_launcher.py`: Windows and Linux.
+- 0.876's own launcher updating a real install to this version (Windows, 2026-12-28, folder with a space and Cyrillic letters):
+  48 minutes beside other work, all 10 player files kept, the first match plays. The install went from 15.5 GB to 37.4 GB at
+  the peak, because the 0.876 data pack had put 164 developer files (`game/mk`, 11.3 GB) into every install. Packs no longer
+  hold them and setup removes them (`REPLAY_DATA` in `tools/data_pack.py`): an install is then about 4 GB.
 - Uninstall from start to end: Windows (the folder, the Apps entry and the uninstaller's own copy are gone, the backup is there;
   also from a shared folder, where the other files stay) and Linux.
 - `test_launcher_bootstrap.py` (the real Python download and packages): Linux.
@@ -70,7 +74,6 @@ release's setup, so `tools/old_launcher.py` makes up for part of it (only for an
 
 - A real extraction with these changes, on any system (queued: a fresh setup, its first match and a second update; 0.876's own
   launcher updating real data).
-- How much space an update by 0.876's launcher really needs (`UPDATE_GB` in `tools/old_launcher.py` is an estimate).
 - A real sleep during setup, a real antivirus block, a real full disk on Windows or macOS.
 - macOS: the update and the uninstall. The game there runs from `/Applications/RustTD6.app`.
 - "Uninstall RustTD6" on a real Linux desktop.

@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 GAME = "rrbtd6.exe" if os.name == "nt" else "rrbtd6"
-# Free space an update needs once the installed data is copied beside itself (which that launcher has done by then).
-UPDATE_GB = 10
+# The most a full export takes on the disk (measured 2026-12-27 and 28: 14 GB, 6.7 of them the temporary unpacked bundles).
+EXPORT_GB = 15
 
 
 def install_being_updated(root):
@@ -52,10 +52,21 @@ def awake():
             helper.terminate()
 
 
+def folder_gb(folder):
+    total = 0
+    for at, _, names in os.walk(folder):
+        for name in names:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(at, name)).st_size
+    return total / 2**30
+
+
 def check_space(out):
+    """That launcher has copied the installed data to `out` by now; the export removes the copy before it starts."""
+    need = max(3, round(EXPORT_GB - folder_gb(out)))
     free = shutil.disk_usage(out if out.is_dir() else out.parent).free / 2**30
-    if free < UPDATE_GB:
-        sys.exit(f"Not enough free disk space: the update needs about {UPDATE_GB} GB more on the drive with "
+    if free < need:
+        sys.exit(f"Not enough free disk space: the update needs about {need} GB more on the drive with "
                  f"{out.parent.parent.parent}, and {free:.1f} GB are free.")
 
 
