@@ -3053,7 +3053,7 @@ mod tests{
         for i in 1..4{if reached!=[false;3]{assert_eq!(seats[i].frames>=seats[0].frames,reached[i-1],"guest {i} at {} of {}",seats[i].frames,seats[0].frames);}}
         if late{cut(&ids[2],true);cut(&ids[3],true);}
         seats[0].client_gone();
-        for i in 1..4{seats[i].step(4);}
+        for seat in &mut seats[1..4]{seat.step(4);}
         DEAF.lock().unwrap().retain(|d|!deaf.contains(d));
         let crashed=Instant::now();
         if late{
