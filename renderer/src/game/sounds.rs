@@ -348,6 +348,7 @@ mod tests {
 
     /// A limiter key shuts for its frames of the simulation, a full group keeps the newest, and one without a limit takes all.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_group_is_limited_as_the_game_does() {
         let mut g = super::super::tests_support::game();
         g.sfx.clear();
@@ -373,6 +374,7 @@ mod tests {
 
     /// An older time than the last sound's (a loaded save, a replayed step) doesn't keep the key shut.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn going_back_in_time_opens_the_limiter() {
         let mut g = super::super::tests_support::game();
         g.sfx.clear();

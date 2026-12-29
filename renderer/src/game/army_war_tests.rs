@@ -439,6 +439,7 @@ fn a_match_with_squads_is_saved_and_loaded() {
 
 /// What a squad's members have made, an engineer's sentries, is back with a loaded game.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
 fn a_saved_squads_sentries_come_back() {
     use crate::saved_games;
     let real = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
@@ -557,6 +558,7 @@ fn army_remembers_its_segments() {
 /// The mod's six bosses run the game's boss rules against its squads (no boss event): one at a time,
 /// the stronger one waiting, and a saved match keeps the boss out.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
 fn army_war_bosses_run_the_boss_rules() {
     let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
     let real = std::fs::read_to_string(root.join("game/game.json")).unwrap();
