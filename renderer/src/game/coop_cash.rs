@@ -259,7 +259,7 @@ impl Game{
         assert!(g.coop_wallets.as_mut().unwrap().remove(1));g.coop_init_cash(vec![0]).unwrap();
         assert_eq!(g.match_players(),2);assert_ne!(g.coop_digest(),both);
     }
-    #[test]
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_coop_match_starts_with_the_games_total_for_its_players(){
         for (players,total) in [(1,650.0),(2,1100.0),(3,1500.0),(4,1800.0)]{
             let mut g=tests_support::game();g.cash=650.0;g.coop_stock_cash=Some((false,1.0));

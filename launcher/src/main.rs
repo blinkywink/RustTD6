@@ -1372,7 +1372,7 @@ fn desktop_folder(home: &Path, user_dirs: Option<&str>) -> Option<PathBuf> {
     let named = user_dirs.and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR=")))
         .map(|v| v.trim().trim_matches('"').trim_end_matches('/'));
     let folder = match named {
-        Some(v) if v == "$HOME" => return None,
+        Some("$HOME") => return None,
         Some(v) => match v.strip_prefix("$HOME/") { Some(under) => home.join(under), None => PathBuf::from(v) },
         None => home.join("Desktop"),
     };
