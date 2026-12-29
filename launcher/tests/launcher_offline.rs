@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// One test at a time: a program started by one while the other still writes its own can't be run ("Text file busy").
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn install(name: &str) -> PathBuf {
     let base = std::env::temp_dir().join(format!("rrbtd6 оффлайн 離線 é {name} {}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -45,6 +48,7 @@ fn run(dir: &Path) -> Output {
 
 #[test]
 fn a_first_setup_without_internet_says_so_and_can_be_tried_again() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = install("first");
     for _ in 0..2 {
         let out = run(&dir);
@@ -59,6 +63,7 @@ fn a_first_setup_without_internet_says_so_and_can_be_tried_again() {
 #[test]
 fn an_installed_game_starts_without_internet() {
     use std::os::unix::fs::PermissionsExt;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = install("installed");
     std::fs::create_dir_all(dir.join("local_extracted/game")).unwrap();
     std::fs::write(dir.join("local_extracted/game/game.json"), b"{}").unwrap();

@@ -85,7 +85,7 @@ fn cast_step(r:&mut Rng,g:&Game,replica:&Replica,me:u8,own:&[usize],kinds:&[Stri
     if r.below(3)==0{
         let ready:Vec<(usize,usize)>=own.iter().copied().filter(|&t|hero.as_ref()==Some(&g.tower_defs[g.towers[t].def].0)||g.towers[t].paragon.is_some())
             .flat_map(|t|g.tier(t).map_or(0..0,|x|0..x.abilities.len()).map(move |k|(t,k)))
-            .filter(|&(t,k)|{let a=&g.tier(t).unwrap().abilities[k];!a.hidden&&!a.pre_leak&&!a.on_leak&&!a.on_lives_lost&&!a.round_end&&g.towers[t].ability_cd.get(&a.name).copied().unwrap_or(0.0)<=0.0}).collect();
+            .filter(|&(t,k)|{let a=&g.tier(t).unwrap().abilities[k];!a.hidden&&!a.pre_leak&&!a.on_leak&&!a.on_lives_lost&&!a.round_end&&!g.ability_cooling(t,&a.name)}).collect();
         if !ready.is_empty(){
             let (t,k)=ready[r.below(ready.len())];let (tower,index)=(g.towers[t].id,k as u16);let name=g.tier(t).unwrap().abilities[k].name.clone();
             let c=g.track.pos(r.unit()*g.track.length());

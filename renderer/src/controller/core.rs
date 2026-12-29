@@ -35,7 +35,7 @@ impl Place {
             (Some(Screen::Main), _) => Place::Home,
             (Some(_), _) => Place::Front,
             (None, Some(Menu::Pause)) => Place::Menu { pause: true },
-            (None, Some(Menu::Upgrades | Menu::Paragon | Menu::LevelUp)) => Place::Menu { pause: false },
+            (None, Some(Menu::Upgrades | Menu::HeroLevels | Menu::Paragon | Menu::LevelUp)) => Place::Menu { pause: false },
             (None, Some(_)) => Place::End,
             (None, None) => Place::Match,
         }

@@ -1,0 +1,57 @@
+{
+ "name": "bounty_040_sold",
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "cash": 10000000,
+ "quit": true,
+ "round": 50,
+ "frames": 2400,
+ "seed": 411021,
+ "towers": [
+  {
+   "id": "Desperado-040",
+   "x": -112.815414,
+   "y": -30.9,
+   "target": "First",
+   "marked": true,
+   "sell_frame": 1200
+  },
+  {
+   "id": "Desperado-020",
+   "x": -96.815414,
+   "y": -30.9,
+   "target": "First",
+   "sets": [
+    {
+     "frame": 30,
+     "marked": true
+    }
+   ]
+  },
+  {
+   "id": "Desperado",
+   "x": -112.815414,
+   "y": -46.9,
+   "target": "Strong",
+   "sets": [
+    {
+     "frame": 30,
+     "marked": true
+    }
+   ]
+  },
+  {
+   "id": "Desperado-030",
+   "x": -96.815414,
+   "y": -46.9,
+   "target": "First",
+   "sets": [
+    {
+     "frame": 30,
+     "marked": true
+    }
+   ]
+  }
+ ]
+}

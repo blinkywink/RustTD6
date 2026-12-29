@@ -12,12 +12,33 @@
 //! simulation (with syncToSimulation), completes it and starts over at 0; any other handler's
 //! activation sets it back to 0. Update (@0x181827a90): a run's timer running out sets it to 0.
 //!
-//! STAND-IN: the props' colliders aren't exported, so a tap within TAP_RADIUS of a handler
-//! object's ground point hits it (the nearest one).
+//! The prop hit is the nearest BoxCollider on the way down from the camera (InGame.GetObjectFromPointer); its own
+//! effect, sound and animation are this client's alone, wired to the simulation or not.
 
-use crate::game::map_logic::{ClickDef, ClickHandlerDef};
+use crate::game::map_logic::{BoxDef, ClickDef, ClickHandlerDef, PlayedClip};
+use crate::map_props::{sound, Cue};
+use macroquad::math::{Quat, Vec3};
+use std::collections::HashSet;
 
-const TAP_RADIUS: f32 = 14.0;
+/// Where the pointer's way down enters the box: its height there. `p` is the point on the ground (clone frame); the
+/// camera looks down at 60 degrees, so at height y the way is at z - y / tan 60.
+fn hit(b: &BoxDef, p: [f32; 2]) -> Option<f32> {
+    let back = Quat::from_array(b.rot).inverse();
+    let from = back * (Vec3::new(p[0], 0.0, p[1]) - Vec3::from_array(b.center));
+    let up = back * Vec3::new(0.0, 1.0, -1.0 / 60f32.to_radians().tan());
+    let (mut low, mut high) = (f32::NEG_INFINITY, f32::INFINITY);
+    for i in 0..3 {
+        if up[i].abs() < 1e-6 {
+            if from[i].abs() > b.half[i] {
+                return None;
+            }
+            continue;
+        }
+        let (a, c) = ((-b.half[i] - from[i]) / up[i], (b.half[i] - from[i]) / up[i]);
+        (low, high) = (low.max(a.min(c)), high.min(a.max(c)));
+    }
+    (low <= high).then_some(high)
+}
 
 #[derive(Default, Clone)]
 struct Handler {
@@ -39,31 +60,29 @@ pub struct MapClicks {
     /// the renderer to take (map_motion.rs). OnActivate (@0x180525090) runs them after the wired
     /// callback, each client on its own taps.
     pub anims: Vec<(String, String)>,
+    /// PlayEffectOnClick's effects (name, place) and the sounds (map_sounds.json's key after the map, one at random,
+    /// delays kept in fast-forward), for the renderer to take.
+    pub effects: Vec<(String, [f32; 3])>,
+    pub sounds: Vec<(String, bool, bool)>,
 }
 
 impl MapClicks {
     /// A tap at `p` (clone frame) at real time `now` (seconds): the indices in `defs` whose names
-    /// go to the simulation.
-    pub fn tap(&mut self, defs: &[ClickDef], p: [f32; 2], now: f64, steps: u64) -> Vec<usize> {
+    /// go to the simulation. `off`: the scene's objects that are off now (map_props.rs).
+    pub fn tap(&mut self, props: &[ClickHandlerDef], defs: &[ClickDef], off: &HashSet<i64>, p: [f32; 2], now: f64, steps: u64) -> Vec<usize> {
         if steps < self.last_steps || self.seqs.len() != defs.len() {
             *self = MapClicks::default();
             self.seqs = vec![(0, 0.0, false); defs.len()];
         }
         self.last_steps = steps;
-        let all: Vec<&ClickHandlerDef> = defs.iter().flat_map(|d| d.handler.iter().chain(d.steps.iter())).collect();
-        let d2 = |h: &ClickHandlerDef| (h.at[0] - p[0]).powi(2) + (h.at[1] - p[1]).powi(2);
-        let Some(best) = all.iter().map(|h| d2(h)).filter(|&d| d <= TAP_RADIUS * TAP_RADIUS).min_by(|a, b| a.total_cmp(b)) else {
+        let on = |h: &&ClickHandlerDef| !h.under.iter().any(|u| off.contains(u));
+        let height = |h: &ClickHandlerDef| h.collider.as_ref().and_then(|b| hit(b, p));
+        let Some(go) = props.iter().filter(on).filter_map(|h| Some((height(h)?, h.go))).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1) else {
             return Vec::new();
         };
-        // Every handler on the nearest object gets the hit (several can share one), and objects at
-        // the same spot alike (Ravine's sword and its flying copy).
+        // Every handler on that object gets the hit (several can share one).
         let mut activated: Vec<i64> = Vec::new();
-        let mut seen: Vec<i64> = Vec::new();
-        for h in all.iter().filter(|h| d2(h) <= best + 1.0) {
-            if seen.contains(&h.id) {
-                continue;
-            }
-            seen.push(h.id);
+        for h in props.iter().filter(|h| h.go == go) {
             let st = match self.handlers.iter().position(|x| x.0 == h.id) {
                 Some(i) => &mut self.handlers[i].1,
                 None => {
@@ -92,6 +111,10 @@ impl MapClicks {
                 if let Some(a) = &h.anim {
                     self.anims.extend(a.paths.iter().map(|p| (p.clone(), a.trigger.clone())));
                 }
+                self.effects.extend(h.fx.iter().map(|f| (f.effect.clone(), f.pos)));
+                if let Some(Cue::Sound(id, any, same)) = sound(h.id, &h.sound) {
+                    self.sounds.push((id.to_string(), any, same));
+                }
             }
         }
         let mut out = Vec::new();
@@ -103,21 +126,32 @@ impl MapClicks {
                 if d.steps.is_empty() {
                     continue;
                 }
+                if !d.steps.iter().any(|h| h.id == id) {
+                    continue;
+                }
+                let mut play = |clips: &[PlayedClip], at: &str| if !clips.is_empty() { self.sounds.push((format!("{}/{at}", d.id), false, true)) };
                 let s = &mut self.seqs[i];
                 if s.0 != 0 && now > s.1 {
                     s.0 = 0;
                 }
                 if s.2 {
+                    play(&d.regular_sound, "regular");
                     continue;
                 }
                 if d.steps.get(s.0).is_some_and(|h| h.id == id) {
+                    if let Some(clips) = d.step_sounds.get(s.0) {
+                        play(clips, &s.0.to_string());
+                    }
                     s.0 += 1;
                     s.1 = now + d.break_after as f64;
                     if s.0 == d.steps.len() {
                         *s = (0, 0.0, true);
-                        out.push(i);
+                        if !d.local {
+                            out.push(i);
+                        }
                     }
-                } else if d.steps.iter().any(|h| h.id == id) {
+                } else {
+                    if s.0 == 0 { play(&d.regular_sound, "regular") } else { play(&d.fail_sound, "fail") }
                     s.0 = 0;
                 }
             }
@@ -131,24 +165,56 @@ mod tests {
     use super::*;
 
     fn h(id: i64, go: i64, x: f32, clicks: i32, lock: f32) -> ClickHandlerDef {
-        ClickHandlerDef { id, go, at: [x, 0.0], clicks, till: -1, lock, interval: -1.0, anim: None }
+        let collider = Some(BoxDef { center: [x, 0.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], half: [5.0; 3] });
+        ClickHandlerDef { id, go, at: [x, 0.0], clicks, till: -1, lock, interval: -1.0, collider, ..Default::default() }
     }
 
     #[test]
     fn many_clicks_lock_and_sequences() {
+        let clips = || vec![PlayedClip {}];
         let defs = vec![
             ClickDef { name: "Sword".into(), handler: Some(h(1, 10, 0.0, 3, 2.0)), ..Default::default() },
-            ClickDef { name: "Seq".into(), steps: vec![h(2, 20, 100.0, 1, -1.0), h(3, 30, 200.0, 1, -1.0)], break_after: 5.0, ..Default::default() },
+            ClickDef { name: "Seq".into(), id: 7, steps: vec![h(2, 20, 100.0, 1, -1.0), h(3, 30, 200.0, 1, -1.0)], break_after: 5.0,
+                step_sounds: vec![clips(), clips()], regular_sound: clips(), fail_sound: clips(), ..Default::default() },
         ];
+        let props = vec![h(1, 10, 0.0, 3, 2.0), h(2, 20, 100.0, 1, -1.0), h(3, 30, 200.0, 1, -1.0)];
         let mut m = MapClicks::default();
-        assert!(m.tap(&defs, [1.0, 0.0], 0.0, 0).is_empty());
-        assert!(m.tap(&defs, [1.0, 0.0], 0.1, 0).is_empty());
-        assert_eq!(m.tap(&defs, [1.0, 0.0], 0.2, 0), vec![0], "third click");
-        assert!(m.tap(&defs, [1.0, 0.0], 1.0, 0).is_empty(), "locked 2 s");
-        assert!(m.tap(&defs, [200.0, 0.0], 3.0, 0).is_empty(), "out of order: back to 0");
-        assert!(m.tap(&defs, [100.0, 0.0], 3.1, 0).is_empty());
-        assert_eq!(m.tap(&defs, [200.0, 0.0], 3.2, 0), vec![1]);
-        assert!(m.tap(&defs, [100.0, 0.0], 4.0, 0).is_empty());
-        assert!(m.tap(&defs, [200.0, 0.0], 4.1, 0).is_empty(), "completed once");
+        let off = HashSet::new();
+        let mut tap = |x: f32, now: f64| {
+            let out = m.tap(&props, &defs, &off, [x, 0.0], now, 0);
+            (out, std::mem::take(&mut m.sounds).into_iter().map(|s| s.0).collect::<Vec<_>>())
+        };
+        let none = || (vec![], Vec::<String>::new());
+        assert_eq!((tap(1.0, 0.0), tap(1.0, 0.1)), (none(), none()));
+        assert_eq!(tap(1.0, 0.2).0, vec![0], "third click");
+        assert_eq!(tap(1.0, 1.0), none(), "locked 2 s");
+        assert_eq!(tap(200.0, 3.0), (vec![], vec!["7/regular".into()]), "out of turn at the start");
+        assert_eq!(tap(100.0, 3.1).1, ["7/0"]);
+        assert_eq!(tap(100.0, 3.2).1, ["7/fail"], "back to 0");
+        assert_eq!(tap(100.0, 3.3).1, ["7/0"]);
+        assert_eq!(tap(200.0, 3.4), (vec![1], vec!["7/1".into()]));
+        assert_eq!(tap(100.0, 4.0), (vec![], vec!["7/regular".into()]), "completed once");
+    }
+
+    /// The nearest box under the pointer, along the camera's slope, and none under an object that is off.
+    #[test]
+    fn the_nearest_box_is_tapped() {
+        let mut high = h(1, 10, 0.0, 0, -1.0);
+        high.collider = Some(BoxDef { center: [0.0, 40.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], half: [5.0; 3] });
+        high.under = vec![99];
+        high.fx = Some(crate::game::map_logic::TapFxDef { effect: "high".into(), pos: [0.0; 3] });
+        let mut low = h(2, 20, 0.0, 0, -1.0);
+        low.collider = Some(BoxDef { center: [0.0, 0.0, 23.0], rot: [0.0, 0.0, 0.0, 1.0], half: [5.0; 3] });
+        low.fx = Some(crate::game::map_logic::TapFxDef { effect: "low".into(), pos: [0.0; 3] });
+        let props = vec![low, high];
+        let mut tapped = |off: &[i64], y: f32| {
+            let mut m = MapClicks::default();
+            m.tap(&props, &[], &off.iter().copied().collect(), [0.0, y], 0.0, 0);
+            m.effects.pop().map(|e| e.0)
+        };
+        // (40 up is 23.1 further back on the screen.)
+        assert_eq!(tapped(&[], 23.0).as_deref(), Some("high"));
+        assert_eq!(tapped(&[99], 23.0).as_deref(), Some("low"));
+        assert_eq!(tapped(&[], 0.0), None);
     }
 }

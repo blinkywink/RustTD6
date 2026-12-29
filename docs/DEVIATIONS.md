@@ -28,7 +28,7 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
 - **Boss button always there** (2026-12-23, owner's decision): the event slot on the right of the
   menu, where BTD6 shows a live boss event's button (`<Boss>EventPanelBtn`), keeps one boss button
   when no event is live (offline too): the first boss the install has. It opens the boss screen in
-  BTD6's own **Boss Challenge** mode: any boss the install has (not Diamondback yet) on any map,
+  BTD6's own **Boss Challenge** mode: any boss the install has on any map,
   Normal or Elite, alone or in co-op, with BTD6's generated rules. A cached live boss event shows
   its own button there and opens in its Event mode (its boss can't be challenged, as in BTD6).
   Map Records, Battle Mode, Display in Game and Hide Defeated work as in BTD6 and are kept in the
@@ -126,6 +126,10 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
   button shows while a mod moves the camera.
 - **Owned upgrades:** holding the mouse on one shows its description until you let go (the game
   shows it on hover).
+- **Continue** after a defeat is always free: the popup has no price and none of BTD6's words for the first
+  one, only "Play this round again with all your lives?".
+- **Larger maps** (a mod's world, as Army War's): the mouse wheel zooms towards the pointer, the right or
+  middle button drags the map. Ordinary maps keep BTD6's fixed view.
 - **Named Monkeys** and the Mod Editor's rename box have no profanity filter; Enter confirms.
 
 ## Maps, modes, custom match and bosses
@@ -141,6 +145,8 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
 - **Boss event rewards** boxes stay empty (everything is already unlocked).
 - **Community content:** the Content Browser plays NK community challenges, maps and mods without
   an account. Challenges earn no medals or Monkey Money.
+- **Content Browser:** cards are drawn at 0.9 of BTD6's size, so a page's two rows fit without scrolling.
+  There are no Odysseys and no advanced search panel.
 - **Saved games:** one per map, as BTD6. A save made with other mods asks which mods to use.
 - **No golden bloons** (2026-11-28; their data is kept).
 
@@ -179,7 +185,7 @@ details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the li
   your profile) has rename, reset, **Backup** and **Restore**.
 - **Everything is unlocked:** all towers, upgrades, heroes, maps, Trophy Store items, Knowledge,
   Double Cash and Fast Track. No tutorial required. Monkey XP only shows how much you use a tower
-  (2026-10-31, owner's decision).
+  (2026-10-31, owner's decision), so the Monkeys screen keeps it green (BTD6 greys it until it can buy an upgrade).
 - **Monkey Money** is earned as in the game's amounts, but **never spent**: prices show "Free". You
   start with 0. No trophies.
 - **Monkey Knowledge:** all of it, each item can be switched off with its tick. It applies in
@@ -207,7 +213,10 @@ Mods are data and scripts; no injected DLLs.
   up / down. A gear on each row opens the mod's settings, updates and Remove over the list; Open
   Mods Folder and Reload Mods sit either side of OK. No likes, cosmetic slots or per-part switches.
 - **Mod Editor:** BTD6's editor screens, partly built, no Monkey Money unlock.
-- **Content Browser:** no voting, reports, avatars or Preview. Add by share code.
+- **Content Browser:** no voting, reports, avatars or Preview. Add by share code. The gear beside the search
+  (advanced search filters) is hidden until it is built.
+- **Group towers in the shop:** a tower a mod makes out of several monkeys (Army War's groups) has a collage of
+  them as its shop icon.
 - **Ultimate Crosspathing** ships with the game, not installed by default (2026-12-11).
 
 ## Language and branding
@@ -233,6 +242,7 @@ No buttons, screens or downloads for these (2026-10-28, owner's request):
 races, Boss Rush, Contested Territory, Odysseys, daily challenges, Social Seasons, Monkey Teams,
 Friends, Twitch, Legends modes (Rogue and Frontier), quests and daily reward, Achievements
 (2026-10-29). Boss events, boss bloons and co-op are kept.
+The map search has no event words for them (GoldenBloons, MonkeyTeams, CollectionEvent, Events).
 
 ## BTD6 bugs fixed on purpose
 
@@ -244,8 +254,6 @@ matching them first, and each gets a line here. Small quirks stay.
 Not finished, checked in the code on 2026-12-23:
 
 - Official BTD6 co-op games can't be joined.
-- The Diamondback boss isn't available.
-- Black CHIMPS medals are never awarded.
 - Named Monkeys don't count pops per bloon type, abilities used, sacrifices or boss damage.
 - Community custom maps: some corner and edge art isn't drawn.
 - The Creator Hub can't make challenges, Odysseys or maps.

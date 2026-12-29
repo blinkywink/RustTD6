@@ -1888,6 +1888,14 @@ mod tests_safety {
             ("outside","(i32.store (i32.const 60004) (i32.const 60000))","Command buffer outside memory"),
         ]{stops(wasm(&format!("{id}:main"),&module(body)),says);}
     }
+    /// A module that isn't there, or was changed after mod.json was made (load_modules leaves it out).
+    #[test]fn a_mod_without_its_module_says_which_file_is_wrong(){
+        stopped();
+        let mut missing=rhai("missing:main","");missing.module="mod.wasm".into();
+        game(vec![missing,good()]);
+        let said=stopped();
+        assert!(said.len()==1&&said[0].contains("missing:main")&&said[0].contains("mod.wasm is missing"),"{said:?}");
+    }
     /// Asking for more memory than a mod may have (4 MiB) gets "no" (-1), as any Wasm program
     /// handles; the module runs on.
     #[test]fn a_wasm_mod_cannot_grow_past_its_memory_limit(){

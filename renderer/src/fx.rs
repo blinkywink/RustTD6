@@ -409,6 +409,9 @@ impl Fx {
             for (name, off, _) in &c.vectors {
                 match name.as_str() {
                     "_TimeParameters" => put(regs, *off, &t),
+                    // (A shader graph's sprite variant: what Unity gives a renderer that is no sprite.)
+                    "_RendererColor" | "unity_SpriteColor" => put(regs, *off, &[1.0; 4]),
+                    "unity_SpriteProps" => put(regs, *off, &[1.0, 1.0, -1.0, 0.0]),
                     "_Time" => put(regs, *off, &unity_time),
                     "_SinTime" => put(regs, *off, &[(time / 8.0).sin(), (time / 4.0).sin(), (time / 2.0).sin(), time.sin()]),
                     "_CosTime" => put(regs, *off, &[(time / 8.0).cos(), (time / 4.0).cos(), (time / 2.0).cos(), time.cos()]),

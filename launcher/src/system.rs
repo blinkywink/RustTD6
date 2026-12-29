@@ -341,6 +341,144 @@ pub fn pick_folder(title: &str) -> Option<PathBuf> {
     }
 }
 
+/// Whether `pick_folder` has a chooser to show (Linux: zenity or kdialog).
+pub fn has_folder_chooser() -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        return true;
+    }
+    ["zenity", "kdialog"].iter().any(|tool| {
+        std::process::Command::new(tool).arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()).status().is_ok()
+    })
+}
+
+/// Keeps the computer awake while setup reads BTD6, until this is dropped (the screen may still turn off).
+/// Linux: nothing; a setup that sleeps carries on afterwards.
+pub fn keep_awake() -> Awake {
+    #[cfg(windows)]
+    unsafe { awake::SetThreadExecutionState(0x8000_0001) }; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    Awake {
+        // (-w: it ends by itself if the launcher does.)
+        #[cfg(target_os = "macos")]
+        child: std::process::Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).spawn().ok(),
+    }
+}
+
+pub struct Awake {
+    #[cfg(target_os = "macos")]
+    child: Option<std::process::Child>,
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe { awake::SetThreadExecutionState(0x8000_0000) };
+        #[cfg(target_os = "macos")]
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+mod awake {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+}
+
+/// Windows shortcuts through the shell's own IShellLinkW, which takes any path. (WScript.Shell, used
+/// before, refuses one with letters outside the system's code page, and left no shortcut at all.)
+#[cfg(windows)]
+mod link {
+    use std::ffi::c_void;
+    pub type Object = *mut *const [usize; 24];
+    #[repr(C)]
+    pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
+    const TAIL: [u8; 8] = [0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+    pub const SHELL_LINK: Guid = Guid(0x0002_1401, 0, 0, TAIL);
+    pub const ISHELL_LINK_W: Guid = Guid(0x0002_14F9, 0, 0, TAIL);
+    pub const IPERSIST_FILE: Guid = Guid(0x0000_010B, 0, 0, TAIL);
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        pub fn CoInitializeEx(reserved: isize, flags: u32) -> i32;
+        pub fn CoCreateInstance(class: *const Guid, outer: *mut c_void, context: u32, id: *const Guid, out: *mut Object) -> i32;
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        pub fn SHGetFolderPathW(window: isize, folder: i32, token: isize, flags: u32, path: *mut u16) -> i32;
+    }
+
+    /// A COM object, released when dropped. Methods are called by their place in its table.
+    pub struct Com(pub Object);
+    impl Com {
+        pub fn create() -> Option<Com> {
+            let mut out: Object = std::ptr::null_mut();
+            unsafe {
+                CoInitializeEx(0, 0x2);
+                (CoCreateInstance(&SHELL_LINK, std::ptr::null_mut(), 1, &ISHELL_LINK_W, &mut out) == 0 && !out.is_null()).then_some(Com(out))
+            }
+        }
+        unsafe fn method(&self, i: usize) -> usize {
+            unsafe { (*(*self.0))[i] }
+        }
+        pub fn file(&self) -> Option<Com> {
+            let mut out: Object = std::ptr::null_mut();
+            let query: unsafe extern "system" fn(Object, *const Guid, *mut Object) -> i32 = unsafe { std::mem::transmute(self.method(0)) };
+            (unsafe { query(self.0, &IPERSIST_FILE, &mut out) } == 0 && !out.is_null()).then_some(Com(out))
+        }
+        /// A method taking one text and, for those that have it, a number.
+        pub fn text(&self, i: usize, text: &[u16], number: i32) -> bool {
+            let call: unsafe extern "system" fn(Object, *const u16, i32) -> i32 = unsafe { std::mem::transmute(self.method(i)) };
+            unsafe { call(self.0, text.as_ptr(), number) >= 0 }
+        }
+        /// IShellLinkW::GetPath, as written in the file.
+        pub fn path(&self) -> Option<String> {
+            let mut buf = [0u16; 1024];
+            let call: unsafe extern "system" fn(Object, *mut u16, i32, *mut c_void, u32) -> i32 = unsafe { std::mem::transmute(self.method(3)) };
+            let ok = unsafe { call(self.0, buf.as_mut_ptr(), buf.len() as i32, std::ptr::null_mut(), 0) } == 0;
+            let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+            (ok && n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+        }
+    }
+    impl Drop for Com {
+        fn drop(&mut self) {
+            let release: unsafe extern "system" fn(Object) -> u32 = unsafe { std::mem::transmute(self.method(2)) };
+            unsafe { release(self.0) };
+        }
+    }
+}
+
+/// The player's desktop, or the Start menu's program list.
+#[cfg(windows)]
+pub fn shortcut_folder(menu: bool) -> Option<PathBuf> {
+    let mut path = [0u16; 260];
+    // CSIDL_PROGRAMS / CSIDL_DESKTOPDIRECTORY
+    let ok = unsafe { link::SHGetFolderPathW(0, if menu { 0x2 } else { 0x10 }, 0, 0, path.as_mut_ptr()) } == 0;
+    let n = path.iter().position(|&c| c == 0).unwrap_or(0);
+    (ok && n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..n])))
+}
+
+#[cfg(windows)]
+pub fn make_shortcut(file: &Path, target: &Path, folder: &Path, icon: &Path) -> bool {
+    let Some(shell) = link::Com::create() else { return false };
+    // IShellLinkW: 20 SetPath, 9 SetWorkingDirectory, 17 SetIconLocation. IPersistFile: 6 Save.
+    shell.text(20, &wide_path(target), 0)
+        && shell.text(9, &wide_path(folder), 0)
+        && shell.text(17, &wide_path(icon), 0)
+        && shell.file().is_some_and(|f| f.text(6, &wide_path(file), 1))
+}
+
+/// What a shortcut starts.
+#[cfg(windows)]
+pub fn shortcut_target(file: &Path) -> Option<PathBuf> {
+    let shell = link::Com::create()?;
+    // IPersistFile: 5 Load.
+    (shell.file()?.text(5, &wide_path(file), 0)).then(|| shell.path().map(PathBuf::from))?
+}
+
 /// Puts `text` on the clipboard (macOS: pbcopy). False when it couldn't.
 pub fn copy_text(text: &str) -> bool {
     use std::io::Write;
@@ -479,6 +617,20 @@ mod tests {
         let free = free_bytes(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(free.is_some(), "df gave no free space for {}", dir.display());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shortcut_holds_a_path_in_any_alphabet() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-lnk \u{418}\u{433}\u{440}\u{430} \u{65e5}\u{672c} \u{e9} {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, file) = (dir.join("rrbtd6-launcher.exe"), dir.join("RustTD6.lnk"));
+        std::fs::write(&exe, b"x").unwrap();
+        assert!(make_shortcut(&file, &exe, &dir, &exe));
+        assert_eq!(shortcut_target(&file).map(|p| p.canonicalize().unwrap()), Some(exe.canonicalize().unwrap()));
+        assert_eq!(shortcut_target(&dir.join("none.lnk")), None);
+        assert!(shortcut_folder(false).is_some_and(|p| p.is_dir()) && shortcut_folder(true).is_some_and(|p| p.is_dir()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

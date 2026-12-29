@@ -231,6 +231,57 @@ def main():
     def behavior_sounds(behaviors, kind, keys):
         return [s for b in behaviors if b and b["type"] == kind for s in sounds(b, keys)]
 
+    # Sounds behaviours of towers and abilities hold themselves: {"Type.field": clip} (sounds.rs's named_sound).
+    NAMED_SOUNDS = {
+        "AdoraTransformSoundModel": ["newUltimate3Sound", "newUltimate7Sound", "newUltimate10Sound", "transformSound", "newMoabWarningSound",
+                                     "newBfbWarningSound", "newZomgWarningSound", "newDdtWarningSound", "newBadWarningSound"],
+        "AddSoundToShopMenuModel": ["openShopSound", "heroVoiceSound1", "heroVoiceSound2"], "BananaFarmerRegrowBananasModel": ["confirmSound"],
+        "BloodSacrificeModel": ["activateSound", "confirmSound"], "CreateSoundOnAttachedModel": ["altSound"],
+        "CreateSoundOnMonkeyMoneyActivatedModel": ["sound"], "CreateSoundOnTowerExpireModel": ["sound"], "DarkshiftModel": ["darkshiftSound"],
+        "DeployModel": ["activateSound", "dropOffSound"], "DoorGunnerModel": ["activateSound", "pickupSound"],
+        "EmergencyUnlockModel": ["activateSound"], "ExpireTowerAfterAbilityModel": ["sound"], "LeapingSwordModel": ["landingSound"],
+        "MagusPerfectusGraveyardStateManagerModel": ["switchAttackToConsumeSound", "switchAttackToGenerateSound"],
+        "MonkeyTempleModel": ["darkTransformSound", "darkAltTransformSound"], "ParagonTowerModel": ["sound", "altSound"],
+        "RedeployModel": ["activateSound", "pickupSound", "dropOffSound"],
+        "RosaliaMovementModel": ["jumpSound1", "jumpSound2", "jumpVoice1", "jumpVoice2", "jumpVoice3"],
+        "SniperParagonAbilityWeaponBehaviorModel": ["chargeSound"], "SubmergeModel": ["submergeSound", "emergeSound"],
+        "SwapProjectileModel": ["swapProjASound1", "swapProjASound2", "swapProjBSound1", "swapProjBSound2"],
+        "SwordChargeModel": ["spawnSound", "landingSound"], "TechBotLinkModel": ["activateSound", "confirmSound"],
+    }
+
+    def refs(v):
+        """A referenced list's elements as references."""
+        c = deref(v)
+        return [{"$ref": i} for i in c["items"] if isinstance(i, int) and i] if isinstance(c, dict) and "items" in c else []
+
+    named_seen = {}
+
+    def named_sounds(behaviors):
+        """Those of `behaviors` and of what they hold (an air unit's movement, an attack's weapons), not of its projectiles, towers and
+        abilities (which have their own)."""
+        out = {}
+        for x in behaviors:
+            key = x["$ref"]
+            if not isinstance(key, int):
+                continue
+            if key not in named_seen:
+                named_seen[key] = {}
+                b = deref(x)
+                got = {}
+                if isinstance(b, dict) and "items" in b:
+                    got = named_sounds(refs(x))
+                elif isinstance(b, dict) and b.get("type") not in ("ProjectileModel", "TowerModel", "AbilityModel") and isinstance(b.get("f"), dict):
+                    got = named_sounds([v for v in b["f"].values() if isinstance(v, dict) and "$ref" in v])
+                    got |= {f"{b['type'][:-5]}.{k}": s for k in NAMED_SOUNDS.get(b["type"], ()) for s in sounds(b, [k])}
+                named_seen[key] = got
+            out |= named_seen[key]
+        return out
+
+    def fire_alt(behaviors):
+        """CreateSoundOnProjectileCreatedModel's others: (altProjectileId, altSound1-5, altType), or None."""
+        return next(([b["f"]["altProjectileId"], sounds(b, [f"altSound{i}" for i in range(1, 6)]), b["f"].get("altType") or ""]
+                     for b in behaviors if b and b["type"] == "CreateSoundOnProjectileCreatedModel" and b["f"].get("altProjectileId")), None)
+
     SOUND_KEYS = ["sound", "sound1", "sound2", "sound3", "sound4", "sound5"]
 
     # Display GUID -> prefab (catalog_audio.py ... prefab): MOAB-class bloons are 3D prefabs.
@@ -387,6 +438,7 @@ def main():
             "pop_sound": pop_sound,
             "hit_sounds": [s for b in bbs if b and b["type"] == "CreateSoundOnDamageBloonModel"
                            for s in sounds(b, ["sounds"])],
+            "spawn_sounds": behavior_sounds(bbs, "CreateSoundOnSpawnBloonModel", ["sound"]),
             "speed": f["speed"], "maxHealth": f["maxHealth"], "radius": f["radius"],
             # BloonModel.danger: what Strong targeting ranks by (Path.FindBestBloon).
             "danger": f.get("danger", 0.0),
@@ -450,6 +502,12 @@ def main():
                 t = f.get("leakDamage", 0.0) + sum(total_leak(c) for c in bloons.get(bid, {}).get("children", []))
             leak_cache[bid] = float(round(t * f.get("leakDamageMultiplier", 1.0)))
         return leak_cache[bid]
+
+    # A bloon with leakDamageSet costs exactly that, its children included (the Diamondback's diamond
+    # bloons, 214 for a CeramicFortified's 114): its own leakDamage is what the children's leave.
+    for bid, b in bloons.items():
+        if (raw_bloons.get(bid) or {}).get("leakDamageSet", 0.0) > 0:
+            b["leakDamage"] = total_leak(bid) - sum(total_leak(c) for c in b["children"])
 
     def freeplay_groups():
         out = []
@@ -1367,6 +1425,7 @@ def main():
             "delayed_sounds": behavior_sounds(items(f["behaviors"]), "CreateSoundOnDelayedCollisionModel", SOUND_KEYS),
             "sound_delay": next((b["f"].get("delay", 0.0) for b in items(f["behaviors"]) if b and b["type"] == "CreateSoundOnDelayedCollisionModel"), 0.0),
             "expire_sounds": behavior_sounds(items(f["behaviors"]), "CreateSoundOnProjectileExpireModel", SOUND_KEYS),
+            "expire_limiter": next((int(b["f"].get("limiter") or 0) for b in items(f["behaviors"]) if b and b["type"] == "CreateSoundOnProjectileExpireModel"), 0),
             "exhaust_sounds": behavior_sounds(items(f["behaviors"]), "CreateSoundOnProjectileExhaustModel", SOUND_KEYS),
             # CreateSoundOnPickupModel (bananas, crates): played when the cash is collected.
             "pickup_sounds": behavior_sounds(items(f["behaviors"]), "CreateSoundOnPickupModel", SOUND_KEYS),
@@ -2140,7 +2199,10 @@ def main():
         out["create_proj_rot"] = any(ct["f"].get("useProjectileRotation") for ct in pb.get("CreateTowerModel", [])) or bool(pb.get("CreateTypedTowerModel"))
         # EatBloonModel (Bloon Trap): swallows bloons up to rbeCapacity, then pays out.
         eat = (pb.get("EatBloonModel") or [None])[0]
-        out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"]} if eat else None
+        out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"],
+                      # EatBloon.Collide / Process (VERIFIED-DECOMP 58.2 @0x180fdf570, @0x180fe0280; display only): its states with a
+                      # bloon just eaten and timeUntilClose (in frames) after the last one.
+                      "states": [eat["f"]["animationStateOpen"], eat["f"]["animationStateClosed"], round(eat["f"]["timeUntilClose"] * 60)]} if eat else None
         out["wall_cap"] = wall_cap
         # WallOfTrees.EmitCash (VERIFIED-DECOMP 58.2 @0x18101d160): at cashCollected >= 10 its
         # `projectile` (the "Full" cash) made by its `emission`, each worth (rbeCashMultiplier - 1) x
@@ -2156,6 +2218,9 @@ def main():
         if eat:
             em = deref(eat["f"].get("effectOnEatModel"))
             n = prefab_name(em["f"].get("assetId")) if em else None
+            out["eat"]["open_sound"] = next(iter(sounds(eat, ["bloonTrapOpenSound"])), None)
+            out["eat"]["close_sound"] = next(iter(sounds(eat, ["bloonTrapCloseSound"])), None)
+            out["eat"]["close_frames"] = int((eat["f"].get("timeUntilClose") or 0.0) * 60)
             out["eat"]["fx"] = [n, em["f"].get("scale", 1.0) or 1.0] if n else None
         # EatBloon.EmitCash (@0x180cb98d0): a full trap is destroyed and its EatBloonModel.projectile
         # (the "Full" trap) made in its place; that one's AgeModel lifespan (recording
@@ -2800,7 +2865,8 @@ def main():
                                 "start_cooldown": bool(w["f"].get("startInCooldown")),
                                 # Single Out's charge (P-SINGLEOUT).
                                 **({"single_out": {"min": so["minimumShootingDelay"], "max": so["maximumShotingDelay"], "base": so["baseShootingDamage"],
-                                                   "per_second": so["damageIncreasePerSecondPercentage"], "max_perc": so["maximumPercentageThroughMapBeforeFiring"]}}
+                                                   "per_second": so["damageIncreasePerSecondPercentage"], "max_perc": so["maximumPercentageThroughMapBeforeFiring"],
+                                                   "anim": so.get("animationStateWhileCharging", 3)}}
                                    if (so := next((x["f"] for x in items(w["f"].get("behaviors")) if x and x["type"] == "SniperParagonAbilityWeaponBehaviorModel"), None)) else {}),
                                 # Weapon.GetEjectPosition (58.2 @0x180f40cb0): P-EJECTATTACK.
                                 **({"attack_eject": True} if w["f"].get("useAttackPosition") else {}),
@@ -2922,6 +2988,9 @@ def main():
                                                       if x and x["type"] == "OffsetModel"), None),
                                 "fire_sounds": behavior_sounds(items(w["f"].get("behaviors")),
                                                                "CreateSoundOnProjectileCreatedModel", SOUND_KEYS),
+                                "fire_type": next((b["f"].get("type") or "" for b in items(w["f"].get("behaviors"))
+                                                   if b and b["type"] == "CreateSoundOnProjectileCreatedModel"), ""),
+                                "fire_alt": fire_alt(items(w["f"].get("behaviors"))),
                                 "to_bank": (deref(w["f"]["emission"]) or {}).get("type") == "SendToBankModel",
                                 # RandomRotationWeaponBehavior.ProjectilesCreated (@0x180c90320): one
                                 # synced NextDouble x 360 per shot (a display rotation).
@@ -3094,6 +3163,11 @@ def main():
                     # TranceBloon (Mermonkey totems): the attack's FilterOutTag also keeps its
                     # projectile off those bloons (recording combo4_beast_mermonkey rt 619: a 2-0-4
                     # totem's trance passes a Zomg, pierce unspent, and takes the DDT).
+                    # TargetIndependantModel.targetProvider: the supplier "Independent" uses
+                    # (TargetIndependant.GetSubTargetSupplier @0x181117700).
+                    "independent": next((m for x in items(af["behaviors"]) if x and x["type"] == "TargetIndependantModel"
+                                         for p in [deref(x["f"].get("targetProvider"))] if p
+                                         for m in ("First", "Last", "Close", "Strong") if p["type"].startswith("Target" + m)), None),
                     "targets": targets, "weapons": [dict(w, projectile=dict(w["projectile"], exclude_tags=list(dict.fromkeys(w["projectile"].get("exclude_tags", []) + exclude_tags))))
                                                     if any(e.get("kind") == "trance" for e in w["projectile"].get("effects", [])) else w for w in weapons],
                     # FighterPilotPattern* target suppliers (carrier planes) with the attack's
@@ -3273,6 +3347,8 @@ def main():
                    # names IsActive (DanD: Transform / LeapingSmash during Warcry and back).
                    "block_during": [i for x in items(bf.get("behaviors")) if x and x["type"] == "BlockAbilityDuringAbilityModel"
                                     for i in share_ids(x["f"].get("abilityNames"))],
+                   "voice": behavior_sounds(items(bf.get("behaviors")), "CreateSoundOnAbilityModel", ["heroSound", "heroSound2"]),
+                   "more_sounds": named_sounds(refs(bf.get("behaviors"))),
                    "sounds": behavior_sounds(items(bf.get("behaviors")), "CreateSoundOnAbilityModel", SOUND_KEYS)
                              # CreateRandomSoundOnAbilityModel (Bomb Blitz): one of its five.
                              + behavior_sounds(items(bf.get("behaviors")), "CreateRandomSoundOnAbilityModel", SOUND_KEYS),
@@ -3704,7 +3780,7 @@ def main():
                     dm = deref(ds.get("droneModel"))
                     sp = sub_tower(dm, None)
                     if sp:
-                        out.setdefault("create_tower", []).extend([dict(sp, lifespan=xf.get("duration", 0.0), drone=drone_spec(ds, dm),
+                        out.setdefault("create_tower", []).extend([dict(sp, lifespan=xf.get("duration", 0.0), expire_life=sp["lifespan"], drone=drone_spec(ds, dm),
                                                                       # (At each drone: DroneSupport.SpawnDrones 58.2 @0x18104b2f0.)
                                                                       spawn_fx=blazing_one(ds.get("effectAtSpawn")))] * int(ds.get("count", 1)))
                 # UCAV.Activate (VERIFIED-DECOMP @0x180e7bab0) makes the UCAV in place of the UAV
@@ -4484,6 +4560,12 @@ def main():
                                     "ccw": bool(xf[f"is{n.title()}OrbitCounterClockwise"]), "tier": xf[f"{n}OrbitMinimumTowerTier"] or 0}
                                    for n in ("inner", "middle", "outer")],
                         "min": tm["minumumSpeed"], "max": tm["maximumSpeed"], "accel": tm["accelerationSpeed"], "life": tm["projectileLifeSpan"]}
+        # ScaleHeroXpWithTowerCountModel (Silas level 8+, P-SILASXP) and SilasIceMonkeyUpgradeLockModel in a map-wide support for
+        # Ice Monkeys (level 13+, P-SILASTIER5).
+        xp_by_towers = next(({"towers": b["f"].get("towerIds") or "", "tier": b["f"].get("tier", 0), "percent": b["f"].get("percentPerTower", 0),
+                              "max": b["f"].get("maxPercent", 0)} for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "ScaleHeroXpWithTowerCountModel"), None)
+        ice_tier5 = any(x and x["type"] == "SilasIceMonkeyUpgradeLockModel" for b in items(tobj["f"]["behaviors"])
+                        if b and b["type"] == "AddBehaviorToTowerSupportModel" for x in items(b["f"].get("behaviors")))
         for b in items(tobj["f"]["behaviors"]):
             # StatePoppedBasedPierceModel (Skywarden x-x-2+; StatePoppedBasedPierce.OnBloonDamaged
             # @0x180d990e0, PierceMutator.Mutate @0x180d92b80).
@@ -4665,9 +4747,11 @@ def main():
             pj["shinobi_base"] = first_pierce[pj["pid"]]
         return {"name": f["_name"], "tiers": tiers, "range": f["range"], "global": f.get("isGlobalRange", False),
                 "air": air, "submerge": submerge, "air_modes": air_modes,
+                # TowerModel.targetTypes: the targeting button's list, in its order.
+                "target_types": [x.get("id") or x.get("f", {}).get("id") for x in items(tobj["f"].get("targetTypes")) if isinstance(x, dict)],
                 # PursuitSettingModel.pursuitDistance (PursuitSetting.GetPursuitDestination).
                 "pursuit_distance": next((x["f"].get("pursuitDistance", 0.0) for b in items(f["behaviors"]) if b and b["type"] in ("AttackModel", "AttackAirUnitModel")
-                                          for x in items(b["f"]["behaviors"]) if x and x["type"] == "PursuitSettingModel"), None), "grapple": grapple, "stance": stance, "damage_speed": damage_speed, **({"attack_stack": attack_stack} if attack_stack else {}), "state_pierce": state_pierce, "range_damage": range_damage, "winter_damage": winter_damage, "ice_fragments": ice_fragments, "rod_manager": rod_manager, "round_speed": round_speed, "magus": magus, "paragon_towers": paragon_towers, "mopolis": mopolis_out, "mopolis_cost": mopolis_cost,
+                                          for x in items(b["f"]["behaviors"]) if x and x["type"] == "PursuitSettingModel"), None), "grapple": grapple, "stance": stance, "damage_speed": damage_speed, **({"attack_stack": attack_stack} if attack_stack else {}), **({"xp_by_towers": xp_by_towers} if xp_by_towers else {}), **({"ice_tier5": True} if ice_tier5 else {}), "state_pierce": state_pierce, "range_damage": range_damage, "winter_damage": winter_damage, "ice_fragments": ice_fragments, "rod_manager": rod_manager, "round_speed": round_speed, "magus": magus, "paragon_towers": paragon_towers, "mopolis": mopolis_out, "mopolis_cost": mopolis_cost,
                 # TapTowerAbilityBehavior.IsBanned (VERIFIED-DECOMP @0x180e5dcb0), the model part:
                 # Overclock / Take Aim can't pick a paragon, a Beast Handler pet, an
                 # IgnoreAllMutatorsTowerModel tower, an ignoreTowerForSelection one (IsSelectable), a
@@ -5153,6 +5237,8 @@ def main():
                 # @0x180bdea20 loads GetTower(id, a, b, c).instaIcon).
                 "insta_icon": sprite_ref(f.get("instaIcon")),
                 "sounds": {"place": behavior_sounds(items(f["behaviors"]), "CreateSoundOnTowerPlaceModel", ["sound1", "sound2"]),
+                           "water": behavior_sounds(items(f["behaviors"]), "CreateSoundOnTowerPlaceModel", ["waterSound1", "waterSound2"]),
+                           "more": named_sounds(refs(f["behaviors"])),
                            "upgrade": behavior_sounds(items(f["behaviors"]), "CreateSoundOnUpgradeModel", ["sound"]),
                            "sell": behavior_sounds(items(f["behaviors"]), "CreateSoundOnSellModel", ["sound"]),
                            # Hero voice lines: CreateSoundOnTowerPlace.heroSound*, CreateSoundOnUpgrade
@@ -5164,6 +5250,14 @@ def main():
                            "attached": behavior_sounds(items(f["behaviors"]), "CreateSoundOnAttachedModel", ["sound"]),
                            "round_end": behavior_sounds(items(f["behaviors"]), "CreateSoundOnEndOfRoundModel", ["sound"]),
                            "hero_place": behavior_sounds(items(f["behaviors"]), "CreateSoundOnTowerPlaceModel", ["heroSound1", "heroSound2"]),
+                           # CreateSoundOnTowerPlaceModel.reactSound1-3 (the He-Man heroes and powers): another tower's type and skin, the line,
+                           # the one of its transformed form; reactDelay.
+                           "react": [[b["f"].get(f"towerType{k}") or "", b["f"].get(f"towerSkin{k}") or "", s,
+                                      next(iter(sounds(b, [f"reactSoundAlt{k}"])), "")]
+                                     for b in items(f["behaviors"]) if b and b["type"] == "CreateSoundOnTowerPlaceModel"
+                                     for k in (1, 2, 3) for s in sounds(b, [f"reactSound{k}"])],
+                           "react_delay": next((b["f"].get("reactDelay") or 0.0 for b in items(f["behaviors"])
+                                                if b and b["type"] == "CreateSoundOnTowerPlaceModel"), 0.0),
                            "hero_upgrade": [next(iter(sounds(b, [k])), "") for b in items(f["behaviors"])
                                             if b and b["type"] == "CreateSoundOnUpgradeModel" for k in [f"sound{i}" for i in range(1, 9)]],
                            "select": behavior_sounds(items(f["behaviors"]), "CreateSoundOnSelectedModel", [f"sound{i}" for i in range(1, 7)]),
@@ -5257,6 +5351,7 @@ def main():
                   "corvus_fx": fx("corvusEffectModel"), "spirit_fx": fx("spiritEffectModel"),
                   "corvus_during_fx": fx("effectDuringCorvusModel"), "spirit_during_fx": fx("effectDuringSpiritModel"),
                   "corvus_end_fx": fx("effectOnCorvusModel", end), "spirit_end_fx": fx("effectOnSpiritModel", end),
+                  "end_sound": next(iter(sounds({"f": end}, ["soundModel"])), None),
                   "corvus_end_anim": end.get("stateOnCorvus", 0), "spirit_end_anim": end.get("stateOnSpirit", 0),
                   "swap": prefab_name(x.get("displaySwap") or x.get("withEchoSwap")) if x.get("displaySwap") or x.get("withEchoSwap") else None,
                   "sound": snd(x.get("soundModel"))}
@@ -5537,7 +5632,7 @@ def main():
                                                "damagePercentPerDegree", "damageIncreasePerDegree", "damageIncreaseForDegrees",
                                                "degreeCount", "maxPowerFromPops", "maxPowerFromMoneySpent", "maxPowerFromNonTier5Count",
                                                "maxPowerFromTier5Count", "popsOverX", "moneySpentOverX", "nonTier5TowersMultByX",
-                                               "tier5TowersMultByX", "cashEarnedContributionModifier",
+                                               "tier5TowersMultByX", "cashEarnedContributionModifier", "paidContributionPenalty",
                                                "bonusBossDamagePercent", "bonusBossDamagePerDegrees")}
         paragon_degree["requirements"] = [v for v in items(pf.get("powerDegreeRequirements")) if isinstance(v, (int, float))]             or [v for v in (deref(pf.get("powerDegreeRequirements")) or []) if isinstance(v, (int, float))]
     medium = {m["class"]: m for m in json.load(open(os.path.join(root, "data", "modes.json")))["Medium"]}
@@ -5545,7 +5640,8 @@ def main():
     rounds = round_set["rounds"]
     displays = json.load(open(os.path.join(root, "bloon_displays", "displays.json")))
     for bid, b in bloons.items():
-        layers = displays.get(bid)
+        # (The Diamondback's diamond bloons share one display, DiamondBloon.)
+        layers = displays.get(bid) or (displays.get("DiamondBloon") if b.get("baseId") == "DiamondBloon" else None)
         def shown(layers):
             return [{"png": "bloon_displays/" + l["png"], "w": l["w"], "h": l["h"],
                      "offset": l["offset"], "trim": l.get("trim", [0.0, 0.0])} for l in layers]
@@ -5999,6 +6095,15 @@ def main():
                     res[f"{key}:{c['id']}"] = {"projectile": projectile(scene_model(p, by, comps)), "emission": emission(scene_model(e, by, comps))}
                 except Exception as ex:  # (listed, not exported: the action then emits nothing)
                     print("map projectile", key, c["id"], "not exported:", type(ex).__name__, ex, flush=True)
+            # ChangeEmitProjectileAction (Lotus Island): its newProjectile in place of the event's own, "<that action's key>:<id>".
+            for c in comps:
+                f = c["fields"]
+                p = by.get((f.get("newProjectile") or {}).get("comp"))
+                event = by.get((f.get("mapEvent") or {}).get("comp"))
+                if c["type"].rsplit(".", 1)[-1] != "ChangeEmitProjectileAction" or p is None or event is None:
+                    continue
+                for a in (r["comp"] for r in event["fields"].get("actions") or [] if r and f"{key}:{r.get('comp')}" in res):
+                    res[f"{key}:{a}:{c['id']}"] = {**res[f"{key}:{a}"], "projectile": projectile(scene_model(p, by, comps))}
         return res
 
     def power_towers():

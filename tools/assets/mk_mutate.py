@@ -1117,7 +1117,9 @@ LINK_TYPES = set(os.environ.get("MK_LINK_TYPES", "MorphTowerModel").split(","))
 DEFERRED = {"GrantCamoDetectForAbilityModModel"}
 # Mutators on the GameModel / simulation (exported as mk_sim, run by the sim).
 POWER_LEVEL = {"CamoTrapModModel", "RoadSpikesPierceModModel", "GlueTrapModModel", "MoabMineModModel", "MonkeyBoostModModel",
-               "ThriveModModel", "DartTimeModModel", "SuperMonkeyStormModModel"}
+               "ThriveModModel", "DartTimeModModel", "SuperMonkeyStormModModel", "BananaFarmerModModel", "AmbushTechModModel",
+               # Sun's Enlightenment: the Sun Temple window's numbers (temple_popup.rs).
+               "ShowSunTempleSacrificeStatsModModel"}
 GAME_LEVEL = {"SimTowerDiscountModModel", "ComeOnEverybodyModModel", "FreeTowerModModel", "StartingCashModModel",
               "CrossTheStreamsModModel", "MonkeyMoneyModModel", "StartingShieldModModel", "ParagonOfPowerModModel",
               "HeroXPBonusModModel", "PreGamePrepModModel", "HeroXpInjectionModModel",

@@ -49,13 +49,16 @@ ALLOWED = re.compile("|".join((
     r"decoded_mk/(values\.json|named/objects\.jsonl)",
     r"display_plans/[A-Za-z0-9]+\.json",
     r"game/(anim_curves|boss_minions|bosses|coop_areas|emotes|game|game_mk|mk_items|powers|track_arrows"
-    r"|trophy_changes)\.json|game/game_mk\.key|game/mk/[0-9a-f_]+\.json",
+    r"|trophy_changes)\.json|game/game_mk\.key",
     r"game_model/(sim_guids|sim_model)\.bytes|game_model/mod_editor/(towers/)?[A-Za-z0-9]+\.json",
     r"map_editor/(map_editor|textures/sprites)\.json",
     r"maps/map_clips\.json|maps/[^/]+/(map|mechanics)\.json",
     r"text/(languages\.json|[A-Za-z ()]+\.xml)",
     r"ui/mapset\.json|ui/(prefabs|runtime)/[^/.]+\.json",
 )))
+# Developers' replay data (tools/rec/mk_subset.py, 75 MB a file). The packs up to 0.876 held 164 of them, 11 GB in every
+# install; the game never reads them. Never packed or applied, and removed from installs.
+REPLAY_DATA = re.compile(r"game/mk/[0-9a-f_]+\.json")
 # What the packs up to 0.876 shipped by mistake, with each file's published content.
 STRAYS = Path(__file__).with_name("shipped_strays.json")
 # The indexes of the player's own BTD6 files (which bundle holds what): setup's later steps and the
@@ -100,7 +103,7 @@ def unlisted(root):
                 rel = (Path(dp) / f).relative_to(root).as_posix()
                 name = plain(f)
                 if name.endswith(DATA_EXT) and name not in ART_NAMES and top != "shaders" \
-                        and not is_data(rel) and plain(rel) not in known:
+                        and not REPLAY_DATA.fullmatch(plain(rel)) and not is_data(rel) and plain(rel) not in known:
                     yield rel
 
 
@@ -141,6 +144,13 @@ def remove_shipped(root):
     if is_link(root) or is_checkout(root.resolve().parent):
         return deleted, moved
     root = root.resolve()
+    if (root / "game/mk").is_dir() and not is_link(root / "game") and not is_link(root / "game/mk"):
+        for path in list((root / "game/mk").iterdir()):
+            if REPLAY_DATA.fullmatch(plain(path.relative_to(root).as_posix())):
+                path.unlink()
+                deleted += 1
+        if not any((root / "game/mk").iterdir()):
+            (root / "game/mk").rmdir()
     aside = aside_folder(root)
     for rel, hashes in json.loads(STRAYS.read_text(encoding="utf-8")).items():
         for path in (root / rel, root / (rel + ".zst")):

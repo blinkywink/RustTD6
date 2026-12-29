@@ -180,7 +180,8 @@ the game every frame so far (`Event::Resync{frame,history}`); the game rebuilds 
 began (`Replica::resync`, from `Replica::start`), replays them as a backlog (the rejoin catch-up)
 and acknowledges each; the first frame still awaited that it acknowledges brings it back, its
 digest checked again. A desync that comes back after the resyncs are used up takes the guest out
-with the frame named ("went out of sync with the match at frame N"). Far into a match the rebuilt
+with the frame named ("went out of sync with the match at frame N"). A player already gone or away is
+not checked: it can't be resynced, and taking it out again used to end the match for everyone. Far into a match the rebuilt
 game takes the host's state instead of replaying to the end ("Saved state" below).
 Tests: `match_flow` (detection, budget, forgotten acknowledgements), `transport` (real loopback
 connections: a guest resynced and playing on, one taken out after its resyncs, a desync while
@@ -230,6 +231,21 @@ match takes minutes (soak match x4b on the PC, no drawing: 60 frames/s at first,
   A refused, damaged, late or missing state leaves the replay going. Every player still has every frame,
   for a host takeover.
 
+## Autoplay
+
+NetworkedUnityToSimulation::SetAutoplay_Impl @0x1807f4690: each peer has its own switch. A press sets the
+presser's and then the simulation's flag to the OR of the switches of the peers that are not disconnected
+(CoopPlayerInfo.IsDisconnected). So when players disagree, rounds start by themselves while any one of
+them has it on, and the pause menu shows each player their own switch.
+
+Ours (protocol 43): `Replica::autoplay` per player, set by their AutoStart in the frame stream;
+`autoplay_on` ORs them over the players still in the match and not in `away`. Who is disconnected goes
+into the same stream (Action::Away, sent by the first connected player, checked by the host), so every
+game changes on the same frame and both are in the state hash. Nothing can flicker: what a match does is
+a function of the frames, and no game answers another's switch with one of its own.
+
+Speed (SetFastForward_Impl @0x1807f4950) stays one value for all: the last press in the frame order.
+
 ## Dropping out and rejoining
 
 As the game (NetworkedUnityToSimulation.OnOtherPlayerLeft / OnOtherPlayerRejoined): a guest whose
@@ -244,7 +260,8 @@ others).
   back after closing the game, the match start (`Prepare`, `Running`), then the frames in batches of
   `REJOIN_BATCH`; live frames reach them once they have all of them. Their first acknowledgement of a
   frame still awaited (or of the latest) brings them back (FinishRejoining). A rejoin key also
-  replaces a connection the host hasn't seen drop yet.
+  replaces a connection the host hasn't seen drop yet. The replaced one is told so (`SEAT_TAKEN`) and
+  stays out, so two windows with the same ticket don't take the seat from each other for ever.
 - A dropped connection rejoins by itself (ConnectionSettings.reconnect: 20 attempts, a second apart):
   CoopReconnectMessage meanwhile, and inputs sent meanwhile arrive.
 - After closing the game: the rejoin ticket (invite, slot, key) is saved in the data folder
@@ -313,15 +330,24 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   the match order from the frames it has, its own unsent inputs go in, and it hosts with the same
   invite token from its own address (`Event::Host`: the game advances the frames from then on). The
   others go there with their rejoin keys, checked against the room's hashes.
+- That player may be gone too (both left at once, or it left right after taking over). One that never
+  answers within 20 seconds (`SUCCESSOR_TIME`), and then fails another try, is passed over and the next slot takes over. A player
+  still catching up counts as away for this: it gets the away list (`Wire::Away`) with its `Resume`.
 - A frame the old host sent that the new one never got: a rejoining player sends its last
   `IN_FLIGHT` frames (`Rejoin::ahead`) and the new host adopts the ones it lacks (`Flow::adopt`), only
   in the first 10 seconds while it holds the frames for the others to come back (so nobody can add
-  frames to a match under way). A player whose frames differ is told the match went on without them.
+  frames to a match under way). A player whose frames differ (it came after those 10 seconds with
+  a frame the new host lacks, or followed someone who went on alone) gets the whole match again from
+  frame 1 (`rebase`), goes straight back to that host and has a fresh reconnect window for it.
+  (Soak 2026-12-28: two players a frame ahead were dropped. Tests: `frames_*`.)
 - The old host, after a crash, rejoins from its ticket like anyone: its own address is gone, so it
   tries the others' in slot order.
 - Tested over the relays: `--match --host-crash` (the host's process ends at frame 30; slot 1 takes
   over, the old host rejoins from its ticket and replays the match; 2, 3 and 4 players): 120 frames,
   matching checksums.
+- A host whose own game asks for no frame for 30 seconds (`GAME_STILL`, the limit guests have too: a frozen
+  window, a computer asleep) lets the others go, and they carry on as after a host crash. It hosts nothing
+  more until it has looked for their match; once its game moves again it joins that one as a guest.
 - A host whose network goes while its game stays open never splits the match in two:
   - Players silent for 5 seconds are away (players ping every second; a dropped connection isn't
     seen to close for a while).

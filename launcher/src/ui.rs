@@ -112,6 +112,31 @@ pub fn is_open() -> bool {
     guard(&state().0).hwnd != 0
 }
 
+static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// An installed version is being updated (not set up for the first time): stopping loses the update's work.
+pub fn updating(on: bool) {
+    UPDATING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What stopping now means, for the question asked when the window is closed.
+fn stop_question() -> (&'static str, &'static str) {
+    if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
+        ("Stop updating RustTD6?", "Your installed version stays as it is and can still be played. The update starts from the beginning next time.")
+    } else {
+        ("Stop setting up RustTD6?", "Everything finished so far is kept, so next time it carries on from here.")
+    }
+}
+
+/// The small line under the bar.
+fn closing_note() -> &'static str {
+    if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
+        "You can minimise this window. If you close it, the update starts over next time."
+    } else {
+        "You can minimise this window. Closing it pauses setup."
+    }
+}
+
 /// The current stage, in plain words ("Downloading RustTD6").
 pub fn stage(text: &str) {
     crate::log(text);
@@ -631,7 +656,7 @@ mod win {
                         return 0;
                     }
                     drop(s);
-                    let text = wide("Stop setting up RustTD6?\n\nEverything finished so far is kept, so next time it carries on from here.");
+                    let text = { let (heading, body) = super::stop_question(); wide(&format!("{heading}\n\n{body}")) };
                     if MessageBoxW(h as *mut c_void, text.as_ptr(), wide("RustTD6 Setup").as_ptr(), 0x4 | 0x30) == 6 {
                         crate::stop_children();
                         std::process::exit(0);
@@ -838,7 +863,7 @@ mod win {
                 let mut r = Rect { l: pad, t: px(184), r: cw - pad, b: px(206) };
                 text(mem, small_f, TIPS[s.tip % TIPS.len()], &mut r, MUTED, 0x1 | 0x20);
                 let mut r = Rect { l: pad, t: px(214), r: cw - pad, b: px(236) };
-                text(mem, small_f, "You can minimise this window. Closing it pauses setup.", &mut r, 0x00B49A86, 0x1 | 0x20);
+                text(mem, small_f, super::closing_note(), &mut r, 0x00B49A86, 0x1 | 0x20);
             }
             drop(s);
             BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, 0x00CC0020);
@@ -1001,8 +1026,8 @@ mod mq {
                 }
                 let stopping = confirm_stop && s.message.is_none();
                 let message = if stopping {
-                    Some(("Stop setting up RustTD6?".to_string(),
-                          "Everything finished so far is kept, so next time it carries on from here.".to_string(),
+                    let (heading, body) = super::stop_question();
+                    Some((heading.to_string(), body.to_string(),
                           vec!["Keep going".to_string(), "Stop".to_string()]))
                 } else {
                     s.message.clone()
@@ -1136,7 +1161,7 @@ mod mq {
                     let tip = TIPS[s.tip % TIPS.len()];
                     let tw = measure_text(tip, f, 14, 1.0).width;
                     text(f, tip, (WIDTH - tw) / 2.0, 198.0, 14, MUTED);
-                    let note = "You can minimise this window. Closing it pauses setup.";
+                    let note = super::closing_note();
                     let nw = measure_text(note, f, 13, 1.0).width;
                     text(f, note, (WIDTH - nw) / 2.0, 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
                 }

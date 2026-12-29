@@ -58,7 +58,9 @@ BTD6 files after a BTD6 update. BTD6 doesn't need to be running, and MelonLoader
 wrong, setup retries and repairs itself first. If it still can't finish, it says what to do, and `setup.log` in the
 install folder has the details.
 
-The installer and launcher only contact GitHub, python.org and PyPI. They never contact Ninja Kiwi.
+The installer and launcher contact GitHub, python.org and PyPI, and RustTD6's own server only for a crash report you
+choose to send. They never contact Ninja Kiwi. In the game, community maps, mods and challenges are downloaded from
+Ninja Kiwi's public servers when you browse them.
 
 ## How it works
 

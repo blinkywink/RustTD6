@@ -1,0 +1,9 @@
+{"name": "coop_first", "map": "Tutorial", "difficulty": "Easy", "mode": "Standard", "coop_players": 2, "coop_heroes": ["Quincy", "Gwendolin"], "frames": 3600, "quit": true, "spec_index": true, "cash": 2000,
+ "towers": [
+  {"id": "DartMonkey", "owner": 0, "x": -88, "y": 78, "upgrades": [{"frame": 600, "path": 0, "by": 1}, {"frame": 660, "path": 0}], "sell_frame": 1200},
+  {"id": "DartMonkey", "owner": 1, "x": 94, "y": -19.8, "sell_frame": 900, "sell_by": 0},
+  {"id": "Quincy", "owner": 0, "x": -112.8, "y": -30.9},
+  {"id": "Gwendolin", "owner": 1, "x": 133.4, "y": -10.8},
+  {"id": "DartMonkey", "owner": 1, "x": -88, "y": 50, "checked": true}
+ ],
+ "sends": [{"frame": 1500, "from": 1, "to": 0, "amount": 100}]}

@@ -7,14 +7,24 @@ Prints each unhandled type with how many tower tiers use it and which towers.
 import collections
 import glob
 import json
+import os
 import re
 import sys
 
+def open_decoded(name, base="local_extracted/decoded"):
+    """A table of the decoded model, packed (X.zst, as setup leaves it) or plain."""
+    path = os.path.join(base, "named", name)
+    if os.path.isfile(path):
+        return open(path, encoding="utf-8")
+    import zstandard
+    return zstandard.open(path + ".zst", "rt", encoding="utf-8")
+
+
 objs = {}
-for line in open("local_extracted/decoded/named/objects.jsonl", encoding="utf-8"):
+for line in open_decoded("objects.jsonl"):
     r = json.loads(line)
     objs[r["i"]] = r
-values = {int(k): v for k, v in json.load(open("local_extracted/decoded/values.json")).items()}
+values = {int(k): v for k, v in json.load(open_decoded("containers.json")).items()}
 src = open("tools/assets/build_game_data.py", encoding="utf-8").read()
 src += "".join(open(f, encoding="utf-8").read() for f in glob.glob("renderer/src/**/*.rs", recursive=True))
 handled = set(re.findall(r"[A-Z][A-Za-z0-9_]*Model\b", src)) | set(re.findall(r'"([A-Z][A-Za-z0-9_]+)"', src))
@@ -49,7 +59,8 @@ def refs(v):
         elif "items" in v and isinstance(v["items"], list):
             for x in v["items"]:
                 if isinstance(x, int):
-                    yield x
+                    if x in objs:  # (a plain number otherwise: an array of tiers or masks)
+                        yield x
                 else:
                     yield from refs(x)
         else:

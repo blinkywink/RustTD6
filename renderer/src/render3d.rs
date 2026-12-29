@@ -118,6 +118,17 @@ thread_local! {
         p
     }).expect("shadow shader");
     static SHADOWS_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The same where the stencil has `anim::UNDER_MARK`.
+    static SHADOW_MARKED_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, {
+        use miniquad::StencilOp::Keep;
+        let mut p = sprite_params(false);
+        p.pipeline_params.depth_test = Comparison::Always;
+        let m = crate::anim::UNDER_MARK;
+        let face = miniquad::StencilFaceState { fail_op: Keep, depth_fail_op: Keep, pass_op: Keep, test_func: miniquad::CompareFunc::Equal, test_ref: m, test_mask: m as u32, write_mask: 0 };
+        p.pipeline_params.stencil_test = Some(miniquad::StencilState { front: face, back: face });
+        p
+    }).expect("marked shadow shader");
+    static SHADOWS_MARKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
     static ADD_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(true))
         .expect("additive sprite shader");
@@ -125,10 +136,12 @@ thread_local! {
 
 /// While on, the plain sprites drawn are ground shadows over all that is drawn already, whatever its height.
 pub fn set_shadows_over(on: bool) { SHADOWS_OVER.with(|s| s.set(on)); }
+pub fn set_shadows_marked(on: bool) { SHADOWS_MARKED.with(|s| s.set(on)); }
 
 /// Runs `f` with the sprite material: a mod's `sprites` override while one is active in a match's
 /// world pass (`mod_shaders`), else the stock one. Without mods this reads one thread-local flag.
 fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
+    if SHADOWS_MARKED.with(|s| s.get()) { return SHADOW_MARKED_MAT.with(f); }
     if let Some(m) = crate::mod_shaders::sprite_override(additive) {
         return f(&m);
     }
@@ -564,7 +577,7 @@ void main() {
         float x = clamp((q - (0.05 * P.z + 0.1)) * 5.47 + 0.4, 0.0, 1.0);
         float y = clamp(((q - (P.x + 0.07)) * 33.3333359 - 0.275 * P.z) * 5.0, 0.0, 1.0);
         vec3 c = mix(B.rgb, A.rgb, x);
-        gl_FragColor = vec4(mix(c, C.rgb, y), clamp((q - C.a) * 11.166667 + 0.6 - (P.z * 0.22 + 0.1), 0.0, 1.0));
+        gl_FragColor = vec4(mix(c, C.rgb, y), clamp((q - (C.a + 0.07)) * 11.166667 + 0.6 - (P.z * 0.22 + 0.1), 0.0, 1.0));
     }
 }"#;
 const BEAM_VS: &str = r#"#version 100
@@ -587,6 +600,8 @@ thread_local! {
 pub struct BeamQuad {
     /// Across, along, u, v.
     verts: Vec<[f32; 4]>,
+    /// How high the quad lies in its display (the Sniper Paragon's laser: -1.65).
+    lift: f32,
     idx: Vec<u16>,
     tex: Option<Texture2D>,
     mesh_kind: bool,
@@ -616,6 +631,7 @@ impl BeamQuad {
         let vb = crate::packed::read(&dir.join("verts.bin")).ok()?;
         let f = |o: usize| vb.get(o * 4..o * 4 + 4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
         let verts = (0..vb.len() / 20).filter_map(|i| Some([f(i * 5)?, f(i * 5 + 2)?, f(i * 5 + 3)?, f(i * 5 + 4)?])).collect();
+        let lift = f(1).unwrap_or(0.0);
         let idx = crate::packed::read(&dir.join("idx.bin")).ok()?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u16).collect();
         let tex = part["texture"].as_str().and_then(|t| crate::packed::read(&dir.join(t)).ok()).map(|b| {
             let t = Texture2D::from_file_with_format(&b, None);
@@ -624,10 +640,11 @@ impl BeamQuad {
         });
         let sp = &part["props"]["colors"]["_Speed"];
         Some(if mesh_kind {
-            BeamQuad { verts, idx, tex, mesh_kind, a: col("_Glow_Dark", 1.0), b: col("_Glow_Light", 1.0), c: col("_Beam_Colour", fl("_EdgeClip") as f32), speed: [0.0, 0.0, fl("_Pulse_Speed")], power: fl("_Beam_Width") as f32 }
+            BeamQuad { verts, lift, idx, tex, mesh_kind, a: col("_Glow_Dark", 1.0), b: col("_Glow_Light", 1.0), c: col("_Beam_Colour", fl("_EdgeClip") as f32), speed: [0.0, 0.0, fl("_Pulse_Speed")], power: fl("_Beam_Width") as f32 }
         } else {
             BeamQuad {
                 verts,
+                lift,
                 idx,
                 tex,
                 mesh_kind,
@@ -645,6 +662,7 @@ impl BeamQuad {
         if k <= 0.0 {
             return;
         }
+        let at = [at[0], at[1] + self.lift, at[2]];
         let fwd = vec2(dir[0], dir[1]).normalize_or_zero();
         let right = vec2(fwd.y, -fwd.x);
         let turn = MOD_VIEW.with(|v| v.get()).map(|b| turned(fwd, b.2));

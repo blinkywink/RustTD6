@@ -544,7 +544,8 @@ impl Game {
             }
         }
         // (One placement sound and effect for the lot: the anchor's.)
-        let (fx, sounds) = (self.place_fx.len(), self.sfx.len());
+        let fx = self.place_fx.len();
+        self.snd.mute = true;
         for (k, ((tower, tiers, reach, spot, key, _), p)) in fresh.into_iter().enumerate() {
             let Some(def) = self.tower_defs.iter().position(|d| d.0 == tower) else { continue };
             let Some(tier) = self.tower_tiers[def].as_ref().and_then(|x| x.tiers.get(&tiers)).cloned() else { continue };
@@ -568,7 +569,7 @@ impl Game {
             self.init_point(i);
         }
         self.place_fx.truncate(fx);
-        self.sfx.truncate(sounds);
+        self.snd.mute = false;
         self.squads.stands.insert(id, places);
         self.squad_orders(id, target);
     }

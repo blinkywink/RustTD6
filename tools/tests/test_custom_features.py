@@ -37,6 +37,9 @@ FEATURES = {
     "Open Mods Folder": "Mod Manager button that opens the mods folder",
     "Reload Mods": "Mod Manager button that rescans the mods folder",
     "covered(BUTTON)": "co-op button and panel slide away under the upgrade panel",
+    "Play this round again with all your lives?": "free Continue's own popup text",
+    "WideView": "wheel zoom and right / middle drag on a mod's larger map",
+    "const CB_SCALE:f32=0.9": "Content Browser cards at 0.9, two rows without scrolling",
     "fn show_mm_details": "a mod's gear in the Mod Manager: its settings, updates and Remove",
 }
 

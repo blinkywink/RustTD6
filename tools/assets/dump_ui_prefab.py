@@ -180,7 +180,7 @@ KEEP = {
     "CanvasGroup": ["m_Alpha"],
     "Mask": ["m_ShowMaskGraphic"],
     # (Left, bottom, right, top; below 0 the clip is larger than the rect.)
-    "RectMask2D": ["m_Padding"],
+    "RectMask2D": ["m_Padding", "m_Softness"],
 }
 
 
@@ -373,6 +373,50 @@ def find_pid(pid):
     return None
 
 
+def annotate_softness(folder):
+    """Existing dumps (from before "m_Softness" was written): each RectMask2D's soft edges, found by
+    its component id; the same id can be in several files, so the file most of the dump's masks match."""
+    soft, changed = {}, 0
+
+    def edges(pid):
+        """{file: (padding, softness)} of the masks with this id."""
+        if pid not in soft:
+            soft[pid] = {}
+            for fname, objs in by_file.items():
+                o = objs.get(pid)
+                t = o.read_typetree() if o is not None and o.type.name == "MonoBehaviour" else {}
+                if "m_Softness" in t:
+                    soft[pid][fname] = (t["m_Padding"], t["m_Softness"])
+        return soft[pid]
+
+    for fn in sorted(f for f in os.listdir(folder) if f.endswith(".json")):
+        path = os.path.join(folder, fn)
+        with open(path, encoding="utf-8") as fh:
+            tree = json.load(fh)
+        masks, todo = [], [tree]
+        while todo:
+            n = todo.pop()
+            masks += [c for c in n.get("comps", []) if c["type"] == "RectMask2D" and "id" in c and "m_Softness" not in c]
+            todo += n.get("children", [])
+        votes = {}
+        for c in masks:
+            for fname, (pad, _) in edges(c["id"]).items():
+                votes[fname] = votes.get(fname, 0) + (pad == c.get("m_Padding"))
+        dirty = 0
+        for c in masks:
+            hits = {f: s for f, (pad, s) in edges(c["id"]).items() if pad == c.get("m_Padding")}
+            if hits:
+                c["m_Softness"] = hits[max(hits, key=lambda f: votes[f])]
+                dirty += 1
+        if dirty:
+            pending = path + ".pending"
+            with open(pending, "w", encoding="utf-8") as fh:
+                json.dump(tree, fh, separators=(",", ":"))
+            os.replace(pending, path)
+            changed += 1
+    print("soft mask edges in", changed, "prefab dumps")
+
+
 def annotate_atlases(folder):
     """Existing dumps (from before "atlas" was written): add each sprite reference's atlas, found
     by its component id in the bundles loaded here. Components from other bundles stay as they are."""
@@ -442,6 +486,7 @@ def annotate_atlases(folder):
 
 if PATHS == ["--annotate-atlases"]:
     annotate_atlases(OUT)
+    annotate_softness(OUT)
     sys.exit(0)
 
 os.makedirs(OUT, exist_ok=True)
