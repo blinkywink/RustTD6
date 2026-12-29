@@ -26,7 +26,7 @@ TOP = mod.setting("top_price", "Tier 4 and 5 prices (%)", default=150, min=100, 
 SINGLES = mod.setting("single_price", "Single tower prices (%)", default=100, min=25, max=400, step=25,
                       description="The game's own towers stand below the squads in the shop. 100: what they cost in the normal game.")
 MONEY = mod.setting("money", "Money (%)", default=300, min=50, max=1000, step=50, description="Wars cost money: what pops, rounds and the start pay, of the normal game's.")
-TOUGH = mod.setting("toughness", "Bloon toughness (%)", default=200, min=50, max=2000, step=50, description="The health of ceramics and blimps, of the normal game's. Bosses have their own.")
+TOUGH = mod.setting("toughness", "Bloon toughness (%)", default=300, min=50, max=2000, step=50, description="The health of ceramics and blimps, of the normal game's. Bosses have their own.")
 BLIMPS = mod.setting("blimps", "Blimps for each one", default=3, min=1, max=40,
                      description="Each MOAB-class bloon comes as this many. Fewer are easier to see.")
 # (Sight: a monkey's own range is for one that stands by the road. Here the middle one stands behind forty units of comrades,
@@ -267,9 +267,10 @@ def boss(round, bloon, health, speed): return dict(round=round, bloon=bloon, hea
 # (The road is four times longer, so they march faster.)
 # (Fewer blimps than small bloons, well apart, on three straight ways of their own: a fleet to look at, not a heap.)
 mod.crowd(CROWD, moab_count=BLIMPS, gap=0.03, moab_gap=0.6, speed=2.0, boss_size=2.2, health=TOUGH, cash=MONEY, endless=True, push={"platoons": 4, "size": 30, "from": 8, "ahead": 10, "bosses": [
-    boss(20, "Bloonarius1", 0.2, 0.25), boss(40, "Lych1", 1.5, 0.25), boss(60, "Vortex2", 1.5, 0.25),
+    boss(20, "Bloonarius1", 0.08, 0.25), boss(40, "Lych1", 1.5, 0.25), boss(60, "Vortex2", 4.0, 0.25),
     boss(80, "Blastapopoulos3", 1.0, 0.25), boss(100, "Phayze4", 1.0, 0.25), boss(120, "Bloonarius5", 1.0, 0.25)]})
-mod.world(SCALE, lanes=7, gap=6, strays=7, weave=11)
+BOSSFX = mod.setting("boss_screens", "Big boss effects (1 = on)", default=0, min=0, max=1, description="Fog, storms and screen layers that cover the whole map when a boss is out.")
+mod.world(SCALE, lanes=7, gap=6, strays=7, weave=11, boss_screens=BOSSFX)
 # (A squad is no single tower to fuse, and the survivors map has its own crowd and size.)
 mod.conflict_with("fusion")
 mod.conflict_with("monkey-squad")

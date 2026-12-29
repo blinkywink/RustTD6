@@ -98,6 +98,8 @@ pub(crate) fn sprite_params(additive: bool) -> MaterialParams {
             } else {
                 BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))
             }),
+            // (A solid picture stays solid: `draw_night` reads its alpha.)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, if additive { BlendFactor::One } else { BlendFactor::OneMinusValue(BlendValue::SourceAlpha) })),
             ..Default::default()
         },
         ..Default::default()
@@ -116,6 +118,17 @@ thread_local! {
         p
     }).expect("shadow shader");
     static SHADOWS_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The same where the stencil has `anim::UNDER_MARK`.
+    static SHADOW_MARKED_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, {
+        use miniquad::StencilOp::Keep;
+        let mut p = sprite_params(false);
+        p.pipeline_params.depth_test = Comparison::Always;
+        let m = crate::anim::UNDER_MARK;
+        let face = miniquad::StencilFaceState { fail_op: Keep, depth_fail_op: Keep, pass_op: Keep, test_func: miniquad::CompareFunc::Equal, test_ref: m, test_mask: m as u32, write_mask: 0 };
+        p.pipeline_params.stencil_test = Some(miniquad::StencilState { front: face, back: face });
+        p
+    }).expect("marked shadow shader");
+    static SHADOWS_MARKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
     static ADD_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(true))
         .expect("additive sprite shader");
@@ -123,10 +136,12 @@ thread_local! {
 
 /// While on, the plain sprites drawn are ground shadows over all that is drawn already, whatever its height.
 pub fn set_shadows_over(on: bool) { SHADOWS_OVER.with(|s| s.set(on)); }
+pub fn set_shadows_marked(on: bool) { SHADOWS_MARKED.with(|s| s.set(on)); }
 
 /// Runs `f` with the sprite material: a mod's `sprites` override while one is active in a match's
 /// world pass (`mod_shaders`), else the stock one. Without mods this reads one thread-local flag.
 fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
+    if SHADOWS_MARKED.with(|s| s.get()) { return SHADOW_MARKED_MAT.with(f); }
     if let Some(m) = crate::mod_shaders::sprite_override(additive) {
         return f(&m);
     }
@@ -562,7 +577,7 @@ void main() {
         float x = clamp((q - (0.05 * P.z + 0.1)) * 5.47 + 0.4, 0.0, 1.0);
         float y = clamp(((q - (P.x + 0.07)) * 33.3333359 - 0.275 * P.z) * 5.0, 0.0, 1.0);
         vec3 c = mix(B.rgb, A.rgb, x);
-        gl_FragColor = vec4(mix(c, C.rgb, y), clamp((q - C.a) * 11.166667 + 0.6 - (P.z * 0.22 + 0.1), 0.0, 1.0));
+        gl_FragColor = vec4(mix(c, C.rgb, y), clamp((q - (C.a + 0.07)) * 11.166667 + 0.6 - (P.z * 0.22 + 0.1), 0.0, 1.0));
     }
 }"#;
 const BEAM_VS: &str = r#"#version 100
@@ -585,6 +600,8 @@ thread_local! {
 pub struct BeamQuad {
     /// Across, along, u, v.
     verts: Vec<[f32; 4]>,
+    /// How high the quad lies in its display (the Sniper Paragon's laser: -1.65).
+    lift: f32,
     idx: Vec<u16>,
     tex: Option<Texture2D>,
     mesh_kind: bool,
@@ -614,6 +631,7 @@ impl BeamQuad {
         let vb = crate::packed::read(&dir.join("verts.bin")).ok()?;
         let f = |o: usize| vb.get(o * 4..o * 4 + 4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
         let verts = (0..vb.len() / 20).filter_map(|i| Some([f(i * 5)?, f(i * 5 + 2)?, f(i * 5 + 3)?, f(i * 5 + 4)?])).collect();
+        let lift = f(1).unwrap_or(0.0);
         let idx = crate::packed::read(&dir.join("idx.bin")).ok()?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u16).collect();
         let tex = part["texture"].as_str().and_then(|t| crate::packed::read(&dir.join(t)).ok()).map(|b| {
             let t = Texture2D::from_file_with_format(&b, None);
@@ -622,10 +640,11 @@ impl BeamQuad {
         });
         let sp = &part["props"]["colors"]["_Speed"];
         Some(if mesh_kind {
-            BeamQuad { verts, idx, tex, mesh_kind, a: col("_Glow_Dark", 1.0), b: col("_Glow_Light", 1.0), c: col("_Beam_Colour", fl("_EdgeClip") as f32), speed: [0.0, 0.0, fl("_Pulse_Speed")], power: fl("_Beam_Width") as f32 }
+            BeamQuad { verts, lift, idx, tex, mesh_kind, a: col("_Glow_Dark", 1.0), b: col("_Glow_Light", 1.0), c: col("_Beam_Colour", fl("_EdgeClip") as f32), speed: [0.0, 0.0, fl("_Pulse_Speed")], power: fl("_Beam_Width") as f32 }
         } else {
             BeamQuad {
                 verts,
+                lift,
                 idx,
                 tex,
                 mesh_kind,
@@ -643,6 +662,7 @@ impl BeamQuad {
         if k <= 0.0 {
             return;
         }
+        let at = [at[0], at[1] + self.lift, at[2]];
         let fwd = vec2(dir[0], dir[1]).normalize_or_zero();
         let right = vec2(fwd.y, -fwd.x);
         let turn = MOD_VIEW.with(|v| v.get()).map(|b| turned(fwd, b.2));
@@ -1076,6 +1096,12 @@ impl Model {
         self.transparent_order.is_empty() && self.blend.iter().all(|b| *b == 0) && self.fx.iter().all(Option::is_none)
     }
 
+    /// Every part, the see-through ones with a translated shader after the solid ones (the white ripples of Rogue Wave's ice balls lie round the
+    /// solid water).
+    fn solids_first(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.parts.len()).filter(|i| !self.transparent_order.contains(i)).chain(self.transparent_order.iter().copied())
+    }
+
     /// The heading of a display `seconds` old whose root turns by itself (`root_turn`).
     pub fn root_heading(&self, seconds: f32) -> Option<f32> {
         self.root_turn.map(|[rate, from]| std::f32::consts::FRAC_PI_2 - (rate * seconds + from).to_radians())
@@ -1103,7 +1129,8 @@ impl Model {
         }
         self.draw_hulls(pos, yaw, scratch, &moves);
         let (s, c) = yaw.sin_cos();
-        for (i, m) in self.parts.iter().enumerate() {
+        for i in self.solids_first() {
+            let m = &self.parts[i];
             let mv = moves[i];
             scratch.clear();
             scratch.extend(m.vertices.iter().map(|vx| {
@@ -1193,7 +1220,8 @@ impl Model {
     pub fn draw_at_with(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, instance: bool) {
         self.draw_hulls(pos, yaw, scratch, &[]);
         let (s, c) = yaw.sin_cos();
-        for (i, m) in self.parts.iter().enumerate() {
+        for i in self.solids_first() {
+            let m = &self.parts[i];
             // The GPU places the part (macroquad's instanced draw call, kept in its place in the
             // draw order and merged with the next draw of the same part): no per-vertex work or
             // upload on the CPU. A part with the game's translated shader keeps the CPU path.
@@ -1725,6 +1753,11 @@ impl ScaledAbout {
             return Self(false);
         }
         let m = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(k)) * Mat4::from_translation(-at);
+        Self::with(m)
+    }
+
+    /// Draws until dropped through `m` (GL space).
+    pub fn with(m: Mat4) -> Self {
         unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
         Self(true)
     }
@@ -1932,7 +1965,8 @@ void main() {
 }"#;
 
 /// The game's "Night" full-screen pass (material NightTime, its shader's code read from the game: saturation 0.3 of 1, times the tint, mixed
-/// in by the intensity). Drawn over the world and under the HUD, as its pass event 550 is.
+/// in by the intensity times the picture's own alpha, which only what blends its alpha as it does its colour lowers: `fx::own_alpha`).
+/// Drawn over the world and under the HUD, as its pass event 550 is. Its result is solid, so nothing is laid over black afterwards.
 const NIGHT_FS: &str = r#"#version 100
 precision highp float;
 varying lowp vec2 uv;
@@ -1940,9 +1974,10 @@ varying lowp vec4 color;
 uniform sampler2D Texture;
 uniform vec4 Night;
 void main() {
-    vec3 c = texture2D(Texture, uv).rgb;
+    vec4 t = texture2D(Texture, uv);
+    vec3 c = t.rgb;
     float l = dot(c, vec3(0.212672904, 0.715152204, 0.0721750036));
-    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a), 1.0);
+    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a * t.a), 1.0);
 }"#;
 
 /// `draw_scaled` through the Night pass.

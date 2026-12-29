@@ -34,6 +34,10 @@ for hero in HEROES:
         print(hero, "no portraits")
         continue
     jobs.append({"out": out, "paths": files, "rename_hero": hero})
+    # Adora's as a Sun God (AdoraSunGodTransformationModel.portraitRef), under its own name.
+    gods = [p for p in paths if p.startswith(d) and p.endswith("SunGod.png") and "/" not in p[len(d):]]
+    if gods:
+        jobs.append({"out": out, "paths": gods})
 
 if jobs:
     manifest = "local_extracted/.hero_art_jobs.json"

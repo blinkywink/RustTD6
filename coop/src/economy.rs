@@ -8,44 +8,68 @@ pub fn donation_amount(cash:f64)->f64{
     if !cash.is_finite()||cash<=0.0{0.0}else if cash<100.0{cash}else{(cash/5.0).floor().max(100.0)}
 }
 
+/// One ImfLoanCollection (58.2): `left` of the loan still owed by player `slot`, made by tower
+/// `tower`'s ability (or a Banana Financier's deposit). Each loan is its own behaviour.
+#[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize, rrbtd6_snap::Snap)]
+pub struct Loan{pub slot:u8,pub tower:u64,pub left:f32,pub rate:f32}
+/// What of an income of `amount` goes to `slot`'s loans. VERIFIED-DECOMP 58.2 Simulation.AddCash
+/// (@0x180bee580): only that player's FIRST ImfLoanCollection transforms it (a flag, then the rest are
+/// skipped); AddCashTransform (@0x181251d30): (float)amount x collectionRate, at most what is owed,
+/// and the loan paid off goes (Entity.RemoveBehavior), the rest of the income is the player's.
+pub fn repay(loans:&mut Vec<Loan>,slot:u8,amount:f64)->f64{
+    if amount<=0.0{return 0.0;}
+    let Some(i)=loans.iter().position(|l|l.slot==slot)else{return 0.0};
+    let l=&mut loans[i];let mut pay=amount as f32*l.rate;
+    if l.left<=pay{pay=l.left;loans.remove(i);}else{l.left-=pay;}
+    pay as f64
+}
+/// Simulation.AddLoan (VERIFIED-DECOMP 58.2 @0x180bee950): no loan at a recovery rate of 0
+/// (Monkey-Nomics, whose cash is a gift), else one more ImfLoanCollection.
+pub fn add_loan(loans:&mut Vec<Loan>,slot:u8,tower:u64,amount:f64,rate:f64){
+    if rate>0.0&&amount>0.0{loans.push(Loan{slot,tower,left:amount as f32,rate:rate as f32});}
+}
+pub fn owed(loans:&[Loan],slot:u8)->f64{loans.iter().filter(|l|l.slot==slot).map(|l|l.left as f64).sum()}
+
 #[derive(Clone,Debug, rrbtd6_snap::Snap)]
 pub struct Wallets{
     pub players:Vec<u8>,pub balances:[f64;MAX_PLAYERS],pub debts:[f64;MAX_PLAYERS],
-    pub repayment:[f64;MAX_PLAYERS],pub actor:Option<u8>,pub owners:BTreeMap<u64,u8>,
+    /// `debts`: what each player owes over their `loans`, for the screen.
+    pub loans:Vec<Loan>,pub actor:Option<u8>,pub owners:BTreeMap<u64,u8>,
 }
 impl Wallets{
     pub fn new(total:f32,players:Vec<u8>)->Result<Self,String>{
         let balances=starting_balances(total,&players,false,[false;MAX_PLAYERS])?;
-        Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],repayment:[0.0;MAX_PLAYERS],actor:None,owners:BTreeMap::new()})
+        Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],loans:Vec::new(),actor:None,owners:BTreeMap::new()})
     }
     /// As `new`, each listed player's share doubled (Simulation.DistributeCash with Double Cash).
     pub fn new_double(total:f32,players:Vec<u8>,double_cash:[bool;MAX_PLAYERS])->Result<Self,String>{
         let balances=starting_balances(total,&players,true,double_cash)?;
-        Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],repayment:[0.0;MAX_PLAYERS],actor:None,owners:BTreeMap::new()})
+        Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],loans:Vec::new(),actor:None,owners:BTreeMap::new()})
     }
     pub fn total(&self)->f64{self.players.iter().map(|&s|self.balances[s as usize]).sum()}
     pub fn debt(&self)->f64{self.players.iter().map(|&s|self.debts[s as usize]).sum()}
     pub fn credit(&mut self,slot:u8,amount:f64){
-        let i=slot as usize;let payment=(amount*self.repayment[i]).min(self.debts[i]).max(0.0);
-        self.debts[i]-=payment;self.balances[i]+=amount-payment;
+        let payment=repay(&mut self.loans,slot,amount);
+        let i=slot as usize;self.debts[i]=owed(&self.loans,slot);self.balances[i]+=amount-payment;
     }
     pub fn shared(&mut self,amount:f64){
         let share=amount/self.players.len() as f64;
         for i in 0..self.players.len(){self.credit(self.players[i],share);}
     }
     /// A loan that pays nothing out (Simulation.AddLoan from MonkeyBanker.Process: the cash went into a bank).
-    pub fn add_debt(&mut self,slot:u8,amount:f64,repayment:f64){
-        let i=slot as usize;self.debts[i]+=amount;self.repayment[i]=repayment;
+    pub fn add_debt(&mut self,slot:u8,tower:u64,amount:f64,repayment:f64){
+        add_loan(&mut self.loans,slot,tower,amount,repayment);self.debts[slot as usize]=owed(&self.loans,slot);
     }
-    pub fn borrow(&mut self,slot:u8,amount:f64,repayment:f64){
-        let i=slot as usize;self.balances[i]+=amount;self.debts[i]+=amount;self.repayment[i]=repayment;
+    /// ImfLoan.Activate (58.2 @0x181169b80): AddCash, which an earlier loan takes its share of, then AddLoan.
+    pub fn borrow(&mut self,slot:u8,tower:u64,amount:f64,repayment:f64){
+        self.credit(slot,amount);self.add_debt(slot,tower,amount,repayment);
     }
     /// A player left the match (Simulation.RemovePlayer @0x180b4c1e0): their cash is removed and
     /// each remaining player gets cash / (players left); their debt goes with them.
     pub fn remove(&mut self,slot:u8)->bool{
         if !self.players.contains(&slot)||self.players.len()<2{return false;}
         let i=slot as usize;let cash=self.balances[i];
-        self.balances[i]=0.0;self.debts[i]=0.0;self.repayment[i]=0.0;
+        self.balances[i]=0.0;self.debts[i]=0.0;self.loans.retain(|l|l.slot!=slot);
         self.players.retain(|&p|p!=slot);
         let n=self.players.len() as f64;
         for &p in &self.players{self.balances[p as usize]+=cash/n;}
@@ -57,7 +81,7 @@ impl Wallets{
     pub fn drop_player(&mut self,slot:u8)->bool{
         if !self.players.contains(&slot)||self.players.len()<2{return false;}
         let i=slot as usize;
-        self.balances[i]=0.0;self.debts[i]=0.0;self.repayment[i]=0.0;
+        self.balances[i]=0.0;self.debts[i]=0.0;self.loans.retain(|l|l.slot!=slot);
         self.players.retain(|&p|p!=slot);
         if self.actor==Some(slot){self.actor=None;}
         true
@@ -102,13 +126,22 @@ pub fn shared_credits(amount:f64,players:&[u8],double_allowed:bool,apply_double:
         assert_eq!(donation_amount(f64::NAN),0.0);
     }
     #[test]fn loans_and_repayment_are_per_player(){
-        let mut w=Wallets::new(650.0,vec![0,1]).unwrap();w.borrow(0,100.0,0.5);w.shared(20.0);
+        let mut w=Wallets::new(650.0,vec![0,1]).unwrap();w.borrow(0,7,100.0,0.5);w.shared(20.0);
         assert_eq!(w.balances,[430.0,335.0,0.0,0.0]);assert_eq!(w.debts,[95.0,0.0,0.0,0.0]);
         w.credit(1,20.0);assert_eq!(w.balances[1],355.0);assert_eq!(w.debts[0],95.0);
         w.credit(0,500.0);assert_eq!(w.debts[0],0.0);assert_eq!(w.balances[0],835.0);
     }
+    #[test]fn loans_are_paid_one_after_another(){
+        let mut l=Vec::new();
+        add_loan(&mut l,0,1,100.0,0.5);add_loan(&mut l,1,2,50.0,0.4);add_loan(&mut l,0,3,1000.0,0.5);
+        add_loan(&mut l,0,4,9000.0,0.0);assert_eq!(l.len(),3,"a rate of 0 is no loan");
+        assert_eq!(repay(&mut l,0,40.0),20.0,"the first loan's half only");
+        assert_eq!(repay(&mut l,0,400.0),80.0,"the income that ends a loan isn't taxed by the next");
+        assert_eq!((owed(&l,0),owed(&l,1)),(1000.0,50.0));
+        assert_eq!(repay(&mut l,0,400.0),200.0);assert_eq!(repay(&mut l,1,10.0),4.0);assert_eq!(repay(&mut l,2,10.0),0.0);
+    }
     #[test]fn donations_cannot_create_money_or_repay_recipient_debt(){
-        let mut w=Wallets::new(650.0,vec![0,1]).unwrap();w.borrow(1,100.0,0.5);
+        let mut w=Wallets::new(650.0,vec![0,1]).unwrap();w.borrow(1,7,100.0,0.5);
         assert!(!w.transfer(0,1,-1.0));assert!(!w.transfer(0,1,f64::NAN));assert!(!w.transfer(0,2,5.0));assert!(!w.transfer(0,1,326.0));
         let total=w.total();assert!(w.transfer(0,1,100.0));assert_eq!(w.total(),total);assert_eq!(w.debts[1],100.0);
     }

@@ -73,6 +73,11 @@ struct CANDIDATEFORM {
     rcArea: RECT,
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn IsWindowEnabled(hwnd: *mut std::ffi::c_void) -> i32;
+}
+
 // Link to imm32.dll for IME support
 #[link(name = "imm32")]
 extern "system" {
@@ -462,6 +467,10 @@ unsafe extern "system" fn win32_wndproc(
         return DefWindowProcW(hwnd, umsg, wparam, lparam);
     }
     let payload = &mut *(display_ptr as *mut WindowsDisplay);
+    // (A disabled window that has the focus still gets the keys: EnableWindow stops only the mouse.)
+    if matches!(umsg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) && IsWindowEnabled(hwnd as _) == 0 {
+        return 0;
+    }
     if umsg == WM_KEYDOWN && wparam as i32 == VK_F11 {
         if lparam & (1 << 30) == 0 {
             payload.set_fullscreen(!payload.fullscreen);

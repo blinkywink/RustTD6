@@ -312,10 +312,14 @@ pub struct Node {
     /// RectMask2D: children are clipped to this rect, less its m_Padding (left, bottom, right, top).
     pub clip: bool,
     pub clip_pad: [f32; 4],
+    /// Its m_Softness in canvas units (ui::SoftEdge); None on a Mask, which leaves the edges of the RectMask2D outside it.
+    pub clip_soft: Option<Vec2>,
     /// A picture or text masks leave alone (m_Maskable 0): the boss bar's ceramic icon, which hangs under the armour's RectMask2D.
     pub unmasked: bool,
     /// Its children turn with it too, whatever its angle (their hit boxes don't): BlackBars' top and bottom.
     pub turns_children: bool,
+    /// A Lightbox: as large as the canvas, whatever it hangs under (canvas_rect).
+    pub lightbox: bool,
     /// ContentSizeFitter per axis: 0 unconstrained, 1 min size, 2 preferred size.
     pub fit: [i64; 2],
     /// AspectRatioFitter (aspectMode, aspectRatio): 1 width controls height, 2 height controls
@@ -376,7 +380,9 @@ impl Node {
             clip: false,
             unmasked: false,
             turns_children: false,
+            lightbox: false,
             clip_pad: [0.0; 4],
+            clip_soft: None,
             fit: [0, 0],
             aspect: None,
             cell_fit: None,
@@ -409,6 +415,7 @@ impl Node {
                         mod_manager: b(&c["showModManagerButton"]),
                     }));
                 }
+                "Lightbox" => n.lightbox = enabled,
                 // 58.0's SafeArea.Update (VERIFIED-DECOMP @0x180b65290) sets the RectTransform's
                 // offsetMin (left, bottom) / offsetMax (-right, -top) every frame, each side the larger
                 // of Screen.safeArea's inset (none on a desktop monitor) and its minimum; symmetricalX /
@@ -437,7 +444,7 @@ impl Node {
                         fill_radial: c["m_FillOrigin"].as_i64().map(|o| (o, c.get("m_FillClockwise").map(b).unwrap_or(true))),
                         ppum: f(&c["m_PixelsPerUnitMultiplier"], 1.0).max(0.01),
                         enabled,
-                        gray: false,
+                        gray: c["material"].as_str() == Some("GrayscaleUI"),
                         unresolved: c["sprite"].as_str().is_some_and(|s| s.starts_with('?')),
                     })
                 }
@@ -461,10 +468,12 @@ impl Node {
                         h: ta.map(|a| a & 0xff).or(c["m_HorizontalAlignment"].as_i64()).unwrap_or(2),
                         v: ta.map(|a| a & 0xff00).or(c["m_VerticalAlignment"].as_i64()).unwrap_or(512),
                         margin: [f(&m["x"], 0.0), f(&m["y"], 0.0), f(&m["z"], 0.0), f(&m["w"], 0.0)],
-                        style: c.get("mat").filter(|m| m.is_object()).map(TmpStyle::from_json).unwrap_or_default(),
+                        style: TmpStyle { italic: c["m_fontStyle"].as_i64().unwrap_or(0) & 2 != 0,
+                            ..c.get("mat").filter(|m| m.is_object()).map(TmpStyle::from_json).unwrap_or_default() },
                         bold: c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0,
                         case: c["m_fontStyle"].as_i64().unwrap_or(0) & 24,
-                        spacing: f(&c["m_characterSpacing"], 0.0),
+                        // (A bold text also gets its font's boldSpacing: 7 in every one of the game's fonts.)
+                        spacing: f(&c["m_characterSpacing"], 0.0) + if c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0 { 7.0 } else { 0.0 },
                         wrap: c["m_TextWrappingMode"].as_i64().map(|m| m != 0).unwrap_or_else(|| b(&c["m_enableWordWrapping"])),
                         enabled,
                     })
@@ -518,6 +527,9 @@ impl Node {
                     n.clip = true;
                     let p = &c["m_Padding"];
                     n.clip_pad = ["x", "y", "z", "w"].map(|k| p[k].as_f64().unwrap_or(0.0) as f32);
+                    if c["type"] == "RectMask2D" {
+                        n.clip_soft = Some(vec2(c["m_Softness"]["x"].as_f64().unwrap_or(0.0) as f32, c["m_Softness"]["y"].as_f64().unwrap_or(0.0) as f32));
+                    }
                 }
                 "ContentSizeFitter" if enabled => {
                     n.fit = [c["m_HorizontalFit"].as_i64().unwrap_or(0), c["m_VerticalFit"].as_i64().unwrap_or(0)]
@@ -584,6 +596,9 @@ impl Node {
     }
 
     /// Selectable.interactable of the node at `path` (its Disabled look); no Selectable: nothing.
+    /// A Button, or a Toggle that can be pressed.
+    pub fn pressable(&self) -> bool { self.button || self.toggle }
+
     pub fn set_interactable(&mut self, path: &str, on: bool) {
         if let Some(s) = self.find_mut(path).and_then(|n| n.selectable.as_mut()) { s.interactable = on; }
     }
@@ -687,7 +702,7 @@ impl Node {
     /// Screen rect of a descendant from the last layout, if it was active (and every node on
     /// the way, including the groups a moved node is found under).
     pub fn rect(&self, path: &str) -> Option<Rect> {
-        self.active_node(path).map(|n| n.screen)
+        self.active_node(path).map(|n| { crate::dead_buttons::asked(n.screen); n.screen })
     }
 
     /// True if `pointer` falls inside `path`'s laid-out viewport rect, or if `path` has not been
@@ -754,6 +769,7 @@ impl Node {
     /// Pressed this frame inside the node's rect; the node's click sound (ui_sound.rs) plays.
     pub fn clicked(&self, path: &str) -> bool {
         let (mx, my) = mouse_position();
+        self.rect(path);
         if crate::controller::watching() && !input_blocked() && let Some(n) = self.active_node(path) {
             // (A slider: where its handle is, so going there and pressing changes nothing.)
             let n = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
@@ -1146,11 +1162,20 @@ pub fn draw_tree(n: &mut Node, parent: R, ctx: &mut Ctx) {
     draw_node(n, r, T { o: Vec2::ZERO, k: Vec2::ONE }, 1.0, ctx);
 }
 
+/// The canvas (its corner at 0) in the units of a parent drawn with `pt`. Lightbox.Update (VERIFIED-DECOMP
+/// @0x18083af40) gives the dark layer behind a popup or an end screen the canvas's size and middle every
+/// frame, so its panel's SafeArea leaves no bright edge.
+fn canvas_rect(pt: T, canvas: Vec2) -> R {
+    let (a, b) = (-pt.o / pt.k, (canvas - pt.o) / pt.k);
+    R { min: a.min(b), size: (b - a).abs() }
+}
+
 /// Draws a node and its children: place, scale, picture, text, clipping.
 fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     if !n.active {
         return;
     }
+    let r = if n.lightbox && pt.k.x.abs() > 1e-4 && pt.k.y.abs() > 1e-4 { canvas_rect(pt, vec2(screen_width() / ctx.scale, ctx.canvas_h)) } else { r };
     let pivot = r.min + r.size * n.rt.pivot;
     let mut scale = n.rt.scale;
     if n.button && !n.native_button_animation && n.selectable.as_ref().is_none_or(|s|s.transition!=1) && is_mouse_button_down(MouseButton::Left) && n.screen.contains(mouse_position().into()) {
@@ -1175,10 +1200,12 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     let bounds = spin.map_or(screen, |(a, p)| rotated_bounds(screen, a, p));
     n.unclipped_screen = bounds;
     let masks = ctx.clip;
-    if n.unmasked && masks.is_some() {
+    // (`edges`: this node's own picture or text only; its children get them back.)
+    let edges = (n.unmasked && masks.is_some()).then(|| {
         ctx.clip = None;
         set_scissor(None);
-    }
+        crate::ui::soft_edge(None)
+    });
     n.screen = ctx.clip.map_or(bounds, |c| intersect(bounds, c));
 
     if let Some(selectable)=n.selectable.as_mut().filter(|s|s.transition==1) {
@@ -1192,6 +1219,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // Preserve layout and hit bounds outside masks, but do not decode textures or shape
     // text for off-screen catalog cards (hundreds of Trophy Store / Achievement entries).
     let graphic_visible = n.screen.w > 0.0 && n.screen.h > 0.0 && alpha > 0.001;
+    if n.takes_a_press() && alpha > 0.05 && !input_blocked() { crate::dead_buttons::drawn(&n.name, n.screen, ctx.clip); }
     let _card = if crate::controller::watching() && !input_blocked() && alpha > 0.05 { n.tell_controller(ctx.clip) } else { None };
     if let Some(img) = n.img.as_ref().filter(|i| i.enabled && graphic_visible && i.color.a*i.tint.a>0.0) {
         draw_image(img, screen, n.rt.pivot, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);
@@ -1237,12 +1265,14 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
             }
         }
     }
-    if n.unmasked && masks.is_some() {
+    if let Some(edge) = edges {
         ctx.clip = masks;
         set_scissor(masks);
+        crate::ui::soft_edge(edge);
     }
     let driven = ctx.run_group(n, r);
     let outer_clip = ctx.clip;
+    let mut outer_edge = None;
     if n.clip {
         // (A Mask is its picture's shape: a horizontally filled one shows its children up to the fill, the boss bar's armour.)
         let mut screen = screen;
@@ -1255,6 +1285,10 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
         }
         ctx.clip = Some(outer_clip.map_or(screen, |c| intersect(screen, c)));
         set_scissor(ctx.clip);
+        // (RectMask2D.PerformClipping: the masks' common rect with the innermost one's softness.)
+        if let (Some(soft), Some(rect)) = (n.clip_soft, ctx.clip) {
+            outer_edge = Some(crate::ui::soft_edge((soft != Vec2::ZERO).then_some(crate::ui::SoftEdge { rect, soft: soft * ctx.scale })));
+        }
     }
     let _turned = spin.filter(|_| n.turns_children).map(|(a, p)| turn_about(a, p));
     for i in 0..n.children.len() {
@@ -1267,6 +1301,9 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     if n.clip {
         ctx.clip = outer_clip;
         set_scissor(outer_clip);
+        if let Some(edge) = outer_edge {
+            crate::ui::soft_edge(edge);
+        }
     }
 }
 
@@ -1323,7 +1360,7 @@ pub(crate) fn with_gray(f: impl FnOnce()) {
         if let Some(m) = m {
             gl_use_material(m);
             f();
-            gl_use_default_material();
+            crate::ui::plain_material();
         } else {
             f();
         }
@@ -1641,6 +1678,20 @@ mod moved_node_tests {
 #[cfg(test)]
 mod safe_area_tests {
     use super::*;
+    /// VictoryPanel: 50 in from the window's edges, its Lightbox up to them; under a scaled popup too.
+    #[test]
+    fn a_lightbox_covers_the_canvas() {
+        let n = Node::from_json(&serde_json::json!({"name":"Lightbox","active":true,
+            "rect":{"anchor_min":[0.0,0.0],"anchor_max":[1.0,1.0],"pos":[0.0,0.0],"size":[0.0,0.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},
+            "comps":[{"type":"Lightbox","enabled":true}]}));
+        assert!(n.lightbox);
+        let canvas = vec2(3840.0, 2160.0);
+        for t in [T { o: Vec2::ZERO, k: Vec2::ONE }, T { o: vec2(960.0, 540.0), k: vec2(0.5, 0.5) }, T { o: vec2(3840.0, 0.0), k: vec2(-1.0, 1.0) }] {
+            let r = canvas_rect(t, canvas);
+            let (a, b) = (t.o + t.k * r.min, t.o + t.k * (r.min + r.size));
+            assert_eq!((a.min(b), a.max(b)), (Vec2::ZERO, canvas));
+        }
+    }
 
     /// 58.0 HeroDetailsScreen: stretched, SafeArea minLeft / minRight / minBottom 50, minTop 0,
     /// symmetricalX: offsetMin (50, 50), offsetMax (-50, 0).

@@ -331,6 +331,9 @@ struct System {
     looping: bool,
     #[serde(default)]
     prewarm: bool,
+    /// Play On Awake.
+    #[serde(default = "yes")]
+    awake: bool,
     /// ParticleSystemScalingMode: 0 Hierarchy, 1 Local (own transform only), 2 Shape (positions
     /// only, not sizes).
     #[serde(default = "one_u8")]
@@ -433,6 +436,9 @@ struct LineJson {
     min_dist: f32,
     width: Curve,
     color: Grad,
+    /// LineAlignment: 0 faces the camera (View), 1 the node's own z axis (TransformZ).
+    #[serde(default)]
+    align: i32,
     #[serde(default)]
     order: i32,
     /// Renderer.sortingLayer (0 Default, 1 Ground, 2 Projectiles, 3 Bloons, .., 13 Pops ..); effects exported before it: Pops.
@@ -550,6 +556,9 @@ struct Renderer {
     pivot: [f32; 3],
     #[serde(default = "half")]
     max_size: f32,
+    /// Its material's Cull (0 off, 1 front, 2 back): a stretched quad may face away from the camera.
+    #[serde(default)]
+    cull: u8,
     #[serde(default)]
     align: u8,
     #[serde(default = "yes")]
@@ -563,7 +572,7 @@ struct Renderer {
     /// The renderer's material (absent when it couldn't be resolved at export).
     material: Option<String>,
     /// URP Particles/Unlit _ColorMode: 0 multiply (texture x tint x particle colour),
-    /// 1 additive (texture x tint + particle colour).
+    /// 1 additive (texture x tint + particle colour), 3 overlay, 4 colour (its hue and saturation at the texture's value).
     #[serde(default)]
     color_mode: u8,
     /// A material drawn with the game's translated shader (export_particles.py TRANSLATED: the
@@ -597,6 +606,8 @@ struct Renderer {
 
 /// The sorting layer of the bloon sprites (TagManager, 58.2).
 const BLOONS_LAYER: i32 = 3;
+/// How far under all see-through layers the solid ones are sorted.
+const SOLID_LAYERS: i32 = 32;
 
 fn pops_layer() -> i32 {
     13
@@ -607,8 +618,56 @@ fn sort_key(layer: i32, order: i32) -> i32 {
     layer * 131072 + order.clamp(-65535, 65535)
 }
 
+/// RRBTD6_REAL_PLACES=<SimRecorder's .fx>, for comparing pictures: the shots take the places the recorded ones had. How far the
+/// game's entity numbers have come decides which shots lie over an effect (order 0), and that is another in every game.
+struct RealPlaces {
+    /// By step: the display, x, its height and depth in one (z on the screen), its order.
+    steps: std::collections::HashMap<u64, Vec<(String, f32, f32, i32)>>,
+    now: std::collections::HashMap<u64, i32>,
+}
+
+thread_local! {
+    static REAL_PLACES: std::cell::RefCell<Option<RealPlaces>> = std::cell::RefCell::new(std::env::var("RRBTD6_REAL_PLACES").ok().and_then(|p| {
+        let text = std::fs::read(p).ok()?;
+        let (mut step, mut steps) = (0, std::collections::HashMap::<u64, Vec<_>>::new());
+        for line in text.split(|&b| b == b'\n').filter(|l| l.starts_with(b"VT") || l.starts_with(b"VN")).filter_map(|l| std::str::from_utf8(l).ok()) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f[0] == "VT" {
+                step = f.last()?.parse().unwrap_or(0);
+            } else if let (true, Some(order)) = (f.len() > 5, f.iter().rev().nth(1).and_then(|o| o.parse().ok())) {
+                let at: Vec<f32> = f[2].split(',').filter_map(|v| v.parse().ok()).collect();
+                let name = f[1].rsplit('/').next()?.split('(').next()?;
+                if let [x, y, z] = at[..] {
+                    steps.entry(step).or_default().push((name.to_string(), x, z + y / 3f32.sqrt(), order));
+                }
+            }
+        }
+        Some(RealPlaces { steps, now: Default::default() })
+    }));
+}
+
+/// RRBTD6_REAL_PLACES: the places of the shots (id, display, position) in step `step`. Whether there are any.
+pub fn real_places<'a>(step: u64, shots: impl Iterator<Item = (u64, &'a str, [f32; 2])>) -> bool {
+    REAL_PLACES.with_borrow_mut(|p| {
+        let Some(RealPlaces { steps, now }) = p else { return false };
+        now.clear();
+        let Some(mut free) = steps.get(&step).cloned() else { return false };
+        for (id, name, at) in shots {
+            let off = |r: &(String, f32, f32, i32)| (r.1 - at[0]).hypot(r.2 - at[1]);
+            let near = (0..free.len()).filter(|&i| free[i].0 == name).min_by(|&a, &b| off(&free[a]).total_cmp(&off(&free[b])));
+            if let Some(i) = near.filter(|&i| off(&free[i]) < 1.5) {
+                now.insert(id, free.swap_remove(i).3);
+            }
+        }
+        true
+    })
+}
+
 /// A projectile display's place in its sorting layer (`set_display_order`).
 fn place_of(id: u64) -> i32 {
+    if let Some(place) = REAL_PLACES.with_borrow(|p| p.as_ref().and_then(|p| p.now.get(&id).copied())) {
+        return place;
+    }
     (id.wrapping_mul(9).wrapping_mul(20) % 65534) as i32 - 32767
 }
 
@@ -677,6 +736,8 @@ struct MeshPartJson {
     #[serde(default = "yes")]
     enabled: bool,
     texture: Option<String>,
+    #[serde(default)]
+    shader: Option<String>,
     tint: Option<[f32; 4]>,
     /// As `Renderer::shader_file`: the Ray of Doom's DartlingLightning.
     #[serde(default)]
@@ -798,6 +859,9 @@ struct StateJson {
     /// Its exit-time transition: (normalized exit time, next state).
     #[serde(default)]
     exit: Option<(f32, usize)>,
+    /// The state it goes to while the int parameter is this value, and that crossfade's seconds.
+    #[serde(default)]
+    when: HashMap<String, (usize, f32)>,
     /// How long that transition's crossfade takes, in seconds.
     #[serde(default)]
     fade: f32,
@@ -907,6 +971,18 @@ fn black_outline() -> [f32; 4] {
 
 /// A live effect's text where its node is now: position (effect world, before `gl`), the
 /// node's world scale (x, y), the text (the instance's own, else the prefab's) and its style.
+/// A place in the drawing order: sorting key, render queue, nearness to the camera.
+type Place = (i32, i64, f32);
+
+/// Before everything of sorting key `key`.
+const fn before(key: i32) -> Place {
+    (key, i64::MIN, f32::NEG_INFINITY)
+}
+
+fn place_cmp(a: &Place, b: &Place) -> std::cmp::Ordering {
+    (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
+}
+
 pub struct WorldText<'a> {
     pub at: Vec3,
     /// The node's world rotation (its text plane: local X right, Y up).
@@ -918,6 +994,8 @@ pub struct WorldText<'a> {
     pub style: &'a TextJson,
     /// Its place among the shots and effects (`sort_key`); i32::MAX: over them all.
     pub key: i32,
+    /// How near it is to the camera, for its place among the particles of the same key.
+    pub near: f32,
 }
 
 #[derive(Deserialize)]
@@ -936,6 +1014,24 @@ enum Blend {
     Alpha,
     Add,
     Premul,
+    /// Alpha blended by a shader that blends the picture's own alpha the same way: darker by it (`fx::through_alpha`).
+    Dark,
+    /// `Dark` while the picture's own alpha is read (`fx::own_alpha`).
+    Own,
+}
+
+impl Blend {
+    fn now(self) -> Blend { if self == Blend::Dark && crate::fx::own_alpha() { Blend::Own } else { self } }
+}
+
+/// (Legacy Shaders/Particles/Alpha Blended writes the colours only.)
+fn blend_of(blend: &str, shader: Option<&str>) -> Blend {
+    match blend {
+        "add" => Blend::Add,
+        "premul" => Blend::Premul,
+        _ if shader == Some("Mobile/Particles/Alpha Blended") => Blend::Dark,
+        _ => Blend::Alpha,
+    }
 }
 
 struct SysDef {
@@ -945,7 +1041,12 @@ struct SysDef {
     ren: Renderer,
     /// Node transform relative to the prefab root (Unity space).
     rot: Quat,
+    /// The node's own rotation in its parent (`sub_turn`).
+    local: Quat,
     pos: Vec3,
+    /// Its material is in the opaque queues (up to 2500): drawn with everything solid, before every see-through renderer of any layer
+    /// (Dreadbloon's and Blastapopoulos' clouds at the map's corners, on layer 14, under a True Sun God's glow).
+    solid: bool,
     /// Scale applied to emission positions, and to particle sizes (per scalingMode).
     scale: Vec3,
     size_scale: f32,
@@ -967,7 +1068,8 @@ struct SysDef {
     tex: Texture2D,
     blend: Blend,
     tint: [f32; 4],
-    add_color: bool,
+    /// `Renderer::color_mode`.
+    mix: u8,
     /// Drawn with this translated shader instead of the particle material (`Renderer::shader_file`).
     fx: Option<Rc<crate::fx::Fx>>,
     /// The particle mesh (local x y z, uv; triangle indices) when it isn't a quad.
@@ -1002,6 +1104,8 @@ pub struct EffectDef {
     /// `baked`'s inverses.
     baked_inv: Vec<Mat4>,
     sys_animated: Vec<bool>,
+    /// Per system: how far the OffsetTowardsCamera on its node and above move it.
+    lean: Vec<f32>,
     /// Per system: whether a clip or disableOnEnd switches its GameObject (or one above it) off.
     sys_switched: Vec<bool>,
     /// Per system: its sub-emitters (system index, kind, inherited properties, probability).
@@ -1078,6 +1182,8 @@ struct MeshDef {
     tex: Option<Texture2D>,
     fx: Option<Rc<crate::fx::Fx>>,
     tint: [f32; 4],
+    /// `Blend::Dark`; writes no depth (Rogue Wave: the ice balls' trails and spray are drawn over it).
+    dark: bool,
     /// Local vertices (prefab-node space) and triangle indices.
     verts: Vec<(Vec3, Vec2)>,
     idx: Vec<u16>,
@@ -1093,11 +1199,7 @@ fn trail_mat(dir: &Path, tm: &TrailMat) -> (Texture2D, Blend, [f32; 4]) {
         t.set_filter(FilterMode::Linear);
         Some(t)
     }).unwrap_or_else(|| if tm.texture.is_none() && default_white(tm.shader.as_deref()) { white_tex() } else { soft_dot() });
-    let b = match tm.blend.as_str() {
-        "add" => Blend::Add,
-        "premul" => Blend::Premul,
-        _ => Blend::Alpha,
-    };
+    let b = blend_of(&tm.blend, tm.shader.as_deref());
     (t, b, tm.tint.unwrap_or([1.0; 4]))
 }
 
@@ -1134,18 +1236,36 @@ fn parsed(dir: &Path, bytes: &[u8]) -> Option<EffectJson> {
     serde_json::from_slice(bytes).map_err(|e| eprintln!("effect {}: {e}", dir.display())).ok()
 }
 
+/// Folders whose displays keep their systems' own scalingMode: towers and their parts, bloons, pets, maps and menus (and the bosses' map effects).
+/// The Magic Barrier's too: its streaks spread by their own scale of 4 while its clip grows it from 1.3 to 3.5 (real va_DanDMonke_l20 1690).
+const OWN_SCALING: [&str; 10] = ["sub_", "air_", "tier_", "boss_", "pet_", "map_", "home_", "menu", "world_", "MagicBarrier"];
+
 impl EffectDef {
     /// Its renderers in sorting order (Renderer.sortingOrder), hierarchy order within one:
     /// 0 particle system, 1 sprite, 2 mesh, 3 trail.
     fn draw_order(&self) -> &[(i32, usize, u8, usize)] {
         self.order.get_or_init(|| {
-            let mut items: Vec<(i32, usize, u8, usize)> = self.systems.iter().enumerate().map(|(k, sd)| (sort_key(sd.ren.layer, sd.ren.order), sd.node, 0u8, k)).collect();
+            let mut items: Vec<(i32, usize, u8, usize)> = self.systems.iter().enumerate().map(|(k, sd)| (sort_key(sd.ren.layer - if sd.solid { SOLID_LAYERS } else { 0 }, sd.ren.order), sd.node, 0u8, k)).collect();
             items.extend(self.sprites.iter().enumerate().map(|(k, sp)| (sp.order, sp.node, 1u8, k)));
             items.extend(self.meshes.iter().enumerate().map(|(k, m)| (m.order, m.node, 2u8, k)));
             items.extend(self.lines.iter().enumerate().map(|(k, l)| (sort_key(l.json.layer, l.json.order), l.node, 3u8, k)));
-            items.sort_by_key(|x| (x.0, x.1));
+            // In a display's SortingGroup its renderers' own layers and orders count among themselves only: to all else they are on the group's,
+            // layer Default at order 0 (LodGroup.Setup 58.2 @0x181870b60; orderInLayer is 0 in all 315. Real vqd_Phayze 1410: the golden plane's
+            // smoke, itself on Projectiles, under the portal on Ground).
+            if self.grouped() {
+                let queue = |x: &(i32, usize, u8, usize)| if x.2 == 0 { self.systems[x.3].ren.queue.filter(|q| *q >= 0).unwrap_or(3000) } else { 3000 };
+                items.sort_by_key(|x| (x.0, queue(x), x.1));
+                // (What is solid is drawn before all of it, as ever.)
+                items.iter_mut().filter(|x| x.0 >= sort_key(0, -65535)).for_each(|x| x.0 = sort_key(0, 0));
+            }
             items
         })
+    }
+
+    /// Whether the display is a SortingGroup (RRBTD6_NO_SORTGROUP: never).
+    fn grouped(&self) -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.sorting_group && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_SORTGROUP").is_some())
     }
 
     pub fn load(dir: &Path) -> Option<EffectDef> {
@@ -1187,7 +1307,16 @@ impl EffectDef {
         if !["map_", "home_", "menu", "world_"].iter().any(|p| name.starts_with(p)) {
             if let Some(root) = j.nodes.first_mut().filter(|n| n.parent.is_none()) {
                 root.scale = [1.0; 3];
+                // (And its place: Scene sets the display's position, so one left in the prefab never shows. Corvus' Spirit Walk ring,
+                // the heroes' upgrade beams, the trophy pops: tens to hundreds of units off before.)
+                root.pos = [0.0; 3];
             }
+        }
+        // A display of category Projectile or Effect has every system set to Hierarchy scaling when it is loaded (VERIFIED-DECOMP 58.2
+        // Factory.FindAndSetupPrototypeAsync's callback @0x18187d110: MainModule.set_scalingMode(0) over GetComponentsInChildren); a tower's,
+        // bloon's, pet's or scene's keep the prefab's (Blastapopoulos' rock at scale 2: its own Dustcloud as large as at 1, the crumble's twice).
+        if !OWN_SCALING.iter().any(|p| name.starts_with(p)) && !name.contains("AmbientMapFx") && !name.contains("TrackFx") {
+            j.nodes.iter_mut().filter_map(|n| n.system.as_mut()).for_each(|s| s.scaling = 0);
         }
         // Several systems in a prefab use the same texture. Keep their systems/materials
         // independent, but decode/upload each identical path once for this definition.
@@ -1213,6 +1342,8 @@ impl EffectDef {
             textures.insert(name.to_string(), t.clone());
             Some(t)
         };
+        // (The Diamondback's entrance and death effects: main.rs draws the whole snake in them, these parts too, as a model.)
+        let snake = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| crate::is_snake_fx(n) && dir.ancestors().nth(2).is_some_and(|r| r.join("models/extra").join(n).join("rig.json").is_file()));
         for (ni, n) in j.nodes.iter().enumerate() {
             let path = match n.parent.and_then(|pi| nodes.get(pi)) {
                 Some(pn) => format!("{}/{}", pn.path, n.name),
@@ -1235,7 +1366,7 @@ impl EffectDef {
                     sprites.push(SpriteDef { node: ni, tex, size: Vec2::from_array(sp.size), pivot: Vec2::from_array(sp.pivot), color: sp.color, flip: sp.flip, order: sort_key(sp.layer, sp.order) });
                 }
             }
-            if let Some(mp) = n.mesh_part.as_ref().filter(|m| m.enabled) {
+            if let Some(mp) = n.mesh_part.as_ref().filter(|m| m.enabled && !snake) {
                 let tex = mp.texture.as_deref().and_then(|t| load_tex(t, &mut textures));
                 let mesh: Option<serde_json::Value> = std::fs::read(dir.join(&mp.file)).ok().and_then(|b| serde_json::from_slice(&b).ok());
                 let fx = mp.shader_file.as_ref().and_then(|f| part_fx(dir, f, mp.props.as_ref(), None, true));
@@ -1247,7 +1378,7 @@ impl EffectDef {
                     }).collect()).unwrap_or_default();
                     let idx: Vec<u16> = mesh["i"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect()).unwrap_or_default();
                     if verts.len() <= u16::MAX as usize && !idx.is_empty() && idx.iter().all(|&i| (i as usize) < verts.len()) {
-                        meshes.push(MeshDef { node: ni, order: sort_key(mp.layer, mp.order), tex, fx, tint: mp.tint.unwrap_or([1.0; 4]), verts, idx });
+                        meshes.push(MeshDef { node: ni, order: sort_key(mp.layer, mp.order), tex, fx, tint: mp.tint.unwrap_or([1.0; 4]), dark: blend_of("alpha", mp.shader.as_deref()) == Blend::Dark, verts, idx });
                     }
                 }
             }
@@ -1267,7 +1398,7 @@ impl EffectDef {
                 texts.push((ni, t));
             }
         }
-        let rigged = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("boss_"));
+        let rigged = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("boss_") || n.starts_with("sub_Diamondback"));
         for (node, n) in j.nodes.iter().enumerate() {
             let (lp, lr, ls) = (Vec3::from_array(n.pos), Quat::from_array(n.rot).normalize(), Vec3::from_array(n.scale));
             let (p, r, s, active) = match n.parent.and_then(|i| world.get(i)) {
@@ -1276,6 +1407,20 @@ impl EffectDef {
             };
             world.push((p, r, s, active));
             let (Some(sys), Some(ren)) = (&n.system, &n.renderer) else { continue };
+            // A display plays every system that is active as it is made; one below a part that is off then, itself not Play On Awake and with no
+            // such system above it to play it, never runs (Bomb Blitz and Pop and Awe: half the blasts have no smoke. Of 113 systems without Play
+            // On Awake in the captures 34 never ran, all of these; the other 79 did, DustPlacement's below a root that is saved off).
+            if !sys.awake {
+                let (mut off, mut played, mut at) = (false, false, Some(node));
+                while let Some(i) = at.filter(|i| j.nodes[*i].parent.is_some()) {
+                    off |= !j.nodes[i].active;
+                    at = j.nodes[i].parent;
+                    played |= at.and_then(|i| j.nodes[i].system.as_ref()).is_some_and(|s| s.awake);
+                }
+                if off && !played && !rigged {
+                    continue;
+                }
+            }
             // (Render mode None draws no particles; with a trail it still draws its ribbons.)
             let trail_only = ren.mode == 5 && sys.trail.is_some() && ren.trail.is_some();
             // A disabled renderer still simulates its system: one that drives sub-emitters (the home
@@ -1317,21 +1462,15 @@ impl EffectDef {
                     Some(t)
                 })
                 .unwrap_or_else(|| if ren.plain_white() { white_tex() } else { soft_dot() });
-            let blend = match ren.blend.as_str() {
-                "add" => Blend::Add,
-                "premul" => Blend::Premul,
-                _ => Blend::Alpha,
-            };
+            let blend = blend_of(&ren.blend, ren.shader.as_deref());
             let mut tint = ren.tint.unwrap_or([1.0; 4]);
             if ren.tint_x2 {
                 tint = tint.map(|v| v * 2.0);
             }
             let (scale, size_scale) = match sys.scaling {
                 0 => (s, s.x.abs()),
-                // (Shape's sizes too, whatever the mode's name says: real quads of SuperStormTornado DustTrail (22 x 2), StarBurst (x 1.87) in four
-                // effects; Corvus' Spirits, Local under a 0.8, keep theirs, so the capture tells the modes apart. The speeds
-                // of a local-space one as well: BeastUpgradeFx StarBurst 62 to 115 for (22 to 50 + radial 10 to 15) x 1.87.)
-                2 => (s, s.x.abs()),
+                // (Shape: the emitter's shape alone, neither sizes nor speeds.)
+                2 => (s, 1.0),
                 _ => (ls, ls.x.abs()),
             };
             let sizes3 = ren.mode != 4 && sys.init.size3d && sys.scaling != 2 && {
@@ -1339,9 +1478,9 @@ impl EffectDef {
                 !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_SIZEAXES").is_some())
             };
             let y_scale = if sizes3 { scale.y.abs() / size_scale.max(1e-6) } else { 1.0 };
-            let mesh_scale = if ren.mode == 4 { scale / size_scale.max(1e-6) } else { Vec3::ONE };
-            let vscale = if sys.space == 0 && { static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *F.get_or_init(|| std::env::var_os("RRBTD6_NO_PSPEEDSCALE").is_none()) } { scale } else { Vec3::ONE };
-            let add_color = ren.color_mode == 1;
+            let mesh_scale = if ren.mode == 4 && sys.scaling != 2 { scale / size_scale.max(1e-6) } else { Vec3::ONE };
+            let vscale = if sys.space == 0 && sys.scaling != 2 && { static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *F.get_or_init(|| std::env::var_os("RRBTD6_NO_PSPEEDSCALE").is_none()) } { scale } else { Vec3::ONE };
+            let mix = ren.color_mode;
             let file = if ren.uv_extra.is_empty() { ren.shader_file.as_ref() } else { ren.shader_file_uvzw.as_ref().or(ren.shader_file.as_ref()) };
             let fx = file.and_then(|file| part_fx(dir, file, ren.props.as_ref(), ren.queue, false));
             // (The game's own shader has the material's colours itself: its vertex colour is the particle's.)
@@ -1360,7 +1499,10 @@ impl EffectDef {
                 None
             };
             let trail = sys.trail.as_ref().and(ren.trail.as_ref()).map(|tm| trail_mat(dir, tm));
-            systems.push(SysDef { node, pmesh, sys: sys.clone(), ren: ren.clone(), rot: r, pos: p, scale, size_scale, mesh_scale, sizes3, y_scale, vscale, start: if sys.space == 1 { s } else { vscale }, tex, blend, tint, add_color, fx, trail });
+            let queue = ren.queue.filter(|q| *q >= 0).or(fx.as_ref().map(|f| f.queue as i64)).unwrap_or(3000);
+            // (A menu's scene draws everything in one go.)
+            let solid = queue <= 2500 && !["home_", "menu", "world_"].iter().any(|p| name.starts_with(p));
+            systems.push(SysDef { node, solid, pmesh, sys: sys.clone(), ren: ren.clone(), rot: r, local: nodes[node].rot, pos: p, scale, size_scale, mesh_scale, sizes3, y_scale, vscale, start: if sys.space == 1 { s } else { vscale }, tex, blend, tint, mix, fx, trail });
         }
                 let baked: Vec<Mat4> = world.iter().map(|&(p, r, sc, _)| Mat4::from_scale_rotation_translation(sc, r, p)).collect();
         // Nodes an animator or Animator track moves, and everything below them.
@@ -1388,6 +1530,7 @@ impl EffectDef {
             }
         }
         let sys_animated = systems.iter().map(|sd| moved.get(sd.node).copied().unwrap_or(false)).collect();
+        let lean = systems.iter().map(|sd| std::iter::successors(Some(sd.node), |&n| nodes[n].parent).filter(|&n| nodes[n].parent.is_some()).filter_map(|n| nodes[n].toward).sum()).collect();
         let mut switched = vec![false; nodes.len()];
         for (_, c) in &clips {
             for t in c.tracks.iter().chain(c.states.iter().flat_map(|st| &st.tracks)) {
@@ -1439,9 +1582,9 @@ impl EffectDef {
             .map(|a| a.frames.iter().map(|f| f.as_ref().and_then(|f| load_tex(&f.texture, &mut textures).map(|tx| (tx, Vec2::from_array(f.size), Vec2::from_array(f.pivot))))).collect())
             .collect();
         let below = sort_key(BLOONS_LAYER, -65535);
-        let under = systems.iter().any(|x| sort_key(x.ren.layer, x.ren.order) < below) || sprites.iter().any(|x| x.order < below) || meshes.iter().any(|x| x.order < below)
+        let under = j.sorting_group || systems.iter().any(|x| x.solid || sort_key(x.ren.layer, x.ren.order) < below) || sprites.iter().any(|x| x.order < below) || meshes.iter().any(|x| x.order < below)
             || lines.iter().any(|x| sort_key(x.json.layer, x.json.order) < below);
-        Some(EffectDef { order: Default::default(), under, systems, nodes, sprites, meshes, lines, anims, anim_owner, anim_frames, clips, clip_frames, baked_inv: baked.iter().map(Mat4::inverse).collect(), baked, sys_animated, sys_switched, subs, is_sub, texts, sprite_display: j.sprite_display, sorting_group: j.sorting_group, fs_layout })
+        Some(EffectDef { order: Default::default(), lean, under, systems, nodes, sprites, meshes, lines, anims, anim_owner, anim_frames, clips, clip_frames, baked_inv: baked.iter().map(Mat4::inverse).collect(), baked, sys_animated, sys_switched, subs, is_sub, texts, sprite_display: j.sprite_display, sorting_group: j.sorting_group, fs_layout })
     }
 }
 
@@ -1560,6 +1703,21 @@ struct SysState {
     warm_on: bool,
     /// Where its node was at its last step, in its display (world-space systems).
     node_at: Option<Vec3>,
+    /// The places of a procedural prewarm's particles, by their seeds, while it runs (`prewarm_placed`).
+    placed: Option<HashMap<u32, (Vec3, Vec3)>>,
+}
+
+/// The last whole 1/60 s of an Animator's clip its stepped curves (active, sprite) have reached, `n` clip lengths in. The engine adds dt / length
+/// up in single precision and multiplies by the length, so a key at 1/60 s times k is often a hair ahead of step k and comes one later: real
+/// va_MortarMonkey_050's PopAndAweAbilityFX (1.8333334 s), keys 10, 40, 44, 45 and later ones up to 84 late, 5, 15, 20, 25, 30 and 35 not, 19 of 19.
+fn key_frame(n: f32, c: &ClipJson, state: usize) -> usize {
+    let (len, looping) = c.states.get(state).map_or((c.len, c.looping), |s| (s.len, s.looping));
+    if !looping && n >= 1.0 {
+        return (len * 60.0).round() as usize;
+    }
+    let t = if looping { n - n.floor() } else { n } * len;
+    let k = (t * 60.0).round();
+    if k / 60.0 > t { k - 1.0 } else { k }.max(0.0) as usize
 }
 
 /// `emit_step`'s way of a display that stands still.
@@ -1577,6 +1735,8 @@ struct Instance {
     ambient: bool,
     /// An ambient effect under a GameObject tagged AmbientMapFxToggle (`spawn_ambient`).
     ambient_toggle: bool,
+    /// Its number in the map's list (effects/map_<key>.json).
+    placed: Option<usize>,
     /// Set for effects owned by something (a tower's own flames): kept until `kill`.
     tag: Option<u64>,
     /// Drawn in the back pass (`draw_back`, before the bloons), not the main one.
@@ -1586,13 +1746,17 @@ struct Instance {
     wait: u8,
     /// A new copy shown at once: its systems start again in its second step (`shot_made`).
     again: bool,
+    /// Its scripted animators sit out its first update (`spawn`).
+    scripts_late: bool,
+    /// An AnimationState given in this step (`set_anim_state_next`) and the steps it still waits.
+    next_state: Option<(i32, u8)>,
     /// Made by an attack (`Particles::shots`): still loading when a test scene restarts.
     shot: bool,
     /// Its display's place in its sorting layer, added to each renderer's order (`set_display_order`).
     base: i32,
     hidden: bool,
     /// It grows from nothing to its whole size: the step it was made in and the steps that takes (`grow_last`).
-    grows: Option<(u64, u32)>,
+    grows: Option<(u64, u32, f32)>,
     /// No more emission (its projectile is gone): ends once its particles have.
     stopped: bool,
     /// Per animator: elapsed (in durations), playing, speedMultiplier, angleOffset.
@@ -1603,10 +1767,14 @@ struct Instance {
     paint: Option<([Option<f32>; 4], [f32; 4])>,
     /// Per Animator: its state's time (seconds).
     clip_t: Vec<f32>,
+    /// The same in clip lengths, as the engine sums it: single precision, never wrapped (`key_frame`).
+    clip_n: Vec<f32>,
     /// Per Animator: its current state (`ClipJson::states`; 0 without).
     clip_state: Vec<usize>,
     /// The state a clip is crossing from: (state, its time, since when, how long).
     clip_from: Vec<Option<(usize, f32, f32, f32)>>,
+    /// The int parameter's value (UnityDisplayNode.set_AnimationState), once set.
+    anim_value: Option<String>,
     /// Replaces the text nodes' placeholder (Simulation.CreateTextEffect's text).
     text: Option<String>,
     /// The display's own rotation (Unity space) over the whole prefab: identity, or a sprite
@@ -1622,10 +1790,14 @@ struct Instance {
     /// The effect's lifespan (EffectModel.lifespan, seconds): it is removed then, whatever
     /// still plays (none: when its particles are done).
     life: Option<f32>,
+    /// How long after the simulation made it its display came (the first load's wait): `life` counts from the making.
+    lag: f32,
     /// FullScreenEffectLayout.Start's moves: (node, local y added).
     nudge: Vec<(usize, f32)>,
     /// Where the effect was at the last update (rate over distance).
     prev_at: Option<Vec3>,
+    /// Its rotation at the last update.
+    prev_rot: Option<Quat>,
     /// Its display's DisplayCategory (Effect 32 unless set: Simulation.SpawnEffect is always
     /// given 0x20), for the Effects Scale setting (`display_scale`).
     cat: u16,
@@ -1707,7 +1879,7 @@ impl Rng {
 
 impl SysState {
     fn new(sys: &System, seed: u32) -> Self {
-        let mut st = Self { delay: 0.0, emit_acc: 0.0, t: 0.0, done: false, ini: Rand4::default(), shp: Rand4::default(), emi: Rand::default(), frc: Rand4::default(), seed, node_at: None, parts: Vec::new(), off: false, on_at: 0.0, warm: false, carry: 0.0, warm_on: false };
+        let mut st = Self { delay: 0.0, emit_acc: 0.0, t: 0.0, done: false, ini: Rand4::default(), shp: Rand4::default(), emi: Rand::default(), frc: Rand4::default(), seed, node_at: None, placed: None, parts: Vec::new(), off: false, on_at: 0.0, warm: false, carry: 0.0, warm_on: false };
         st.restart(sys);
         st
     }
@@ -1828,7 +2000,10 @@ impl SysState {
             let rz = r.f();
             let (rx, ry) = if ini.rotation3d { (r.f(), r.f()) } else { (rz, rz) };
             let col = r.f();
-            let at = emit_shape(sys.shape.as_ref(), &mut self.shp, (self.t, nt), (b as u32, n as u32));
+            let at = match &self.placed {
+                Some(p) => seed.map(|s| p.get(&s).copied().unwrap_or((Vec3::ZERO, Vec3::Z))),
+                None => emit_shape(sys.shape.as_ref(), &mut self.shp, (self.t, nt), (b as u32, n as u32)),
+            };
             for i in 0..4.min(n - b) {
                 let turn = if ini.flip > 0.0 && unity_rand::of(seed[i], key::FLIP) < ini.flip { -1.0 } else { 1.0 };
                 let x = ini.size.at(nt, sx[i]);
@@ -1992,6 +2167,14 @@ fn in_world(sd: &SysDef, rr: Quat, v: Vec3) -> Vec3 {
     q * (sd.vscale * (q.inverse() * v))
 }
 
+/// Where a system's object stands now, moved by its animator too.
+fn node_now(sd: &SysDef, rr: Quat, at: Vec3, cw: Option<(Mat4, Vec3)>) -> Vec3 {
+    at + rr * if sd.sys.space == 1 { cw.map_or(sd.pos, |(c, _)| c.transform_point3(sd.pos)) } else { sd.pos }
+}
+
+/// A unit step towards the camera (pitched 60 degrees): up, and back along the ground.
+const TOWARD: [f32; 2] = [0.866_025_4, 0.5];
+
 /// The display's rotation with what an animator has turned a world-space system's node by since its rest pose: its velocity over lifetime
 /// and local forces go by the node as it stands now (real vb_Desperado_500: the revolvers' flames trail back along the barrels). A
 /// local-space system is turned whole when it is drawn.
@@ -2003,8 +2186,8 @@ fn turned(sys: &System, rr: Quat, cw: Option<(Mat4, Vec3)>) -> Quat {
 }
 
 /// One step of a living particle: the modules set its velocities from its age before the step, then it ages, moves and turns
-/// (0x180f73f00, 0x180f676a0, 0x180f743e0). False once it is dead.
-fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32) -> bool {
+/// (0x180f73f00, 0x180f676a0, 0x180f743e0). False once it is dead. `at`: where the system's object is now (`node_now`).
+fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3) -> bool {
     let sys = &sd.sys;
     let u = (p.pct / 100.0).min(1.0);
     let rnd = |k: u32| unity_rand::of(p.seed, k);
@@ -2016,16 +2199,6 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32) -> bool {
         let v = { let r = if f.per_frame { p.jolt } else { unity_rand::of3(p.seed, key::FORCE) }; vec3(f.x.at(u, r[0]), f.y.at(u, r[1]), f.z.at(u, r[2])) };
         p.vel += if f.world { in_world(sd, rr, v) } else { rr * sd.rot * (v * sd.vscale) } * dt;
     }
-    if let Some(l) = &sys.limit {
-        let max = l.speed.at(u, unity_rand::of(p.seed, key::LIMIT)) * sd.vscale.x.abs();
-        let s = p.vel.length();
-        if s > max {
-            // (Dampen is the share at 30 frames a second. With the gravity above, the positions and velocities of 58 rocks of Dreadbloon's
-            // explosion, scale 3.5, come out exact over 15 steps: real vq_Dreadbloon ExplosionRocks.)
-            let share = 1.0 - (1.0 - l.dampen).max(0.0).powf(dt * 30.0);
-            p.vel *= (s - (s - max) * share) / s;
-        }
-    }
     let mut extra = sys.velocity.as_ref().map_or(Vec3::ZERO, |v| {
         let w = { let r = unity_rand::of3(p.seed, key::VELOCITY); vec3(v.x.at(u, r[0]), v.y.at(u, r[1]), v.z.at(u, r[2])) };
         // (A local-space particle moves by the system's scale too (`vscale`): the real Super Storm tornado's Wind rises 2 x 12 x 2 s
@@ -2033,6 +2206,41 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32) -> bool {
         // vb_Bloonscrapper_005's jet smoke, node scale 0.5, goes about half as far as without it.)
         if v.world { in_world(sd, rr, w) } else { rr * sd.rot * (w * sd.start) }
     });
+    // Round the system's centre and away from it, as velocity too.
+    let mut round = Vec3::ZERO;
+    if let Some(v) = &sys.velocity {
+        let orbit = unity_rand::of3(p.seed, key::OTHER);
+        let has_orbit = v.orbital.as_ref().is_some_and(|o| o.len() == 3);
+        if dt > 0.0 && (has_orbit || v.radial.is_some()) {
+            // Centre: the system's object as it stands now + offset, in its frame. A world-space particle goes round the
+            // object that has moved on since its birth (real vq5_Lych 690 to 840: the Lych's wisps of smoke).
+            let off = v.offset.as_ref().filter(|o| o.len() == 3).map_or(Vec3::ZERO, |o| vec3(o[0].at(u, orbit[0]), o[1].at(u, orbit[1]), o[2].at(u, orbit[2])));
+            let centre = at - p.origin + rr * sd.rot * off;
+            let rel = p.pos - centre;
+            if let (true, Some(o)) = (has_orbit, &v.orbital) {
+                let w = vec3(o[0].at(u, orbit[0]), o[1].at(u, orbit[1]), o[2].at(u, orbit[2])) * dt;
+                let local = (rr * sd.rot).inverse() * rel;
+                let turned = Quat::from_rotation_x(w.x) * Quat::from_rotation_y(w.y) * Quat::from_rotation_z(w.z) * local;
+                round += (rr * sd.rot * turned - rel) / dt;
+            }
+            if let Some(r) = &v.radial {
+                round += rel.normalize_or_zero() * r.at(u, orbit[0]) * sd.vscale.x.abs();
+            }
+        }
+    }
+    if let Some(l) = &sys.limit {
+        let max = l.speed.at(u, unity_rand::of(p.seed, key::LIMIT)) * sd.vscale.x.abs();
+        // The whole speed is braked, velocity over lifetime included, and the particle's own velocity takes the difference (the engine's
+        // own particles in vqd_Lych 675 and vq_Lych 1560: SoulBurst flies up at 60 to 90 and is at 0.43 of that after 16 steps).
+        let total = p.vel + extra + round;
+        let s = total.length();
+        if s > max {
+            // (Dampen is the share at 30 frames a second. With the gravity above, the positions and velocities of 58 rocks of Dreadbloon's
+            // explosion, scale 3.5, come out exact over 15 steps: real vq_Dreadbloon ExplosionRocks.)
+            let share = 1.0 - (1.0 - l.dampen).max(0.0).powf(dt * 30.0);
+            p.vel += total * ((s - (s - max) * share) / s - 1.0);
+        }
+    }
     // NoiseModule: each axis's noise at the particle's position x frequency, scrolled
     // over time, its octaves summed; x strength (/ frequency with damping) x
     // positionAmount, as velocity.
@@ -2056,29 +2264,10 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32) -> bool {
         extra += vec3(n[0] * st(0), n[1] * st(1), n[2] * st(2)) * damp * amt * sd.vscale.x.abs();
     }
     let mut disp = (p.vel + extra) * dt;
-    if let Some(v) = &sys.velocity {
-        if let Some(sm) = &v.speed_mod {
-            disp *= sm.at(u, unity_rand::of(p.seed, key::SPEED_MOD));
-        }
-        let orbit = unity_rand::of3(p.seed, key::OTHER);
-        let has_orbit = v.orbital.as_ref().is_some_and(|o| o.len() == 3);
-        if has_orbit || v.radial.is_some() {
-            // Centre: the system's origin + offset, in its frame (local simulation:
-            // the prefab's; world: where the effect was then, the particle's origin).
-            let off = v.offset.as_ref().filter(|o| o.len() == 3).map_or(Vec3::ZERO, |o| vec3(o[0].at(u, orbit[0]), o[1].at(u, orbit[1]), o[2].at(u, orbit[2])));
-            let centre = rr * (sd.pos + sd.rot * off);
-            let rel = p.pos - centre;
-            if let (true, Some(o)) = (has_orbit, &v.orbital) {
-                let w = vec3(o[0].at(u, orbit[0]), o[1].at(u, orbit[1]), o[2].at(u, orbit[2])) * dt;
-                let local = (rr * sd.rot).inverse() * rel;
-                let turned = Quat::from_rotation_x(w.x) * Quat::from_rotation_y(w.y) * Quat::from_rotation_z(w.z) * local;
-                disp += rr * sd.rot * turned - rel;
-            }
-            if let Some(r) = &v.radial {
-                disp += rel.normalize_or_zero() * r.at(u, orbit[0]) * sd.vscale.x.abs() * dt;
-            }
-        }
+    if let Some(sm) = sys.velocity.as_ref().and_then(|v| v.speed_mod.as_ref()) {
+        disp *= sm.at(u, unity_rand::of(p.seed, key::SPEED_MOD));
     }
+    disp += round * dt;
     p.pos += disp;
     if dt > 0.0 {
         p.tvel = disp / dt;
@@ -2095,8 +2284,9 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32) -> bool {
             }
             let age = p.age;
             pts.retain(|(_, a)| age - *a <= life);
-            if pts.len() > 48 {
-                let cut = pts.len() - 48;
+            // (The Lych's wisps keep over a hundred: 0.45 s of a system at a quarter of the speed.)
+            if pts.len() > 512 {
+                let cut = pts.len() - 512;
                 pts.drain(..cut);
             }
         }
@@ -2136,6 +2326,26 @@ struct SubSpawn {
     size: Vec2,
     rot: f32,
     rem: f32,
+}
+
+/// How a sub-emitter's shape stands for a parent particle that moves at `vel` (0x180f67ec0 to 0x180f68820): it looks along the way the
+/// parent flies, its up the emitter's own z axis (its y as far as the two are parallel), then turned by the node's rotation in its
+/// parent; for one that stands still by that rotation alone. Real va_BombShooter_005: the small rings of Bomb Blitz lie across the
+/// flight of each piece, not flat on the ground.
+fn sub_turn(vel: Vec3, emitter: Quat, local: Quat) -> Quat {
+    let v = vel.length();
+    if v <= 1e-5 {
+        return local;
+    }
+    let z = vel / v;
+    let a = (emitter * Vec3::Z).dot(z).abs();
+    let up = emitter * Vec3::Y * a + emitter * Vec3::Z * (1.0 - a);
+    let x = up.cross(z);
+    if x.length() <= 1e-5 {
+        return local;
+    }
+    let x = x.normalize();
+    Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)) * local
 }
 
 /// What `p`, a particle of `sys`, emits into its sub-emitters over the step of `dt` it has just made (`lives`: not its last).
@@ -2226,10 +2436,34 @@ fn emit_step(sd: &SysDef, st: &mut SysState, (rr, origin, cw): (Quat, Vec3, Opti
         let part = part(i);
         p.origin -= went.0 * part;
         p.pos -= went.1 * part;
-        if step_particle(sd, now, &mut p, em * part) {
+        if step_particle(sd, now, &mut p, em * part, node_now(sd, rr, origin, cw)) {
             st.parts.push(p);
         }
     }
+}
+
+/// A procedural prewarm (`run`) gives its particles their places only at its end: those still alive, in blocks of four. Real vq5_Vortex 15 to 1200:
+/// VortexCloudsBase04's 13 and 39 took 4 and 10 draws of the shape's generator, every later one its own.
+fn prewarm_placed(sd: &SysDef, st: &mut SysState, run: impl Fn(&mut SysState)) {
+    let sys = &sd.sys;
+    if !sys.procedural() || sys.shape.is_none() {
+        return run(st);
+    }
+    let from = (st.t, st.emit_acc, st.done, st.ini.clone(), st.emi.clone(), st.frc.clone());
+    let had = st.parts.len();
+    st.placed = Some(HashMap::new());
+    run(st);
+    let alive: Vec<u32> = st.parts.drain(had..).map(|p| p.seed).collect();
+    let mut placed = HashMap::with_capacity(alive.len());
+    let nt = st.t / sys.duration.max(1e-3);
+    for (k, four) in alive.chunks(4).enumerate() {
+        let at = emit_shape(sys.shape.as_ref(), &mut st.shp, (st.t, nt), (k as u32 * 4, alive.len() as u32));
+        placed.extend(four.iter().copied().zip(at));
+    }
+    (st.t, st.emit_acc, st.done, st.ini, st.emi, st.frc) = from;
+    st.placed = Some(placed);
+    run(st);
+    st.placed = None;
 }
 
 /// A looping system's longest lifetime run beforehand, ending at time 0 of a cycle.
@@ -2242,19 +2476,22 @@ fn prewarm_system(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Ma
     st.delay = 0.0;
     // (0x180f649e0; far from the end in steps of up to 1 s and 0.2 s, no longer than the cycle, 0x180f75b50.)
     let base = long / (long / 0.2).ceil().max(1.0);
-    let (mut left, mut dt) = (long, base);
-    while left >= 1e-6 {
-        dt = if left > 10.0 {
-            if dt <= 1.0 { dur.min(1.0) } else { dt }
-        } else if left > 5.0 {
-            if dt <= 0.2 { dur.min(0.2) } else { dt }
-        } else {
-            base.min(left)
-        };
-        st.step(sys, |p| step_particle(sd, now, p, dt));
-        emit_step(sd, st, frame, dt, 0.0, STILL, true);
-        left -= dt;
-    }
+    prewarm_placed(sd, st, |st| {
+        let (mut left, mut dt) = (long, base);
+        while left >= 1e-6 {
+            dt = if left > 10.0 {
+                if dt <= 1.0 { dur.min(1.0) } else { dt }
+            } else if left > 5.0 {
+                if dt <= 0.2 { dur.min(0.2) } else { dt }
+            } else {
+                base.min(left)
+            };
+            let at = node_now(sd, frame.0, frame.1, frame.2);
+            st.step(sys, |p| step_particle(sd, now, p, dt, at));
+            emit_step(sd, st, frame, dt, 0.0, STILL, true);
+            left -= dt;
+        }
+    });
 }
 
 /// The same under `Play` (0x180f6be90): fixed steps (Time.fixedDeltaTime, 0.05 in this game) while more than one is left; what remains
@@ -2273,11 +2510,16 @@ fn prewarm_play(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Mat4
     st.delay = 0.0;
     // (Added up in single precision: 1 s takes 19 steps and 5 s 99, but 0.3 s 6 and 2 s 40, with nothing left over.)
     let mut run = 0.0f32;
+    let mut steps = 0;
     while run + FIXED <= long {
         run += FIXED;
-        st.step(sys, |p| step_particle(sd, now, p, FIXED));
-        emit_step(sd, st, frame, FIXED, 0.0, STILL, true);
+        steps += 1;
     }
+    prewarm_placed(sd, st, |st| for _ in 0..steps {
+        let at = node_now(sd, frame.0, frame.1, frame.2);
+        st.step(sys, |p| step_particle(sd, now, p, FIXED, at));
+        emit_step(sd, st, frame, FIXED, 0.0, STILL, true);
+    });
     let left = if long - run > 1e-4 { long - run } else { 0.0 };
     // INFERRED from pictures only (the tornadoes' Sparks and InnerDust, the Mermonkey whirlpool's swirls; no other system of the captures): with
     // both a size and a rotation over the lifetime what is left moves the clock, not the particles. Nor with a cycle no longer than a fixed step:
@@ -2325,8 +2567,9 @@ impl Instance {
             })
             .collect();
         let clip_t = vec![0.0; def.clips.len()];
+        let clip_n = clip_t.clone();
         let clip_state: Vec<usize> = def.clips.iter().map(|(_, c)| if c.states.is_empty() { 0 } else { c.entry }).collect();
-        Self { def, stretch: 1.0, at, scale, states, age: 0.0, ambient: false, ambient_toggle: false, tag: None, back: false, object: None, wait: 0, again: false, hidden: false, grows: None, stopped: false, anim_state, disabled: Vec::new(), paint: None, clip_t, clip_from: vec![None; clip_state.len()], clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), rig_on: None, posed: None, life: None, nudge: Vec::new(), prev_at: None, shot: false, base: 0, cat: CAT_EFFECT, fullscreen: false, line_pts: Vec::new(), line_rot: None }
+        Self { def, stretch: 1.0, at, scale, states, age: 0.0, ambient: false, ambient_toggle: false, placed: None, tag: None, back: false, object: None, wait: 0, lag: 0.0, again: false, scripts_late: false, next_state: None, hidden: false, grows: None, stopped: false, anim_state, disabled: Vec::new(), paint: None, clip_t, clip_n, clip_from: vec![None; clip_state.len()], clip_state, anim_value: None, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), rig_on: None, posed: None, life: None, nudge: Vec::new(), prev_at: None, prev_rot: None, shot: false, base: 0, cat: CAT_EFFECT, fullscreen: false, line_pts: Vec::new(), line_rot: None }
     }
 
     /// The nodes' local transforms and sprite colours now (prefab space): the export's, with the
@@ -2414,8 +2657,9 @@ impl Instance {
             let from = self.clip_from.get(ci).copied().flatten();
             from.map(|(s, t, _, _)| (c, t, s, 0u8, 0.0)).into_iter()
                 .chain([(c, self.clip_t[ci], self.clip_state[ci], if from.is_some() { 1 } else { 2 }, from.map_or(1.0, |f| f.2 / f.3))])
+                .map(move |x| (x.0, x.1, x.2, x.3, x.4, ci))
         });
-        for (c, t, si, part, mix) in plays {
+        for (c, t, si, part, mix, ci) in plays {
             if part == 0 {
                 mixing = Some((local.clone(), colors.clone()));
             } else if part == 1 {
@@ -2426,8 +2670,13 @@ impl Instance {
                 }
             }
             // (0.35 x 60 = 20.99999: without the margin a clip's last stepped key never came.)
-            let f = t * 60.0 + 1e-3;
+            // (A text's rise is a legacy Animation: at its start in the display's first step, one behind the display's age. Real vq5_Phayze 2700,
+            // 2760: every +$200 a step younger, in new copies and used ones.)
+            let late = c.states.is_empty() && c.tracks.first().is_some_and(|tr| def.texts.iter().any(|t| t.0 == tr.node));
+            let f = if late { (t * 60.0 - 1.0).max(0.0) } else { t * 60.0 } + 1e-3;
             let tracks = c.states.get(si).map_or(&c.tracks, |st| &st.tracks);
+            // (What the crossfade leaves behind keeps the margin.)
+            let key = if late || part == 0 { f.floor() as usize } else { key_frame(self.clip_n[ci], c, si) };
             for tr in tracks {
                 let n = tr.samples.len();
                 if n == 0 || tr.node >= local.len() {
@@ -2449,7 +2698,7 @@ impl Instance {
                         local[tr.node].1 = Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z);
                     }
                     // GameObject.SetActive (stepped).
-                    5 => local[tr.node].3 = a.first().copied().unwrap_or(1.0) > 0.5 && !self.disabled.contains(&tr.node),
+                    5 => local[tr.node].3 = tr.samples[key.min(n - 1)].first().copied().unwrap_or(1.0) > 0.5 && !self.disabled.contains(&tr.node),
                     // RectTransform.anchoredPosition ("Immune" rises 16 units), its other axis left where it is.
                     8 => for (k, &ch) in tr.ch.iter().enumerate() {
                         match ch { 0 => local[tr.node].0.x = lerp(k), _ => local[tr.node].0.y = lerp(k) }
@@ -2459,6 +2708,12 @@ impl Instance {
                         let base = colors.get(&tr.node).copied().or_else(|| def.sprites.iter().find(|s| s.node == tr.node).map(|s| s.color))
                             .or_else(|| def.texts.iter().find(|t| t.0 == tr.node).map(|t| t.1.color)).unwrap_or([1.0; 4]);
                         let mut c = base;
+                        // (A clip of the alpha alone turns a sprite white from its first alpha that isn't the prefab's: the real yellow
+                        // HomelandAbilityFlash, and the Firestorm's orange corners once they fade; the purple Psionic Scream has all four.)
+                        if tr.ch == [3] && tr.samples[..=i0].iter().any(|s| s.first().is_some_and(|a| (a - base[3]).abs() > 1e-3))
+                            && def.sprites.iter().any(|s| s.node == tr.node) {
+                            c = [1.0, 1.0, 1.0, base[3]];
+                        }
                         for (k, &ch) in tr.ch.iter().enumerate() {
                             if let Some(v) = c.get_mut(ch as usize) {
                                 *v = lerp(k);
@@ -2589,6 +2844,18 @@ impl Instance {
     }
 
     /// Whether `corrections` has any: something moves a system's node.
+    /// Whether nothing of it is on the picture. (Its smoke counts where it is: a golden missile's trail, 120 units long, is still seen when
+    /// the missile has flown out, and its copy starts on time after: real vq5_*, nearly all.)
+    fn off_screen(&self) -> bool {
+        let out = |p: Vec3, dx: f32, dy: f32| (p.x - 24.3).abs() > 152.4 + dx || (p.z * 0.866 + p.y * 0.5).abs() > 100.5 + dy;
+        out(self.at, 33.6, 7.5) && self.def.systems.iter().zip(&self.states).filter(|(d, _)| d.sys.space == 1).all(|(_, st)| {
+            st.parts.iter().all(|p| {
+                let r = p.size.max_element() * 0.5;
+                out(p.origin + p.pos * self.scale, r, r)
+            })
+        })
+    }
+
     fn corrected(&self) -> bool {
         self.overrides.iter().any(Option::is_some) || self.def.sys_animated.contains(&true)
     }
@@ -2607,7 +2874,17 @@ impl Instance {
             .map(|(sd, &a)| {
                 (a || overridden).then(|| {
                     let now = world[sd.node];
-                    let c = now * def.baked_inv[sd.node];
+                    // (Local: neither its place's scale nor its size takes the scale of the nodes above, only where it stands.)
+                    let c = if sd.sys.scaling == 1 {
+                        let own = |m: &Mat4, s: Vec3| {
+                            let (_, r, p) = m.to_scale_rotation_translation();
+                            Mat4::from_scale_rotation_translation(s, r, p)
+                        };
+                        let s = |s: Vec3| Vec3::select(s.abs().cmpgt(Vec3::splat(1e-6)), s, Vec3::splat(1e-6));
+                        own(&now, local[sd.node].2) * own(&def.baked[sd.node], s(def.nodes[sd.node].scale)).inverse()
+                    } else {
+                        now * def.baked_inv[sd.node]
+                    };
                     let k = match sd.sys.scaling {
                         0 => now.to_scale_rotation_translation().0.abs() / def.baked[sd.node].to_scale_rotation_translation().0.abs().max(Vec3::splat(1e-6)),
                         2 => Vec3::ONE,
@@ -2627,14 +2904,14 @@ impl Instance {
         if let Some(k) = def.anims.iter().position(|a| a.kind == "frames" && a.target == node) {
             return Some(def.anims[k].frame_at(self.anim_state[k].0).and_then(|f| def.anim_frames[k].get(f).cloned().flatten()));
         }
-        for (ci, ((_, c), &t)) in def.clips.iter().zip(&self.clip_t).enumerate() {
+        for (ci, (_, c)) in def.clips.iter().enumerate() {
             let si = self.clip_state.get(ci).copied().unwrap_or(0);
             let tracks = c.states.get(si).map_or(&c.tracks, |st| &st.tracks);
             for (ti, tr) in tracks.iter().enumerate() {
                 if tr.attr != 6 || tr.node != node || tr.samples.is_empty() {
                     continue;
                 }
-                let i = (((t + FRAME_EPS) * 60.0).floor() as usize).min(tr.samples.len() - 1);
+                let i = key_frame(self.clip_n[ci], c, si).min(tr.samples.len() - 1);
                 let fi = tr.samples[i].first().copied().unwrap_or(0.0).max(0.0) as usize;
                 let frames = def.clip_frames.get(ci).and_then(|s| s.get(if c.states.is_empty() { 0 } else { si })).and_then(|s| s.get(ti));
                 return Some(frames.and_then(|f| f.get(fi).cloned().flatten()));
@@ -2656,12 +2933,14 @@ impl Instance {
         for n in &def.nodes {
             let w = match n.parent.and_then(|p| world.get(p)) {
                 Some(&(pp, pr, ps)) => (pp + pr * (n.pos * ps), pr * n.rot, ps * n.scale),
-                None => (self.rot * n.pos, self.rot * n.rot, n.scale),
+                None => (n.pos, n.rot, n.scale),
             };
             world.push(w);
         }
         for &(t, dy) in &def.fs_layout {
-            let y = self.at.y + world[t].0.y * self.scale;
+            // (Asked before the display is turned and its container moved towards the camera: both edges move in by yOffsetDist. Real
+            // va_IceMonkey_050 270, va_Silas_l20 1245, va_Gwendolin_l20 750: the corners end 96 from the middle above and below.)
+            let y = world[t].0.y;
             self.nudge.push((t, if y > 0.0 { -dy } else { dy }));
         }
     }
@@ -2700,11 +2979,30 @@ impl Instance {
     }
 
     /// Advances the animators and Animator clips by `dt` seconds (`real_dt` on the real clock).
+    /// Each Animator whose AnyState transitions take `value` jumps to that state, from its start.
+    fn enter_state(&mut self, value: i32) {
+        let key = value.to_string();
+        self.anim_value = Some(key.clone());
+        for (ci, (_, c)) in self.def.clips.iter().enumerate() {
+            if let Some(&st) = c.param.get(&key).filter(|&&st| st < c.states.len()) {
+                self.clip_state[ci] = st;
+                self.clip_from[ci] = None;
+                (self.clip_t[ci], self.clip_n[ci]) = (0.0, 0.0);
+            }
+        }
+    }
+
     fn update_parts(&mut self, dt: f32, real_dt: f32) {
         let def = self.def.clone();
+        let late = dt > 0.0 && std::mem::take(&mut self.scripts_late);
+        if let Some((value, wait)) = self.next_state.filter(|_| dt > 0.0) {
+            self.next_state = (wait > 0).then(|| (value, wait - 1));
+            if wait == 0 {
+                self.enter_state(value);
+            }
+        }
         for (i, (a, st)) in def.anims.iter().zip(self.anim_state.iter_mut()).enumerate() {
-            let _ = i;
-            if !st.1 {
+            if !st.1 || late {
                 continue;
             }
             st.0 += if a.unscaled { real_dt } else { dt } / a.duration.max(1e-6) * st.2;
@@ -2718,9 +3016,10 @@ impl Instance {
                 }
             }
         }
-        for ((((_, c), t), si), from) in def.clips.iter().zip(self.clip_t.iter_mut()).zip(self.clip_state.iter_mut()).zip(self.clip_from.iter_mut()) {
+        for (((((_, c), t), n), si), from) in def.clips.iter().zip(self.clip_t.iter_mut()).zip(self.clip_n.iter_mut()).zip(self.clip_state.iter_mut()).zip(self.clip_from.iter_mut()) {
             let Some(st) = c.states.get(*si) else {
                 *t += dt * c.speed;
+                *n += dt * c.speed / c.len.max(1e-6);
                 if c.looping && c.len > 0.0 {
                     *t %= c.len;
                 } else {
@@ -2728,8 +3027,17 @@ impl Instance {
                 }
                 continue;
             };
+            // A state's own transition on the parameter (Magic Barrier: used up, then ready again).
+            let mut st = st;
+            if let Some(&(next, fade)) = self.anim_value.as_ref().and_then(|v| st.when.get(v)).filter(|w| w.0 < c.states.len() && w.0 != *si) {
+                *from = (fade > 0.0).then_some((*si, *t, 0.0, fade));
+                *si = next;
+                (*t, *n) = (0.0, 0.0);
+                st = &c.states[next];
+            }
             let prev = *t;
             *t += dt * st.speed;
+            *n += dt * st.speed / st.len.max(1e-6);
             if let Some((s, ft, since, dur)) = *from {
                 let on = since + dt;
                 *from = (on < dur - 1e-4).then(|| (s, ft + dt * c.states[s].speed, on, dur));
@@ -2744,6 +3052,7 @@ impl Instance {
                     *from = (st.fade > left).then_some((*si, *t, left, st.fade));
                     *si = next.min(c.states.len().saturating_sub(1));
                     *t = left * c.states[*si].speed;
+                    *n = *t / c.states[*si].len.max(1e-6);
                     continue;
                 }
             }
@@ -2763,7 +3072,8 @@ impl Instance {
             self.wait -= (dt > 0.0) as u8;
             return true;
         }
-        if dt > 0.0 && self.again && self.age > 0.0 {
+        let new_copy = dt > 0.0 && self.again && self.age > 0.0;
+        if new_copy {
             self.again = false;
             for (sd, st) in self.def.systems.iter().zip(&mut self.states) {
                 st.parts.clear();
@@ -2775,6 +3085,10 @@ impl Instance {
         let came = self.prev_at.map_or(Vec3::ZERO, |p| self.at - p);
         let moved = came.length();
         self.prev_at = Some(self.at);
+        // What the display turned by since the last update. Particles are updated before the scripts' LateUpdate, so a system under an
+        // OffsetTowardsCamera stands where that turn has swung the offset it was given a frame ago (real vq5_Lych 1500: a circling missile's smoke
+        // 3.1 to the side, 30 x sin 6 degrees); in a new copy it hasn't had one yet (real vqd_Lych 270: the first puffs at the missile's height).
+        let swing = self.prev_rot.replace(self.rot).map(|p| self.rot * p.inverse());
         if !self.def.anims.is_empty() || !self.def.clips.is_empty() {
             self.update_parts(dt, real_dt);
         }
@@ -2786,8 +3100,16 @@ impl Instance {
         let rr = self.rot;
         let mut sub_spawns: Vec<SubSpawn> = Vec::new();
         for (si, (sd, st)) in self.def.systems.iter().zip(&mut self.states).enumerate() {
-            let cw = corr.get(si).copied().flatten();
             let sys = &sd.sys;
+            let lean = if sys.space == 1 && !self.overrides.iter().any(Option::is_some) { self.def.lean[si] } else { 0.0 };
+            let cw = corr.get(si).copied().flatten().filter(|_| lean == 0.0 || !new_copy);
+            let here = match swing {
+                Some(turn) if lean != 0.0 && !new_copy => {
+                    let v = vec3(0.0, TOWARD[0], -TOWARD[1]) * lean;
+                    self.at + turn * v - v
+                }
+                _ => self.at,
+            };
             // An inactive GameObject's particle system stops and its particles vanish at once
             // (vis_mortarmonkey_000 / _050 .fx: the shell's smoke is gone the frame its clip ends);
             // switched on again it plays from the start.
@@ -2809,7 +3131,7 @@ impl Instance {
             // vq_Blastapopoulos 609, a puff under each skull rock whose particles have the seeds our smoke behind the rocks began with. One that
             // comes with its display doesn't: real vb_MonkeySub_050 335, the missile pod's smoke holds the parent's births only.)
             if dt > 0.0 && (woke || !self.def.is_sub[si]) && std::mem::take(&mut st.warm) {
-                prewarm_play(sd, st, (rr, if sys.space == 1 { self.at } else { Vec3::ZERO }, cw));
+                prewarm_play(sd, st, (rr, if sys.space == 1 { here } else { Vec3::ZERO }, cw));
                 alive = true;
                 // (A world-space one takes that step in any object: real vb_Druid_500, the tornadoes' trails of dust one step on.)
                 if !std::mem::take(&mut st.warm_on) && sys.space != 1 {
@@ -2828,8 +3150,9 @@ impl Instance {
             let defs = &self.def.systems;
             let born = sub_spawns.len();
             let now = turned(sys, rr, cw);
+            let node = node_now(sd, rr, if sys.space == 1 { here } else { Vec3::ZERO }, cw);
             st.step(sys, |p| {
-                let lives = step_particle(sd, now, p, dt);
+                let lives = step_particle(sd, now, p, dt, node);
                 if subs.is_empty() {
                     return lives;
                 }
@@ -2840,9 +3163,9 @@ impl Instance {
             // order: a looping max-1 system's replacement isn't refused by the particle it
             // replaces; the Village fire blinked out for a cycle).
             if emitting {
-                let at = if sys.space == 1 { self.at } else { Vec3::ZERO };
+                let at = if sys.space == 1 { here } else { Vec3::ZERO };
                 let went = if sys.space == 1 {
-                    let node = rr * cw.map_or(sd.pos, |(c, _)| c.transform_point3(sd.pos));
+                    let node = here - self.at + rr * cw.map_or(sd.pos, |(c, _)| c.transform_point3(sd.pos));
                     (came, st.node_at.replace(node).map_or(Vec3::ZERO, |n| node - n))
                 } else {
                     STILL
@@ -2884,6 +3207,7 @@ impl Instance {
                 continue;
             }
             let now = turned(sys, rr, None);
+            let face = sub_turn(pvel, rr * sd.rot, sd.local);
             for (i, mut b) in st.births(sys, since.len() as u32, 0.0, false, |_| 0.0).into_iter().enumerate() {
                 if props & 1 != 0 {
                     b.color = [0, 1, 2, 3].map(|i| b.color[i] * col[i]);
@@ -2897,16 +3221,16 @@ impl Instance {
                 if props & 8 != 0 {
                     b.life *= rem.max(1e-3);
                 }
-                let (pos, vel) = (at + rr * sd.rot * (b.pos * sd.scale), rr * sd.rot * (b.vel * sd.start));
+                let (pos, vel) = (at + face * (b.pos * sd.scale), face * (b.vel * sd.start));
                 let mut p = new_particle(b, origin, pos - pvel * since[i], vel, sd.size_scale);
-                if step_particle(sd, now, &mut p, since[i]) {
+                if step_particle(sd, now, &mut p, since[i], node_now(sd, rr, if sys.space == 1 { self.at } else { Vec3::ZERO }, None)) {
                     st.parts.push(p);
                 }
                 alive = true;
             }
         }
         if let Some(l) = self.life {
-            return self.age < l;
+            return self.age + self.lag < l;
         }
         // Looping systems on one-shot effects stop after a while.
         if self.stopped {
@@ -2969,6 +3293,18 @@ void main() {
     // @rtd6-hook fragment_color gl_FragColor
 }"#;
 
+/// `Blend::Dark`: `fx::through_alpha`.
+const PART_DARK_FS: &str = r#"#version 100
+precision mediump float;
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    vec4 c = texture2D(Texture, uv) * color;
+    float f = c.a * c.a + 1.0 - c.a;
+    gl_FragColor = vec4(c.rgb * c.a * f, 1.0 - f * (1.0 - c.a));
+}"#;
+
 /// URP Particles/Unlit additive colour mode: albedo (texture x tint) plus the particle colour.
 pub(crate) const PART_ADD_FS: &str = r#"#version 100
 precision mediump float;
@@ -2983,6 +3319,36 @@ void main() {
     // @rtd6-hook fragment_color gl_FragColor
 }"#;
 
+/// URP Particles/Unlit's overlay and colour modes (Particles.hlsl MixParticleColor): albedo is texture x tint.
+const PART_OVERLAY_FS: &str = r#"#version 100
+precision highp float;
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+uniform lowp vec4 Tint;
+void main() {
+    vec4 b = texture2D(Texture, uv) * Tint;
+    vec3 c = mix(1.0 - 2.0 * (1.0 - b.rgb) * (1.0 - color.rgb), 2.0 * b.rgb * color.rgb, step(b.rgb, vec3(0.5)));
+    gl_FragColor = vec4(c, b.a * color.a);
+}"#;
+const PART_COLOR_FS: &str = r#"#version 100
+precision highp float;
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+uniform lowp vec4 Tint;
+void main() {
+    vec4 b = texture2D(Texture, uv) * Tint;
+    float value = max(b.r, max(b.g, b.b));
+    vec4 p = mix(vec4(color.bg, -1.0, 2.0 / 3.0), vec4(color.gb, 0.0, -1.0 / 3.0), step(color.b, color.g));
+    vec4 q = mix(vec4(p.xyw, color.r), vec4(color.r, p.yzx), step(p.x, color.r));
+    float d = q.x - min(q.w, q.y);
+    float hue = abs(q.z + (q.w - q.y) / (6.0 * d + 1.0e-4));
+    float saturation = d / (q.x + 1.0e-4);
+    vec3 h = abs(fract(vec3(hue) + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+    gl_FragColor = vec4(value * mix(vec3(1.0), clamp(h - 1.0, 0.0, 1.0), saturation), b.a * color.a);
+}"#;
+
 fn stock(src: &'static str, stage: crate::mod_shaders::Stage, cell: &'static std::sync::OnceLock<String>) -> &'static str {
     cell.get_or_init(|| crate::mod_shaders::stock(src, stage))
 }
@@ -2990,7 +3356,9 @@ pub(crate) fn stock_vs() -> &'static str { static S: std::sync::OnceLock<String>
 pub(crate) fn stock_fs() -> &'static str { static S: std::sync::OnceLock<String> = std::sync::OnceLock::new(); stock(PART_FS, crate::mod_shaders::Stage::Fragment, &S) }
 pub(crate) fn stock_add_fs() -> &'static str { static S: std::sync::OnceLock<String> = std::sync::OnceLock::new(); stock(PART_ADD_FS, crate::mod_shaders::Stage::Fragment, &S) }
 
-fn blend_index(blend: Blend) -> u8 { match blend { Blend::Alpha => 0, Blend::Add => 1, Blend::Premul => 2 } }
+fn blend_index(blend: Blend) -> u8 { match blend { Blend::Alpha | Blend::Own => 0, Blend::Add => 1, Blend::Premul | Blend::Dark => 2 } }
+/// Which stock look a mod replaces.
+fn mod_index(blend: Blend) -> u8 { if blend == Blend::Dark { 0 } else { blend_index(blend) } }
 
 /// A particle material's pipeline for `blend` (0 alpha, 1 add, 2 premultiplied); `mesh`: a mesh
 /// part's (alpha, depth written). Shared with mod overrides (`mod_shaders`).
@@ -3005,6 +3373,8 @@ pub(crate) fn material_params(blend: u8, mesh: bool) -> MaterialParams {
             depth_test: Comparison::LessOrEqual,
             depth_write: mesh,
             color_blend: Some(BlendState::new(Equation::Add, src, dst)),
+            // (URP's _SrcBlendAlpha One: a solid picture stays solid.)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, dst)),
             ..Default::default()
         },
         uniforms: vec![UniformDesc::new("Tint", UniformType::Float4)],
@@ -3012,10 +3382,12 @@ pub(crate) fn material_params(blend: u8, mesh: bool) -> MaterialParams {
     }
 }
 
-fn material(blend: Blend, add_color: bool) -> Material {
+fn material(blend: Blend, mix: u8) -> Material {
+    let mut params = material_params(blend_index(blend), false);
+    if blend == Blend::Own { params.pipeline_params.alpha_blend = params.pipeline_params.color_blend; }
     load_material(
-        ShaderSource::Glsl { vertex: stock_vs(), fragment: if add_color { stock_add_fs() } else { stock_fs() } },
-        material_params(blend_index(blend), false),
+        ShaderSource::Glsl { vertex: stock_vs(), fragment: if blend == Blend::Dark { PART_DARK_FS } else { match mix { 1 => stock_add_fs(), 3 => PART_OVERLAY_FS, 4 => PART_COLOR_FS, _ => stock_fs() } } },
+        params,
     )
     .expect("particle shader")
 }
@@ -3085,13 +3457,31 @@ struct Shown {
     asked: f64,
 }
 
+/// A scene effect of a map (export_particles.py, scene:<key>).
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Placed {
+    effect: String,
+    pos: [f32; 3],
+    /// Under a GameObject tagged AmbientMapFxToggle.
+    toggle: bool,
+    /// The objects above it that map events switch.
+    under: Vec<i64>,
+    /// The object of a system a PlayEffectAction plays.
+    played: Option<i64>,
+    /// Nothing in it plays by itself (Play On Awake).
+    idle: bool,
+    /// Already in another one's effect: for `played` only.
+    part: bool,
+}
+
 pub struct Particles {
     shown: HashMap<u64, Shown>,
     root: PathBuf,
     defs: HashMap<String, Option<Rc<EffectDef>>>,
     /// (Boxed: an effect that ends moves pointers, not the big structs behind it.)
     live: Vec<Box<Instance>>,
-    mats: HashMap<(Blend, bool), Material>,
+    mats: HashMap<(Blend, u8), Material>,
     rng: Rng,
     verts: Vec<Vertex>,
     idx: Vec<u16>,
@@ -3100,14 +3490,19 @@ pub struct Particles {
     /// Drawing the back pass now (`draw_back`).
     back_pass: bool,
     /// The sorting layers of the front pass drawn so far this frame, and where the draw under way stops (`draw_under`).
-    drawn_to: i32,
+    drawn_to: Place,
     /// The front pass's renderers with something to draw, by sort key (built once a frame, by the first `any_under`), and how far they
     /// are drawn; the effects the next `draw` is about.
     pending: Vec<(i32, u32)>,
     pending_at: usize,
     pending_on: bool,
     pick: Option<Vec<usize>>,
-    upto: i32,
+    upto: Place,
+    /// The renderers of the layers under the bloons still to draw this frame, by sort key (`draw_low`), how far they are drawn, and the
+    /// keys the back pass under way is about.
+    low: Vec<(i32, u32)>,
+    low_at: usize,
+    low_range: (i32, i32),
     /// This frame's `U` line is written (the back pass came first).
     dump_open: bool,
     /// RRBTD6_FXDUMP=<file>: every drawn frame's particles in SimRecorder's .fx format (U, S, q
@@ -3121,6 +3516,10 @@ pub struct Particles {
     pub ambient_fx: bool,
     /// The boss whose match this is, where it comes in, on which map (`set_boss_map`).
     boss_map: Option<(String, [f32; 3], String)>,
+    /// effects/map_<key>.json of map `placed_map`, and the map's objects that are off.
+    placed: Vec<Placed>,
+    placed_map: String,
+    map_off: std::collections::HashSet<i64>,
     /// The simulation step drawn (only for the dump).
     pub sim_step: u64,
     factory: Factory,
@@ -3147,6 +3546,10 @@ struct Factory {
     /// Per prefab: its objects, (id, when it is free: its entity's end; infinite while the caller holds it).
     stock: HashMap<String, Vec<(u64, f64)>>,
     next: u64,
+    /// Objects that were beyond the screen's edge when last shown.
+    unseen: std::collections::HashSet<u64>,
+    /// The prefab last taken from.
+    last: String,
     /// When a prefab used for the first time is loaded: everything made of it meanwhile waits for that.
     ready: HashMap<String, f64>,
     /// EffectModel.lifespan by prefab, seconds (game/effect_lives.json).
@@ -3163,6 +3566,8 @@ impl Factory {
         let mut lives: HashMap<String, f32> = std::fs::read_to_string(lives).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         // (Made as the game runs, in no model: OverheatMutator.Mutate 58.2 @0x1814dede0, CreateEffectOnExpireModel's 0x1843efc20.)
         lives.entry("ProjectileBurnupEffect".into()).or_insert(0.2);
+        // (CreatePropsOnBloonActionModel.expireEffectDuration: its copies are used again within a second, real vqd_Blastapopoulos 1305.)
+        lives.entry("BlastapopoulosRockCrumble".into()).or_insert(0.5);
         Self { lives, waits, ..Default::default() }
     }
 
@@ -3174,6 +3579,7 @@ impl Factory {
         {
             return None;
         }
+        name.clone_into(&mut self.last);
         // (Still in use in the step its lifespan ends: real vb_MortarMonkey_000, a second explosion 120 steps after the first is a new copy.)
         let ends = now + self.lives.get(name).filter(|l| **l > 0.0).map_or(2.0, |l| *l as f64) + 0.5 / 60.0;
         let first = self.waits.get(name).or_else(|| self.waits.get(&format!("shot:{}", name.strip_prefix("proj_")?))).map_or(2, |w| (*w).max(!name.starts_with("display:") as u8));
@@ -3205,6 +3611,19 @@ impl Factory {
     }
 }
 
+/// RRBTD6_REAL_CLOCK="step seconds,step seconds,..." (visual_bench.py): the wall clock of a real capture at its pictures' steps, so what runs
+/// on it (`unscaled`: the Blastapopoulos's overheat corners) stands as in them. Seconds that pass with this step.
+pub fn real_clock_dt(step: u64) -> Option<f32> {
+    static AT: std::sync::OnceLock<Vec<(u64, f64)>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| {
+        let v = std::env::var("RRBTD6_REAL_CLOCK").unwrap_or_default();
+        v.split(',').filter_map(|x| x.split_once(' ')).filter_map(|(s, t)| Some((s.parse().ok()?, t.parse().ok()?))).collect()
+    });
+    let k = at.partition_point(|a| a.0 < step);
+    let (a, b) = (at.get(k.checked_sub(1)?)?, at.get(k)?);
+    Some(((b.1 - a.1) / (b.0 - a.0) as f64) as f32)
+}
+
 impl Particles {
     /// How many steps the first pop star comes late (Factory::waits; 1 in 37 real vb_* captures, 2 in 24, by the disk).
     pub fn pop_wait(&self) -> f32 {
@@ -3229,7 +3648,7 @@ impl Particles {
     }
 
     pub fn new(root: &Path) -> Self {
-        Self { shown: HashMap::new(), root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, drawn_to: i32::MIN, pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: i32::MAX, effects_scale: 1.0, ambient_fx: true, boss_map: None,
+        Self { shown: HashMap::new(), root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, drawn_to: before(i32::MIN), pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: before(i32::MAX), low: Vec::new(), low_at: 0, low_range: (i32::MIN, i32::MAX), effects_scale: 1.0, ambient_fx: true, boss_map: None, placed: Vec::new(), placed_map: String::new(), map_off: Default::default(),
             dump_open: false, dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0, sim_step: 0, factory: Factory::load(root), anims_kept: HashMap::new(), posed_step: None, restarted: false, shots: false }
     }
 
@@ -3237,7 +3656,7 @@ impl Particles {
     /// Definitions/materials only: never construct an instance or touch particle RNG.
     pub fn retain_prepared(&mut self,name:String,def:Option<EffectDef>){
         if let Some(def)=&def{for system in &def.systems{
-            self.mats.entry((system.blend,system.add_color)).or_insert_with(||material(system.blend,system.add_color));
+            self.mats.entry((system.blend,system.mix)).or_insert_with(||material(system.blend,system.mix));
         }}
         self.defs.entry(name).or_insert_with(||def.map(Rc::new));
     }
@@ -3250,6 +3669,7 @@ impl Particles {
     /// A new match: the game's display factory starts empty (Factory.Flush, ProtoFlush).
     pub fn new_match(&mut self) {
         self.factory.stock.clear();
+        self.factory.unseen.clear();
         self.anims_kept.clear();
         self.factory.ready.clear();
         self.shown.clear();
@@ -3269,6 +3689,11 @@ impl Particles {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let shots = self.shots && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_FIRSTLOAD").is_some());
         let loaded = self.factory.ready.get(name).is_some_and(|r| *r <= self.clock + 1e-4);
+        // (A plane's own systems, part of its display: that comes a step after its making, a new one each time. Real va_MonkeyBuccaneer_paragon,
+        // vqd_*: the Navarch's and the Golden Plane's trails, a step younger than ours in every picture.)
+        if name.starts_with("air_") {
+            (inst.wait, inst.hidden) = (1, true);
+        }
         if let Some((id, wait, new)) = self.factory.take(name, self.clock) {
             let wait = if self.restarted && !shots { 0 } else { wait };
             (inst.object, inst.wait, inst.hidden) = (Some(id), wait, wait > 0);
@@ -3284,13 +3709,22 @@ impl Particles {
             // A new object's Animators are one update ahead of its particle systems (every Mortar's shell and muzzle flash, real
             // vb_MortarMonkey_*: the shell's smoke starts at 13 steps of the root's age, not 14, and stands where the clip is a step
             // later); a used one's aren't (vb_MortarMonkey_050 shot 120: 14, and the clip at the root's age).
-            for ((_, c), t) in inst.def.clips.iter().zip(inst.clip_t.iter_mut()).filter(|_| new) {
-                *t = c.states.get(c.entry).map_or(c.speed, |s| s.speed) / 60.0;
+            // (Not the object its prefab's first load made: real vb_MortarMonkey_050's first shot, Animator and particles both 5 steps old at picture
+            // 6, the second's 2 and 1 at picture 7; PopAndAweAbilityFX.)
+            for (((_, c), t), n) in inst.def.clips.iter().zip(inst.clip_t.iter_mut()).zip(inst.clip_n.iter_mut()).filter(|_| new && loaded) {
+                let (speed, len) = c.states.get(c.entry).map_or((c.speed, c.len), |s| (s.speed, s.len));
+                *t = speed / 60.0;
+                *n = *t / len.max(1e-6);
             }
             // The scripts that turn and scale parts too (real vb_IceMonkey_050: the snow ring's angle, 144.4 degrees where it stood at 137.8).
             for (a, st) in inst.def.anims.iter().zip(inst.anim_state.iter_mut()).filter(|(_, st)| new && !(loaded && wait > 0) && st.1) {
                 st.0 += st.2 / 60.0 / a.duration.max(1e-6);
             }
+            // Made in the middle of a frame it has its particle systems and Animators advanced in that same frame, but its scripts' first Update
+            // (CustomAnimationComponent 58.2 @0x180521830 adds the frame's time there) comes in the next: real vt_MortarMonkey_050, the rising
+            // shell stands at 4 steps' height at 5 steps of age, new and used copies alike. RRBTD6_NO_SCRIPTSLATE: with the others.
+            static ON_TIME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            inst.scripts_late = loaded && !*ON_TIME.get_or_init(|| std::env::var_os("RRBTD6_NO_SCRIPTSLATE").is_some());
             // A prewarmed system is a step behind the others only in the object its prefab's first load made (Suction-500, WallOfFire);
             // in every later one it is as old as they are (real vb_EngineerMonkey_500: ParagonProjectile's lightning, ages 0, 4 and 8).
             if loaded {
@@ -3300,12 +3734,21 @@ impl Particles {
             // vb_MortarMonkey_050 / _000, DartlingGunner_005 / _000, SniperMonkey_005, BombShooter_005: 19 of 19). As a shot's: `shot_made`.
             if new && loaded && wait > 0 {
                 (inst.wait, inst.hidden, inst.again) = (0, false, true);
-                inst.clip_t.iter_mut().for_each(|t| *t = 0.0);
+                inst.clip_t.iter_mut().chain(inst.clip_n.iter_mut()).for_each(|t| *t = 0.0);
             }
+        }
+        // (A used copy last seen beyond the screen's edge starts again as a new one does: a system whose renderer isn't seen waits. Real
+        // vqd_Lych's TempleArcaneBlast volleys: of 28 bolts 26, 12 and 27 a step late, where 28, 13 and 28 of the volley before had flown out.)
+        // Only systems Unity stops while unseen (automatic culling: looping ones it can work out without stepping). Not the Goliath Doomship's
+        // smoke trails (world space) nor Tsar Bomba's explosions (no loop): on time after flying out too (real va_MonkeyAce_paragon 480, _050 660).
+        let culled = || !inst.def.systems.is_empty() && inst.def.systems.iter().all(|d| d.sys.looping && d.sys.procedural());
+        if inst.wait == 0 && inst.object.is_some_and(|o| self.factory.unseen.contains(&o)) && culled() {
+            inst.again = true;
         }
         inst.shot = shots;
         inst.layout();
         let (step, wait) = (self.sim_step, inst.wait);
+        inst.lag = wait as f32 / 60.0;
         self.note(|| format!("M {step} {name} {wait} {} {} {}", at[0], at[1], at[2]));
         self.live.push(Box::new(inst));
         true
@@ -3371,23 +3814,56 @@ impl Particles {
             }
             hide = true;
         }
-        let Ok(s) = std::fs::read_to_string(self.root.join(format!("map_{map_key}.json"))) else { return };
-        let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&s) else { return };
-        for e in list {
-            let (Some(name), Some(p)) = (e["effect"].as_str(), e["pos"].as_array()) else { continue };
-            let toggled = e["toggle"] == true;
-            if (hide && toggled) || (only_toggled && !toggled) {
+        self.read_placed(map_key);
+        for i in 0..self.placed.len() {
+            let e = &self.placed[i];
+            if (hide && e.toggle) || (only_toggled && !e.toggle) || e.idle || e.part || e.under.iter().any(|u| self.map_off.contains(u)) {
                 continue;
             }
-            let at = [0, 1, 2].map(|i| p.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
-            if !self.spawn(name, at, 1.0) {
-                continue;
+            self.spawn_placed(i);
+        }
+    }
+
+    fn read_placed(&mut self, map_key: &str) {
+        if self.placed_map != map_key {
+            let list = std::fs::read(self.root.join(format!("map_{map_key}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            (self.placed, self.placed_map) = (list.unwrap_or_default(), map_key.to_string());
+        }
+    }
+
+    fn spawn_placed(&mut self, i: usize) {
+        let (name, at, toggle) = (self.placed[i].effect.clone(), self.placed[i].pos, self.placed[i].toggle);
+        if !self.spawn(&name, at, 1.0) {
+            return;
+        }
+        if let Some(inst) = self.live.last_mut() {
+            // (Scene objects of the map, not displays: no DisplayCategory, never scaled.)
+            (inst.ambient, inst.ambient_toggle, inst.placed, inst.cat) = (true, toggle, Some(i), CAT_NONE);
+        }
+    }
+
+    /// The map's objects that are off now (map_props.rs): the effects below one go, those of one just back start again.
+    pub fn switch_objects(&mut self, map_key: &str, off: &std::collections::HashSet<i64>) {
+        self.read_placed(map_key);
+        let before = std::mem::replace(&mut self.map_off, off.clone());
+        for i in 0..self.placed.len() {
+            let e = &self.placed[i];
+            let (was, is) = (!e.under.iter().any(|u| before.contains(u)), !e.under.iter().any(|u| off.contains(u)));
+            if !is {
+                self.live.retain(|l| l.placed != Some(i));
+            } else if !was && !e.idle && !e.part && (self.ambient_fx || !e.toggle) && !self.live.iter().any(|l| l.placed == Some(i)) {
+                self.spawn_placed(i);
             }
-            if let Some(inst) = self.live.last_mut() {
-                inst.ambient = true;
-                inst.ambient_toggle = toggled;
-                // (Scene objects of the map, not displays: no DisplayCategory, never scaled.)
-                inst.cat = CAT_NONE;
+        }
+    }
+
+    /// The map scene's system on object `go` plays, unless it still does (PlayEffectAction.PlayParticleEffects).
+    pub fn play_placed(&mut self, map_key: &str, go: i64) {
+        self.read_placed(map_key);
+        for i in 0..self.placed.len() {
+            let e = &self.placed[i];
+            if e.played == Some(go) && !e.under.iter().any(|u| self.map_off.contains(u)) && !self.live.iter().any(|l| l.placed == Some(i)) {
+                self.spawn_placed(i);
             }
         }
     }
@@ -3502,7 +3978,7 @@ impl Particles {
             if let Some(i) = self.live.last_mut().filter(|i| i.tag == Some(tag)) {
                 if i.wait > 0 {
                     i.again = true;
-                    i.clip_t.iter_mut().for_each(|t| *t = 0.0);
+                    i.clip_t.iter_mut().chain(i.clip_n.iter_mut()).for_each(|t| *t = 0.0);
                 }
                 (i.wait, i.hidden) = (0, false);
             }
@@ -3556,6 +4032,19 @@ impl Particles {
         }
     }
 
+    /// `set_pose` by the simulation's rotation (`spawn_sim`'s; a sprite display turns flat before the camera).
+    pub fn set_sim_pose(&mut self, tag: u64, at: [f32; 3], rotation: f32) {
+        for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
+            i.at = Vec3::from_array(at);
+            let r = if i.def.sprite_display {
+                Quat::from_rotation_x(60f32.to_radians()) * Quat::from_rotation_z(-rotation.to_radians())
+            } else {
+                Quat::from_rotation_y((180.0 - rotation).to_radians())
+            };
+            i.turn(r, false);
+        }
+    }
+
     /// `set_pose` for a display of its own: its rotation takes the place of the prefab root's (ArcticWindSnow's root is turned by 180 itself).
     pub fn set_display_pose(&mut self, tag: u64, at: [f32; 3], yaw: f32) {
         for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
@@ -3563,6 +4052,11 @@ impl Particles {
             let root = i.def.nodes.iter().position(|n| n.parent.is_none()).map_or(Quat::IDENTITY, |k| i.def.nodes[k].rot);
             i.turn(Quat::from_rotation_y(yaw) * root.inverse(), false);
         }
+    }
+
+    /// Whether the effect `name` draws sprites of its prefab itself (Ball Lightning's glass ball).
+    pub fn draws_sprites(&mut self, name: &str) -> bool {
+        self.def(name).is_some_and(|d| !d.sprites.is_empty())
     }
 
     /// Whether an effect tagged `tag` still plays.
@@ -3580,6 +4074,13 @@ impl Particles {
     pub fn set_last_life(&mut self, life: Option<f32>) {
         if let Some(i) = self.live.last_mut() {
             i.life = life;
+            // Its object is in use as long (real va_MortarMonkey_050: 89 ExplosionMedium, kept 6 s here and not the usual 2, before the first
+            // is used again; each new one a step late).
+            if let (Some(l), Some(id)) = (life, i.object) {
+                if let Some(o) = self.factory.stock.get_mut(&self.factory.last).and_then(|v| v.iter_mut().find(|o| o.0 == id)) {
+                    o.1 = self.clock + l as f64 + 0.5 / 60.0;
+                }
+            }
         }
     }
 
@@ -3594,22 +4095,25 @@ impl Particles {
     /// UnityDisplayNode.set_AnimationState on the effect tagged `tag`: each Animator whose
     /// AnyState transitions take `value` jumps to that state, from its start.
     pub fn set_anim_state(&mut self, tag: u64, value: i32) {
-        for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
-            let key = value.to_string();
-            for (ci, (_, c)) in i.def.clips.iter().enumerate() {
-                if let Some(&st) = c.param.get(&key).filter(|&&st| st < c.states.len()) {
-                    i.clip_state[ci] = st;
-                    i.clip_from[ci] = None;
-                    i.clip_t[ci] = 0.0;
-                }
-            }
-        }
+        self.live.iter_mut().filter(|i| i.tag == Some(tag)).for_each(|i| i.enter_state(value));
+    }
+
+    /// The same for a display that stands already: the Animator starts the new state at 0 in the step that sets it and plays it from the
+    /// next (real va_DanDMonke_l20, Magic Barrier's four states and what they switch on; vt_EngineerMonkey_005, the Bloon Trap's).
+    pub fn set_anim_state_next(&mut self, tag: u64, value: i32) {
+        self.live.iter_mut().filter(|i| i.tag == Some(tag)).for_each(|i| i.next_state = Some((value, 1)));
+    }
+
+    /// A whole number below `n` of the effects' own random numbers (never the simulation's).
+    pub fn random_below(&mut self, n: u32) -> u32 {
+        self.rng.bits() % n
     }
 
     /// The effect just spawned was made in step `born` and grows from 0 to 1 over `steps` steps (Spirit of the Forest's vines).
-    pub fn grow_last(&mut self, born: u64, steps: u32) {
+    /// `steps`: until it is grown; `each`: what a step adds.
+    pub fn grow_last(&mut self, born: u64, steps: u32, each: f32) {
         if let Some(i) = self.live.last_mut() {
-            i.grows = Some((born, steps));
+            i.grows = Some((born, steps, each));
             i.scale = 0.0;
         }
     }
@@ -3619,7 +4123,7 @@ impl Particles {
     /// covers the older (real vb_Druid_500, orders -22087 and -22707). The game numbers every entity, about 9 per id of ours.
     pub fn set_display_order(&mut self, tag: u64, id: u64) {
         for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
-            i.base = place_of(id);
+            i.base = if i.def.grouped() { 0 } else { place_of(id) };
         }
     }
 
@@ -3662,10 +4166,16 @@ impl Particles {
     /// Plays `name` where the simulation spawned it at `rotation` degrees (Simulation.SpawnEffect): its display's yaw is 180 - rotation in
     /// steps of 1/3 degree, a sprite's own turn the rotation (1,200 captured displays: every effect without a random angle stands at 180).
     pub fn spawn_sim(&mut self, name: &str, at: [f32; 3], scale: f32, rotation: f32, tag: Option<u64>) -> bool {
-        if self.def(name).is_some_and(|d| d.sprite_display) {
-            return self.spawn_display(name, at, scale, (rotation.rem_euclid(360.0) * 3.0 + 1e-3).floor() / 3.0, true, tag);
+        let flat = self.def(name).is_some_and(|d| d.sprite_display);
+        let turn = if flat { rotation } else { 180.0 - rotation };
+        if !self.spawn_display(name, at, scale, (turn.rem_euclid(360.0) * 3.0 + 1e-3).floor() / 3.0, flat, tag) {
+            return false;
         }
-        self.spawn_display(name, at, scale, ((180.0 - rotation).rem_euclid(360.0) * 3.0 + 1e-3).floor() / 3.0, false, tag)
+        // Simulation.SpawnEffect: the effect goes at its EffectModel's lifespan, whatever still flies (58.2 captures: 171 effects, none older).
+        if tag.is_none() {
+            self.set_last_life(self.effect_life(name));
+        }
+        true
     }
 
     /// The effect tagged `tag` drawn `k` times as long along its own z.
@@ -3681,7 +4191,9 @@ impl Particles {
     /// when isFullscreen, @0x1815170b0), so it faces the camera; removed after `lifespan` seconds
     /// (the effect's age, which useRoundTime runs on game time).
     pub fn spawn_fullscreen(&mut self, name: &str, at: [f32; 3], scale: f32, lifespan: f32) -> bool {
-        if !self.spawn_display(name, at, scale, 0.0, true, None) {
+        // (Turned by 180 like every effect of rotation 0: the root's quaternion (0, .5, -.866, 0) in 13 effects of the 58.2 captures;
+        // the Mermonkey's Rogue Wave rolls in from the left.)
+        if !self.spawn_display(name, at, scale, 180.0, true, None) {
             return false;
         }
         if let Some(i) = self.live.last_mut() {
@@ -3755,8 +4267,10 @@ impl Particles {
                 if !active {
                     continue;
                 }
+                let at = inst.at + wp * inst.scale;
                 out.push(WorldText {
-                    at: inst.at + wp * inst.scale,
+                    at,
+                    near: at.y * TOWARD[0] - at.z * TOWARD[1],
                     rot: wr,
                     scale: vec2(ws.x, ws.y) * inst.scale,
                     text: inst.text.as_deref().unwrap_or(&style.text),
@@ -3767,6 +4281,12 @@ impl Particles {
             }
         }
         out
+    }
+
+    /// `kill` for the effect `name` only.
+    pub fn kill_named(&mut self, tag: u64, name: &str) {
+        let Some(def) = self.def(name) else { return };
+        self.live.retain(|i| i.tag != Some(tag) || !Rc::ptr_eq(&i.def, &def));
     }
 
     pub fn kill(&mut self, tag: u64) {
@@ -3802,20 +4322,28 @@ impl Particles {
 
     /// `speed`: the game speed that is in `dt` (3 in fast forward).
     pub fn update(&mut self, dt: f32, speed: f32) {
-        let real_dt = std::env::var("RRBTD6_REAL_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(if speed > 0.0 { dt / speed } else { 0.0 });
+        let real_dt = real_clock_dt(self.sim_step).or_else(|| std::env::var("RRBTD6_REAL_DT").ok().and_then(|v| v.parse().ok())).unwrap_or(if speed > 0.0 { dt / speed } else { 0.0 });
         self.update_posed(); // (last frame's, had it been left out)
         self.posed_step = Some((dt, real_dt));
         self.clock += dt as f64;
         for i in self.live.iter_mut() {
-            if let Some((born, steps)) = i.grows {
+            if let Some((born, steps, each)) = i.grows {
                 let n = self.sim_step.saturating_sub(born).min(steps as u64) as u32;
-                i.scale = n as f32 / steps as f32;
+                i.scale = n as f32 * each;
                 if n == steps {
                     i.grows = None;
                 }
             }
         }
         self.live.retain_mut(|i| i.posed.is_some() || i.update(dt, real_dt));
+        // (The game's camera, 5.375 px a unit of a 1080 px high picture, its middle at (24, 0).)
+        for (i, o) in self.live.iter().filter_map(|i| Some((i, i.object?))) {
+            if i.off_screen() {
+                self.factory.unseen.insert(o);
+            } else if !self.factory.unseen.is_empty() {
+                self.factory.unseen.remove(&o);
+            }
+        }
         for (i, o) in self.live.iter().filter(|i| !i.anim_state.is_empty()).filter_map(|i| Some((i, i.object?))) {
             self.anims_kept.entry(o).or_default().clone_from(&i.anim_state);
         }
@@ -3858,14 +4386,57 @@ impl Particles {
         }
     }
 
-    /// Draws only the back-pass effects (`set_back`): before the bloons.
+    /// Draws the back-pass effects (`set_back`) and the solid ones: before the bloons. The others of the layers under the bloons wait for
+    /// `draw_low`: Unity sorts them with the shots of those layers (real vb_SpikeFactory_050: the ability's pulse, on Default at order 0,
+    /// over the spike piles, on Default at -32767 and 20 more each).
     pub fn draw_back(&mut self, right: Vec3, up: Vec3, px_per_unit: f32, view_h: f32) {
-        if !self.live.iter().any(|i| i.back || i.def.under) && !crate::anim::has_late_fx() {
-            return;
+        self.low.clear();
+        self.low_at = 0;
+        let from = layer_key(0);
+        let bloons = layer_key(BLOONS_LAYER);
+        let mut now = false;
+        for (n, i) in self.live.iter().enumerate().filter(|(_, i)| !i.hidden) {
+            if i.back {
+                now = true;
+            } else if i.def.under {
+                for x in i.def.draw_order().iter().filter(|x| x.0 < bloons && (x.2 != 0 || !i.states[x.3].parts.is_empty())) {
+                    let key = x.0 + i.base;
+                    if key < from { now = true } else { self.low.push((key, n as u32)) }
+                }
+            }
         }
+        // (The bosses' see-through parts: `LATE`.)
+        if crate::anim::has_late_fx() {
+            self.low.push((0, u32::MAX));
+        }
+        self.low.sort_unstable();
+        self.low_range = (i32::MIN, from);
+        if now {
+            self.back_pass = true;
+            self.draw(right, up, px_per_unit, view_h);
+            self.back_pass = false;
+        }
+        self.low_range = (from, from);
+    }
+
+    /// Whether `draw_low(key)` has anything to draw.
+    pub fn any_low(&self, key: i32) -> bool {
+        self.low.get(self.low_at).is_some_and(|p| p.0 < key)
+    }
+
+    /// Draws the effects of the layers under the bloons that lie under `key` (`shot_key`) and aren't drawn yet.
+    pub fn draw_low(&mut self, key: i32, view: (Vec3, Vec3, f32), view_h: f32) {
+        let end = self.low_at + self.low[self.low_at..].partition_point(|p| p.0 < key);
+        let mut pick: Vec<usize> = self.low[self.low_at..end].iter().filter(|p| p.1 != u32::MAX).map(|p| p.1 as usize).collect();
+        pick.sort_unstable();
+        pick.dedup();
+        self.low_at = end;
+        self.pick = Some(pick);
+        self.low_range.1 = key;
         self.back_pass = true;
-        self.draw(right, up, px_per_unit, view_h);
+        self.draw(view.0, view.1, view.2, view_h);
         self.back_pass = false;
+        self.low_range.0 = key;
     }
 
     /// Draws everything of a scene without bloons (home, the boss screen): both passes, one after the other.
@@ -3878,16 +4449,28 @@ impl Particles {
     /// cover them (Unity sorts every transparent renderer together: a True Sun God's blasts, layer 14, lie over explosions, 5).
     /// `key`: `shot_key` or `layer_key` (real vqd_Blastapopoulos 1029: in layer 14 the sun god's newer blasts over the temple's arcane ones).
     pub fn draw_under(&mut self, key: i32, view: (Vec3, Vec3, f32), view_h: f32) {
-        let end = self.pending_at + self.pending[self.pending_at..].partition_point(|p| p.0 < key);
-        let mut pick: Vec<usize> = self.pending[self.pending_at..end].iter().map(|p| p.1 as usize).collect();
+        self.draw_before(before(key), view, view_h);
+    }
+
+    /// Draws what lies under a text at `key`, `near` towards the camera: Unity sorts the texts and particles of one layer and order together.
+    pub fn draw_under_text(&mut self, key: i32, near: f32, view: (Vec3, Vec3, f32), view_h: f32) {
+        self.draw_before((key, 3000, near), view, view_h);
+    }
+
+    fn draw_before(&mut self, place: Place, view: (Vec3, Vec3, f32), view_h: f32) {
+        let left = &self.pending[self.pending_at..];
+        let end = left.partition_point(|p| p.0 < place.0);
+        // (Some of the key itself may lie under it, some over it: those stay pending.)
+        let look = if place.1 == i64::MIN { end } else { left.partition_point(|p| p.0 <= place.0) };
+        let mut pick: Vec<usize> = left[..look].iter().map(|p| p.1 as usize).collect();
         pick.sort_unstable();
         pick.dedup();
-        self.pending_at = end;
+        self.pending_at += end;
         self.pick = Some(pick);
-        self.upto = key;
+        self.upto = place;
         self.draw(view.0, view.1, view.2, view_h);
-        self.upto = i32::MAX;
-        self.drawn_to = key;
+        self.upto = before(i32::MAX);
+        self.drawn_to = place;
     }
 
     /// Whether `draw_under(key)` has anything to draw.
@@ -3908,18 +4491,21 @@ impl Particles {
 
     /// Draws every live effect in the right order; `right` and `up` are the camera's axes.
     pub fn draw(&mut self, right: Vec3, up: Vec3, px_per_unit: f32, view_h: f32) {
+        // (The map camera draws a 3:2 view: InGameMapRect.)
+        let widest = 1.5 * view_h / px_per_unit.max(1e-3);
         // (Once a frame, before the back pass's lines when there is one.)
         if let (Some(d), false) = (&mut self.dump, self.dump_open) {
             use std::io::Write;
             let _ = writeln!(d, "U {} 0 {} 0 0", self.sim_step, self.clock);
         }
         let (drawn_to, upto, back_pass) = (self.drawn_to, self.upto, self.back_pass);
-        self.dump_open = back_pass || upto != i32::MAX;
+        self.dump_open = back_pass || upto.0 != i32::MAX;
         if !self.dump_open {
-            self.drawn_to = i32::MIN;
+            self.drawn_to = before(i32::MIN);
             self.pending_on = false;
         }
-        let late = if back_pass { crate::anim::take_late_fx() } else { Vec::new() };
+        let low = self.low_range;
+        let late = if back_pass && (low.0..low.1).contains(&0) { crate::anim::take_late_fx() } else { Vec::new() };
         if self.live.is_empty() && late.is_empty() {
             return;
         }
@@ -3948,7 +4534,11 @@ impl Particles {
             let def = &inst.def;
             // The renderers of the sorting layers under "Bloons" draw before the bloons, whatever the effect's others do.
             let bloons = sort_key(BLOONS_LAYER, -65535);
-            let drawn = |x: &(i32, usize, u8, usize)| inst.back || (x.0 < bloons) == back_pass && (back_pass || (drawn_to..upto).contains(&(x.0 + inst.base)));
+            let (from, to) = if back_pass { (before(low.0), before(low.1)) } else { (drawn_to, upto) };
+            let drawn = |x: &(i32, usize, u8, usize)| if inst.back { from.0 == i32::MIN } else {
+                let k = x.0 + inst.base;
+                (x.0 < bloons) == back_pass && k >= from.0 && (k < to.0 || k == to.0 && to.1 > i64::MIN)
+            };
             if !def.draw_order().iter().any(drawn) {
                 continue;
             }
@@ -3997,7 +4587,7 @@ impl Particles {
                         let own = corr.get(k).copied().flatten().map_or(mid, |(c, _)| inst.rot * c.transform_point3(inst.rot.inverse() * mid));
                         inst.at + own * iscale
                     };
-                    let big = if extent == 0.0 { 0.0 } else { st.parts.iter().map(|p| p.size.x.max(p.size.y)).fold(0.0, f32::max) * iscale * extent };
+                    let big = if extent == 0.0 { 0.0 } else { st.parts.iter().map(|p| p.size.x.max(p.size.y)).fold(0.0, f32::max) * iscale.max(1.0) * extent };
                     toward.dot(gl(c.x, c.y, c.z)) - sd.ren.fudge + big
                 } else if kind == 3 {
                     let pts = inst.line_pts.get(k).map_or(&[][..], |p| &p[..]);
@@ -4019,14 +4609,18 @@ impl Particles {
                 // A display whose root has the game's LodGroup gets a SortingGroup (LodGroup.Setup, VERIFIED-DECOMP 58.2 @0x181870b60):
                 // inside it sorting order, queue and the hierarchy decide, not each renderer's distance (real vb_Mermonkey_500: the
                 // pool's black centre, half a unit up, over the purple swirl at one and a half). RRBTD6_NO_SORTGROUP.
-                static NO_GROUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                let near = if def.sorting_group && !*NO_GROUP.get_or_init(|| std::env::var_os("RRBTD6_NO_SORTGROUP").is_some()) {
+                let near = if def.grouped() {
+                    queue = 3000;
                     toward.dot(gl(inst.at.x, inst.at.y, inst.at.z))
                 } else {
                     near
                 };
                 // (Under the scene camera itself: nearer than anything in the world.)
                 let near = if inst.fullscreen { near + 1e4 } else { near };
+                let place = (key + inst.base, queue, near);
+                if !inst.back && (place_cmp(&place, &from).is_lt() || place_cmp(&place, &to).is_ge()) {
+                    continue;
+                }
                 order.push(((key + inst.base, queue), (near / coarse).round(), placed.len(), node, kind, k));
             }
             // SECTION: sorted by depth; the vertices of a particle system
@@ -4040,7 +4634,7 @@ impl Particles {
             order.push(((0, fx.queue as _), (near / coarse).round(), 0, 0, LATE, k));
         }
         if by_depth {
-            order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then((a.2, a.3).cmp(&(b.2, b.3))));
+            order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))); // (stable: within one, `draw_order`'s)
         } else {
             order.sort_by_key(|x| (x.2, x.0.0, x.3));
         }
@@ -4061,7 +4655,17 @@ impl Particles {
                     if let Some(pts) = inst.line_pts.get(k).filter(|p| p.len() > 1) {
                         self.verts.clear();
                         self.idx.clear();
-                        line_ribbon(l, pts, inst.age, right.cross(up).normalize_or_zero(), &mut self.verts, &mut self.idx);
+                        let face = if l.json.align == 1 {
+                            let z = inst.line_rot.unwrap_or(inst.rot) * inst.node_worlds(&inst.pose().0)[l.node].transform_vector3(Vec3::Z);
+                            gl(z.x, z.y, z.z)
+                        } else { right.cross(up) }.normalize_or_zero();
+                        line_ribbon(l, pts, inst.age, face, &mut self.verts, &mut self.idx);
+                        if let Some(d) = &mut self.dump {
+                            use std::io::Write;
+                            let _ = write!(d, "G {} {} {}", def.nodes[l.node].path.replace(' ', "_"), inst.age, inst.clip_t.first().unwrap_or(&0.0));
+                            for (q, t) in pts { let _ = write!(d, " {:.2},{:.2},{:.2},{:.4}", q.x, q.y, q.z, t); }
+                            let _ = writeln!(d);
+                        }
                         Self::flush_trail(&mut self.mats, l.mat.1, &l.mat.0, &mut self.verts, &mut self.idx);
                     }
                     continue;
@@ -4116,7 +4720,7 @@ impl Particles {
                         ]);
                         self.idx.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
                         let ov = crate::mod_shaders::particle_override(0, false, false);
-                        let m = match &ov { Some(m) => m, None => self.mats.entry((Blend::Alpha, false)).or_insert_with(|| material(Blend::Alpha, false)) };
+                        let m = match &ov { Some(m) => m, None => self.mats.entry((Blend::Alpha, 0)).or_insert_with(|| material(Blend::Alpha, 0)) };
                         gl_use_material(m);
                         let mesh = Mesh { vertices: std::mem::take(&mut self.verts), indices: std::mem::take(&mut self.idx), texture: Some(tex) };
                         draw_mesh(&mesh);
@@ -4132,7 +4736,7 @@ impl Particles {
                         let col = if mp.fx.is_some() { [255; 4] } else { mp.tint.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8) };
                         let pts: Vec<Vec3> = mp.verts.iter().map(|(q, _)| place(mp.node, *q)).collect();
                         let ov = crate::mod_shaders::particle_override(0, false, true);
-                        let mat = match &ov { Some(m) => m, None => self.mesh_mat.get_or_insert_with(|| {
+                        let mat = match &ov { Some(m) => m, None if mp.dark => self.mats.entry((Blend::Dark.now(), 0)).or_insert_with(|| material(Blend::Dark.now(), 0)), None => self.mesh_mat.get_or_insert_with(|| {
                             load_material(ShaderSource::Glsl { vertex: stock_vs(), fragment: stock_fs() }, material_params(0, true))
                             .expect("mesh part shader")
                         }) };
@@ -4171,6 +4775,7 @@ impl Particles {
                     continue;
                 }
                 let unity = |g: Vec3| vec3(g.x, g.y, -g.z);
+                let at_origin = right == Vec3::X && (up.y - 0.5).abs() < 1e-3;
                 let mut mesh_bounds: Option<(Vec3, Vec3, usize)> = None;
                 let mut mesh_local: Option<(Vec3, Vec3)> = None;
                 // Small mesh-mode systems also each Quad corner ("mv x y z u v"), as SimRecorder.
@@ -4178,6 +4783,10 @@ impl Particles {
                 if let Some(d) = &mut self.dump {
                     use std::io::Write;
                     let q = inst.rot * sd.rot;
+                    // (With RRBTD6_FXPLACE where its effect stands, before it.)
+                    if std::env::var_os("RRBTD6_FXPLACE").is_some() {
+                        let _ = writeln!(d, "L {} {} {}", inst.at.x, inst.at.y, inst.at.z);
+                    }
                     let _ = writeln!(d, "S {} {} 0 0 {} {} {} {} 1 1 1 {} True {}", def.nodes[sd.node].path.replace(' ', "_"), st.t, q.x, q.y, q.z, q.w, st.parts.len(), inst.age);
                     // (With RRBTD6_FXPARTS each particle too: where it is in its system's space, velocity, turn, size, age, life, seed.)
                     if std::env::var_os("RRBTD6_FXPARTS").is_some() {
@@ -4188,10 +4797,36 @@ impl Particles {
                 }
                 let cl = if sd.sys.space == 1 { None } else { corr.get(k).copied().flatten() }
                     .map(|(c, f)| (Mat4::from_quat(inst.rot) * c * Mat4::from_quat(inst.rot.inverse()), f));
+                // The system's own turn now. One in the world's space draws with its node's turn as it is, the model's bank and joints with it
+                // (real vq5_Phayze 2100: a banking golden plane's puffs, flat in its own plane, seen nearly edge-on).
+                let turn = inst.rot * if sd.sys.space == 1 {
+                    corr.get(k).copied().flatten().map_or(Quat::IDENTITY, |(c, _)| c.to_scale_rotation_translation().1)
+                } else {
+                    Quat::IDENTITY
+                } * sd.rot;
                 self.verts.clear();
                 self.idx.clear();
                 let sys = &sd.sys;
                 // (NinjaKiwi/BTD6/UnlitWithDiffuse and ...Transparent: the texture alone, whatever the particle's colour and fade.)
+                // The display's own scale reaches a system by its scalingMode only: Local takes the system's node's (the root's is the display's),
+                // Shape no size at all (real vqd_Blastapopoulos 579, a rock at scale 2: its Dustcloud, Local, spreads and is as large as at 1).
+                let space = sys.space;
+                let own_scale = sys.scaling == 2 || sys.scaling == 1 && def.nodes[sd.node].parent.is_some();
+                let pscale = if own_scale { 1.0 } else { iscale };
+                let node_at = {
+                    let n = inst.rot * sd.pos;
+                    cl.map_or(n, |(c, _)| c.transform_point3(n))
+                };
+                let (inst_at, local_own) = (inst.at, own_scale && sys.scaling == 1);
+                let spot = move |origin: Vec3, l: Vec3| -> Vec3 {
+                    if space == 1 {
+                        origin + l * iscale
+                    } else if local_own {
+                        inst_at + node_at * iscale + (l - node_at)
+                    } else {
+                        inst_at + l * iscale
+                    }
+                };
                 let colourless = sd.fx.is_some() && sd.ren.shader.as_deref().is_some_and(|s| s.starts_with("NinjaKiwi/BTD6/UnlitWithDiffuse"));
                 for p in &st.parts {
                     // (Render mode None: only its trail draws.)
@@ -4199,7 +4834,7 @@ impl Particles {
                         continue;
                     }
                     let u = p.age / p.life;
-                    let mut size = p.size * iscale;
+                    let mut size = p.size * pscale;
                     if let Some(sm) = &sys.size {
                         let sx = sm.x.at(u, unity_rand::of(p.seed, key::SIZE));
                         let sy = if sm.separate { sm.y.as_ref().map_or(sx, |c| c.at(u, unity_rand::of(p.seed, key::SIZE))) } else { sx };
@@ -4211,13 +4846,14 @@ impl Particles {
                         let sy = if ss.separate { ss.y.as_ref().map_or(sx, |c| c.at(k, unity_rand::of(p.seed, key::SIZE_SPEED))) } else { sx };
                         size *= vec2(sx, sy);
                     }
-                    // maxParticleSize: billboards no larger than this fraction of the view height.
+                    // maxParticleSize: billboards no larger than this share of the map view's width (3:2, 301 units across; measured: the Tack
+                    // Paragon's ring, 160 at a limit of 0.5, is drawn at 150; Lych's drain rings of 460 and 500 are whole at 2).
+                    // Both sides shrink alike: DanD's 30 x 250 beam is drawn 18 x 150 (real va_DanDMonke_l20 255).
                     if matches!(sd.ren.mode, 0 | 2 | 3) {
-                        // (A flat one's side, the size over √2, is what is held to it: real vq_Bloonarius 174 and 204, the roar's rings; and one
-                        // turned to the world, vq_Lych 900 and 930, the drain's rings, 460 and 500 wide with a limit of 402.)
-                        let flat = if sd.ren.mode == 2 || sd.ren.mode == 0 && sd.ren.align == 2 { std::f32::consts::SQRT_2 } else { 1.0 };
-                        let max = sd.ren.max_size * flat * view_h / px_per_unit.max(1e-3);
-                        size = size.min(Vec2::splat(max));
+                        let (most, side) = (sd.ren.max_size * widest, size.abs().max_element());
+                        if side > most {
+                            size *= most / side;
+                        }
                     }
                     let mut c = p.color;
                     if let Some(cm) = &sys.color {
@@ -4229,7 +4865,7 @@ impl Particles {
                         c = [0, 1, 2, 3].map(|i| c[i] * k[i]);
                     }
                     // Additive colour mode applies the tint in the shader instead.
-                    let k = if sd.add_color { [1.0; 4] } else { sd.tint };
+                    let k = if sd.mix != 0 { [1.0; 4] } else { sd.tint };
                     // (Sprites/Default and the premultiplied particle mode multiply the colour by its alpha in the shader before the
                     // One / OneMinusSrcAlpha blend: a fading blade is darker, not whiter. Mesh particles only so far: the Super Storm
                     // tornado's Wind; billboard systems keep their verified look.)
@@ -4242,7 +4878,9 @@ impl Particles {
                     let (mut u0, mut v0, mut u1, mut v1) = (0.0, 0.0, 1.0, 1.0);
                     if let Some(sh) = &sys.sheet {
                         let n = (sh.x * sh.y).max(1);
-                        let f = ((sh.start.at(0.0, unity_rand::of(p.seed, key::SHEET)) + sh.frame.at((u * sh.cycles) % 1.0, unity_rand::of(p.seed, key::SHEET)) * n as f32) as u32).min(n - 1);
+                        // (UnityPlayer 58.2 @0x1814dca39: both are shares of the sheet, the sum's whole part dropped; real va_Sauda_l20: the start of 23 of 24 images.)
+                        let at = sh.start.at(0.0, unity_rand::of(p.seed, key::SHEET_START)) + sh.frame.at((u * sh.cycles) % 1.0, unity_rand::of(p.seed, key::SHEET));
+                        let f = (((at - at.floor()) * n as f32) as u32).min(n - 1);
                         let (fx, fy) = (f % sh.x.max(1), f / sh.x.max(1));
                         let (w, h) = (1.0 / sh.x.max(1) as f32, 1.0 / sh.y.max(1) as f32);
                         (u0, v0, u1, v1) = (fx as f32 * w, fy as f32 * h, (fx + 1) as f32 * w, (fy + 1) as f32 * h);
@@ -4253,7 +4891,7 @@ impl Particles {
                     let axes = f / f.x.max(1e-6);
                     size.y *= sd.y_scale * if sd.sizes3 { axes.y } else { 1.0 };
                     let local_pos = cl.map_or(p.pos, |(c, _)| c.transform_point3(p.pos));
-                    let centre = if sd.sys.space == 1 { p.origin } else { inst.at } + local_pos * iscale;
+                    let centre = spot(p.origin, local_pos);
                     let cg = gl(centre.x, centre.y, centre.z);
                     let (s, co) = (-p.rot).sin_cos();
                     // Aligned to its velocity (align 4): Z along it, X level (real vqd_Phayze 1134, the charge's trail of his shape).
@@ -4269,14 +4907,6 @@ impl Particles {
                         // (BakeMesh quads: MermonkeyInkWhirlpool Center 72 -> 49.3, MissileGlow
                         // 40 -> 28.2).
                         (2, _) => (vec3(std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0), vec3(0.0, 0.0, -std::f32::consts::FRAC_1_SQRT_2)),
-                        // Stretched along the velocity.
-                        (1, _) => {
-                            let v = if p.tvel == Vec3::ZERO { p.vel } else { p.tvel };
-                            let dir = gl(v.x, v.y, v.z).normalize_or_zero();
-                            let side = dir.cross(right.cross(up)).normalize_or_zero();
-                            let len = sd.ren.length + v.length() * sd.ren.vel_scale / size.y.max(1e-3);
-                            (side, dir * len)
-                        }
                         (4, 4) => {
                             let (x, y, _) = along.unwrap_or((Vec3::X, Vec3::Y, Vec3::Z));
                             (gl(x.x, x.y, x.z), gl(y.x, y.y, y.z))
@@ -4284,8 +4914,8 @@ impl Particles {
                         // Quad meshes and billboards aligned Local / World: the system's (the world's) XY plane.
                         (0 | 4, 1) => (vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0)),
                         (0 | 4, 2) => {
-                            let x = inst.rot * sd.rot * Vec3::X;
-                            let y = inst.rot * sd.rot * Vec3::Y;
+                            let x = turn * Vec3::X;
+                            let y = turn * Vec3::Y;
                             (gl(x.x, x.y, x.z), gl(y.x, y.y, y.z))
                         }
                         _ => (right, up),
@@ -4296,7 +4926,7 @@ impl Particles {
                     // -sin b cos g), g rising at the rotation over lifetime's rate).
                     let az = match sd.ren.align {
                         2 => {
-                            let z = inst.rot * sd.rot * Vec3::Z;
+                            let z = turn * Vec3::Z;
                             gl(z.x, z.y, z.z)
                         }
                         // World: Unity's +Z (gl flips z).
@@ -4330,14 +4960,33 @@ impl Particles {
                     };
                     let rx = place(vec3(size.x * 0.5, 0.0, 0.0));
                     let ry = place(vec3(0.0, size.y * 0.5, 0.0));
-                    // A stretched particle leads its quad: the quad runs back from the particle
-                    // along its velocity (the real ParagonFXDuring streams: every newborn's
-                    // leading edge, not its centre, lies in the emitting donut).
-                    let cg = if sd.ren.mode == 1 { cg - ay * (size.y * 0.5) } else { cg };
+                    // Stretched along its velocity (UnityPlayer 6000.3.28f1 @0x18153c5b0, its quad @0x18154ca80): the quad runs back from the
+                    // particle by size.y * lengthScale + speed * velocityScale, the texture's left edge at the particle. Its width goes along the
+                    // cross product of the velocity and the way from the camera's own place, flat on the screen; no turn, no pivot. The game's
+                    // Scene camera stands at the world's origin, amid the map, so a quad can face away, and a culling material hides it.
+                    let (rx, ry, cg) = if sd.ren.mode == 1 {
+                        let v = if p.tvel == Vec3::ZERO { p.vel } else { p.tvel };
+                        let v = gl(v.x, v.y, v.z) * if local_own { 1.0 } else { iscale };
+                        let ahead = up.cross(right).normalize_or_zero();
+                        let back = v * (size.y * sd.ren.length / v.length().max(1e-6) + sd.ren.vel_scale);
+                        // (Another camera, a menu's or a mod's, looks from far behind.)
+                        let from = if at_origin { cg } else { ahead };
+                        let (dx, dy, dz) = (v.dot(right), v.dot(up), v.dot(ahead));
+                        let (px, py, pz) = (from.dot(right), from.dot(up), from.dot(ahead));
+                        let side = vec2(dy * pz - dz * py, dz * px - dx * pz).normalize_or_zero();
+                        let turned = dx * side.y - dy * side.x;
+                        if sd.ren.cull == 2 && turned >= 0.0 || sd.ren.cull == 1 && turned <= 0.0 {
+                            continue;
+                        }
+                        let rx = back * -0.5;
+                        (rx, (right * side.x + up * side.y) * (size.x * 0.5), cg + rx)
+                    } else {
+                        (rx, ry, cg)
+                    };
                     let [vx, vy, vz] = sd.ren.pivot;
                     // (Of a mesh in shares of its own extent: the flat Quad's z moves nothing. Real vb_SniperMonkey_005's muzzle flash, z -0.017.)
                     let vz = if sd.ren.mode == 4 && sd.pmesh.is_none() { 0.0 } else { vz };
-                    let cg = if sd.ren.pivot == [0.0; 3] { cg } else { cg + place(vec3(vx * size.x, vy * size.y, vz * size.x)) };
+                    let cg = if sd.ren.pivot == [0.0; 3] || sd.ren.mode == 1 { cg } else { cg + place(vec3(vx * size.x, vy * size.y, vz * size.x)) };
                     let base = self.verts.len() as u16;
                     // Custom vertex streams after UV (TEXCOORD0.zw), carried in the normal's xy.
                     let extra = |k: usize| -> f32 {
@@ -4418,7 +5067,7 @@ impl Particles {
                         let u = p.age / p.life;
                         let place = |q: Vec3| -> Vec3 {
                             let lp = cl.map_or(q, |(c, _)| c.transform_point3(q));
-                            let w = if sd.sys.space == 1 { p.origin } else { inst.at } + lp * iscale;
+                            let w = spot(p.origin, lp);
                             gl(w.x, w.y, w.z)
                         // SECTION: trails
                         };
@@ -4429,7 +5078,8 @@ impl Particles {
                         }
                         // (sizeAffectsWidth: the particle's size now, its size over lifetime and speed included. Real vq_Lych 300, 945: the soul
                         // trails 30 and 36 px wide for starting sizes 1.31 and 1.41, where the starting size alone gives twice that.)
-                        let mut base_w = if tr.size_width { p.size.x * iscale } else { iscale };
+                        // (And its system's scale as a clip grows it: Magic Barrier's streaks, real va_DanDMonke_l20 1690.)
+                        let mut base_w = if tr.size_width { p.size.x * pscale * cl.map_or(1.0, |(_, f)| f.x) } else { iscale };
                         if tr.size_width {
                             if let Some(sm) = &sys.size {
                                 base_w *= sm.x.at(u, unity_rand::of(p.seed, key::SIZE));
@@ -4439,7 +5089,13 @@ impl Particles {
                             }
                         }
                         let life_c = tr.color_life.as_ref().map_or([1.0; 4], |c| c.at(u, unity_rand::of(p.seed, key::COLOR)));
-                        let pc = if tr.inherit_color { p.color } else { [1.0; 4] };
+                        // (Its colour as it is now, colour over lifetime included: the same streaks are yellow.)
+                        let pc = if tr.inherit_color {
+                            let now = sys.color.as_ref().map_or([1.0; 4], |c| c.at(u, unity_rand::of(p.seed, key::COLOR)));
+                            [0, 1, 2, 3].map(|i| p.color[i] * now[i])
+                        } else {
+                            [1.0; 4]
+                        };
                         let n = chain.len();
                         let base = self.verts.len() as u16;
                         for (i, &q) in chain.iter().enumerate() {
@@ -4481,13 +5137,13 @@ impl Particles {
     }
 
     /// Draws the batched trail ribbons with the trail material's texture and blend.
-    fn flush_trail(mats: &mut HashMap<(Blend, bool), Material>, blend: Blend, tex: &Texture2D, verts: &mut Vec<Vertex>, idx: &mut Vec<u16>) {
+    fn flush_trail(mats: &mut HashMap<(Blend, u8), Material>, blend: Blend, tex: &Texture2D, verts: &mut Vec<Vertex>, idx: &mut Vec<u16>) {
         if idx.is_empty() {
             verts.clear();
             return;
         }
-        let ov = crate::mod_shaders::particle_override(blend_index(blend), false, false);
-        let m = match &ov { Some(m) => m, None => mats.entry((blend, false)).or_insert_with(|| material(blend, false)) };
+        let ov = crate::mod_shaders::particle_override(mod_index(blend), false, false);
+        let m = match &ov { Some(m) => m, None => mats.entry((blend.now(), 0)).or_insert_with(|| material(blend.now(), 0)) };
         gl_use_material(m);
         let mesh = Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: Some(tex.clone()) };
         draw_mesh(&mesh);
@@ -4498,31 +5154,24 @@ impl Particles {
         idx.clear();
     }
 
-    fn flush(mats: &mut HashMap<(Blend, bool), Material>, sd: &SysDef, verts: &mut Vec<Vertex>, idx: &mut Vec<u16>) {
+    fn flush(mats: &mut HashMap<(Blend, u8), Material>, sd: &SysDef, verts: &mut Vec<Vertex>, idx: &mut Vec<u16>) {
         if idx.is_empty() {
             return;
         }
         if let Some(fx) = &sd.fx {
             let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
-            let mut mesh = Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: None };
+            let mesh = Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: None };
             fx.draw(&mesh, vp, crate::fx::now());
-            // VERIFIED-PICTURE: the smoke of the shader ParticleAlphaNoZTest lies on the map twice, the second time black (real vq_Blastapopoulos,
-            // vq_Dreadbloon: 1.8 x the coverage of one, 0.34 x the particles' colour whatever the texture's; its asset has one plain pass, so
-            // it is some later pass of the opaque queue, not read).
-            if sd.ren.shader.as_deref() == Some("NinjaKiwi/BTD6/ParticleAlphaNoZTest") {
-                mesh.vertices.iter_mut().for_each(|v| v.color = [0, 0, 0, v.color[3]]);
-                fx.draw(&mesh, vp, crate::fx::now());
-            }
             *verts = mesh.vertices;
             *idx = mesh.indices;
             verts.clear();
             idx.clear();
             return;
         }
-        let ov = crate::mod_shaders::particle_override(blend_index(sd.blend), sd.add_color, false);
-        let m = match &ov { Some(m) => m, None => mats.entry((sd.blend, sd.add_color)).or_insert_with(|| material(sd.blend, sd.add_color)) };
+        let ov = crate::mod_shaders::particle_override(mod_index(sd.blend), sd.mix == 1, false);
+        let m = match &ov { Some(m) => m, None => mats.entry((sd.blend.now(), sd.mix)).or_insert_with(|| material(sd.blend.now(), sd.mix)) };
         // (A mod's hook reads it as rtd6_tint in every variant.)
-        if sd.add_color || ov.is_some() {
+        if sd.mix != 0 || ov.is_some() {
             m.set_uniform("Tint", Vec4::from_array(sd.tint));
         }
         gl_use_material(m);
@@ -4560,7 +5209,7 @@ mod tests {
             for (k, real) in v["steps"].as_array().unwrap().iter().enumerate() {
                 if k > 0 {
                     let dt = 1.0 / 60.0 * sd.sys.speed;
-                    st.step(&sd.sys, |p| step_particle(&sd, at.0, p, dt));
+                    st.step(&sd.sys, |p| step_particle(&sd, at.0, p, dt, node_now(&sd, at.0, at.1, None)));
                     emit_step(&sd, &mut st, at, dt, 0.0, STILL, false);
                 }
                 let real = real.as_array().unwrap();
@@ -4595,15 +5244,26 @@ mod tests {
     }
 
     fn lab_system(sys: System) -> SysDef {
-        SysDef {
-            node: 0, sys, ren: serde_json::from_value(serde_json::json!({ "mode": 0 })).unwrap(), rot: Quat::IDENTITY, pos: Vec3::ZERO, scale: Vec3::ONE, size_scale: 1.0, mesh_scale: Vec3::ONE, sizes3: false, y_scale: 1.0,
-            vscale: Vec3::ONE, start: Vec3::ONE, tex: no_tex(), blend: Blend::Alpha, tint: [1.0; 4], add_color: false, fx: None, pmesh: None, trail: None,
+        SysDef { solid: false,
+            node: 0, sys, ren: serde_json::from_value(serde_json::json!({ "mode": 0 })).unwrap(), rot: Quat::IDENTITY, local: Quat::IDENTITY, pos: Vec3::ZERO, scale: Vec3::ONE, size_scale: 1.0, mesh_scale: Vec3::ONE, sizes3: false, y_scale: 1.0,
+            vscale: Vec3::ONE, start: Vec3::ONE, tex: no_tex(), blend: Blend::Alpha, tint: [1.0; 4], mix: 0, fx: None, pmesh: None, trail: None,
         }
     }
 
     /// (Texture2D::empty needs a window.)
     fn no_tex() -> Texture2D {
         Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)))
+    }
+
+    /// Real va_BombShooter_005, ClusterExplosion in its own frame: a cone's (0.99, 0.01) and (-0.23, 0.69) for pieces flying along -x and +y.
+    #[test]
+    fn a_sub_emitter_looks_along_its_parents_flight() {
+        let local = Quat::from_xyzw(-1.0, 0.0, 0.0, 0.0);
+        for (dir, at, real) in [(-Vec3::X, vec3(0.99, 0.01, 0.0), vec3(0.0, -1.0, -0.01)), (Vec3::Y, vec3(-0.23, 0.69, 0.0), vec3(0.23, 0.0, -0.69))] {
+            let got = sub_turn(dir * 50.0, Quat::IDENTITY, local) * at;
+            assert!((got - real).length() < 0.02, "{got} {real}");
+        }
+        assert_eq!(sub_turn(Vec3::ZERO, Quat::from_rotation_y(1.0), local), local);
     }
 
     #[test]

@@ -981,11 +981,11 @@ when the mod loads, so a range the content can't take is reported then. A co-op 
 <h2 id="editor">Optional: let your editor check mod.json</h2>
 <p>If you write <code>mod.json</code> by hand, the <a href="/mods/mod.schema.json">JSON schema</a> lets an editor complete field names and
 underline mistakes before the game sees them. In VS Code, add this to <code>.vscode/settings.json</code> in the folder you open:</p>
-{code("""{
+{code("""{{
   "json.schemas": [
-    { "fileMatch": ["**/mods/*/mod.json"], "url": "https://rusttd6.com/mods/mod.schema.json" }
+    {{ "fileMatch": ["**/mods/*/mod.json"], "url": "https://rusttd6.com/mods/mod.schema.json" }}
   ]
-}""", "json")}
+}}""", "json")}
 <p>Don't put a <code>"$schema"</code> line in <code>mod.json</code> itself: the game refuses keys it doesn't know. The game's own check when
 the mod loads is still the one that counts; the schema catches most mistakes earlier, not all of them.</p>
 
@@ -1049,7 +1049,7 @@ on a hero, <code>tier</code> is the level). <code>from</code> copies an existing
 scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#abilities">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="crosspath"><code>crosspath</code></h2>
-{code('''{"op": "crosspath", "tower": "BombShooter", "high": 2}
+{code('''{"op": "crosspath", "tower": "quickstart.dart", "high": 2}
 {"op": "crosspath", "tower": "quickstart.dart", "paths": 3, "high": 3, "above": 2,
  "states": {"550": "500"}}''', "json")}
 <p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
@@ -1206,8 +1206,7 @@ are explained on <a href="/docs/manifest/#settings">Manifest &amp; folders</a> a
 
 <h2 id="templates">Projectile templates</h2>
 {code('''bomb = mod.projectile("big-bomb", base_tower="BombShooter", damage=10)
-big = mod.tower("big-dart", base="DartMonkey")
-big.projectile(bomb, pierce=30)''', "python")}
+dart.projectile(bomb, pierce=30)''', "python")}
 <p>A template copies the complete native projectile, including its behaviour models, then applies your overrides.
 Projectiles are compiled native data attached to weapons; they aren't Python objects or callbacks during play.</p>
 """)
@@ -1321,8 +1320,7 @@ quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")  # ne
 <h2 id="crosspaths">Crosspath rules</h2>
 {code('''dart = mod.tower("dart-plus", base="DartMonkey")
 dart.crosspath(high=2)                               # two paths may go above tier 2: 5-5-0 is allowed
-# or, in its place, the same with 5-5-0 copying 5-0-0 instead of 5-2-0:
-# dart.crosspath(high=2, states={"550": "500"})''', "python")}
+dart.crosspath(high=2, states={"550": "500"})        # the same, but 5-5-0 copies 5-0-0 instead of 5-2-0''', "python")}
 <p>The game lets a tower use two of its paths, and only one of them above tier 2 (so 5-2-0 but not 5-3-0). The rule is
 <code>paths</code> (1–3 paths used), <code>high</code> (0–3 of them above <code>above</code>) and <code>above</code> (0–5). A
 <code>crosspath</code> edit sets the ones you pass and keeps the rest.</p>
@@ -1800,7 +1798,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
 
 <h2 id="listen">Turn hooks on and off</h2>
 {code('''fn on_toggle(ctx) {
-    this.enabled = this.enabled == false;   // unset at first: a hook starts on
+    this.enabled = !this.enabled;
     [#{op: "listen", event: "before_fire", enabled: this.enabled}]
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
@@ -2263,7 +2261,7 @@ fn send(ctx) {   // only the panel's player can press it: ctx.player is that pla
 }
 fn before_leak(ctx) { this.loser = ctx.event.path; #{cancel: true} }   // a leak on your lane (track = slot) loses
 fn on_tick(ctx) {
-    if this.loser != () && this.ended != true { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
+    if this.loser != () && !this.ended { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
     []
 }
 fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }

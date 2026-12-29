@@ -116,11 +116,11 @@ when the mod loads, so a range the content can't take is reported then. A co-op 
 <h2 id="editor">Optional: let your editor check mod.json</h2>
 <p>If you write <code>mod.json</code> by hand, the <a href="/mods/mod.schema.json">JSON schema</a> lets an editor complete field names and
 underline mistakes before the game sees them. In VS Code, add this to <code>.vscode/settings.json</code> in the folder you open:</p>
-<div class="code-wrap"><pre class="code" data-lang="json"><code>{
+<div class="code-wrap"><pre class="code" data-lang="json"><code>{{
   <span class="tok-s">&quot;json.schemas&quot;</span>: [
-    { <span class="tok-s">&quot;fileMatch&quot;</span>: [<span class="tok-s">&quot;**/mods/*/mod.json&quot;</span>], <span class="tok-s">&quot;url&quot;</span>: <span class="tok-s">&quot;https://rusttd6.com/mods/mod.schema.json&quot;</span> }
+    {{ <span class="tok-s">&quot;fileMatch&quot;</span>: [<span class="tok-s">&quot;**/mods/*/mod.json&quot;</span>], <span class="tok-s">&quot;url&quot;</span>: <span class="tok-s">&quot;https://rusttd6.com/mods/mod.schema.json&quot;</span> }}
   ]
-}</code></pre></div>
+}}</code></pre></div>
 <p>Don't put a <code>"$schema"</code> line in <code>mod.json</code> itself: the game refuses keys it doesn't know. The game's own check when
 the mod loads is still the one that counts; the schema catches most mistakes earlier, not all of them.</p>
 

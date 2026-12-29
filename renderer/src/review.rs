@@ -55,7 +55,7 @@ mod tests {
             Action::Buy(0), Action::Drag(0), Action::Go, Action::StartRounds, Action::Upgrade(1), Action::Sell,
             Action::SellRemoveable, Action::Target(TargetMode::First), Action::SetPoint, Action::MovePet(0),
             Action::MergeBeast(0), Action::DefaultPoint, Action::Upgrades(0), Action::Ability("x".into()), Action::TowerAbility(0, "x".into()),
-            Action::TempleUpgrade(0, 0), Action::GeraldoItem(0), Action::Power("p".into()), Action::CamoPrio,
+            Action::TempleUpgrade(0, 0), Action::GeraldoItem(0), Action::Power("p".into()), Action::CamoPrio, Action::MarkedPrio,
             Action::Hand(true), Action::Submerge, Action::Reverse, Action::Stance, Action::LeftTarget(TargetMode::First),
             Action::BankCollect(true), Action::BankDeposit, Action::ModEvent("a".into(), "b".into()),
         ]

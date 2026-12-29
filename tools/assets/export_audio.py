@@ -107,6 +107,23 @@ def export(bundle, table, names=None):
     return done
 
 
+def map_played(logic):
+    """What a map's tapped props, tap sequences and events play (map.json "logic"): {id: its clips}."""
+    out = {}
+    for x in logic.get("props", []) + [a for e in logic.get("events", []) for a in e["actions"] if a["kind"] == "Sound"]:
+        for field, at in (("track", ""), ("any", "/any")):
+            if x.get(field):
+                out[f"{x['id']}{at}"] = x[field]
+    for c in logic.get("clicks", []):
+        for i, clips in enumerate(c.get("step_sounds") or []):
+            if clips:
+                out[f"{c['id']}/{i}"] = clips
+        for field in ("regular", "fail"):
+            if c.get(field + "_sound"):
+                out[f"{c['id']}/{field}"] = c[field + "_sound"]
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     # FMOD's Vorbis setup headers, from the game's own UnityPlayer.dll.
@@ -128,25 +145,37 @@ def main():
     # The map scenes' clips a sold removeable plays (PlaySoundOnRemoveableSold; map.json removeables'
     # "sold_sounds" {"file", "id", "delay"}, export_map_mechanics.py): audio/map_sounds.json
     # {"<map key>/<removeable id>": [[clip, delay], ...]}, the scenes' own clips exported too.
-    wanted_maps = {}
+    # ("<map key>/<prop or action id>/any": one of them at random.)
+    wanted_maps, map_plays = {}, {}
     for mp in sorted(glob.glob("local_extracted/maps/*/map.json")):
         try:
-            rems = (json.load(open(mp, encoding="utf-8")).get("logic") or {}).get("removeables", [])
+            logic = json.load(open(mp, encoding="utf-8")).get("logic") or {}
         except (OSError, ValueError):
             continue
-        rems = [r for r in rems if r.get("sold_sounds")]
+        rems = logic.get("removeables", [])
+        played = map_played(logic)
+        if played:
+            map_plays[Path(mp).parent.name] = played
+        # ("start_sounds": as a RoundRemoveable's removal begins, "<map key>/<removeable id>/start".)
+        rems = [r for r in rems if r.get("sold_sounds") or r.get("start_sounds")]
         if rems:
             wanted_maps[Path(mp).parent.name] = rems
-    for key in wanted_maps:
+    for key in sorted({*wanted_maps, *map_plays}):
         for b in glob.glob(os.path.join(AA, f"map_{key}_scenes_all_*.bundle"))[:1]:
             got |= export(b, table)
     map_sounds = {}
     for key, rems in wanted_maps.items():
-        for r in rems:
-            names = [[CLIP_INDEX.get(x["file"], {}).get(str(x["id"])), x["delay"]] for x in r["sold_sounds"]]
+        for r, field, at in ((r, field, at) for r in rems for field, at in (("sold_sounds", ""), ("start_sounds", "/start")) if r.get(field)):
+            names = [[CLIP_INDEX.get(x["file"], {}).get(str(x["id"])), x["delay"]] for x in r[field]]
             if any(n is None for n, _ in names):
                 print("map sound without a clip:", key, r["id"], names, flush=True)
-            map_sounds[f"{key}/{r['id']}"] = [[n, d] for n, d in names if n]
+            map_sounds[f"{key}/{r['id']}{at}"] = [[n, d] for n, d in names if n]
+    for key, played in map_plays.items():
+        for at, clips in played.items():
+            names = [[CLIP_INDEX.get(x["file"], {}).get(str(x["id"])), x["delay"]] for x in clips]
+            if any(n is None for n, _ in names):
+                print("map sound without a clip:", key, at, names, flush=True)
+            map_sounds[f"{key}/{at}"] = [[n, d] for n, d in names if n]
     ms = Path(OUT) / "map_sounds.json"
     ms.with_name(ms.name + ".pending").write_text(json.dumps(map_sounds, sort_keys=True), encoding="utf-8")
     os.replace(ms.with_name(ms.name + ".pending"), ms)

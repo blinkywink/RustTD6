@@ -169,7 +169,8 @@ PROJECTILE_BY_GUID = {
     "5a7af3162d20c8745a946b6c24681248": "Assets/Monkeys/Druid/Graphics/Projectiles/AvatarOfWrathBolt.prefab",
     "efc680bebf80d1e4584e9548ddfbff34": "Assets/Monkeys/Druid/Graphics/Effects/DruidStormTornado.prefab",
     "2a1d60690a632f543b80280219205247": "Assets/Monkeys/Druid/Graphics/Effects/SuperStormTornado.prefab",
-    "88399aeca4ae48a44aee5b08eb16cc61": "Assets/Monkeys/Druid/Graphics/Projectiles/BallLightning.prefab",
+    # (The one with the glass ball, the glow and its trail: real vb_Druid_500. The one of that name under Projectiles is a flat icon.)
+    "88399aeca4ae48a44aee5b08eb16cc61": "Assets/Monkeys/Druid/Graphics/Effects/BallLightning.prefab",
     "06482eb308b5a00438e2b41deaaef68e": "Assets/Monkeys/Druid/Graphics/Projectiles/JungleVineRoot.prefab",
     "d29df05c9a3c78d4683be69327f2a8e1": "Assets/Monkeys/Druid/Graphics/Projectiles/HotJungleVineRoot.prefab",
     # Alchemist, matched the same way (Larger Potions top, Stronger Acid purple, Perishing green).
@@ -340,6 +341,13 @@ for tower in TOWERS:
                                            "scale": x["f"].get("scale", 1.0)})
             if attack:
                 plan["towers"][key]["attack_displays"] = attack
+            # AdoraSunGodTransformationModel.newDisplayPath: her model once a True Sun God has transformed her.
+            for b in items(r["f"]["behaviors"]):
+                to = deref(b["f"].get("newDisplayPath")) if b and b["type"] == "AdoraSunGodTransformationModel" else None
+                g = to and to["f"].get("assetPath")
+                c2 = sorted(by_base.get(guids.get(g) or catalog_prefabs.get(g), []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if g else []
+                if c2:
+                    plan["towers"]["god"] = {"prefab": c2[0][0], "bundle": c2[0][1]}
         else:
             missing.append(key)
         for b in items(r["f"]["behaviors"]):
@@ -364,6 +372,14 @@ for tower in TOWERS:
                         dm = x and x["type"] == "CritMultiplierModel" and deref(x["f"].get("displayModel"))
                         if dm and dm["f"].get("display"):
                             swapped.append(dm["f"]["display"])
+            # The Engineer Paragon's thrown sentries, one look per kind (CreateSequencedTypedTowerCurrentIndex.ProjectilesCreated @0x180f95300).
+            if b and b["type"] == "AbilityModel":
+                for act in items(b["f"].get("behaviors")):
+                    for am in items(act["f"].get("attacks")) if act and act["type"] == "ActivateAttackCreateTowerPlacementModel" else []:
+                        for w in items(am["f"]["weapons"]) if am else []:
+                            for x in items(w["f"].get("behaviors")) if w else []:
+                                if x and x["type"] == "CreateSequencedTypedTowerCurrentIndexModel":
+                                    swapped += [s for s in (deref(x["f"].get("projectileDisplays")) or []) if s]
             for proj in projs + [None]:
                     for g in (projectiles(proj) if proj is not None else swapped):
                         # Only for GUIDs catalog_guids.py misses: catalog_prefabs.json is one entry

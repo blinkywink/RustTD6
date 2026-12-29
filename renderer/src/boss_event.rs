@@ -134,7 +134,7 @@ impl Have {
 /// its normal or elite difficulty. `maps`: the map ids RustTD6 has.
 pub fn plan(body: &Value, elite: bool, maps: &[String], have: &Have) -> Result<BossStart, String> {
     let boss_type = body["bossType"].as_str().unwrap_or("");
-    // (A boss whose tiers the data lacks, Diamondback until its branch lands: not available yet,
+    // (A boss whose tiers the data lacks, Diamondback before bloon_models 20: not available yet,
     // rather than a game with no boss.)
     let family = family(boss_type).filter(|f| have.families.iter().any(|h| h == f))
         .ok_or_else(|| crate::lang::ours("This boss isn't available in RustTD6 yet."))?;
@@ -239,7 +239,7 @@ mod tests {
         e["eliteDcm"] = Value::Null;
         assert!(plan(&e, true, &maps, &have()).is_err());
         assert_eq!(family("BLASTAPOPOULOS"), Some("Blastapopoulos"));
-        // A boss the data has no tiers for (Diamondback), or data without its round set.
+        // A boss the data has no tiers for, or data without its round set.
         let mut e = event();
         e["bossType"] = json!("diamondback");
         assert!(plan(&e, false, &maps, &have()).is_err());
@@ -261,6 +261,7 @@ mod tests {
 /// A mod's rounds may send bosses in a match that is no boss event, where nothing gives them their 3D display or a health
 /// bar (the event's BossGame does both): they get them here, from the same tiers. Their behaviours stay the mod's.
 /// The game's own rounds send no boss, so without such a mod this changes nothing.
+pub const PLAIN: &str = "~plain";
 pub fn dress_wave_bosses(root: &std::path::Path, d: &mut crate::data::GameData) {
     let mut sent: std::collections::HashSet<String> = d.rounds.iter().chain(d.round_sets.values().flatten()).flatten()
         .filter(|g| d.bloons.get(&g.bloon).is_some_and(|b| b.is_boss))
@@ -270,7 +271,14 @@ pub fn dress_wave_bosses(root: &std::path::Path, d: &mut crate::data::GameData) 
         sent.extend(d.bloons.iter().filter(|b| b.1.is_boss).map(|b| b.0.clone()));
     }
     let tiers = if sent.is_empty() { return } else { crate::boss_logic::load(root) };
+    let mut wave = boss_game(root, "", false, Vec::new());
+    wave.wave = true;
+    let mut own = (*wave.tiers).clone();
     for id in sent {
+        // (The boss rules measure skulls and phases against this game's health, which a mod may change.)
+        if let (Some(b), Some(t)) = (d.bloons.get(&id), own.get_mut(&id)) {
+            t.health = b.max_health as i32;
+        }
         let (Some(b), Some(t)) = (d.bloons.get_mut(&id), tiers.get(&id)) else { continue };
         b.model = Some(t.model.clone());
         // (Not the base MOAB's damage states: a boss's are animation states.)
@@ -278,6 +286,18 @@ pub fn dress_wave_bosses(root: &std::path::Path, d: &mut crate::data::GameData) 
         let skulls = t.health_triggers().iter().find_map(|h| h.skull_values()).map(<[f32]>::to_vec).unwrap_or_default();
         b.bar = Some(crate::data::BossBar { family: t.family.clone(), elite: t.elite, tier: t.tier as u8, skulls });
     }
+    wave.tiers = std::sync::Arc::new(own);
+    // A boss's minions are the normal game's, their children too: a second kind of each toughened bloon (`PLAIN`).
+    let toughened: std::collections::BTreeSet<String> = d.bloons.iter().filter(|b| b.1.normal_health.is_some()).map(|b| b.0.clone()).collect();
+    for id in &toughened {
+        let mut b = d.bloons[id].clone();
+        b.max_health = b.normal_health.unwrap_or(b.max_health);
+        for c in &mut b.children {
+            if toughened.contains(c) { c.push_str(PLAIN); }
+        }
+        d.bloons.insert(format!("{id}{PLAIN}"), b);
+    }
+    d.wave_boss = Some(wave);
 }
 
 /// The game's boss settings at load (InGameData.SetupBoss's boss type, elite and spawn rounds; the

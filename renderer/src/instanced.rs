@@ -142,6 +142,8 @@ fn stream<T>(pool: &mut Vec<Stream>, slot: usize, kind: mq::BufferType, data: &[
 pub struct Instancer {
     /// Per cull (Nothing, Front, Back): body and outline.
     programs: Vec<(Program, Program)>,
+    /// Put before the projection: identity, or the press that keeps blimps under a boss (main.rs `blimp_press`).
+    pub model: Mat4,
     vertices: Vec<Stream>,
     instances: Vec<Stream>,
     /// Index buffers by the posed meshes' shared index storage (it lives as long as the model).
@@ -179,7 +181,7 @@ impl Instancer {
             let body = crate::mod_shaders::stock(&body_vs(), crate::mod_shaders::Stage::Vertex);
             programs.push((Program::new(&body, crate::anim::toon_fs(), false, cull)?, Program::new(&format!("#version 100\n{PLACE}{OUTLINE_VS}"), crate::anim::OUTLINE_FS, true, cull)?));
         }
-        Some(Self { programs, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new() })
+        Some(Self { programs, model: Mat4::IDENTITY, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new() })
     }
 
     /// Queues a bloon drawn with `model` at `pos` (Unity world) turned by `yaw`.
@@ -247,7 +249,7 @@ impl Instancer {
         ctx.apply_viewport(x, y, vw, vh);
         ctx.apply_scissor_rect(0, 0, w as i32, h as i32);
         let empty = Texture2D::empty();
-        let model = Mat4::IDENTITY.to_cols_array();
+        let model = self.model.to_cols_array();
         let inst_ids: Vec<mq::BufferId> = run.iter().enumerate().map(|(i, (_, inst))| stream(&mut self.instances, i, mq::BufferType::VertexBuffer, inst)).collect();
         for outline in [true, false] {
             for (ci, cull) in CULLS.into_iter().enumerate() {

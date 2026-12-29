@@ -51,6 +51,8 @@ const PARAGON: &str = "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer
 pub enum Menu {
     Pause,
     Upgrades,
+    /// HeroInGameUI: a placed hero's levels (hero_in_game.rs).
+    HeroLevels,
     /// VictoryUI: the mode's last round beaten.
     Victory,
     /// DefeatUI: out of lives.
@@ -100,6 +102,23 @@ pub enum MenuAction {
 
 /// Pause-screen slider objects, in `MenuAction::Volume` order.
 const SLIDERS: [&str; 3] = ["MusicBG", "FXBG", "HeroVOBG"];
+
+/// Each slider's volume before it went to nothing (AudioPrefs keeps the volume beside the muted flag).
+static UNMUTED: std::sync::Mutex<[f32; 3]> = std::sync::Mutex::new([1.0; 3]);
+
+/// The volumes now; `muted_from`: what the settings kept for the ones at nothing. Returns what to keep.
+pub fn note_volumes(now: [f32; 3], muted_from: Option<[f32; 3]>) -> [f32; 3] {
+    let mut kept = UNMUTED.lock().unwrap();
+    for k in 0..3 {
+        if now[k] > 0.0 { kept[k] = now[k]; } else if let Some(v) = muted_from.map(|v| v[k]).filter(|v| *v > 0.0) { kept[k] = v; }
+    }
+    *kept
+}
+
+/// The speaker button beside a slider (VolumeControl.SharedOnButtonPressed @0x180f8db00): nothing, or back to the volume before.
+pub fn toggle_mute(k: usize, volume: f32) -> f32 {
+    if volume > 0.0 { UNMUTED.lock().unwrap()[k] = volume; 0.0 } else { UNMUTED.lock().unwrap()[k] }
+}
 
 /// The game frame behind a menu, blurred and tinted (or as it was, for the end screens,
 /// whose own Lightbox dims it).
@@ -460,7 +479,10 @@ pub struct Menus {
     paragon: Option<Node>,
     /// The tower the Paragon popup is for, and its investment slider (0..=1).
     pub paragon_tower: usize,
+    pub hero_in_game: crate::hero_in_game::HeroInGame,
     paragon_slide: f32,
+    /// The Paragon popup's tower and the highest degree reached with its kind, while it is open.
+    paragon_best: Option<(u64, u32)>,
     victory: Option<Node>,
     /// BossVictoryUI (BossVictoryScreen): InGame opens it in place of VictoryUI for a boss game.
     boss_victory: Option<Node>,
@@ -498,7 +520,7 @@ pub struct Menus {
     /// Pet Sounds on (settings.json "pet_sounds_muted" off; AudioPrefs.PetSoundsMuted).
     pub pet_sounds: bool,
     upgrades: Option<Node>,
-    fore: Option<Node>,
+    pub(crate) fore: Option<Node>,
     /// UpgradePopup (description bubble) and its first-column variant.
     popup: Option<Node>,
     popup_col1: Option<Node>,
@@ -739,7 +761,9 @@ impl Menus {
                 n
             }),
             paragon_tower: 0,
+            hero_in_game: crate::hero_in_game::HeroInGame::load(root),
             paragon_slide: 0.0,
+            paragon_best: None,
             pause,
             end_runtime: ["VictoryUI", "DefeatUI"].map(|s| std::fs::read_to_string(root.join(format!("ui/runtime/{s}.json"))).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),
@@ -844,6 +868,7 @@ impl Menus {
         match m {
             Menu::Pause => self.pause.is_some(),
             Menu::Upgrades => self.upgrades.is_some() && self.fore.is_some(),
+            Menu::HeroLevels => self.hero_in_game.available() && self.fore.is_some(),
             Menu::Victory => self.victory.is_some(),
             Menu::Paragon => self.paragon.is_some(),
             Menu::Defeat => self.defeat.is_some(),
@@ -943,6 +968,7 @@ impl Hud {
         match menu {
             Menu::Pause => self.draw_pause(game, full, canvas.y, s, auto_start),
             Menu::Upgrades => self.draw_upgrades(game, full, canvas.y, s),
+            Menu::HeroLevels => self.draw_hero_in_game(game, full, canvas.y, s),
             Menu::Victory | Menu::Defeat => self.draw_end(menu, game, full, canvas.y, s),
             Menu::Paragon => self.draw_paragon(game, full, canvas.y, s),
             Menu::CoopVictory => self.draw_coop_victory(game, full, canvas.y, s),
@@ -966,7 +992,8 @@ impl Hud {
             out.push(MenuAction::Close);
             return out;
         };
-        let max = max.min((game.cash - cost).max(0.0));
+        // (With a least-cash challenge the cash left under it.)
+        let max = max.min((game.cash.min(game.challenge_cash()) - cost).max(0.0)).floor();
         let id = game.tower_defs[game.towers[t].def].0.clone();
         let name = self.menus.loc.get(&id).cloned().unwrap_or_else(|| crate::spaced(&id));
         let title = self.menus.loc.get("Paragon Title").cloned().unwrap_or_else(|| "Upgrade to Paragon".into());
@@ -981,6 +1008,14 @@ impl Hud {
                 .or_else(|| find_icon(&self.icons, pname, &id, 0, 5))
                 .or_else(|| find_icon(&self.icons, &format!("{id} Paragon"), &id, 3, 0))
         });
+        // ParagonConfirmationPopup.Init (58.2 @0x180b664b0): the slider starts at 0; the highest degree so
+        // far is the profile's for this tower, 1 without one.
+        let tid = game.towers[t].id;
+        if self.menus.paragon_best.is_none_or(|(k, _)| k != tid) {
+            self.menus.paragon_slide = 0.0;
+            self.menus.paragon_best = Some((tid, crate::local_profile::get(&self.menus.root).paragon_degrees.get(&id).copied().unwrap_or(1)));
+        }
+        let best = self.menus.paragon_best.map_or(1, |b| b.1);
         let mut slide = self.menus.paragon_slide;
         let mut drag = self.menus.drag;
         let Some(p) = self.menus.paragon.as_mut() else { return out };
@@ -1006,20 +1041,30 @@ impl Hud {
             && let Some(r) = p.rect(&format!("{sl}/Handle Slide Area")) {
                 slide = ((mouse_position().0 - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
             }
+        // (tweakAmount: a hundredth of the slider's whole range, at least $1.)
+        let step = if max > 0.0 { ((max / 100.0).floor().max(1.0) / max) as f32 } else { 0.0 };
         if p.clicked(&format!("{A}/Panel/InvestmentSlider/LeftBtn")) {
-            slide = (slide - 0.05).max(0.0);
+            slide = (slide - step).max(0.0);
         }
         if p.clicked(&format!("{A}/Panel/InvestmentSlider/RightBtn")) {
-            slide = (slide + 0.05).min(1.0);
+            slide = (slide + step).min(1.0);
         }
         let extra = (max * slide as f64).round();
         let degree = game.paragon_degree_with(t, extra);
         set_slider(p, &sl, if max > 0.0 { slide } else { 0.0 });
         p.set_text(&format!("{sl}/Handle Slide Area/Handle/ValueCurrent"), &crate::hud::money(extra));
         p.set_text(&format!("{A}/Total/ValueTotal"), &crate::hud::money(cost + extra));
-        p.set_text(&format!("{A}/DegreePrediction/ValueTotal"), &degree.to_string());
+        // UpdateCurrentInvestment (@0x180b67120): only with "Degrees Of Insight", at most the highest degree
+        // reached with this Paragon, "+" after it when this one is higher (P-DEGREEINSIGHT).
+        p.set_active(&format!("{A}/DegreePrediction"), game.shows_degree);
+        let shown = if degree > best && std::env::var_os("RRBTD6_NO_DEGREEINSIGHT").is_none() { format!("{best}+") } else { degree.to_string() };
+        p.set_text(&format!("{A}/DegreePrediction/ValueTotal"), &shown);
         if p.clicked(&format!("{A}/Confirm")) {
             out.push(MenuAction::BuyParagon(extra));
+            // OnConfirm (@0x180b66d10): the predicted degree is the profile's when higher, not in Sandbox.
+            if game.shows_degree && degree > best && !game.sandbox {
+                let _ = crate::local_profile::update(&self.menus.root, |p| { p.paragon_degrees.insert(id.clone(), degree); });
+            }
         }
         if p.clicked(&format!("{A}/Cancel")) || is_key_pressed(KeyCode::Escape) {
             out.push(MenuAction::Close);
@@ -1027,6 +1072,9 @@ impl Hud {
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
         draw_tree(p, full, &mut ctx);
         self.menus.paragon_slide = slide;
+        if !out.is_empty() {
+            self.menus.paragon_best = None;
+        }
         self.menus.drag = drag;
         out
     }
@@ -1047,7 +1095,7 @@ impl Hud {
         // InGame: a boss game's win opens BossVictoryUI (BossVictoryScreen), the same states as
         // VictoryUI's under an override controller (boss_victory_clip).
         // A boss game's loss opens BossDefeatUI (BossDefeatScreen) the same way.
-        let boss = game.boss_game.is_some() && if won { self.menus.boss_victory.is_some() } else { self.menus.boss_defeat.is_some() };
+        let boss = game.boss_event().is_some() && if won { self.menus.boss_victory.is_some() } else { self.menus.boss_defeat.is_some() };
         let vroot = if boss { BOSS_VICTORY } else { VICTORY };
         let droot = if boss { BOSS_DEFEAT } else { DEFEAT };
         let anim = |clip: &'static str| if boss { boss_end_clip(clip) } else { clip };
@@ -1113,14 +1161,14 @@ impl Hud {
         // neither Monkey Teams nor golden bloons are in this game (DEVIATIONS.md).
         n.set_active(&format!("{VICTORY}/Container/MonkeyTeamsContainer"), false);
         n.set_active(&format!("{VICTORY}/Container/GoldenBloonContainer"), false);
-        if boss && !won && let Some(bg) = &game.boss_game {
+        if boss && !won && let Some(bg) = game.boss_event() {
             // BossDefeatScreen.Open (@0x180b5a500): bossIcon = BossData's normal / elite Portrait;
             // lostToBossTxt = Format("BossDefeatedYou", the BossType's name).
             let portrait = self.menus.boss_sprites[bg.family.as_str()][if bg.elite { "elitePortrait" } else { "normalPortrait" }].as_str();
             n.set_sprite(&format!("{droot}/Container/BossIcon"), portrait);
             n.set_text(&format!("{droot}/Container/Banner/Defeated/DefeatedText"), &text("BossDefeatedYou").replace("{0}", &bg.family));
         }
-        if boss && won && let Some(bg) = &game.boss_game {
+        if boss && won && let Some(bg) = game.boss_event() {
             // BossVictoryScreen.Open (@0x180b6b430): bossIcon = BossData's normal / elite
             // DefeatPortrait; defeatedBossTxt = Format("BossDefeated", LocsKey) (the BossType's
             // name, passed through as it is).
@@ -1430,6 +1478,7 @@ impl Hud {
                 && let Some(r) = area {
                     vols[k] = ((mx - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                 }
+            if !popup_open && p.clicked(&format!("{PAUSE}/Bg/{sname}/Icon")) { vols[k] = toggle_mute(k, vols[k]); }
             set_slider(p, &sl, vols[k]);
         }
         if vols != before {
@@ -1937,7 +1986,9 @@ pub(crate) fn monkey_star_info(
     let mut key = [b'0'; 3];
     key[top] = b'0' + t.tiers[top].min(5);
     let key_str = std::str::from_utf8(&key).unwrap_or("000");
+    let god = game.tier_of(t).filter(|_| t.sun_god).and_then(|x| x.sun_god_look.as_ref()).map(|l| l.portrait.clone()).filter(|p| sprites.get(p).is_some());
     let icon = paragon_portrait
+        .or(god)
         .or(hero_portrait)
         .or(model_portrait)
         .or_else(|| portrait_name(sprites, id, key_str, None))
@@ -1948,6 +1999,15 @@ pub(crate) fn monkey_star_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_muted_slider_comes_back_where_it_was() {
+        note_volumes([0.4, 0.6, 0.0], Some([1.0, 1.0, 0.7]));
+        assert_eq!((toggle_mute(0, 0.4), toggle_mute(0, 0.0)), (0.0, 0.4));
+        // (Dragged to nothing: the last volume above it. Muted since an earlier run: what the settings kept.)
+        note_volumes([0.4, 0.0, 0.0], None);
+        assert_eq!((toggle_mute(1, 0.0), toggle_mute(2, 0.0)), (0.6, 0.7));
+    }
 
     #[test]
     fn defeat_in_keeps_panel_and_children_visible() {

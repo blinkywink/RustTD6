@@ -24,8 +24,15 @@ pub fn lock(dir: &Path) -> Result<fs::File> {
         .truncate(false)
         .open(dir.join(".launcher.lock"))?;
     file.try_lock()
-        .map_err(|e| format!("Another launcher is installing or extracting in this folder: {e}"))?;
+        .map_err(lock_error)?;
     Ok(file)
+}
+
+fn lock_error(e: fs::TryLockError) -> String {
+    match e {
+        fs::TryLockError::WouldBlock => format!("Another launcher is installing or extracting in this folder: {e}"),
+        fs::TryLockError::Error(e) => format!("RustTD6's folder can't be used on this drive ({e}). Move it to a folder on your main drive"),
+    }
 }
 
 pub fn pending(dir: &Path) -> bool {
@@ -44,10 +51,29 @@ fn remove(path: &Path) -> io::Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
-    if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+    retried(|| match path.is_dir() {
+        true => fs::remove_dir_all(path),
+        false => fs::remove_file(path),
+    })
+}
+
+/// `fs::rename`, tried for a while on Windows: right after setup wrote a folder, a virus scanner or the
+/// search index still reads files in it, and one open file refuses the rename of the whole folder.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    retried(|| fs::rename(from, to))
+}
+
+/// Removing meets the same open files, and those of a setup program that was stopped a moment ago.
+fn retried(action: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        match action() {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_DIR_NOT_EMPTY
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33 | 145)) && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            other => return other,
+        }
     }
 }
 
@@ -88,7 +114,7 @@ pub fn recover(dir: &Path) -> Result<()> {
             if entry["old"].as_bool().unwrap() {
                 if backup.try_exists()? {
                     remove(&target)?;
-                    fs::rename(backup, target)?;
+                    rename(&backup, &target)?;
                 }
             } else if !payload(dir).join(name).try_exists()? {
                 // No previous component; a consumed payload means we installed it.
@@ -96,6 +122,9 @@ pub fn recover(dir: &Path) -> Result<()> {
             }
         }
     }
+    // The journal first: with it, a removal cut off after the commit marker went would read as an
+    // unfinished update, and put back what is left of the old version.
+    remove(&journal)?;
     remove(&stage)?;
     Ok(())
 }
@@ -141,9 +170,9 @@ fn begin(dir: &Path) -> Result<Vec<&'static str>> {
 fn move_component(dir: &Path, name: &str) -> Result<()> {
     let target = dir.join(name);
     if target.try_exists()? {
-        fs::rename(&target, staging(dir).join("rollback").join(name))?;
+        rename(&target, &staging(dir).join("rollback").join(name))?;
     }
-    fs::rename(payload(dir).join(name), target)?;
+    rename(&payload(dir).join(name), &target)?;
     Ok(())
 }
 
@@ -307,6 +336,48 @@ mod tests {
         check(dir, "new", true);
     }
 
+    /// A finished update whose leftovers were only partly removed (power cut): the new version stays.
+    #[test]
+    fn a_cut_while_the_leftovers_are_removed_keeps_the_new_build() {
+        let temp = Temp::new();
+        let dir = &temp.0;
+        release(dir, "old", true);
+        let payload = prepare(dir).unwrap();
+        release(&payload, "new", true);
+        for name in begin(dir).unwrap() {
+            move_component(dir, name).unwrap();
+        }
+        durable_write(&staging(dir).join("committed"), b"complete").unwrap();
+        // What recover() does first, then the cut, with the marker and half of rollback/ gone too.
+        fs::remove_file(staging(dir).join("install.json")).unwrap();
+        fs::remove_file(staging(dir).join("committed")).unwrap();
+        fs::remove_dir_all(staging(dir).join("rollback/tools")).unwrap();
+        assert!(!pending(dir));
+        recover(dir).unwrap();
+        check(dir, "new", true);
+        assert!(!staging(dir).exists());
+    }
+
+    /// Something reads a file in the folder for a moment, as a virus scanner does after setup.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_a_file_open_for_a_moment_is_still_moved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Temp::new();
+        let (from, to) = (temp.0.join("local_extracted"), temp.0.join("moved"));
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("a"), b"x").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(from.join("a")).unwrap();
+        assert!(fs::rename(&from, &to).is_err(), "Windows refuses it while the file is open");
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            drop(held);
+        });
+        rename(&from, &to).unwrap();
+        scanner.join().unwrap();
+        assert!(to.join("a").is_file());
+    }
+
     #[test]
     fn interrupted_first_install_removes_only_new_components() {
         let temp = Temp::new();
@@ -463,6 +534,15 @@ mod tests {
         install(&dir).unwrap();
         check(&dir, "new", false);
         assert!(dir.join("rrbtd6-launcher.exe").is_file());
+    }
+
+    /// A drive that can't lock files (some network folders) isn't another launcher: that one is left to
+    /// carry on and this one just closes, so the player would see nothing at all.
+    #[test]
+    fn a_drive_without_file_locks_is_not_taken_for_another_launcher() {
+        let refused = lock_error(fs::TryLockError::Error(io::Error::from(io::ErrorKind::Unsupported)));
+        assert!(!refused.contains("Another launcher"), "{refused}");
+        assert!(lock_error(fs::TryLockError::WouldBlock).contains("Another launcher is installing"));
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub mod squads;
 pub mod world;
 
 /// The newest mod API; every one from 1 loads.
-pub const API_VERSION:u32=2;
+pub const API_VERSION:u32=3;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
 pub(crate) const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
@@ -161,7 +161,21 @@ fn own_files(folder:&Path)->Result<(),String>{
     }
     let base=folder.canonicalize().map_err(|e|format!("Cannot read the mod's folder: {}",e.kind()))?;
     check(&base,&base.join("mod.json"),"mod.json",0)?;
-    check(&base,&base.join("assets"),"assets",0)
+    check(&base,&base.join("assets"),"assets",0)?;
+    if pictures_size(&base.join("assets"),0)>crate::packed::MAX_UNPACKED{return Err("Its pictures are too large: over 1 GiB of memory in all".into());}
+    Ok(())
+}
+/// The memory a folder's pictures take when drawn, 4 bytes a pixel, by their headers: a 2 MB file can be 20000 x 20000.
+pub fn pictures_size(path:&Path,depth:u32)->u64{
+    if depth<8&&std::fs::symlink_metadata(path).is_ok_and(|m|m.is_dir()){
+        return std::fs::read_dir(path).into_iter().flatten().flatten().fold(0,|t:u64,e|t.saturating_add(pictures_size(&e.path(),depth+1)));
+    }
+    if !path.is_file(){return 0;}
+    std::fs::File::open(path).map_or(0,|f|picture_size(std::io::BufReader::new(f)))
+}
+/// `pictures_size` of one file (0: not a picture).
+pub fn picture_size(file:impl std::io::BufRead+std::io::Seek)->u64{
+    image::io::Reader::new(file).with_guessed_format().ok().and_then(|r|r.into_dimensions().ok()).map_or(0,|(w,h)|(u64::from(w)*u64::from(h)).saturating_mul(4))
 }
 /// The file names a model's .json gives (its pictures and shaders) stay in the model's folder. (On Windows
 /// a name like \\server\x.png would also make the player's computer sign in to that server.)
@@ -380,6 +394,7 @@ impl Manifest {
         // (Each script has its own step budget and its own module instance, so their number is the limit.)
         if m.content.iter().filter(|e|matches!(e,content::Edit::Script{..})).count()>MAX_SCRIPTS{return Err(format!("A mod may have at most {MAX_SCRIPTS} scripts"));}
         for edit in &m.content{edit.validate()?;}
+        if m.api_version<3&&m.content.iter().any(|e|matches!(e,content::Edit::Raise{..})){return Err("raise needs api_version 3".into());}
         let mut m=m;
         let refs=m.setting_refs()?;
         if let Some(name)=refs.iter().find(|r|!m.settings.custom.contains_key(*r)){
@@ -957,7 +972,7 @@ mod tests{
         assert_eq!(Manifest::parse(&serde_json::to_vec(&two).unwrap()).unwrap().api_version,2);
         for key in ["api","id","negative","fractional","too_large","unknown"]{
             let mut m=manifest("practice");
-            match key{"api"=>m["api_version"]=json!(3),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
+            match key{"api"=>m["api_version"]=json!(4),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
                 "fractional"=>m["on_new_sandbox"]["starting_lives"]=json!(1.5),"too_large"=>m["on_new_sandbox"]["starting_cash"]=json!(1e13),_=>m["on_tick"]=json!({})}
             assert!(Manifest::parse(&serde_json::to_vec(&m).unwrap()).is_err(),"{key}");
         }

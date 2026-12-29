@@ -4,12 +4,14 @@ use crate::game::{Game,TargetMode};
 use rrbtd6_coop::{Action,Frame,TowerChange,MAX_PLAYERS,STEPS_PER_FRAME};
 use std::collections::BTreeMap;
 
-const TARGETS:[TargetMode;18]=[
+const TARGETS:[TargetMode;24]=[
     TargetMode::First,TargetMode::Last,TargetMode::Close,TargetMode::Strong,
     TargetMode::Pointer,TargetMode::Point,TargetMode::Pursuit,TargetMode::Circle,
     TargetMode::FigureEight,TargetMode::Infinite,TargetMode::Centered,TargetMode::Track,
     TargetMode::CloseTrack,TargetMode::SmartTrack,TargetMode::AutoTrack,TargetMode::Submerge,
-    TargetMode::Elite,TargetMode::Patrol,
+    TargetMode::Elite,TargetMode::Patrol,TargetMode::SniperParagon,
+    TargetMode::Independent,TargetMode::DivideAndConquer,TargetMode::ZoneDefense,
+    TargetMode::AmbushPoints,TargetMode::NoAmbushPoints,
 ];
 pub fn target_code(mode:TargetMode)->u8{TARGETS.iter().position(|&m|m==mode).unwrap_or(0) as u8}
 pub fn target_from_code(code:u8)->Option<TargetMode>{TARGETS.get(code as usize).copied()}
@@ -19,7 +21,12 @@ pub fn target_from_code(code:u8)->Option<TargetMode>{TARGETS.get(code as usize).
 pub struct Replica{
     slots:Vec<u8>,pub owners:BTreeMap<u64,u8>,pointers:[Option<[f32;2]>;MAX_PLAYERS],
     sequences:[u64;MAX_PLAYERS],pub frame:u64,
-    pub speed:u8,pub auto_start:bool,
+    pub speed:u8,
+    /// Each player's own autoplay switch, and who the match was last told is disconnected (Action::Away):
+    /// rounds start by themselves while any connected player's is on (`autoplay_on`).
+    pub autoplay:[bool;MAX_PLAYERS],pub away:[bool;MAX_PLAYERS],
+    /// Restarts (false) and Continues (true) applied (presser, which), for the others' popups.
+    pub resumed:Vec<(u8,bool)>,
     remaining:u8,
     pub placed:Vec<(u8,u64)>,
     pub requests:[Option<u64>;MAX_PLAYERS],
@@ -62,7 +69,7 @@ pub struct Replica{
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
-        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:true,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],donations:Vec::new(),cash_requests:Vec::new(),
+        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,autoplay:[true;MAX_PLAYERS],away:[false;MAX_PLAYERS],resumed:Vec::new(),remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],donations:Vec::new(),cash_requests:Vec::new(),
             heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),names:BTreeMap::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
@@ -93,13 +100,21 @@ impl Replica{
     /// that others were told while this player was away.
     fn loaded(&mut self){
         self.monkey_names=self.names.iter().map(|((slot,key),name)|(*slot,key.clone(),name.clone())).collect();
-        self.placed.clear();self.donations.clear();self.cash_requests.clear();self.continues.clear();self.powers_used.clear();self.emotes.clear();
+        self.placed.clear();self.donations.clear();self.cash_requests.clear();self.continues.clear();self.powers_used.clear();self.emotes.clear();self.resumed.clear();
         self.restarted=true;
     }
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
-        if g.coop_wallets.is_none(){g.coop_init_cash(self.slots.clone())?;}
+        if g.coop_wallets.is_none(){g.coop_start_cash(self.slots.len());g.coop_init_cash(self.slots.clone())?;}
         if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none()&& let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}
         Ok(())
+    }
+    /// NetworkedUnityToSimulation.SetAutoplay_Impl @0x1807f4690: the connected players' switches OR-ed.
+    pub fn autoplay_on(&self)->bool{self.slots.iter().any(|&s|self.autoplay[s as usize]&&!self.away[s as usize])}
+    /// The next Action::Away for player `me` to send, `gone` being who is disconnected now (the first
+    /// connected player speaks for everyone).
+    pub fn away_change(&self,me:u8,gone:&[u8])->Option<(u8,bool)>{
+        if self.slots.iter().filter(|s|!gone.contains(s)).min()!=Some(&me){return None;}
+        self.slots.iter().map(|&s|(s,gone.contains(&s))).find(|&(s,a)|self.away[s as usize]!=a)
     }
     pub fn ability(&self,g:&Game,slot:u8,name:&str)->Option<Action>{
         (0..g.towers.len()).find_map(|i|self.tower_ability(g,slot,i,name))
@@ -108,7 +123,7 @@ impl Replica{
     pub fn tower_ability(&self,g:&Game,slot:u8,i:usize,name:&str)->Option<Action>{
         let t=&g.towers[i];if !self.owns(slot,t.id){return None;}
         let index=g.tier(i)?.abilities.iter().position(|a|a.name==name)?;
-        if t.ability_cd.get(name).copied().unwrap_or(0.0)>0.0{return None;}
+        if g.ability_cooling(i,name){return None;}
         Some(Action::Ability{tower:t.id,index:index as u16,at:None,target:None})
     }
     fn tower(&self,g:&Game,slot:u8,id:u64)->Option<usize>{
@@ -322,12 +337,12 @@ impl Replica{
             Action::Remove{..}=>true,
             Action::Continue=>{
                 if !g.game_over||!g.continue_enabled(){return false;}
-                let cost=g.continue_cost();g.continue_after_defeat();self.continues.push((slot,cost));true
+                let cost=g.continue_cost();g.continue_after_defeat();self.continues.push((slot,cost));self.resumed.push((slot,true));true
             },
             Action::Restart=>{
                 if !g.game_over{return false;}
                 let Some(start)=self.start.as_ref()else{return false;};
-                self.restart(g,(**start).clone());true
+                self.restart(g,(**start).clone());self.resumed.push((slot,false));true
             },
             // The script's operations act for the player who pressed it (their wallet).
             // Only an event one of that mod's widgets shown to them binds to a button (its widget
@@ -374,7 +389,7 @@ impl Replica{
                 // ownerOfReleasedTower) takes anyone's, and Upgrade makes it theirs.)
                 if self.owners.get(tower).is_some_and(|&s|s!=slot){return false;}
                 let Some(t)=g.towers.iter().position(|x|x.id==*tower&&x.sub.is_none())else{return false;};
-                if g.projectile_upgrades(t).is_none(){return false;}
+                if g.projectile_upgrades(t).is_none()&&!g.magus_can_toggle(t){return false;}
                 g.queued_themes.push((*tower,Some(slot)));true
             },
             Action::Spell{tower,spell}=>{
@@ -390,7 +405,7 @@ impl Replica{
             Action::Point{tower,at}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 if g.is_necro(t){g.necro_select(t,*at);return true;}
-                if g.tech_spawn_at(t,*at){return true;}
+                if g.tech_spawn_at(t,*at)||g.ambush_at(t,*at){return true;}
                 // P-PATROL: a patrol pick's two points come one by one.
                 if g.towers[t].target==TargetMode::Patrol&&g.patrol_model(t).is_some(){return g.patrol_click(t,*at);}
                 if !g.uses_point(t){return false;}
@@ -400,7 +415,12 @@ impl Replica{
             Action::Pointer{at}=>{self.pointers[slot as usize]=Some(*at);true},
             Action::Collect{at}=>{g.collect_cash(*at);true},
             Action::Speed{value}=>{self.speed= *value;true},
-            Action::AutoStart{value}=>{self.auto_start= *value;true},
+            Action::AutoStart{value}=>{self.autoplay[slot as usize]= *value;true},
+            // (The host lets it name another player only as it sees them.)
+            Action::Away{slot:who,away}=>{
+                if *who==slot||!self.slots.contains(who){return false;}
+                self.away[*who as usize]= *away;true
+            },
             Action::Freeplay=>{
                 if !g.won||g.freeplay||self.freeplay_confirmed[slot as usize]{return false;}
                 self.freeplay_confirmed[slot as usize]=true;
@@ -421,6 +441,7 @@ impl Replica{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 match change{
                     TowerChange::CamoPriority(on)=>{g.towers[t].camo_prio= *on;true},
+                    TowerChange::MarkedPriority(on)=>g.set_marked_prio(t,*on),
                     TowerChange::Submerged(on)=>{
                         if !g.can_submerge(t){return false;}
                         g.towers[t].submerged= *on;
@@ -433,6 +454,10 @@ impl Replica{
                     TowerChange::DefaultPoint=>{g.default_point(t);true},
                     TowerChange::Stance=>g.toggle_stance(t),
                     TowerChange::SwapWeapon(b)=>g.swap_weapon(t,*b),
+                    TowerChange::Pursuit(on)=>g.rosalia_pursuit(t,*on),
+                    TowerChange::Jump{at}=>g.rosalia_jump(t,*at),
+                    TowerChange::ToggleAbility=>g.toggle_ability(t),
+                    TowerChange::Recharge=>g.recharge(t),
                     TowerChange::CollectBank=>{g.collect_bank(t);true},
                     // (BankDeposits.OnTsmThemeAction: from the tower owner's cash, the actor's here.)
                     TowerChange::RegrowLink{farm}=>{let Some(f)=g.towers.iter().position(|x|x.id==*farm)else{return false;};g.regrow_link(t,f)},
@@ -496,7 +521,7 @@ impl Replica{
     pub fn step(&mut self,g:&mut Game)->bool{
         if !self.active(){return false;}
         g.coop_restore_cash();
-        let was_active=g.round_active;g.step();if self.auto_start{g.auto_start_round(was_active);}
+        let was_active=g.round_active;g.step();if self.autoplay_on(){g.auto_start_round(was_active);}
         // (A queued Power's tower: its player, from the wallet's owners.)
         if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id)&& let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}
         self.remaining-=1;
@@ -512,7 +537,7 @@ impl Replica{
     pub fn digest(&self,g:&Game)->[u8;32]{
         let mut hash=blake3::Hasher::new();hash.update(&g.coop_digest());
         hash.update(&self.frame.to_le_bytes());
-        hash.update(&[self.speed,self.auto_start as u8]);
+        hash.update(&[self.speed]);for i in 0..MAX_PLAYERS{hash.update(&[self.autoplay[i] as u8,self.away[i] as u8]);}
         for request in self.requests{hash.update(&request.unwrap_or(u64::MAX).to_le_bytes());}
         hash.update(&serde_json::to_vec(&(&self.owners,&self.pointers,&self.sequences)).expect("finite validated replica state"));
         *hash.finalize().as_bytes()
@@ -663,6 +688,15 @@ impl Runtime{
         self.pending_places.retain(|p|p.seq>done_seq);
         if self.replica.restarted{self.pending_places.clear();self.rejected_places.clear();}
         Ok(())
+    }
+    /// `update`, stopped by a panic (a bug, or a state a changed host made up): the match ends with a message, where
+    /// the game closed (solo's steps are caught too, sim_thread.rs). The panic hook writes the crash report, and the
+    /// game shown goes back to the match's start, as drawing the broken one could panic too.
+    pub fn caught(&mut self,g:&mut Game,update:impl FnOnce(&mut Self,&mut Game)->Result<(),String>)->Result<(),String>{
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||update(self,g))).unwrap_or_else(|_|{
+            self.replica.resync(g)?;self.resynced=true;
+            Err("This game ran into an error and left the match. There is a crash report in the logs folder.".into())
+        })
     }
     pub fn update(&mut self,g:&mut Game,front:&mut crate::frontend::FrontEnd,dt:f32)->Result<(),String>{
         front.coop_poll();
@@ -853,6 +887,27 @@ impl Runtime{
         assert!(w.balances[0]<1000.0,"player 1 pays");assert_eq!(w.balances[1],1000.0,"player 2's free Dart");
         assert!(g.coop_free[1].iter().all(|(_,n)|*n==0));
     }
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn autoplay_is_on_while_any_connected_players_switch_is(){
+        let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::AutoStart{value:false})]}).unwrap();
+        assert!(r.autoplay_on(),"the other's is still on");
+        assert_eq!(r.away_change(0,&[1]),Some((1,true)));
+        assert_eq!(r.away_change(1,&[1]),None,"not by the one who is gone");
+        r.apply(&mut g,&Frame{number:2,actions:vec![input(0,2,Action::Away{slot:1,away:true})]}).unwrap();
+        assert!(!r.autoplay_on(),"a disconnected player's doesn't count");
+        assert_eq!(r.away_change(0,&[1]),None);
+        r.apply(&mut g,&Frame{number:3,actions:vec![input(0,3,Action::Away{slot:1,away:false})]}).unwrap();
+        assert!(r.autoplay_on());
+        r.apply(&mut g,&Frame{number:4,actions:vec![input(1,1,Action::Leave)]}).unwrap();
+        assert!(!r.autoplay_on(),"nor a leaver's");
+    }
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_restart_and_a_continue_name_the_presser_for_the_others_popups(){
+        let mut g=tests_support::game();g.cash=0.0;g.coop_init_cash(vec![0,1]).unwrap();let mut r=Replica::new(vec![0,1]).unwrap();
+        r.start=Some(Box::new(g.clone()));
+        g.game_over=true;r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Continue)]}).unwrap();
+        g.game_over=true;r.apply(&mut g,&Frame{number:2,actions:vec![input(0,1,Action::Restart)]}).unwrap();
+        assert_eq!(r.resumed,vec![(1,true),(0,false)]);
+    }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_restart_puts_everyone_back_at_the_start(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         r.start=Some(Box::new(g.clone()));let start=g.coop_digest();
@@ -892,9 +947,27 @@ impl Runtime{
             input(1,2,set(host,TowerChange::CamoPriority(true))),
             input(0,2,set(host,TowerChange::CamoPriority(true))),
             input(0,3,set(host,TowerChange::Hand{left:true})),
-            input(0,4,set(host,TowerChange::LeftTarget(20))),
+            input(0,4,set(host,TowerChange::LeftTarget(31))),
         ]}).unwrap(),vec![false,true,true,false]);
         assert!(g.towers[0].camo_prio&&g.towers[0].flip);
+    }
+    /// The bounty hunter toggle: its owner only, only while a Desperado can target marked bloons, and the same for both players.
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn the_bounty_hunter_toggle_is_the_same_for_both_players(){
+        let mut both:Vec<(Game,Replica)>=(0..2).map(|_|(tests_support::game(),Replica::new(vec![0,1]).unwrap())).collect();
+        let p=spots();
+        let mut seen=vec![];
+        for (g,r) in both.iter_mut(){
+            let mut out=vec![];
+            out.push(r.apply(g,&Frame{number:1,actions:(0..2).map(|s|input(s,1,Action::Place{kind:"Desperado".into(),at:p[s as usize]})).collect()}).unwrap());
+            let (host,guest)=(g.towers[0].id,g.towers[1].id);
+            let on=|tower|Action::Tower{tower,change:TowerChange::MarkedPriority(true)};
+            out.push(r.apply(g,&Frame{number:2,actions:vec![input(0,2,on(host)),input(1,2,on(guest))]}).unwrap());
+            g.towers[0].tiers=[0,4,0];
+            out.push(r.apply(g,&Frame{number:3,actions:vec![input(1,3,on(host)),input(0,3,on(host)),input(1,4,on(guest))]}).unwrap());
+            seen.push((out,g.towers.iter().map(|t|t.marked_prio).collect::<Vec<_>>()));
+        }
+        assert_eq!(seen[0],seen[1]);
+        assert_eq!(seen[0],(vec![vec![true,true],vec![false,false],vec![false,true,true]],vec![true,true]));
     }
     fn free_spot(g:&Game,kind:&str,d:f32)->[f32;2]{
         let def=g.tower_defs.iter().position(|(n,_)|n==kind).unwrap();
@@ -1118,7 +1191,7 @@ impl Runtime{
     }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn donations_and_requests_are_ordered_and_do_not_repay_debt(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
-        g.coop_wallets.as_mut().unwrap().borrow(1,100.0,0.5);
+        g.coop_wallets.as_mut().unwrap().borrow(1,999,100.0,0.5);
         let actions=vec![input(0,1,Action::Donate{to:1,amount:100.0}),input(0,2,Action::Donate{to:1,amount:300.0}),input(1,1,Action::Donate{to:1,amount:1.0}),input(1,2,Action::Donate{to:3,amount:1.0}),input(1,3,Action::RequestCash),input(1,4,Action::RequestCash)];
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions}).unwrap(),vec![true,false,false,false,true,false]);
         let w=g.coop_wallets.as_ref().unwrap();assert_eq!(w.balances,[225.0,525.0,0.0,0.0]);assert_eq!(w.debts,[0.0,100.0,0.0,0.0]);
@@ -1263,6 +1336,26 @@ impl Runtime{
         }
         out
     }
+    /// A state made up by a changed host can be whole and still name a tower that doesn't exist: playing on
+    /// from it closed the guest's game.
+    #[test]fn a_made_up_state_stops_the_match_and_not_the_game(){
+        let (mut host,mut r)=(stand_in(),Replica::new(vec![0,1]).unwrap());
+        r.prepare(&mut host).unwrap();r.start=Some(Box::new(host.clone()));
+        let mut guest=host.clone();let mut runtime=Runtime::new(vec![0,1],&mut guest).unwrap();runtime.replica.start=r.start.clone();
+        let at=stand_in_spots(&host)[0];
+        r.apply(&mut host,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Dart".into(),at}),input(0,2,Action::StartRound)]}).unwrap();
+        host.towers[0].def=9999;
+        let sent=crate::saved_state::save(&host,&r,&crate::saved_state::known(&r).unwrap()).unwrap();
+        let e=runtime.caught(&mut guest,|run,g|{
+            assert!(run.states.load(g,&mut run.replica,1,&sent)&&g.towers.len()==1);
+            for number in 2..=60{run.replica.apply(g,&Frame{number,actions:Vec::new()})?;}Ok(())
+        }).unwrap_err();
+        assert!(e.contains("left the match"),"{e}");
+        assert!(guest.towers.is_empty(),"the broken game isn't the one drawn behind the message");
+        // Nothing else changes: an update that ends well, or with its own message, does as before.
+        assert_eq!(runtime.caught(&mut guest,|_,g|{g.cash=77.0;Ok(())}),Ok(()));
+        assert_eq!(runtime.caught(&mut guest,|_,_|Err("why".into())),Err("why".into()));assert_eq!(guest.cash,77.0);
+    }
     /// Two clients of a match on the stand-in data: the guest's game is knocked out of sync at
     /// frame 40 (as a bug or a cosmic ray would). The digests show it at that frame; the guest
     /// resyncs (Replica::resync: the game as the match began, every frame so far played again, as
@@ -1311,9 +1404,9 @@ impl Runtime{
         let id=|n:u64|if n%5==0{n}else{n%8};
         let at=|n:u64|{let v=|k:u64|match k%7{0=>4096.0,1=>-4096.0,2=>0.0,3=>1e-30,_=>(k%320) as f32-160.0};[v(n),v(n>>20)]};
         let (tower,spot,index)=(id(next()),at(next()),(next()%300) as u16);
-        let change=|n:u64|match n%14{0=>TowerChange::CamoPriority(true),1=>TowerChange::Submerged(true),2=>TowerChange::Reverse,3=>TowerChange::Hand{left:true},4=>TowerChange::LeftTarget((n>>8) as u8%32),
+        let change=|n:u64|match n%19{0=>TowerChange::CamoPriority(true),13=>TowerChange::MarkedPriority(true),1=>TowerChange::Submerged(true),2=>TowerChange::Reverse,3=>TowerChange::Hand{left:true},4=>TowerChange::LeftTarget((n>>8) as u8%32),
             5=>TowerChange::DefaultPoint,6=>TowerChange::Stance,7=>TowerChange::CollectBank,8=>TowerChange::BankDeposit,9=>TowerChange::MovePet{slot:(n>>8) as u8%2,at:at(n>>9)},
-            10=>TowerChange::Merge{slot:(n>>8) as u8%8,into:id(n>>9)},11=>TowerChange::RegrowLink{farm:id(n>>9)},12=>TowerChange::TechManual(true),_=>TowerChange::SwapWeapon(true)};
+            10=>TowerChange::Merge{slot:(n>>8) as u8%8,into:id(n>>9)},11=>TowerChange::RegrowLink{farm:id(n>>9)},12=>TowerChange::TechManual(true),14=>TowerChange::Pursuit((n>>9)%2==0),15=>TowerChange::Jump{at:at(n>>9)},16=>TowerChange::ToggleAbility,17=>TowerChange::Recharge,_=>TowerChange::SwapWeapon(true)};
         let word=|n:u64|["Dart","Nothing","","DartMonkey1","mod:script"][n as usize%5].to_owned();
         match n%36{
             0..=5=>Action::Place{kind:"Dart".into(),at:at(next())},6=>Action::Place{kind:word(next()),at:spot},7|8=>Action::Upgrade{tower,path:(n>>9) as u8%3},9=>Action::Sell{tower},

@@ -231,7 +231,7 @@ pub fn bind(root: &Path, node: &mut Node) {
     if let (Some(owned),Some(total))=(data["heroCollection"]["owned"].as_u64(),data["heroCollection"]["total"].as_u64())
         && total>0 {node.set_text("Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount",&format!("{owned}/{total}"));}
     // The balance: Monkey Money. CommonForegroundScreen.Update: knowledge as N0.
-    for (path,key,prefix) in [("Canvas/ForegroundScreen/CashInfo/Layout/CashInfo/Text","monkeyMoney",""),
+    for (path,key,prefix) in [("Canvas/ForegroundScreen/CashInfo/Layout/CashInfo/Text","monkeyMoney","$"),
         ("Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt","knowledgePoints","")] {
         if let Some(value)=data["profile"][key].as_f64(){node.set_text(path,&format!("{prefix}{}",number(value)));}
     }
@@ -365,6 +365,18 @@ pub fn trophy_favorite(index:usize)->bool {
     PREVIEW.get().and_then(|p|p.try_lock().ok()).and_then(|p|p.data.as_ref().map(|d|d["trophyOwnership"][index]["favorite"]==true)).unwrap_or(false)
 }
 
+/// MapSelectTransition.GetMapCompletionStatus @0x1808699c0: 0 no medal yet, 1 some, then one more
+/// for each of Easy, Medium and Hard (in that order) with every mode won, 5 with black CHIMPS.
+pub fn map_status(id:&str,coop:bool)->u8 {
+    let key=if coop{"coopModes"}else{"modes"};
+    let Some(state)=PREVIEW.get().and_then(|p|p.try_lock().ok()) else{return 0};
+    let Some(map)=state.data.as_ref().map(|d|&d["profile"]["mapInfo"]["maps"][id]["difficult"]) else{return 0};
+    let any=["Easy","Medium","Hard"].iter().any(|d|map[*d][key].as_object().is_some_and(|m|m.values()
+        .any(|p|{let p=p.as_u64().unwrap_or(0);((p>>20)&65535)+((p>>36)&65535)>0})));
+    if !any{return 0;}
+    match map_border(map,key){"MapPanel"=>1,"MainBGPanelBronze"=>2,"MainBGPanelSilver"=>3,"MainBGPanelYellow"=>4,_=>5}
+}
+
 /// Returns MapButton.Init's border level (borderAnimator integer): 0 basic, 1 bronze, 2 silver,
 /// 3 gold, 4 black CHIMPS; None without account data.
 pub fn bind_map_mode(node:&mut Node,path:&str,id:&str,coop:bool)->Option<u8> {
@@ -492,7 +504,7 @@ pub(super) fn bind_mode_button(
     // The same rule as local_profile::money_reward (MapInfoManager: 75 / 125 / 200 by difficulty,
     // 300 for Impoppable and CHIMPS).
     let base:u32=match (difficulty,mode_key) {("Hard","Impoppable"|"Clicks")=>300,("Hard",_)=>200,("Medium",_)=>125,_=>75};
-    let amount=(f64::from(base*(tier.min(3)+1))/if first{1.0}else{5.0}).round() as u32;
+    let amount=crate::local_profile::money_amount(f64::from(base*(tier.min(3)+1)),first,mode_key=="Clicks",crate::local_profile::more_money());
     let rewards=format!("{btn}/LockedState/Rewards");
     node.set_text(&format!("{rewards}/RewardsTitle"),rewards_title);
     for (group,on) in [("LargeAmount",first),("SmallAmount",!first)]{
@@ -511,12 +523,12 @@ pub(super) fn difficulty_reward(map:&str,tier:u32,difficulty:&str,coop:bool)->(u
         "Medium"=>&[("Standard",125),("MilitaryOnly",125),("Apopalypse",125),("Reverse",125)],
         _=>&[("Standard",200),("MagicOnly",200),("AlternateBloonsRounds",200),("DoubleMoabHealth",200),("HalfCash",200),("Impoppable",300),("Clicks",300)],
     };
+    let more=crate::local_profile::more_money();
     modes.iter().map(|(mode,amount)|{
         let packed=data.map(|d|d["profile"]["mapInfo"]["maps"][map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][mode].as_u64().unwrap_or(0)).unwrap_or(0);
         let first=((packed>>20)&65535)+((packed>>36)&65535)==0;
         // As local_profile::money_reward.
-        let money=f64::from(amount*(tier.min(3)+1))/if first{1.0}else{5.0};
-        (money.round() as u32,first)
+        (crate::local_profile::money_amount(f64::from(amount*(tier.min(3)+1)),first,*mode=="Clicks",more),first)
     }).max().unwrap_or((0,false))
 }
 

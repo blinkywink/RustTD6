@@ -33,6 +33,10 @@ namespace SimRecorder;
 
 public class TowerSpec
 {
+    /// Co-op (Scenario.coop_players): the player (0-3) who places it and so owns it.
+    public int owner { get; set; } = 0;
+    /// Co-op: the player who presses Sell (-1: the owner).
+    public int sell_by { get; set; } = -1;
     public string id { get; set; } = "DartMonkey";
     public float x { get; set; }
     public float y { get; set; }
@@ -42,6 +46,8 @@ public class TowerSpec
     public int level { get; set; } = 0;
     /// Camo priority on (TargetCamo.prioritiseCamo on the tower's attacks).
     public bool camo { get; set; } = false;
+    /// The Desperado's bounty hunter toggle on (TargetDesperado.prioritiseMarked on the tower's attacks).
+    public bool marked { get; set; } = false;
     /// Throws with the left hand (the Boomerang's "UseLeftHand" tower-menu action, FlipFollowPath).
     public bool flip { get; set; } = false;
     /// Target point for TargetSelectedPoint attacks (Mortar, Dartling, Skywarden...): [x, y];
@@ -50,6 +56,8 @@ public class TowerSpec
     /// Upgrades bought between recorded frames: after frame `frame`, path `path` (0-2); a path
     /// already at tier 5 with the paragon's towers placed buys the paragon.
     public List<UpgradeSpec> upgrades { get; set; } = new();
+    /// Target mode changes and bounty hunter presses during the recording.
+    public List<SetSpec> sets { get; set; } = new();
     /// Placed between recorded frames instead of at the start: after frame `place_frame`
     /// (InputManager.CreateTowerAt, as at the start; -1 = at the start). List such towers last
     /// (the upgrade indices count placed towers in creation order).
@@ -81,8 +89,25 @@ public class TowerSpec
     public bool @checked { get; set; } = false;
 }
 
+/// A tower-menu change between recorded frames, after frame `frame`, on this spec's own tower: its target
+/// mode (a TargetType id, for one only there later: "SniperParagonElite") and / or a press of the
+/// Desperado's bounty hunter button, and / or a press of any other tower-menu button by its
+/// TSMButton buttonId ("Deposit": a bank's or the Bloonscrapper's; "DrainingBeamToggle": the Wizard
+/// Paragon's mana). Writes "# set <k> <frame> target <id> <ok>" / "... marked 1 <ok>" / "... press <id> <ok>" /
+/// "... patrol x1,y1;x2,y2 <ok>" (two Patrol Points, game coordinates: ApplyTargetTypeData on the
+/// current TargetType, so give `target` "PatrolPoints" in the same or an earlier set).
+public class SetSpec
+{
+    public int frame { get; set; }
+    public string target { get; set; } = "";
+    public bool marked { get; set; } = false;
+    public string press { get; set; } = "";
+    public List<List<float>> patrol { get; set; } = new();
+}
+
 public class UpgradeSpec
 {
+    public int by { get; set; } = -1;
     public int frame { get; set; }
     public int path { get; set; }
     /// > 0: bought at that round's start instead of at `frame` (see TowerSpec.place_round), on this
@@ -109,6 +134,7 @@ public class SelectSpec
 
 public class AbilitySpec
 {
+    public int by { get; set; } = -1;
     public int frame { get; set; } = -1;
     public int round { get; set; } = 0;
     public int index { get; set; } = 0;
@@ -223,8 +249,22 @@ public class SpawnSend
     public int count { get; set; } = 1;
 }
 
+/// Co-op: player `from` sends `amount` cash to player `to` (players 0-3) after frame `frame`.
+public class SendSpec
+{
+    public int frame { get; set; } = -1;
+    public int round { get; set; } = 0;
+    public int from { get; set; }
+    public int to { get; set; } = 1;
+    public double amount { get; set; }
+}
+
 public class Scenario
 {
+    /// 2-4: the game's own couch co-op (one game, no room; Coop below). 0: single player.
+    public int coop_players { get; set; } = 0;
+    public List<string> coop_heroes { get; set; } = new();
+    public List<SendSpec> sends { get; set; } = new();
     public string name { get; set; } = "scenario";
     public string map { get; set; } = "Tutorial";
     public string difficulty { get; set; } = "Easy";
@@ -538,8 +578,94 @@ public class Scenario
     public string defeat_action { get; set; } = "";
 }
 
+/// Co-op through the game's couch co-op: InGameData.SetupCouchCoop, new Btd6CoopGameCouch and
+/// UI.LoadGame, as CouchHeroSelectUI.OnNext (58.2 @0x180d84bf0) does. No network. The scenario's
+/// players are 0-3, the game's input ids 1-4.
+static class Coop
+{
+    internal static bool On => Recorder.Sc != null && Recorder.Sc.coop_players > 1;
+    internal static int Players => Recorder.Sc.coop_players;
+    /// The input id that acts for scenario player `p`; in single player the game's own.
+    internal static int Input(int p) => On ? p + 1 : InGame.instance.bridge.GetInputId();
+    /// GetCash's index for player `p`; -1 (the game's only one) in single player.
+    internal static double CashOf(Simulation sim, int p) => sim.GetCash(On ? p + 1 : -1);
+    /// The recording's "cash": every player's together.
+    internal static double Total(Simulation sim)
+    {
+        if (!On) return sim.GetCash(-1);
+        double all = 0;
+        for (int p = 0; p < Players; p++) all += sim.GetCash(p + 1);
+        return all;
+    }
+    internal static string Each(Simulation sim) =>
+        string.Join(" ", Enumerable.Range(0, Players).Select(p => sim.GetCash(p + 1).ToString("R", CultureInfo.InvariantCulture)));
+    static string Hero(int p) => p < Recorder.Sc.coop_heroes.Count ? Recorder.Sc.coop_heroes[p] : "Quincy";
+
+    internal static void Load()
+    {
+        var sc = Recorder.Sc;
+        var d = InGameData.Editable;
+        d.SetupCouchCoop(sc.coop_players);
+        d.selectedMap = sc.map;
+        d.selectedDifficulty = sc.difficulty;
+        d.selectedMode = sc.mode;
+        // (The map screen sets the division when the map is picked.)
+        d.coopDivisionType = Il2CppAssets.Scripts.Data.GameData.Instance.mapSet.GetMapDetails(sc.map).coopMapDivisionType;
+        var players = d.couchCoopData.players;
+        for (int i = 0; i < players.Length; i++)
+        {
+            var p = players[i];
+            p.inputId = i + 1;
+            p.isParticipating = i < sc.coop_players;
+            p.hero = Hero(i);
+            p.skin = Hero(i);
+            players[i] = p;
+        }
+        var game = new Il2CppAssets.Scripts.Unity.Network.Btd6CoopGameCouch(d.couchCoopData);
+        MelonLogger.Msg($"SimRecorder couch co-op: {sc.coop_players} players, {players.Length} slots, division {d.coopDivisionType}");
+        UI.instance.LoadGame(game.Cast<Il2CppAssets.Scripts.Unity.Network.Btd6CoopGame>(), null, null, false, false);
+    }
+
+    /// "# coop n", each player's hero and each listed tower's owner: the replay acts as them.
+    internal static void Header(TextWriter w)
+    {
+        var sc = Recorder.Sc;
+        w.WriteLine($"# coop {sc.coop_players} division {InGameData.CurrentGame?.coopDivisionType}");
+        w.WriteLine("# coop_heroes " + string.Join(" ", Enumerable.Range(0, Players).Select(Hero)));
+        for (int k = 0; k < sc.towers.Count; k++) w.WriteLine($"# coop_owner {k} {sc.towers[k].owner}");
+    }
+
+    internal static void Sends(Simulation sim, int f, Func<int, string, bool> roundHit)
+    {
+        if (!On) return;
+        for (int q = 0; q < Recorder.Sc.sends.Count; q++)
+        {
+            var send = Recorder.Sc.sends[q];
+            if (!(send.round > 0 ? roundHit(send.round, "send " + q) : send.frame == f)) continue;
+            string before = Each(sim);
+            InGame.instance.bridge.SendCash(send.from + 1, send.to + 1, send.amount);
+            Recorder.Out?.WriteLine($"# send {send.from} {send.to} {send.amount.ToString("R", CultureInfo.InvariantCulture)} {f}");
+            MelonLogger.Msg($"SimRecorder send {send.amount} from {send.from} to {send.to} at frame {f}: {before} -> {Each(sim)}");
+        }
+    }
+}
+
+/// Couch co-op gives every player the local profile's Monkey Knowledge; a scenario without
+/// knowledge plays without it.
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.Network.PlayerInfoExtensions), "CreatePlayerInfo")]
+static class CoopKnowledgePatch
+{
+    static void Postfix(Il2CppAssets.Scripts.Models.PlayerInfo __result)
+    {
+        if (!Coop.On) return;
+        MelonLogger.Msg($"SimRecorder couch co-op: a player's knowledge, {__result?.requestedMods?.Count ?? -1} mods{(Recorder.Sc.mk ? "" : " cleared")}");
+        if (!Recorder.Sc.mk) __result?.requestedMods?.Clear();
+    }
+}
+
 public class Recorder : MelonMod
 {
+    static string coopSplit = "";
     /// TargetSelectedPoint(OrDefault).SetTargetPosition on every point supplier of the tower.
     /// Each tower's last "TM" line (Sc.towermuts).
     public static readonly System.Collections.Generic.Dictionary<string, string> TowerMuts = new();
@@ -573,6 +699,7 @@ public class Recorder : MelonMod
     /// No-progress watchdog: a recording whose frame count stays put this many real seconds ends
     /// with "# end error: stuck" (diagnostics in the log) so one hang can't stall a batch.
     const float StuckSeconds = 60f;
+    internal static int SimCalls;
     static int stuckFrame = -1;
     static float stuckSince;
     /// Spec index -> Tower.Id.Id of the tower that spec placed (start or late placement).
@@ -589,7 +716,7 @@ public class Recorder : MelonMod
     /// false, -1). (Unchecked or checked, it refuses when cash < cost: not an insta/editor tower.)
     internal static bool PlaceAt(Simulation sim, TowerSpec t, Il2CppAssets.Scripts.Models.Towers.TowerModel model)
     {
-        int input = InGame.instance.bridge.GetInputId();
+        int input = Coop.Input(t.owner);
         bool ok = sim.GetInputManager(input).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, !t.@checked, false, -1, false, -1);
         if (!ok && model != null)
         {
@@ -597,8 +724,8 @@ public class Recorder : MelonMod
             // TowerInventory.HasInventory(model) (a hero not in the inventory is refused) and the cash.
             string inv = "?";
             try { inv = sim.GetTowerInventory(input)?.HasInventory(model).ToString() ?? "none"; } catch (Exception e) { inv = "err:" + e.GetType().Name; }
-            Out?.WriteLine($"# place_check {t.id} {Recorded} inventory {inv} cash {sim.GetCash(-1)} cost {model.cost} hero {(model.IsHero() ? 1 : 0)}");
-            MelonLogger.Msg($"SimRecorder placement {t.id} at {t.x},{t.y} frame {Recorded}: CreateTowerAt false; inventory {inv}, cash {sim.GetCash(-1)}, cost {model.cost}");
+            Out?.WriteLine($"# place_check {t.id} {Recorded} inventory {inv} cash {Coop.CashOf(sim, t.owner)} cost {model.cost} hero {(model.IsHero() ? 1 : 0)}");
+            MelonLogger.Msg($"SimRecorder placement {t.id} at {t.x},{t.y} frame {Recorded}: CreateTowerAt false; inventory {inv}, cash {Coop.CashOf(sim, t.owner)}, cost {model.cost}");
         }
         return ok;
     }
@@ -607,8 +734,8 @@ public class Recorder : MelonMod
     internal static string CheckedLine(Simulation sim, int k, TowerSpec t, int frame, bool ok)
     {
         if (!t.@checked) return null;
-        var line = $"# checked {k} {frame} {(ok ? 1 : 0)} cash {sim.GetCash(-1)}";
-        MelonLogger.Msg($"SimRecorder checked placement {t.id} at {t.x},{t.y} frame {frame}: {(ok ? "accepted" : "refused")}, cash {sim.GetCash(-1)}");
+        var line = $"# checked {k} {frame} {(ok ? 1 : 0)} cash {Coop.CashOf(sim, t.owner)}";
+        MelonLogger.Msg($"SimRecorder checked placement {t.id} at {t.x},{t.y} frame {frame}: {(ok ? "accepted" : "refused")}, cash {Coop.CashOf(sim, t.owner)}");
         return line;
     }
 
@@ -1113,6 +1240,14 @@ public class Recorder : MelonMod
                 return;
             }
         }
+        // A couch co-op game opens with a first-time panel that pauses it (the profile lock keeps the game
+        // from remembering it was seen): its button.
+        if (Coop.On && InGame.instance != null && Time.frameCount % 60 == 0)
+        {
+            var panel = UnityEngine.GameObject.Find("FirstTimePanel(Clone)");
+            var ok = panel != null && panel.activeInHierarchy ? panel.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(x => x.interactable && x.gameObject.activeInHierarchy) : null;
+            if (ok != null) { LoggerInstance.Msg("first-time panel in the game: pressing " + ok.gameObject.name); ok.onClick.Invoke(); }
+        }
         switch (phase)
         {
             case 0: // main menu up? Press Play on the title screen until it is.
@@ -1272,6 +1407,15 @@ public class Recorder : MelonMod
                 // ActiveKnowledge.NoKnowledge for that mode, so ActiveKnowledgePatch can't apply.
                 if (Sc.mk && string.Equals(Sc.mode, "Clicks", StringComparison.OrdinalIgnoreCase))
                 { Done("error: knowledge: mode Clicks (CHIMPS) plays without Monkey Knowledge; use Standard"); return; }
+                if (Sc.coop_players > 1)
+                {
+                    if (Sc.coop_players > 4 || Sc.mk) { Done("error: coop takes 2-4 players, without knowledge"); return; }
+                    try { Coop.Load(); }
+                    catch (Exception e) { LoggerInstance.Error(e.ToString()); Done("error: coop: " + e.Message); return; }
+                    phase = 1;
+                    wait = 0;
+                    break;
+                }
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
@@ -1392,7 +1536,13 @@ public class Recorder : MelonMod
                 }
                 else phaseMissed = false;
                 phaseWaitSince = -1f;
-                if (Sc.cash >= 0) sim.SetCash(Sc.cash, -1);
+                if (Coop.On) { coopSplit = Coop.Each(sim); LoggerInstance.Msg($"coop cash as the game split it: {coopSplit}; the model starts with {sim.model.cash}, start round {sim.model.startRound}"); }
+                if (Sc.cash >= 0)
+                {
+                    if (!Coop.On) sim.SetCash(Sc.cash, -1);
+                    else
+                        for (int p = 0; p < Coop.Players; p++) sim.SetCash(Sc.cash, p + 1);
+                }
                 // Plenty of lives so a leak doesn't end the recording; fast forward (the
                 // simulation steps the same, just more per frame).
                 sim.MaxHealth = 1000000f;
@@ -1425,8 +1575,8 @@ public class Recorder : MelonMod
                     // (Refused and not forced: the game has no such tower; "# refused k" so the harness
                     // leaves it out too.)
                     // (A checked placement the game refused is never forced.)
-                    if (!ok && (!Sc.forcePlace || t.@checked)) HeroLevelLines.Add($"# refused {ti}");
-                    if (!ok && Sc.forcePlace && !t.@checked)
+                    if (!ok && (!Sc.forcePlace || t.@checked || Coop.On)) HeroLevelLines.Add($"# refused {ti}");
+                    if (!ok && Sc.forcePlace && !t.@checked && !Coop.On)
                     {
                         // (The harness gives a forced tower Position.z 0 and no area: "# forced k".)
                         HeroLevelLines.Add($"# forced {ti}");
@@ -1475,7 +1625,7 @@ public class Recorder : MelonMod
                         hero = tbs[j]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Hero>();
                     if (hero == null) throw new Exception("tower " + k + " is not a hero");
                     bool up;
-                    try { up = hero.UpgradeToLevel(Sc.towers[k].level, InGame.instance.bridge.GetInputId(), false, false); }
+                    try { up = hero.UpgradeToLevel(Sc.towers[k].level, Coop.Input(Sc.towers[k].owner), false, false); }
                     catch (Exception e) { LoggerInstance.Error($"hero level {k}: {e}"); HeroLevelLines.Add($"# herolevelerr {k} {e.GetType().Name}"); continue; }
                     LoggerInstance.Msg($"tower {k} hero level {Sc.towers[k].level}: {up} -> {specT[k].towerModel.name}");
                     HeroLevelLines.Add($"# herolevel {k} {Sc.towers[k].level} {specT[k].towerModel.name} xp {Recorder.F(hero.xp)}");
@@ -1514,6 +1664,21 @@ public class Recorder : MelonMod
                         n++;
                     }
                     LoggerInstance.Msg($"tower {k} camo priority on {n} suppliers");
+                }
+                // Bounty hunter: every TargetDesperado supplier that may (canTargetMarked), as OnTsmThemeAction flips them.
+                for (int k = 0; k < Sc.towers.Count; k++)
+                {
+                    if (!Sc.towers[k].marked || specT[k] == null) continue;
+                    var abs = specT[k].attackBehaviorsInDependants.list;
+                    int n = 0;
+                    for (int j = 0; j < abs.Count; j++)
+                    {
+                        var td = abs[j]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Attack.Behaviors.TargetDesperado>();
+                        if (td == null || !td.canTargetMarked) continue;
+                        td.prioritiseMarked = true;
+                        n++;
+                    }
+                    LoggerInstance.Msg($"tower {k} bounty hunter on {n} suppliers");
                 }
                 // Left hand: the tower menu's theme action, as the hand button sends it.
                 for (int k = 0; k < Sc.towers.Count; k++)
@@ -1560,6 +1725,12 @@ public class Recorder : MelonMod
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 TowerMuts.Clear();
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
+                if (Coop.On)
+                {
+                    Coop.Header(Out);
+                    Out.WriteLine($"# coop_split {coopSplit}");
+                    Out.WriteLine($"# coop_start {(Sc.cash >= 0 ? 1 : 0)} {Coop.Each(sim)}");
+                }
                 if (sim.model.goldenBloonActive) Out.WriteLine("# golden");
                 // "# double_cash <0|1> allowed <0|1>" (Simulation.WasDoubleCashUsed: DistributeCash doubled
                 // the start; GameModel.doubleCashAllowed) and "# fast_track <0|1> startRound <n> cash <c>"
@@ -1654,6 +1825,7 @@ public class Recorder : MelonMod
                 for (int k = 0; k < Sc.towers.Count; k++)
                 {
                     if (Sc.towers[k].camo) Out.WriteLine($"# camo {k}");
+                    if (Sc.towers[k].marked) Out.WriteLine($"# marked {k}");
                     if (Sc.towers[k].flip) Out.WriteLine($"# flip {k}");
                     if (Sc.towers[k].point.Count == 2) Out.WriteLine($"# point {k} {F(Sc.towers[k].point[0])} {F(Sc.towers[k].point[1])}");
                     // (Round-timed ones, and all with spec_index, go in the body when done.)
@@ -3186,7 +3358,7 @@ public class Recorder : MelonMod
                 $"gamePaused {Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused} coopPaused {Il2CppAssets.Scripts.Simulation.TimeManager.coopPaused} " +
                 $"inBetweenRounds {Il2CppAssets.Scripts.Simulation.TimeManager.inBetweenRounds} replayMult {Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier}";
             if (sim != null)
-                s += $" round {sim.GetCurrentRound()} matchJustWon {sim.matchJustWon} blockAutoPlay {sim.blockAutoPlay} freeplay {FreeplayEntered}";
+                s += $" round {sim.GetCurrentRound()} elapsed {sim.time.elapsed} simCalls {SimCalls} matchJustWon {sim.matchJustWon} blockAutoPlay {sim.blockAutoPlay} freeplay {FreeplayEntered}";
             LoggerInstance.Msg(s);
             var names = new List<string>();
             foreach (var t in UnityEngine.Object.FindObjectsOfType<RectTransform>())
@@ -4104,6 +4276,7 @@ static class SimulatePatch
         int shown = -1;
         Part("spec_round", () => shown = sim.GetCurrentRound() + 1);
         bool RoundHit(int r, string key) => r > 0 && shown >= r && Recorder.RoundDone.Add(key);
+        Part("sends", () => Coop.Sends(sim, f, RoundHit));
         for (int k = 0; k < sc.towers.Count; k++)
         {
             var ts = sc.towers[k];
@@ -4132,17 +4305,19 @@ static class SimulatePatch
                     if (tw == null) { MelonLogger.Msg($"SimRecorder upgrade spec {kk}: no tower"); return; }
                     int mi = Recorder.MainIndex(sim, tw);
                     var bridge = InGame.instance.bridge;
+                    int actor = Coop.Input(u.by >= 0 ? u.by : ts.owner);
+                    if (Coop.On && u.by >= 0 && u.by != ts.owner) Recorder.Out?.WriteLine($"# coop_try upgrade {mi} {u.path} {u.by} {f}");
                     var before = tw.towerModel.name;
                     int cid = ++Recorder.upgradeCid;
                     Il2CppSystem.Action<bool> cb = (Il2CppSystem.Action<bool>)(ok => { Recorder.UpgradeAnswers[cid] = ok; MelonLogger.Msg($"SimRecorder upgrade callback {ok}"); });
                     if (u.path == 3)
                     {
                         float cost = 0;
-                        bool can = sim.towerManager.CanUpgradeTowerParagon(tw, bridge.GetInputId(), ref cost, 0);
+                        bool can = sim.towerManager.CanUpgradeTowerParagon(tw, actor, ref cost, 0);
                         MelonLogger.Msg($"SimRecorder paragon can {can} cost {cost}");
-                        bridge.UpgradeTowerParagon(bridge.GetInputId(), tw.Id, 0, cb);
+                        bridge.UpgradeTowerParagon(actor, tw.Id, 0, cb);
                     }
-                    else bridge.UpgradeTower(bridge.GetInputId(), tw.Id, u.path, 0, cb);
+                    else bridge.UpgradeTower(actor, tw.Id, u.path, 0, cb);
                     if (!tw.IsDestroyed) Recorder.SetPoint(tw, ts, kk);
                     // (The replay forces every "# upgrade" line: one the game refused (no cash, path closed,
                     // max tier) is written "# upgrade_refused mi path f model" instead, 2026-12-23. The
@@ -4160,9 +4335,17 @@ static class SimulatePatch
                     int mi = Recorder.MainIndex(sim, tw);
                     var bridge = InGame.instance.bridge;
                     var name = tw.towerModel.name;
-                    double before = sim.GetCash(-1);
-                    bridge.SellTower(bridge.GetInputId(), tw.Id);
-                    MelonLogger.Msg($"SimRecorder sold spec {kk} (tower {mi}) {name} at frame {f}: cash {before} -> {sim.GetCash(-1)}");
+                    double before = Coop.Total(sim);
+                    if (Coop.On && ts.sell_by >= 0 && ts.sell_by != ts.owner)
+                    {
+                        // (Someone else's tower: what the game answers is read two frames on.)
+                        bridge.SellTower(Coop.Input(ts.sell_by), tw.Id);
+                        Recorder.Out?.WriteLine($"# coop_try sell {mi} {ts.sell_by} {f}");
+                        Recorder.Later.Add((f + 2, () => Recorder.Out?.WriteLine($"# coop_result sell {mi} {ts.sell_by} {f} {(tw.IsDestroyed ? 1 : 0)}")));
+                        return;
+                    }
+                    bridge.SellTower(Coop.Input(ts.owner), tw.Id);
+                    MelonLogger.Msg($"SimRecorder sold spec {kk} (tower {mi}) {name} at frame {f}: cash {before} -> {Coop.Total(sim)}");
                     Recorder.Out?.WriteLine($"# sell {mi} {f}");
                     Recorder.Out?.WriteLine($"# sold {mi} {name} {f} {tw.IsDestroyed}");
                 });
@@ -4177,7 +4360,8 @@ static class SimulatePatch
                     if (tw == null) { MelonLogger.Msg($"SimRecorder ability spec {kk}: no tower"); return; }
                     int mi = Recorder.MainIndex(sim, tw);
                     var bridge = InGame.instance.bridge;
-                    var alts = bridge.GetAllAbilities(bridge.GetInputId(), true);
+                    int actor = Coop.Input(a.by >= 0 ? a.by : ts.owner);
+                    var alts = bridge.GetAllAbilities(actor, true);
                     int seen = 0;
                     for (int q = 0; q < alts.Count; q++)
                     {
@@ -4222,7 +4406,7 @@ static class SimulatePatch
                             }
                             int uses = ab.activationsThisGame;
                             float cd = ab.CooldownRemaining;
-                            bridge.ApplyAbilityCustomInputData(bridge.GetInputId(), tw.Id, ab.Id, data);
+                            bridge.ApplyAbilityCustomInputData(actor, tw.Id, ab.Id, data);
                             // (ActivateAbility is queued: the result is read a frame later.)
                             Recorder.Out?.WriteLine($"# tabilityat {mi} {mname.Replace(' ', '_')} {f} {ti} {Recorder.F(px)} {Recorder.F(py)} -");
                             int towerId = tw.Id.Id;
@@ -4245,10 +4429,10 @@ static class SimulatePatch
                                 arr[q2] = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(x, y);
                                 txt.Add($"{Recorder.F(x)},{Recorder.F(y)}");
                             }
-                            bridge.ApplyTargetTypeData(bridge.GetInputId(), tw.Id, tw.TargetType, arr);
+                            bridge.ApplyTargetTypeData(actor, tw.Id, tw.TargetType, arr);
                             var pd = new Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.CustomInputData();
                             pd.vector2ValueArr = arr;
-                            bridge.SetAbilityCustomInputData(bridge.GetInputId(), tw.Id, ab.Id, pd);
+                            bridge.SetAbilityCustomInputData(actor, tw.Id, ab.Id, pd);
                             Recorder.Out?.WriteLine($"# tabilitypoints {mi} {mname.Replace(' ', '_')} {f} {string.Join(";", txt)}");
                         }
                         bool ok = true;
@@ -4277,6 +4461,7 @@ static class SimulatePatch
     // the frame's F line, so it belongs to the frame that F line opens).
     static void Prefix(Simulation __instance)
     {
+        Recorder.SimCalls++;
         var w = Recorder.Out;
         if (w == null || Recorder.Sc == null || Recorder.Recorded >= Recorder.Sc.frames) return;
         try { SimCursorBlock.Apply(__instance, Recorder.Recorded + 1); } catch (Exception) { }
@@ -4500,6 +4685,59 @@ static class SimulatePatch
                         Recorder.Out?.WriteLine($"# merged {kk} {mm.into} {mm.slot} {Recorder.Recorded} {ok}");
                     });
                 }
+        // Tower-menu changes (SetSpec): the mode as SetTargetType, the button as its theme action.
+        for (int k = 0; k < Recorder.Sc.towers.Count; k++)
+            foreach (var st in Recorder.Sc.towers[k].sets)
+                if (st.frame == Recorder.Recorded)
+                {
+                    int kk = k;
+                    var ss = st;
+                    Part("set", () =>
+                    {
+                        var tw = Recorder.SpecTower(__instance, kk);
+                        if (!string.IsNullOrEmpty(ss.target))
+                        {
+                            Il2CppAssets.Scripts.Models.Towers.TargetType tt = null;
+                            var tts = tw?.towerModel.targetTypes;
+                            for (int j = 0; tts != null && j < tts.Length; j++)
+                                if (tts[j].id == ss.target) tt = tts[j];
+                            if (tt != null) tw.SetTargetType(tt);
+                            Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} target {ss.target} {tt != null}");
+                        }
+                        if (ss.marked)
+                        {
+                            tw?.OnTsmThemeAction("SetBountyHunterToggleOn", null);
+                            Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} marked 1 {tw != null}");
+                        }
+                        if (!string.IsNullOrEmpty(ss.press))
+                        {
+                            if (tw != null)
+                            {
+                                var bridge = InGame.instance.bridge;
+                                var info = new Il2CppAssets.Scripts.Models.TowerSelectionMenuTheme.TSMInfoModel();
+                                info.int1 = bridge.GetInputId();
+                                bridge.PerformTsmThemeAction(info.int1, tw.Id, ss.press, info);
+                            }
+                            Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} press {ss.press} {tw != null}");
+                        }
+                        if (ss.patrol.Count == 2)
+                        {
+                            var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Il2CppAssets.Scripts.Simulation.SMath.Vector2>(2);
+                            var txt = new List<string>();
+                            for (int q = 0; q < 2; q++)
+                            {
+                                arr[q] = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(ss.patrol[q][0], ss.patrol[q][1]);
+                                txt.Add($"{Recorder.F(ss.patrol[q][0])},{Recorder.F(ss.patrol[q][1])}");
+                            }
+                            if (tw != null)
+                            {
+                                var bridge = InGame.instance.bridge;
+                                bridge.ApplyTargetTypeData(bridge.GetInputId(), tw.Id, tw.TargetType, arr);
+                            }
+                            Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} patrol {string.Join(";", txt)} {tw != null}");
+                        }
+                    });
+                }
         // Sells: the sell button's UnityToSimulation.SellTower (@0x181591b80 -> SellTower_Impl).
         for (int k = 0; k < Recorder.Sc.towers.Count; k++)
             if (Recorder.Sc.towers[k].sell_frame == Recorder.Recorded && !Recorder.Sc.spec_index)
@@ -4530,10 +4768,12 @@ static class SimulatePatch
         Part("time", () => t = sim.time.elapsed);
         Part("roundTime", () => rt = sim.roundTime.elapsed);
         Part("round", () => round = sim.GetCurrentRound());
-        Part("cash", () => cash = sim.GetCash(-1));
+        Part("cash", () => cash = Coop.Total(sim));
         // (Lives last: older readers take fields 1-4 only.)
         Part("lives", () => lives = sim.Health);
         w.WriteLine($"F {t} {rt} {round} {cash} {lives}");
+        // Co-op: each player's own cash, after the frame's line.
+        if (Coop.On) Part("coop_cash", () => w.WriteLine("C " + Coop.Each(sim)));
         // Read-only: map areas whose state changed since the last frame: "AA index name active
         // blocker height firstpoint" (area count changes too: map logic / scripts toggling areas).
         Part("areas", () =>

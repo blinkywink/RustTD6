@@ -91,7 +91,8 @@ def font_json(t, tex, fallbacks):
     fi = t["m_FaceInfo"]
     return {"family": fi["m_FamilyName"], "point_size": fi["m_PointSize"], "line_height": fi["m_LineHeight"],
             "ascent": fi["m_AscentLine"], "descent": fi["m_DescentLine"], "padding": t["m_AtlasPadding"],
-            "atlas": [aw, ah], "glyphs": glyphs, "fallbacks": fallbacks}
+            "atlas": [aw, ah], "glyphs": glyphs, "fallbacks": fallbacks,
+            "spacing": t.get("normalSpacingOffset", 0.0)}
 
 
 # Fonts: every TMP_FontAsset in the bundle, by path id, then named by folder.

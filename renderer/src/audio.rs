@@ -1,11 +1,7 @@
 //! Sound effects and music from local_extracted/audio (tools/assets/export_audio.py).
 //!
-//! - PopEffectModel groups: a pop sound in group G starts only if fewer than `limit` of G are
-//!   playing and the last one started at least `frames` (fast forward: `frames_ff`) display
-//!   frames ago (HYPOTHESIS P-SOUNDGROUP: frames at 60 per second of real time).
-//! - STAND-IN P-SFXLIMIT: other clips are limited per family (name without trailing digits:
-//!   "Explosion01".."05") to 3 playing and one start per 3 frames, and to 24 sounds overall.
-//!   The game's own limiter (CreateSoundOn*.limiter, AudioFactory) isn't reversed.
+//! - Which sounds start, how far apart: game/sounds.rs. Here the groups (AudioFactory, VERIFIED-DECOMP 58.2 ExecuteTask @0x181897e00,
+//!   FindFreeSource @0x181882250): in a full one the sound that has played longest stops for the new one; 200 sounds in all.
 //! - Music: the menus play the title theme (AudioJukeBox.GetTitleTheme). A game plays the
 //!   jukebox playlist (savedPlayList) when the Settings jukebox tick (useJukeBox) is on and it
 //!   has tracks, else its map's MapDetails.mapMusic as a one-track list, looping
@@ -114,9 +110,7 @@ mod vorbis_tests {
     }
 }
 
-pub const FAMILY_LIMIT: usize = 3;
-const FAMILY_GAP: f64 = 3.0 / 60.0;
-pub const TOTAL_LIMIT: usize = 24;
+pub const TOTAL_LIMIT: usize = 200;
 
 /// Clip and its length in seconds.
 struct Clip {
@@ -137,8 +131,8 @@ pub struct Audio {
     prepared_music: Option<(String,Prepared)>,
     failed_music: std::collections::HashSet<String>,
     clips: HashMap<String, Option<Clip>>,
-    /// End times of playing sounds per group / family, and the last start.
-    playing: HashMap<String, (Vec<f64>, f64)>,
+    /// The sounds playing by group, the oldest first: when each ends, and its handle.
+    playing: HashMap<u64, Vec<(f64, quad_snd::Playback)>>,
     all: Vec<f64>,
     music: Option<(usize, Clip, f64)>,
     playlist: Vec<(String, String)>,
@@ -177,7 +171,7 @@ pub struct Audio {
 // equivalent guard so prepared PCM can enter the mixer without decoding again.
 struct Sound { native:quad_snd::Sound, context:Rc<AudioContext> }
 impl Drop for Sound {fn drop(&mut self){self.native.delete(&self.context);}}
-fn play_sound(sound:&Sound,params:PlaySoundParams){sound.native.play(&sound.context,params);}
+fn play_sound(sound:&Sound,params:PlaySoundParams)->quad_snd::Playback{sound.native.play(&sound.context,params)}
 fn stop_sound(sound:&Sound){sound.native.stop(&sound.context);}
 fn set_sound_volume(sound:&Sound,volume:f32){sound.native.set_volume(&sound.context,volume);}
 
@@ -299,8 +293,28 @@ static MAP_SOUNDS: std::sync::OnceLock<std::collections::HashMap<String, Vec<(St
 /// Queues a sold removeable's sounds (PlayInteractableAudio: each clip `delay` s after the sale, at
 /// the SFX volume).
 pub fn queue_removeable_sold(map_key: &str, removeable: i64) {
-    let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(&format!("{map_key}/{removeable}"))) else { return };
+    queue_map_sounds(&format!("{map_key}/{removeable}"));
+}
+
+/// ... and as a removal over some rounds begins (Three Mines Around's ore).
+pub fn queue_removeable_started(map_key: &str, removeable: i64) {
+    queue_map_sounds(&format!("{map_key}/{removeable}/start"));
+}
+
+fn queue_map_sounds(id: &str) {
+    let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(id)) else { return };
     for (clip, delay) in list { queue_ui_sound(clip, 1.0, *delay); }
+}
+
+/// A tapped prop's or an event's sounds: "<map key>/<id>", one at random of its "/any" list with `any`, their delays
+/// divided by `faster` (PlayInteractableAudio.PlayAudioTrack: fast-forward's speed / 2, VERIFIED-DECOMP 58.2 @0x1805257c0).
+pub fn queue_map_played(map_key: &str, id: &str, any: bool, faster: f32) {
+    let key = format!("{map_key}/{id}{}", if any { "/any" } else { "" });
+    let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(&key)) else { return };
+    let one = if any { macroquad::rand::gen_range(0, list.len().max(1) as i32) as usize } else { 0 };
+    for (clip, delay) in list.iter().skip(one).take(if any { 1 } else { list.len() }) {
+        queue_ui_sound(clip, 1.0, if any { *delay } else { delay / faster });
+    }
 }
 
 impl Audio {
@@ -371,10 +385,10 @@ impl Audio {
         prepared.map(|p|self.install(p))
     }
 
-    /// Plays the queued sounds. `now`: seconds of real time; `fast`: fast forward is on.
-    pub fn play(&mut self, sfx: &mut Vec<Sfx>, now: f64, fast: bool) {
+    /// Plays the queued sounds. `now`: seconds of real time.
+    pub fn play(&mut self, sfx: &mut Vec<Sfx>, now: f64) {
         self.pump();
-        if self.sfx_volume>0.0{for s in sfx.iter(){self.request(&s.name,false);}}
+        if self.sfx_volume>0.0{for s in sfx.iter().filter(|s|!s.name.is_empty()){self.request(&s.name,false);}}
         self.all.retain(|&e| e > now);
         // (Sounds with a delay wait here; the due ones join this frame's.)
         for s in std::mem::take(&mut self.later) {
@@ -385,29 +399,33 @@ impl Audio {
                 if self.later.len() < TOTAL_LIMIT { self.later.push((now + s.delay as f64, s)); }
                 continue;
             }
-            let voice = s.group.as_ref().is_some_and(|g| g.0.starts_with("Hero"));
-            let volume = if voice { self.voice_volume } else { self.sfx_volume };
-            if volume <= 0.0 || self.all.len() >= TOTAL_LIMIT {
+            if s.name.is_empty() {
+                // (Stops its group: `Game::stop_group`.)
+                for (end, sound) in self.playing.remove(&s.group).into_iter().flatten().filter(|x| x.0 > now) {
+                    sound.stop(&self.context);
+                    if let Some(i) = self.all.iter().position(|&e| e == end) { self.all.swap_remove(i); }
+                }
                 continue;
             }
-            let (key, limit, gap) = match &s.group {
-                Some((g, limit, f, ff)) => (g.clone(), *limit as usize, *(if fast { ff } else { f }) as f64 / 60.0),
-                None => (s.name.trim_end_matches(|c: char| c.is_ascii_digit()).to_string(), FAMILY_LIMIT, FAMILY_GAP),
-            };
-            let slot = self.playing.entry(key.clone()).or_insert((Vec::new(), f64::MIN));
-            slot.0.retain(|&e| e > now);
-            if slot.0.len() >= limit.max(1) || now - slot.1 < gap {
+            let volume = s.volume * if s.voice { self.voice_volume } else { self.sfx_volume };
+            if volume <= 0.0 {
                 continue;
             }
             if !self.clips.contains_key(&s.name){
                 let clip=self.load_effect(&s.name);self.clips.insert(s.name.clone(),clip);
             }
             let Some(clip)=self.clips.get(&s.name).and_then(|c|c.as_ref()) else{continue};
-            play_sound(&clip.sound, PlaySoundParams { looped: false, volume: volume * gain() });
+            let group = self.playing.entry(s.group).or_default();
+            group.retain(|x| x.0 > now);
+            while s.limit > 0 && group.len() >= s.limit as usize {
+                let (end, sound) = group.remove(0);
+                sound.stop(&self.context);
+                if let Some(i) = self.all.iter().position(|&e| e == end) { self.all.swap_remove(i); }
+            }
+            if self.all.len() >= TOTAL_LIMIT { continue; }
+            let sound = play_sound(&clip.sound, PlaySoundParams { looped: false, volume: volume * gain() });
             let end = now + clip.secs.max(0.05);
-            let slot=self.playing.get_mut(&key).unwrap();
-            slot.0.push(end);
-            slot.1 = now;
+            group.push((end, sound));
             self.all.push(end);
         }
     }

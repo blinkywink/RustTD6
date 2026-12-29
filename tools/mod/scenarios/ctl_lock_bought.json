@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 40, "frames": 1800, "cash": 10000000, "quit": true, "name": "ctl_lock_bought", "towers": [{"id": "HeliPilot-004", "x": -112.815414, "y": -30.9, "sets": [{"frame": 600, "target": "LockInPlace"}]}, {"id": "HeliPilot-003", "x": -2.0, "y": 0.2, "sets": [{"frame": 600, "target": "LockInPlace"}]}]}

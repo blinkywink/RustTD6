@@ -49,6 +49,7 @@ for c in t["m_CharacterTable"]:
                               m["m_HorizontalBearingX"], m["m_HorizontalBearingY"], m["m_HorizontalAdvance"]]
 fi = t["m_FaceInfo"]
 json.dump({"family": FAMILY, "point_size": fi["m_PointSize"], "line_height": fi["m_LineHeight"],
-           "ascent": fi["m_AscentLine"], "descent": fi["m_DescentLine"], "padding": t["m_AtlasPadding"], "atlas": [aw, ah], "glyphs": glyphs},
+           "ascent": fi["m_AscentLine"], "descent": fi["m_DescentLine"], "padding": t["m_AtlasPadding"], "atlas": [aw, ah], "glyphs": glyphs,
+           "spacing": t.get("normalSpacingOffset", 0.0)},
           open(os.path.join(OUT, "font.json"), "w"))
 print(NAME, FAMILY, len(glyphs), "glyphs, atlas", aw, ah, "padding", t["m_AtlasPadding"], "mode", img.mode)

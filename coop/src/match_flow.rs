@@ -6,6 +6,9 @@ use std::collections::VecDeque;
 pub const STEPS_PER_FRAME:u8=6;
 pub const IN_FLIGHT:usize=16;
 pub(crate) const INPUTS_PER_PLAYER:usize=32;
+/// And the most bytes one player's inputs take in a frame, but for a single one (the largest, a mod's messages
+/// and keys, is under 15 KB): a frame of all four fits one message (MAX_FRAME) with room to spare.
+const INPUT_BYTES:usize=8*1024;
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum Action{
@@ -84,6 +87,10 @@ pub enum Action{
     /// After a win everyone here has pressed Freeplay: it doesn't wait for player `slot`, who is disconnected.
     /// (The host sees who is: one that names a player still here goes in the frame naming its sender, which does nothing.)
     FreeplayWithout{slot:u8},
+    /// Player `slot` became disconnected, or is back: their autoplay switch counts only while they are
+    /// connected. (The host sees who is: one that says otherwise goes in the frame naming its sender,
+    /// which does nothing.)
+    Away{slot:u8,away:bool},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -103,6 +110,16 @@ pub enum TowerChange{
     TechManual(bool),
     /// Rosalia's weapon switch (SwapProjectile.OnTsmThemeAction): grenades (true) or the laser.
     SwapWeapon(bool),
+    /// Rosalia's PursuitOn / PursuitOff (RosaliaMovement.OnTsmThemeAction).
+    Pursuit(bool),
+    /// Rosalia jumps to `at` (DeployInput, RosaliaMovement.ApplyCustomInputData).
+    Jump{at:[f32;2]},
+    /// Sniper 0-4-0+: Supply Drop / Ammo Swap (ToggeableAbilityBehavior.OnTsmThemeAction).
+    ToggleAbility,
+    /// The Recharge button (Super Monkey Beacon, Monkey Boost Pro, Energising Totem).
+    Recharge,
+    /// Desperado's bounty hunter toggle (TargetDesperado.OnTsmThemeAction).
+    MarkedPriority(bool),
 }
 /// A mod script's ID as the runtime names it (`<mod id>:<script name>`).
 fn script_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))}
@@ -116,6 +133,7 @@ impl Action{
             Self::Upgrade{path,..}=>*path<3,Self::Target{mode,..}|Self::Tower{change:TowerChange::LeftTarget(mode),..}=>*mode<32,
             Self::Point{at,..}|Self::Pointer{at}|Self::Collect{at}=>point(at),
             Self::Tower{change:TowerChange::MovePet{slot,at},..}=>*slot<2&&point(at),
+            Self::Tower{change:TowerChange::Jump{at},..}=>point(at),
             Self::Tower{change:TowerChange::Merge{slot,..},..}=>*slot<8,
             Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
             Self::AbilityLine{index,from,to,..}=>*index<256&&point(from)&&point(to),
@@ -130,7 +148,7 @@ impl Action{
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
                 &&ModMessage::batch_valid(messages),
-            Self::Remove{slot}|Self::FreeplayWithout{slot}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
+            Self::Remove{slot}|Self::FreeplayWithout{slot}|Self::Away{slot,..}=>*slot<MAX_PLAYERS as u8,Self::Spell{spell,..}=>*spell<16,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
@@ -351,14 +369,19 @@ impl Flow{
     /// its per-player cap).
     fn release(&mut self,slot:u8)->Result<(),String>{
         let s=slot as usize;
+        let size=|a:&Action|serde_json::to_vec(a).map_or(0,|v|v.len());
         while self.pending.iter().filter(|i|i.slot==slot).count()<INPUTS_PER_PLAYER{
             let sequence=self.sequences[s]+1;
+            // (A frame too long for a message broke every guest's connection, again each time they came back.)
+            let taken:usize=self.pending.iter().filter(|i|i.slot==slot).map(|i|size(&i.action)).sum();
+            if taken>0&&self.held[s].get(&sequence).is_some_and(|a|taken+size(a)>INPUT_BYTES){break;}
             let Some(action)=self.held[s].remove(&sequence) else{break};
             // Only a disconnected player can be removed, by someone else. A Remove that can't
             // (they came back meanwhile) still goes in the frame, where the simulation ignores it:
             // dropping it would leave a gap in this player's sequence, stopping all their inputs.
             let removed=match action{Action::Remove{slot:t} if t!=slot&&self.is_away(t)&&!self.slots_left(t)=>Some(t),_=>None};
             let action=match action{Action::FreeplayWithout{slot:t} if !self.is_away(t)=>Action::FreeplayWithout{slot},a=>a};
+            let action=match action{Action::Away{slot:t,away} if t<MAX_PLAYERS as u8&&away!=(self.is_away(t)||self.catching_up(t))=>Action::Away{slot,away:false},a=>a};
             self.sequences[s]=sequence;self.pending.push(Input{slot,sequence,action});
             if let Some(t)=removed{self.drop_player(t)?;}
         }
@@ -562,6 +585,8 @@ impl Flow{
     fn check_digests(&mut self,frame:u64,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
         let Some(host)=acks[self.host as usize] else{return};
         for (s,d) in acks.iter().enumerate(){
+            // (Not one who has left, or whose connection went since: back again, it acknowledges anew, and that is checked.)
+            if self.left[s]||self.away[s]{continue;}
             if d.is_some_and(|d|d!=host)&&!self.diverged.iter().any(|x|x.slot==s as u8){self.diverged.push(Desync{slot:s as u8,frame});}
         }
     }
@@ -756,6 +781,14 @@ name"));
         g.drop_player(0).unwrap();
         assert_eq!(g.advance().unwrap().unwrap().actions,vec![Input{slot:0,sequence:2,action:Action::Leave}]);
     }
+    #[test]fn a_player_is_only_named_disconnected_when_the_host_sees_them_so(){
+        let mut f=running();
+        f.input(0,1,Action::Away{slot:1,away:true}).unwrap();
+        f.set_away(1).unwrap();
+        f.input(0,2,Action::Away{slot:1,away:true}).unwrap();
+        let sent:Vec<_>=f.advance().unwrap().unwrap().actions.into_iter().map(|i|i.action).collect();
+        assert_eq!(sent,vec![Action::Away{slot:0,away:false},Action::Away{slot:1,away:true}]);
+    }
     #[test]fn freeplay_goes_without_a_disconnected_player_only(){
         let mut f=running();
         f.input(0,1,Action::FreeplayWithout{slot:1}).unwrap();
@@ -783,7 +816,40 @@ name"));
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}
     #[test]fn loading_barrier_and_initial_digest(){let mut f=Flow::default();let mut r=room();r.players[1].ready=false;assert!(f.begin(&r).is_err());r.players[1].ready=true;f.begin(&r).unwrap();assert!(f.advance().is_err());f.loaded(0,[1;32]).unwrap();assert!(f.loaded(1,[2;32]).is_err());assert!(!f.running);assert!(f.loaded(1,[1;32]).unwrap());}
     #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();f.input(1,1,Action::StartRound).unwrap();assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
+    /// A guest's wrong digests come before the host's own, and its connection goes meanwhile: it was taken out
+    /// of the match, and once more for the next frame, which ended the host's match.
+    #[test]fn a_player_whose_connection_went_is_not_taken_out_for_what_it_acknowledged_before(){
+        let mut f=running();for n in 1..=3{f.advance().unwrap().unwrap();f.ack(1,n,[2;32]).unwrap();}
+        f.set_away(1).unwrap();
+        for n in 1..=3{f.ack(0,n,[1;32]).unwrap();}
+        assert!(f.take_diverged().is_empty());
+        // Back and still wrong: found then.
+        f.rejoining(1);f.ack(1,3,[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:3}]);
+    }
     #[test]fn slow_peer_bounds_memory_and_duplicate_acks_are_refused(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());assert!(f.take_diverged().is_empty());}
+    /// Four players with all a mod may send, many times over: every frame fits a message, and every input goes in.
+    #[test]fn frames_full_of_long_inputs_fit_a_message(){
+        let mut s=State::new(Settings::default(),"Host").unwrap();for i in 1..4{s.join(&format!("Guest {i}")).unwrap();}
+        for i in 0..4{s.ready(i,true).unwrap();}
+        let mut f=Flow::default();f.begin(&s.room).unwrap();for i in 0..4{f.loaded(i,[7;32]).unwrap();}
+        let spot=Spot{at:[-1234.567,1234.567],screen:[12345.678,12345.678],over_map:true};
+        let mut events=vec![InputEvent::Key{code:200,action:1,mods:15};InputEvent::MAX_KEYS];
+        events.extend(vec![InputEvent::Button{button:2,action:1,mods:15,spot};InputEvent::MAX_BUTTONS]);
+        events.extend([InputEvent::Move{spot,delta:[-12345.678;2]},InputEvent::Wheel{x:-1234.567,y:-1234.567,mods:15,spot}]);
+        let message=ModMessage{to:"m".repeat(160),bytes:vec![0xa5;ModMessage::MAX_BYTES]};
+        let largest=Action::ModInput{events,dropped:u16::MAX,look:Some([-123.456,-78.901]),messages:vec![message;ModMessage::MAX_BATCH]};
+        assert!(largest.valid());
+        for slot in 0..4{for n in 1..=20{f.input(slot,n,if n%3==0{Action::StartRound}else{largest.clone()}).unwrap();}}
+        let mut seen=[0;4];
+        while seen!=[20;4]{
+            let frame=f.advance().unwrap().unwrap();
+            for i in &frame.actions{seen[i.slot as usize]+=1;assert_eq!(i.sequence,seen[i.slot as usize]);}
+            assert!(!frame.actions.is_empty());
+            for slot in 0..4{f.ack(slot,frame.number,[1;32]).unwrap();}
+            let long=crate::transport::encode(&Wire::Frame(frame)).unwrap();assert!(long.len()<MAX_FRAME*19/20,"{}",long.len());
+        }
+    }
     #[test]fn a_guest_whose_digest_differs_from_the_hosts_is_marked_whoever_acks_first(){
         // Host first: the guest's different digest marks the guest.
         let mut f=running();f.advance().unwrap().unwrap();

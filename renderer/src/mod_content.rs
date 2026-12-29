@@ -35,6 +35,9 @@ pub enum Edit {
     RoundSet {id:String,base:String},
     /// Strict JSON-pointer replacement. Includes weapon/projectile/upgrade/round data.
     Set {path:String,value:Value},
+    /// Raises a limit: `field` to at least `to` in every object of `tower`'s states that has `has`
+    /// (left out: `field` itself), however deep. Needs api_version 3.
+    Raise {tower:String,field:String,#[serde(default,skip_serializing_if="Option::is_none")] has:Option<String>,to:super::rules::Num},
     Copy {from:String,path:String},
     Insert {path:String,index:usize,value:Value},
     Remove {path:String,index:usize},
@@ -57,6 +60,20 @@ pub enum Edit {
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+}
+/// The `raise` edit under `v`: `field` to at least `to` wherever `has` is (whole numbers stay whole).
+fn raise(v:&mut Value,field:&str,has:&str,to:f64){
+    match v {
+        Value::Array(list)=>list.iter_mut().for_each(|x|raise(x,field,has,to)),
+        Value::Object(map)=>{
+            map.values_mut().for_each(|x|raise(x,field,has,to));
+            if map.contains_key(has)&&map.get(field).is_none_or(|x|x.as_f64().is_some_and(|x|x<to)){
+                let whole=to.fract()==0.0&&!map.get(field).is_some_and(Value::is_f64);
+                map.insert(field.to_owned(),if whole{json!(to as i64)}else{json!(to)});
+            }
+        },
+        _=>{},
+    }
 }
 /// Whether tier state `key` includes upgrade (`path`, `tier`): a hero's `<level>00` at or above the
 /// level; a tower's three-digit key with `path` at or above the tier.
@@ -190,6 +207,10 @@ impl Edit {
             Self::Copy{from,path}=>{
                 Self::Set{path:from.clone(),value:Value::Null}.validate()?;
                 Self::Set{path:path.clone(),value:Value::Null}.validate()?;
+            },
+            Self::Raise{tower,field,has,to}=>{
+                if !identifier(tower)||!identifier(field)||has.as_ref().is_some_and(|h|!identifier(h)){return Err("Invalid raise edit".into());}
+                if let super::rules::Num::Value(v)=to&&!(v.is_finite()&&(0.0..=1e9).contains(v)){return Err(format!("raise: a number is 0 to 1000000000 (found {v})"));}
             },
             Self::Set{path,..}=>{
                 let root=path.split('/').nth(1).unwrap_or("");
@@ -419,6 +440,10 @@ impl Edit {
             Self::Copy{from,path}=>{
                 let value=game.pointer(from).ok_or_else(||format!("Copy source does not exist: {from}"))?.clone();
                 *game.pointer_mut(path).ok_or_else(||format!("Copy target does not exist: {path}"))?=value;
+            },
+            Self::Raise{tower,field,has,to}=>{
+                let states=game.pointer_mut(&format!("/tower_tiers/{tower}/tiers")).ok_or_else(||format!("Unknown tower {tower}"))?;
+                raise(states,field,has.as_deref().unwrap_or(field),to.value()?);
             },
             Self::Set{path,value}=>{
                 if let Some(target)=game.pointer_mut(path) {
@@ -1073,4 +1098,17 @@ mod tests{
         assert!(unplaced.is_empty(),"{} towers can't be placed:\n{}",unplaced.len(),unplaced.join("\n"));
     }
 
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::*;
+    #[test]
+    fn raise_lifts_a_limit_in_every_state_and_keeps_higher_ones(){
+        let mut game=json!({"tower_tiers":{"T":{"tiers":{"000":{"a":[{"max_stacks":10,"mark":1},{"mark":1}]},"100":{"a":[{"max_stacks":500,"mark":1}]}}}}});
+        let edit:Edit=serde_json::from_value(json!({"op":"raise","tower":"T","field":"max_stacks","has":"mark","to":100})).unwrap();
+        edit.apply(&mut game).unwrap();
+        assert_eq!(game["tower_tiers"]["T"]["tiers"]["000"]["a"],json!([{"max_stacks":100,"mark":1},{"mark":1,"max_stacks":100}]));
+        assert_eq!(game["tower_tiers"]["T"]["tiers"]["100"]["a"][0]["max_stacks"],500);
+    }
 }

@@ -100,8 +100,7 @@ are explained on <a href="/docs/manifest/#settings">Manifest &amp; folders</a> a
 
 <h2 id="templates">Projectile templates</h2>
 <div class="code-wrap"><pre class="code" data-lang="python"><code>bomb = mod.projectile(<span class="tok-s">&quot;big-bomb&quot;</span>, base_tower=<span class="tok-s">&quot;BombShooter&quot;</span>, damage=<span class="tok-n">10</span>)
-big = mod.tower(<span class="tok-s">&quot;big-dart&quot;</span>, base=<span class="tok-s">&quot;DartMonkey&quot;</span>)
-big.projectile(bomb, pierce=<span class="tok-n">30</span>)</code></pre></div>
+dart.projectile(bomb, pierce=<span class="tok-n">30</span>)</code></pre></div>
 <p>A template copies the complete native projectile, including its behaviour models, then applies your overrides.
 Projectiles are compiled native data attached to weapons; they aren't Python objects or callbacks during play.</p>
 
