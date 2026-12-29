@@ -6,6 +6,9 @@ use std::collections::VecDeque;
 pub const STEPS_PER_FRAME:u8=6;
 pub const IN_FLIGHT:usize=16;
 pub(crate) const INPUTS_PER_PLAYER:usize=32;
+/// And the most bytes one player's inputs take in a frame, but for a single one (the largest, a mod's messages
+/// and keys, is under 15 KB): a frame of all four fits one message (MAX_FRAME) with room to spare.
+const INPUT_BYTES:usize=8*1024;
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum Action{
@@ -351,8 +354,12 @@ impl Flow{
     /// its per-player cap).
     fn release(&mut self,slot:u8)->Result<(),String>{
         let s=slot as usize;
+        let size=|a:&Action|serde_json::to_vec(a).map_or(0,|v|v.len());
         while self.pending.iter().filter(|i|i.slot==slot).count()<INPUTS_PER_PLAYER{
             let sequence=self.sequences[s]+1;
+            // (A frame too long for a message broke every guest's connection, again each time they came back.)
+            let taken:usize=self.pending.iter().filter(|i|i.slot==slot).map(|i|size(&i.action)).sum();
+            if taken>0&&self.held[s].get(&sequence).is_some_and(|a|taken+size(a)>INPUT_BYTES){break;}
             let Some(action)=self.held[s].remove(&sequence) else{break};
             // Only a disconnected player can be removed, by someone else. A Remove that can't
             // (they came back meanwhile) still goes in the frame, where the simulation ignores it:
@@ -562,6 +569,8 @@ impl Flow{
     fn check_digests(&mut self,frame:u64,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
         let Some(host)=acks[self.host as usize] else{return};
         for (s,d) in acks.iter().enumerate(){
+            // (Not one who has left, or whose connection went since: back again, it acknowledges anew, and that is checked.)
+            if self.left[s]||self.away[s]{continue;}
             if d.is_some_and(|d|d!=host)&&!self.diverged.iter().any(|x|x.slot==s as u8){self.diverged.push(Desync{slot:s as u8,frame});}
         }
     }
@@ -783,7 +792,40 @@ name"));
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}
     #[test]fn loading_barrier_and_initial_digest(){let mut f=Flow::default();let mut r=room();r.players[1].ready=false;assert!(f.begin(&r).is_err());r.players[1].ready=true;f.begin(&r).unwrap();assert!(f.advance().is_err());f.loaded(0,[1;32]).unwrap();assert!(f.loaded(1,[2;32]).is_err());assert!(!f.running);assert!(f.loaded(1,[1;32]).unwrap());}
     #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();f.input(1,1,Action::StartRound).unwrap();assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
+    /// A guest's wrong digests come before the host's own, and its connection goes meanwhile: it was taken out
+    /// of the match, and once more for the next frame, which ended the host's match.
+    #[test]fn a_player_whose_connection_went_is_not_taken_out_for_what_it_acknowledged_before(){
+        let mut f=running();for n in 1..=3{f.advance().unwrap().unwrap();f.ack(1,n,[2;32]).unwrap();}
+        f.set_away(1).unwrap();
+        for n in 1..=3{f.ack(0,n,[1;32]).unwrap();}
+        assert!(f.take_diverged().is_empty());
+        // Back and still wrong: found then.
+        f.rejoining(1);f.ack(1,3,[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:3}]);
+    }
     #[test]fn slow_peer_bounds_memory_and_duplicate_acks_are_refused(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());assert!(f.take_diverged().is_empty());}
+    /// Four players with all a mod may send, many times over: every frame fits a message, and every input goes in.
+    #[test]fn frames_full_of_long_inputs_fit_a_message(){
+        let mut s=State::new(Settings::default(),"Host").unwrap();for i in 1..4{s.join(&format!("Guest {i}")).unwrap();}
+        for i in 0..4{s.ready(i,true).unwrap();}
+        let mut f=Flow::default();f.begin(&s.room).unwrap();for i in 0..4{f.loaded(i,[7;32]).unwrap();}
+        let spot=Spot{at:[-1234.567,1234.567],screen:[12345.678,12345.678],over_map:true};
+        let mut events=vec![InputEvent::Key{code:200,action:1,mods:15};InputEvent::MAX_KEYS];
+        events.extend(vec![InputEvent::Button{button:2,action:1,mods:15,spot};InputEvent::MAX_BUTTONS]);
+        events.extend([InputEvent::Move{spot,delta:[-12345.678;2]},InputEvent::Wheel{x:-1234.567,y:-1234.567,mods:15,spot}]);
+        let message=ModMessage{to:"m".repeat(160),bytes:vec![0xa5;ModMessage::MAX_BYTES]};
+        let largest=Action::ModInput{events,dropped:u16::MAX,look:Some([-123.456,-78.901]),messages:vec![message;ModMessage::MAX_BATCH]};
+        assert!(largest.valid());
+        for slot in 0..4{for n in 1..=20{f.input(slot,n,if n%3==0{Action::StartRound}else{largest.clone()}).unwrap();}}
+        let mut seen=[0;4];
+        while seen!=[20;4]{
+            let frame=f.advance().unwrap().unwrap();
+            for i in &frame.actions{seen[i.slot as usize]+=1;assert_eq!(i.sequence,seen[i.slot as usize]);}
+            assert!(!frame.actions.is_empty());
+            for slot in 0..4{f.ack(slot,frame.number,[1;32]).unwrap();}
+            let long=crate::transport::encode(&Wire::Frame(frame)).unwrap();assert!(long.len()<MAX_FRAME*19/20,"{}",long.len());
+        }
+    }
     #[test]fn a_guest_whose_digest_differs_from_the_hosts_is_marked_whoever_acks_first(){
         // Host first: the guest's different digest marks the guest.
         let mut f=running();f.advance().unwrap().unwrap();

@@ -23,6 +23,7 @@ import threading
 # cp936 ...): -I ignores PYTHON* variables, so the launches also pass -X utf8.
 os.environ["PYTHONUTF8"] = "1"
 import time
+import traceback
 from pathlib import Path
 from collections import deque
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -122,7 +123,9 @@ class Ctx:
             code = child.wait()
         if code:
             print("\n".join(tail), flush=True)
-            raise subprocess.CalledProcessError(code, cmd)
+            error = subprocess.CalledProcessError(code, cmd)
+            error.cause = failure_cause(tail)
+            raise error
         if short:
             raise ShortOfMemory(1, cmd)
 
@@ -1959,6 +1962,28 @@ def game_problem(c):
     return None
 
 
+def game_changed(c, fp):
+    """Why what setup read can't be used: BTD6 was updated, repaired or removed while it was read (None: it
+    wasn't). The next run sees the other build and starts over."""
+    try:
+        same = fingerprint(c) == fp
+    except OSError:
+        same = False
+    if same and not game_problem(c):
+        return None
+    return (f"BTD6's files are incomplete in {c.game} (they changed while setup was reading them). "
+            "Let Steam or Epic finish updating BTD6, then try again.")
+
+
+def failure_cause(lines):
+    """The line of a failed exporter's output that says why: its last "SomethingError: ..." line."""
+    for line in reversed(list(lines)):
+        name = line.split(":")[0]
+        if " " not in name and name.endswith(("Error", "Exception")) and "CalledProcessError" not in name:
+            return line
+    return ""
+
+
 def raise_open_file_limit():
     """macOS allows 256 open files per process by default and Linux often 1024; reading the game's
     bundles opens far more. Raise this process's limit (its workers inherit it) as far as the system
@@ -2158,11 +2183,23 @@ def main():
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:
+            changed = game_changed(c, fp)
+            if changed:
+                sys.exit(changed)
             carry_player_files(c)
             remove_shipped_strays(c)
             atomic_write(c.out / "assets_version.json", json.dumps({"revision": asset_revision(), "source": fp}))
         success = True
         print("Asset preparation complete. Starting RustTD6...", flush=True)
+    except Exception as error:
+        # The launcher's screen follows the last line: say what happened there, not that a command failed.
+        changed = game_changed(c, fp)
+        cause = changed or getattr(error, "cause", "")
+        if not cause:
+            raise
+        traceback.print_exc()
+        sys.stderr.flush()
+        sys.exit(cause)
     finally:
         c.progress.finish(success)
         try:

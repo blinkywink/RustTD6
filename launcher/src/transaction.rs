@@ -58,6 +58,21 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// `fs::rename`, tried for a while on Windows: right after setup wrote a folder, a virus scanner or the
+/// search index still reads files in it, and one open file refuses the rename of the whole folder.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        match fs::rename(from, to) {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            other => return other,
+        }
+    }
+}
+
 fn durable_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("pending");
     let mut file = fs::File::create(&temporary)?;
@@ -95,7 +110,7 @@ pub fn recover(dir: &Path) -> Result<()> {
             if entry["old"].as_bool().unwrap() {
                 if backup.try_exists()? {
                     remove(&target)?;
-                    fs::rename(backup, target)?;
+                    rename(&backup, &target)?;
                 }
             } else if !payload(dir).join(name).try_exists()? {
                 // No previous component; a consumed payload means we installed it.
@@ -103,6 +118,9 @@ pub fn recover(dir: &Path) -> Result<()> {
             }
         }
     }
+    // The journal first: with it, a removal cut off after the commit marker went would read as an
+    // unfinished update, and put back what is left of the old version.
+    remove(&journal)?;
     remove(&stage)?;
     Ok(())
 }
@@ -148,9 +166,9 @@ fn begin(dir: &Path) -> Result<Vec<&'static str>> {
 fn move_component(dir: &Path, name: &str) -> Result<()> {
     let target = dir.join(name);
     if target.try_exists()? {
-        fs::rename(&target, staging(dir).join("rollback").join(name))?;
+        rename(&target, &staging(dir).join("rollback").join(name))?;
     }
-    fs::rename(payload(dir).join(name), target)?;
+    rename(&payload(dir).join(name), &target)?;
     Ok(())
 }
 
@@ -312,6 +330,48 @@ mod tests {
         release(&payload, "new", true);
         install(dir).unwrap();
         check(dir, "new", true);
+    }
+
+    /// A finished update whose leftovers were only partly removed (power cut): the new version stays.
+    #[test]
+    fn a_cut_while_the_leftovers_are_removed_keeps_the_new_build() {
+        let temp = Temp::new();
+        let dir = &temp.0;
+        release(dir, "old", true);
+        let payload = prepare(dir).unwrap();
+        release(&payload, "new", true);
+        for name in begin(dir).unwrap() {
+            move_component(dir, name).unwrap();
+        }
+        durable_write(&staging(dir).join("committed"), b"complete").unwrap();
+        // What recover() does first, then the cut, with the marker and half of rollback/ gone too.
+        fs::remove_file(staging(dir).join("install.json")).unwrap();
+        fs::remove_file(staging(dir).join("committed")).unwrap();
+        fs::remove_dir_all(staging(dir).join("rollback/tools")).unwrap();
+        assert!(!pending(dir));
+        recover(dir).unwrap();
+        check(dir, "new", true);
+        assert!(!staging(dir).exists());
+    }
+
+    /// Something reads a file in the folder for a moment, as a virus scanner does after setup.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_a_file_open_for_a_moment_is_still_moved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Temp::new();
+        let (from, to) = (temp.0.join("local_extracted"), temp.0.join("moved"));
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("a"), b"x").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(from.join("a")).unwrap();
+        assert!(fs::rename(&from, &to).is_err(), "Windows refuses it while the file is open");
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            drop(held);
+        });
+        rename(&from, &to).unwrap();
+        scanner.join().unwrap();
+        assert!(to.join("a").is_file());
     }
 
     #[test]

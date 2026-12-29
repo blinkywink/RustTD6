@@ -112,6 +112,22 @@ pub fn is_open() -> bool {
     guard(&state().0).hwnd != 0
 }
 
+static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// An installed version is being updated (not set up for the first time): stopping loses the update's work.
+pub fn updating(on: bool) {
+    UPDATING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What stopping now means, for the question asked when the window is closed.
+fn stop_question() -> (&'static str, &'static str) {
+    if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
+        ("Stop updating RustTD6?", "Your installed version stays as it is and can still be played. The update starts from the beginning next time.")
+    } else {
+        ("Stop setting up RustTD6?", "Everything finished so far is kept, so next time it carries on from here.")
+    }
+}
+
 /// The current stage, in plain words ("Downloading RustTD6").
 pub fn stage(text: &str) {
     crate::log(text);
@@ -631,7 +647,7 @@ mod win {
                         return 0;
                     }
                     drop(s);
-                    let text = wide("Stop setting up RustTD6?\n\nEverything finished so far is kept, so next time it carries on from here.");
+                    let text = { let (heading, body) = super::stop_question(); wide(&format!("{heading}\n\n{body}")) };
                     if MessageBoxW(h as *mut c_void, text.as_ptr(), wide("RustTD6 Setup").as_ptr(), 0x4 | 0x30) == 6 {
                         crate::stop_children();
                         std::process::exit(0);
@@ -1001,8 +1017,8 @@ mod mq {
                 }
                 let stopping = confirm_stop && s.message.is_none();
                 let message = if stopping {
-                    Some(("Stop setting up RustTD6?".to_string(),
-                          "Everything finished so far is kept, so next time it carries on from here.".to_string(),
+                    let (heading, body) = super::stop_question();
+                    Some((heading.to_string(), body.to_string(),
                           vec!["Keep going".to_string(), "Stop".to_string()]))
                 } else {
                     s.message.clone()

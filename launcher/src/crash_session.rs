@@ -261,6 +261,16 @@ pub fn game_command(install: &Path, program: &Path, link: Option<&str>) -> Comma
     cmd
 }
 
+/// What to do when the game's program doesn't start (`there`: its file still exists).
+fn not_started(there: bool) -> &'static str {
+    match (cfg!(windows), there) {
+        (true, true) => "Windows or an antivirus program stopped the game from starting. Allow RustTD6's folder in your antivirus, then press Try again.",
+        (true, false) => "The game's program file is gone, which usually means an antivirus program removed it. Allow RustTD6's folder in your antivirus, press Close and start RustTD6 again: it downloads the file again.",
+        (false, true) => "The system didn't let the game start. Check that RustTD6's folder isn't on a drive that forbids running programs, then press Try again.",
+        (false, false) => "The game's program file is gone. Press Close and start RustTD6 again: it downloads the file again.",
+    }
+}
+
 /// `--supervise`: run the game, and offer the report when it crashes; Reopen runs it again.
 pub fn supervise(install: &Path, link: Option<&str>) {
     let program = install.join(crate::GAME);
@@ -270,6 +280,11 @@ pub fn supervise(install: &Path, link: Option<&str>) {
             Ok(c) => c,
             Err(e) => {
                 crate::log(&format!("Couldn't start {} ({e})", crate::GAME));
+                // The launcher has already ended: without a word here, nothing at all would happen.
+                if !crate::unattended() && crate::ui::ask("RustTD6 couldn't start", not_started(program.is_file()), &["Try again", "Close"]) == 0 {
+                    continue;
+                }
+                crate::ui::close();
                 return;
             }
         };

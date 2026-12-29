@@ -4,7 +4,8 @@
 //!
 //! An exe can't delete the folder it runs from, so the uninstaller copies itself to %TEMP% and
 //! that copy (`--uninstall-finish`) waits for it to end, deletes the folder and then itself.
-//! macOS / Linux: nothing to register, and `--uninstall` does nothing.
+//! macOS / Linux: nothing to register. `--uninstall` (Linux: "Uninstall RustTD6" on the shortcut's menu;
+//! a Mac: `open -a RustTD6 --args --uninstall`) asks, backs up and deletes the same things.
 #![cfg_attr(not(windows), allow(dead_code))]
 use std::path::{Path, PathBuf};
 
@@ -118,21 +119,39 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 /// PowerShell that ends every process run from `dir` (the game, a launcher, setup's Python) other
-/// than `me`, and deletes the RustTD6 shortcuts on the desktop and in the Start menu that start
-/// `launcher` (shortcuts the player made to something else are left alone).
-pub fn cleanup_script(dir: &Path, launcher: &Path, me: u32) -> String {
+/// than `me`.
+pub fn cleanup_script(dir: &Path, me: u32) -> String {
     let q = |s: String| s.replace('\'', "''");
     let prefix = q(format!("{}\\", dir.display().to_string().trim_end_matches('\\')));
-    let target = q(launcher.display().to_string());
     format!(
-        "Get-Process | Where-Object {{ $_.Id -ne {me} -and $_.Path -and $_.Path.StartsWith('{prefix}', [StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force -ErrorAction SilentlyContinue;\
-         $w=New-Object -ComObject WScript.Shell;\
-         foreach($f in 'Desktop','Programs'){{$d=[Environment]::GetFolderPath($f);if($d){{$p=Join-Path $d 'RustTD6.lnk';if(Test-Path -LiteralPath $p){{if($w.CreateShortcut($p).TargetPath -eq '{target}'){{Remove-Item -LiteralPath $p -Force}}}}}}}}"
+        "Get-Process | Where-Object {{ $_.Id -ne {me} -and $_.Path -and $_.Path.StartsWith('{prefix}', [StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force -ErrorAction SilentlyContinue"
     )
 }
 
-/// The files a profile backup holds (the game's Profile > Backup set) and the player's folders.
-const PROFILE_FILES: [&str; 3] = ["local-profile.json", "tower-xp.json", "settings.json"];
+/// Deletes the RustTD6 shortcuts on the desktop and in the Start menu that start `launcher` (one the player
+/// made to something else is left alone).
+#[cfg(windows)]
+fn remove_shortcuts(launcher: &Path) {
+    for menu in [false, true] {
+        let Some(file) = crate::system::shortcut_folder(menu).map(|d| d.join("RustTD6.lnk")) else { continue };
+        if crate::system::shortcut_target(&file).is_some_and(|t| same(&t, launcher)) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+#[cfg(not(windows))]
+fn remove_shortcuts(launcher: &Path) {
+    for file in crate::shortcut_places().into_iter().map(|d| d.join("rusttd6.desktop")) {
+        if std::fs::read_to_string(&file).ok().and_then(|t| crate::exec_target(&t)).is_some_and(|t| t == launcher) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// What the player made, in local_extracted: the game's Profile > Backup set, then what its Restore only
+/// adds where it's missing (renderer/src/profile_backup.rs). And their folders beside it.
+const PROFILE_FILES: [&str; 6] = ["local-profile.json", "tower-xp.json", "settings.json", "custom_presets.json", "community_favourites.json", "player-name.json"];
+const SAVED_GAMES: &str = "saved-games";
 const PLAYER_FOLDERS: [&str; 2] = ["mods", "Custom Music"];
 
 /// Documents\RustTD6 Backups, where the game's Profile > Restore looks (RRBTD6_BACKUP_DIR instead).
@@ -151,7 +170,8 @@ pub fn backup(dir: &Path, into: &Path) -> std::io::Result<Option<PathBuf>> {
     let files: Vec<&str> = PROFILE_FILES.iter().copied().filter(|f| data.join(f).is_file()).collect();
     let folders: Vec<&str> = PLAYER_FOLDERS.iter().copied()
         .filter(|f| std::fs::read_dir(dir.join(f)).is_ok_and(|mut d| d.next().is_some())).collect();
-    if files.is_empty() && folders.is_empty() {
+    let saves = std::fs::read_dir(data.join(SAVED_GAMES)).is_ok_and(|mut d| d.next().is_some());
+    if files.is_empty() && folders.is_empty() && !saves {
         return Ok(None);
     }
     let base = format!("{} (uninstall)", stamp());
@@ -164,6 +184,9 @@ pub fn backup(dir: &Path, into: &Path) -> std::io::Result<Option<PathBuf>> {
     std::fs::create_dir_all(&out)?;
     for f in files {
         std::fs::copy(data.join(f), out.join(f))?;
+    }
+    if saves {
+        copy_tree(&data.join(SAVED_GAMES), &out.join(SAVED_GAMES))?;
     }
     for f in folders {
         copy_tree(&dir.join(f), &out.join(f))?;
@@ -196,6 +219,11 @@ fn stamp() -> String {
     }
     #[cfg(not(windows))]
     {
+        if let Some(local) = std::process::Command::new("date").arg("+%Y-%m-%d %H.%M.%S").output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|t| t.len() == 19)
+        {
+            return local;
+        }
         let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         format!("{s}")
     }
@@ -423,6 +451,43 @@ fn remove_link(dir: &Path) {
     }
 }
 
+/// Asks, and copies what the player chose to keep. The backup's folder, or the exit code when it stops here.
+fn confirm(dir: &Path, quiet: bool) -> Result<Option<PathBuf>, i32> {
+    let mut keep = true;
+    if !quiet {
+        let body = format!("Remove RustTD6 and its downloaded data? Your BTD6 and its saves are not touched.\n\n\
+            Everything in {} is deleted, including your RustTD6 profile, saved games, settings, mods and Custom Music.", dir.display());
+        let (choice, ticked) = crate::ui::ask_checks("Uninstall RustTD6", &body,
+            &[("Keep a backup of all of those in Documents\\RustTD6 Backups", true)], &["Uninstall", "Cancel"]);
+        if choice != 0 {
+            crate::ui::close();
+            return Err(0);
+        }
+        keep = ticked.first().copied().unwrap_or(true);
+    }
+    let mut saved = None;
+    if keep {
+        match backup_root().ok_or_else(|| "no Documents folder".to_string()).and_then(|r| backup(dir, &r).map_err(|e| e.to_string())) {
+            Ok(at) => saved = at,
+            Err(e) => {
+                let go_on = !quiet && crate::ui::ask("Couldn't back up your profile",
+                    &format!("RustTD6 couldn't copy your profile, saves, settings and mods to Documents\\RustTD6 Backups ({e}).\n\nUninstall anyway, without a backup?"),
+                    &["Uninstall anyway", "Cancel"]) == 0;
+                if !go_on {
+                    crate::ui::close();
+                    return Err(1);
+                }
+            }
+        }
+    }
+    Ok(saved)
+}
+
+/// How the backup is found again.
+fn backup_note(at: &Path) -> String {
+    format!("Your profile, saved games, settings and mods were backed up to {}. If you install RustTD6 again, Profile > Restore brings back all but mods and music: copy those two folders into RustTD6's folder yourself.", at.display())
+}
+
 /// `--uninstall`: asks (unless quiet), backs up what the player chose to keep, closes RustTD6,
 /// removes the shortcuts and hands the folder to a copy in %TEMP% to delete. Returns the exit code.
 #[cfg(windows)]
@@ -445,40 +510,18 @@ pub fn uninstall(here: &Path, quiet: bool) -> i32 {
             }
         }
     };
-    let mut keep = true;
-    if !quiet {
-        let body = format!("Remove RustTD6 and its downloaded data? Your BTD6 install and saves are not touched.\n\n\
-            Everything in {} is deleted, including your RustTD6 local profile, settings, mods and Custom Music.", dir.display());
-        let (choice, ticked) = crate::ui::ask_checks("Uninstall RustTD6", &body,
-            &[("Keep a backup of my profile, settings, mods and music in Documents\\RustTD6 Backups", true)], &["Uninstall", "Cancel"]);
-        if choice != 0 {
-            crate::ui::close();
-            return 0;
-        }
-        keep = ticked.first().copied().unwrap_or(true);
-    }
-    let mut saved = None;
-    if keep {
-        match backup_root().ok_or_else(|| "no Documents folder".to_string()).and_then(|r| backup(&dir, &r).map_err(|e| e.to_string())) {
-            Ok(at) => saved = at,
-            Err(e) => {
-                let go_on = !quiet && crate::ui::ask("Couldn't back up your profile",
-                    &format!("RustTD6 couldn't copy your profile, settings and mods to Documents\\RustTD6 Backups ({e}).\n\nUninstall anyway, without a backup?"),
-                    &["Uninstall anyway", "Cancel"]) == 0;
-                if !go_on {
-                    crate::ui::close();
-                    return 1;
-                }
-            }
-        }
-    }
+    let saved = match confirm(&dir, quiet) {
+        Ok(saved) => saved,
+        Err(code) => return code,
+    };
     if crate::ui::is_open() {
         crate::ui::stage("Removing RustTD6");
     }
     let mut ps = std::process::Command::new("powershell.exe");
-    ps.args(["-NoProfile", "-NonInteractive", "-Command", &cleanup_script(&dir, &dir.join(crate::LAUNCHER), std::process::id())]);
+    ps.args(["-NoProfile", "-NonInteractive", "-Command", &cleanup_script(&dir, std::process::id())]);
     crate::hide_console(&mut ps);
     let _ = ps.status();
+    remove_shortcuts(&dir.join(crate::LAUNCHER));
     remove_link(&dir);
     // The folder can't go while this exe runs from it: a copy in %TEMP% finishes the job.
     let temp = std::env::temp_dir();
@@ -506,9 +549,40 @@ pub fn uninstall(here: &Path, quiet: bool) -> i32 {
     }
 }
 #[cfg(not(windows))]
-pub fn uninstall(_here: &Path, _quiet: bool) -> i32 {
-    println!("Nothing to uninstall here: on this system, delete the RustTD6 folder to remove it.");
-    0
+pub fn uninstall(here: &Path, quiet: bool) -> i32 {
+    // (Run from the download or the Mac app: the install folder is elsewhere.)
+    let Some(dir) = std::iter::once(here.to_path_buf()).chain(crate::installed_dir()).find(|d| removal_problem(d).is_none()) else {
+        if !quiet {
+            crate::ui::ask("RustTD6 isn't installed here", "There's no RustTD6 install to remove.", &["OK"]);
+        }
+        return 1;
+    };
+    let saved = match confirm(&dir, quiet) {
+        Ok(saved) => saved,
+        Err(code) => return code,
+    };
+    if crate::ui::is_open() {
+        crate::ui::stage("Removing RustTD6");
+    }
+    remove_shortcuts(&dir.join(crate::LAUNCHER));
+    #[cfg(target_os = "macos")]
+    for app in crate::macos_applications_dirs() {
+        let _ = std::fs::remove_dir_all(app);
+    }
+    let left = std::fs::remove_dir_all(&dir).is_err() && dir.exists();
+    crate::forget_folder();
+    if !quiet {
+        let mut text = if left {
+            format!("RustTD6 was removed, but some files couldn't be deleted. You can delete {} yourself.", dir.display())
+        } else {
+            "RustTD6 was removed.".to_string()
+        };
+        if let Some(at) = &saved {
+            text += &format!("\n\n{}", backup_note(at));
+        }
+        crate::ui::ask("RustTD6 uninstalled", &text, &["OK"]);
+    }
+    i32::from(left)
 }
 
 /// The %TEMP% copy: once the uninstaller has ended, deletes the install folder and the entry, says
@@ -544,7 +618,7 @@ pub fn finish(dir: &Path, wait: u32, quiet: bool, backup: Option<&Path>) -> i32 
             "RustTD6 was removed.".to_string()
         };
         if let Some(at) = backup {
-            text += &format!("\n\nYour profile, settings and mods were backed up to {}. Profile > Restore brings the profile back if you install RustTD6 again.", at.display());
+            text += &format!("\n\n{}", backup_note(at));
         }
         crate::ui::ask("RustTD6 uninstalled", &text, &["OK"]);
         crate::ui::close();
@@ -661,13 +735,16 @@ mod tests {
         assert_eq!(backup(&install, &into).unwrap(), None, "nothing of the player's");
         std::fs::write(install.join("local_extracted/local-profile.json"), br#"{"name":"P"}"#).unwrap();
         std::fs::write(install.join("local_extracted/settings.json"), b"{}").unwrap();
+        std::fs::write(install.join("local_extracted/custom_presets.json"), b"[]").unwrap();
+        std::fs::create_dir_all(install.join("local_extracted/saved-games")).unwrap();
+        std::fs::write(install.join("local_extracted/saved-games/Logs.json"), b"{}").unwrap();
         std::fs::create_dir_all(install.join("mods/some-mod")).unwrap();
         std::fs::write(install.join("mods/some-mod/mod.json"), b"{}").unwrap();
         std::fs::create_dir_all(install.join("Custom Music")).unwrap();
         std::fs::write(install.join("Custom Music/song.ogg"), b"ogg").unwrap();
         let at = backup(&install, &into).unwrap().unwrap();
         assert!(at.file_name().unwrap().to_string_lossy().ends_with("(uninstall)"));
-        for f in ["local-profile.json", "settings.json", "mods/some-mod/mod.json", "Custom Music/song.ogg"] {
+        for f in ["local-profile.json", "settings.json", "custom_presets.json", "saved-games/Logs.json", "mods/some-mod/mod.json", "Custom Music/song.ogg"] {
             assert!(at.join(f).is_file(), "{f}");
         }
         assert!(!at.join("game").exists() && !at.join("tower-xp.json").exists());
@@ -675,12 +752,10 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_only_touches_this_folder_and_its_shortcuts() {
-        let s = cleanup_script(Path::new(r"C:\Bob's Games\RustTD6\"), Path::new(r"C:\Bob's Games\RustTD6\rrbtd6-launcher.exe"), 42);
+    fn cleanup_only_touches_this_folder() {
+        let s = cleanup_script(Path::new(r"C:\Bob's Games\RustTD6\"), 42);
         assert!(s.contains(r"StartsWith('C:\Bob''s Games\RustTD6\'"));
         assert!(s.contains("$_.Id -ne 42"));
-        assert!(s.contains(r"-eq 'C:\Bob''s Games\RustTD6\rrbtd6-launcher.exe'"));
-        assert!(s.contains("'Desktop','Programs'") && s.contains("'RustTD6.lnk'"));
     }
 
     #[test]

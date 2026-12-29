@@ -9464,6 +9464,10 @@ const VINE_END_FRAMES: i32 = 23;
                 if wait.is_none() && !game.won && !game.game_over && get_time() - coop_moved.1 > 1.0 && let Some(&slot) = front.coop_away().first() {
                     let name = front.coop_player_name(slot).unwrap_or_else(|| format!("Player {}", slot + 1));
                     h.helper.set(&crate::lang::ours_fmt("Waiting for {0} to catch up...", &[&name]), 0.5);
+                } else if wait.is_none() && !game.won && !game.game_over && get_time() - coop_moved.1 > 3.0 {
+                    // (Someone's game stands still though it is still connected: whose isn't known here. The match goes on
+                    // without it after a while: coop transport.rs GAME_STILL.)
+                    h.helper.set(&crate::lang::ours("Waiting for the other players..."), 0.5);
                 }
             }
             // Another player out of the match for good: left on purpose or removed by the others
