@@ -1,7 +1,6 @@
 """Small models made here, good and broken, through tools/mod_model.py and (with a stand-in for Blender)
 tools/blender_mod_model.py: a mistake is one line that says what to fix, and leaves no half-written model."""
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -102,8 +101,8 @@ class ModelMistakes(unittest.TestCase):
         self.good.write_text(TRIANGLE)
 
     def run_tool(self, *args, code=None, cwd=None):
-        command = [sys.executable, "-I", *(("-c", code) if code else (str(TOOLS / "mod_model.py"),)), *map(str, args)]
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=cwd, env={**os.environ, "PYTHONUTF8": "1"})
+        command = [sys.executable, "-X", "utf8", "-I", *(("-c", code) if code else (str(TOOLS / "mod_model.py"),)), *map(str, args)]
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=cwd)
         self.assertNotIn("Traceback", result.stderr)
         return result
 
