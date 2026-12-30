@@ -190,6 +190,7 @@ class Mod:
             raise ValueError(f"api_version is {' or '.join(map(str, API_VERSIONS))} (a number), not {api_version!r}")
         self.id = identifier
         self.directory = self.author_directory
+        self.art = []   # models and pictures under assets/ the mod names; `write` ships them
         self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
                              description=description, content=[])
 
@@ -200,12 +201,16 @@ class Mod:
             raise ValueError("Put model mods in a folder matching the mod ID")
         if not (self.directory / "assets" / asset / "meta.json").is_file():
             raise ValueError(f"Bake assets/{asset} first with tools/mod_model.py")
+        self.art += sorted(f"assets/{asset}/{f.name}" for f in (self.directory / "assets" / asset).iterdir() if f.is_file())
         return f"mod:{self.id}/{asset}"
 
     def asset_png(self, rel):
         """Reference a PNG inside this mod's assets/ folder (e.g. 'icons/portal.png')."""
+        if len(rel) > 128 or not all(re.fullmatch(r"[A-Za-z0-9._-]{1,64}", part) and part.strip(".") for part in rel.split("/")):
+            raise ValueError(f"{rel!r} is not a path inside assets/ (letters, digits, . _ - and /)")
         if not (self.directory / "assets" / rel).is_file():
             raise ValueError(f"Missing assets/{rel}")
+        self.art.append(f"assets/{rel}")
         return f"mod:{self.id}/{rel}"
 
     def icon_file(self, rel, source=None):
@@ -679,10 +684,10 @@ class Mod:
         if len(data.encode("utf-8")) > 8 * 1024 * 1024:
             raise ValueError("Manifest exceeds 8 MiB")
         path = Path(path)
-        # Modules, icons and shader files travel with the manifest.
+        # Modules, icons, shader files, models and pictures travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]
         shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
-        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
+        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) + sorted(set(self.art)) if m]
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")

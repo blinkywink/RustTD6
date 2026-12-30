@@ -66,12 +66,10 @@ are committed (small, original); run the script again after changing the layout 
 
 ## Play it locally
 
-The mod folder is the example folder with the built manifest as `mod.json`:
+The built `out` folder is the whole mod:
 
-    mkdir -p <install>/mods/versus-lanes
-    cp -R tools/mod_examples/versus-lanes/assets <install>/mods/versus-lanes/assets
-    cp tools/mod_examples/versus-lanes/out/mod.json <install>/mods/versus-lanes/
-    cp tools/mod_examples/versus-lanes/out/assets/scripts/lanes.wasm <install>/mods/versus-lanes/assets/scripts/
+    mkdir -p <install>/mods
+    cp -R tools/mod_examples/versus-lanes/out <install>/mods/versus-lanes
 
 Enable **Versus Lanes**, open a private co-op room, and select the mod in the room. Choose **Party Parade**
 under Advanced for a left/right match. Player one builds left of center and player two builds on the right.

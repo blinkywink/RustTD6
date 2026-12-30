@@ -1,5 +1,5 @@
 # The Rhai twin's sim module: the same Rust source as ../first-person/sim, built with its `twin` feature
-# (only the prop assets' mod id differs: a Rhai sim script cannot have a presentation module). Build:
+# (only the prop assets' mod id differs). Build:
 #   cargo build --release --target wasm32-unknown-unknown
 [package]
 name = "first_person_rhai_sim"
