@@ -964,6 +964,46 @@ impl std::ops::Deref for Pose<'_> {
 }
 
 /// A model folder's animation: `count` frames of `nverts` vertices, from skinning data where that is what it has.
+/// A shot's flat picture (models/projectiles/<name>: layers.json or sprite.json) as a body, for a BTD6 mod that shows a tower as
+/// one: (meta, verts.bin, idx.bin, anim.bin) with a quad per sprite, lying as the prefab's do. `projectiles/Empty`: nothing to see
+/// (the game's EmptyPrefab).
+fn flat_model(dir: &Path) -> Option<(serde_json::Value, Vec<u8>, Vec<u8>, Vec<u8>)> {
+    let in_shots = dir.parent().and_then(Path::file_name).is_some_and(|n| n == "projectiles");
+    let read = |n: &str| std::fs::read_to_string(dir.join(n)).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    let layers: Vec<serde_json::Value> = if !in_shots {
+        return None;
+    } else if dir.file_name().is_some_and(|n| n == "Empty") {
+        vec![serde_json::json!({"w": 0.0, "h": 0.0, "pivot": [0.5, 0.5]})]
+    } else if let Some(j) = read("layers.json") {
+        let mut l = j["layers"].as_array()?.clone();
+        l.sort_by(|a, b| a["order"].as_f64().unwrap_or(0.0).total_cmp(&b["order"].as_f64().unwrap_or(0.0)));
+        l
+    } else {
+        let mut s = read("sprite.json")?;
+        s["png"] = "sprite.png".into();
+        vec![s]
+    };
+    let (mut parts, mut vb, mut ib, mut frames) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (n, l) in layers.iter().enumerate() {
+        let f = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
+        let size = [f(&l["w"]), f(&l["h"])];
+        let (sin, cos) = f(&l["angle"]).to_radians().sin_cos();
+        for (u, v) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let flip = |k: usize, c: f32| if l["flip"][k] == true { 1.0 - c } else { c };
+            let (x, z) = ((u - f(&l["pivot"][0])) * size[0], (v - f(&l["pivot"][1])) * size[1]);
+            let p = [x * cos - z * sin + f(&l["offset"][0]), 1.0 + n as f32 * 0.05, x * sin + z * cos + f(&l["offset"][1])];
+            vb.extend([p[0], p[1], p[2], flip(0, u), flip(1, v)].iter().flat_map(|c| c.to_le_bytes()));
+            frames.extend([p[0], p[1], p[2], 0.0, 1.0, 0.0].iter().flat_map(|c| c.to_le_bytes()));
+        }
+        ib.extend([0u32, 1, 2, 0, 2, 3].iter().flat_map(|c| c.to_le_bytes()));
+        parts.push(serde_json::json!({"name": "Flat", "material": "", "texture": l["png"], "tint": [[1, 1, 1, 1]], "outline": 0.0,
+            "outline_color": [0, 0, 0, 0], "cull": 0, "voff": n * 4, "vcount": 4, "ioff": n * 6, "icount": 6}));
+    }
+    let count = parts.len() * 4;
+    (count > 0).then(|| (serde_json::json!({"parts": parts, "vertex_count": count,
+        "anims": [{"name": "Idle", "frames": 1, "fps": 60.0, "loop": true, "duration": 1.0, "offset": 0}]}), vb, ib, frames))
+}
+
 fn load_frames(dir: &Path, quant: Option<([f32; 3], [f32; 3])>, nverts: usize, count: usize) -> std::io::Result<std::sync::Arc<Frames>> {
     if let Some((lo, hi)) = quant.filter(|_| !all_frames() && crate::animation_storage::skin_only(dir)) {
         let data = crate::packed::read(&dir.join("skin.bin"))?;
@@ -1471,10 +1511,14 @@ impl AnimModel {
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
     pub fn stage(dir: &Path) -> Option<Staged> {
-        let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).ok()?).ok()?;
+        let flat = if dir.join("meta.json").is_file() { None } else { Some(flat_model(dir)?) };
+        let (meta, vb, ib) = match &flat {
+            Some((meta, vb, ib, _)) => (meta.clone(), vb.clone(), ib.clone()),
+            None => (serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(dir.join("meta.json")).ok()?).ok()?,
+                crate::packed::read(&dir.join("verts.bin")).map_err(|e| eprintln!("model {}: verts.bin: {e}", dir.display())).ok()?,
+                crate::packed::read(&dir.join("idx.bin")).map_err(|e| eprintln!("model {}: idx.bin: {e}", dir.display())).ok()?),
+        };
         let anims = meta["anims"].as_array()?;
-        let vb = crate::packed::read(&dir.join("verts.bin")).map_err(|e| eprintln!("model {}: verts.bin: {e}", dir.display())).ok()?;
-        let ib = crate::packed::read(&dir.join("idx.bin")).map_err(|e| eprintln!("model {}: idx.bin: {e}", dir.display())).ok()?;
         // anim_q.bin (tools/assets/compact_anims.py): per vertex per frame 3 x u16 position in the
         // meta "quant" box, 3 x i8 normal, 1 pad; else the original f32 anim.bin.
         let quant = meta.get("quant").and_then(|q| {
@@ -1489,7 +1533,7 @@ impl AnimModel {
         })?;
         let nverts = meta["vertex_count"].as_u64()? as usize;
         (frame_count as usize).checked_mul(nverts)?.checked_mul(24)?;
-        let frames = match load_frames(dir, quant, nverts, frame_count as usize) {
+        let frames = match flat.map_or_else(|| load_frames(dir, quant, nverts, frame_count as usize), |f| Ok(shared_frames_for_model(&f.3, None, nverts))) {
             Ok(frames) => frames,
             Err(e) => {
                 eprintln!("model {}: animation data: {e}", dir.display());
@@ -1980,6 +2024,13 @@ impl AnimModel {
     /// A Beast Handler bird's placement clip ("Poukai_Placement"): it has a plain Animator, no MonkeyAnimationController.
     pub fn bird_placement(&self) -> Option<usize> {
         self.states.is_empty().then(|| self.clips.iter().position(|c| c.name.ends_with("_Placement"))).flatten()
+    }
+
+    /// The clip an ability's drone grows in with: its AbilityDroneController's entry state, which nothing but its end leaves (real
+    /// va_Etienne_l20: DroneStart at 2/60 s two pictures after it was made, an idle from its start 60 steps on; the drones he keeps stand in
+    /// DroneIdle at once, their controller's entry state).
+    pub fn drone_start(&self) -> Option<usize> {
+        self.clips.first().filter(|c| c.name == "DroneStart").map(|_| 0)
     }
 
     /// The clip called `name` (a one-off the game triggers: "TrueSunGodUpgrade"...).

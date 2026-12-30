@@ -3301,6 +3301,13 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
 - 012 rt 86735, open: not the Glue Gunner's own fault. Its target, Yellow 76526, is at 483.09155 on the path at rt 86728, ours at 483.25497, so it turns to
   166.391, not 166.447. The replay's bloon check doesn't report 0.16. Next: the first frame where that bloon's distance differs.
 
+## exam_a, sim-bosses' open points (2026-12-27, branch claude/sim-bosses-cov)
+- 030: P-NESTLATEATTACK (rt 104547) and P-MARKUNRAW (rt 193527) written, not replayed.
+- 026: P-PURSUITINVULN (rt 91026) written, not replayed. The bloon difference at 91053 may follow from it.
+- 048 rt 113643, open: Wizard 13016's weapon 3 (rate 90, the Necromancer's by its rate) throws for the first time in the game; ours has no undead then. DBGNECRO's first line is at step 115754
+  (that is `sim_elapsed`, not rt). Next: when the game's weapon 3 first stands in the W lines, and what is in our graveyard at that frame. The bloon difference at 113966 may follow.
+- 041 rt 242473, open: Projectile 1326503 (BaseProjectile) pops three Moabs (1325667, 1325658, 1325587) in one hit, ours leaves other bloons (first bloon difference 242474; a shot's pierce at
+  (24.1, 7.3) is 198 in the game, 195 in ours). Not looked at further. The projectile difference at 105894 is one last digit.
 - Churchill's shell with its target gone, exam_a_047 rt 155137: it leaves 0.5 degrees short of the turret (one step of the hull). Ruled out: a lag of the attack behind the
   hull (rt 42337, target dead at 42327, hull still until the shot's own frame: no lag; rt 29446: none seen, the hull turned in both frames). What is
   different at 155137: the dead Target's Bloon object was taken again (AT 667213 -> 0 at 155129, the hull's first step, -> 669259 at 155132); aiming at it once
@@ -3352,6 +3359,27 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
   is on in the game. Ours turns it off at 184143, when the Mortar's blast meets that MOAB last. Ruled out: Arctic Wind as part of the
   model (P-SLOWZONECHAIN; the Reds' models behind it were met at 180512 and 184143). Between the two: Zebra 492440 stunned (60 and 84 frames) and popped to
   Red at 184146, Pinks 492667 / 676 / 685 at 184147, Zebra 492450 at 184148.
+
+## Boss and late-round recordings, open after batch 5 (sim-bosses, 2026-12-28, build 6e35911d5)
+
+- gaps_boss/blastapopoulos_mortar_005 rt 182 (2026-12-28, cause found, left): the boss (413) and the round's first Moab (435) have the same layerId, 441 (BL lines), so a WallOfFire that has hit the Moab takes the boss for
+  hit already (HaveAlreadyCollidedWithBloonInLineage 58.2 @0x180fb2840) until its hits are cleared at 184. A boss made in step 1 right after the tower's placement gets its ids from the counter and the counter then goes back by the
+  boss's own number (31), so the next entities use the same ones (also blastapopoulos_ninja_005: 436 / 464, then 445). One recording of the set clashes; needs the game's id counter.
+- (Solved: cov_boss_blastapopoulos_elite_t4 rt 1784, P-MAGMAPETONCE.)
+- cov_late_r141 rt 2001: Glue Gunner 2-5-0 (715) throws at Ceramic 40336, which it glued itself at 1988; ours finds it only at 2003.
+- cov_boss_dreadbloon_elite_t4 rt 2697: one Purple at the track start is popped in its first frame in the game, a frame later in ours.
+- lg_23 rt 5821: a seeking shot turns .0318 degrees in the game, .0175 in ours, at one look. lg_59 rt 8862: three shots of a Super 5-2-0 at (74.916, -44.245), ours (74.882, -44.340); not looked into.
+- First random draw out of step (the draws before it all agree), ours / the game's: vortex_elite_t1 2826 / 2876 (Engineer 8), vortex_t4 4285 / 4287 (Beast Handler 11), bloonarius_elite_t5 2932 / 2935 (Etienne),
+  bloonarius_elite_t4 1009 / 1011, blastapopoulos_elite_t2 1906 / 2143 (Heli 0), cov_late_r121 4257 / 4252 (Beast Handler 11), cov_late_r150 4410 / 4413 (Beast Handler 10), lych_sky_005 2845 / 2901, lg_39 3875 / 3877,
+  lg_67 3529 / 3514 (Desperado 1), lg_72 4270 / 4265 (a bloon's draw), blastapopoulos_t4 12 (Ezili's list, above).
+  In step to the end: blastapopoulos_elite_t5, blastapopoulos_t2, cov_late_r101, lg_46.
+
+- cov_boss_blastapopoulos_elite_t2 rt 1904 (2026-12-29, build c71cee2d7): the plane of the Ace 1-0-5 (280) makes two catch-up steps (1.2) in the game, at 1904 and 1906; ours the same pair at 1908 and 1910, so one
+  event of the boss comes 4 frames late. The second is BOSSPMSWITCH's (gone with RRBTD6_NO_BOSSPMSWITCH), the first isn't, nor AIRMUTATOR's or PLANEREPUT's. No magma pool starts or ends there. Next: the overheat's start.
+  (PM lines are labelled one frame higher than the clone's.)
+- cov_boss_blastapopoulos_elite_t4 rt 2660 (2026-12-29, build acb51a09a, goes on from 2618 since P-MAGMAOWNPLANE and P-MAGMAVOIDEND): a fireball hits the Skywarden (game 1182) in both, but in the game the Ace Paragon, Bomb and
+  Dart Monkey (834, 1144, 1221) are slowed in the same frame (ATR lines), until 4221. All three stand within 30 of Captain Churchill (1023, 54,-44) and none of the Skywarden, and 4221 is 900 after the hit on him at 3321: it looks like his pool from
+  a hit at 2659, but his own range stays whole to 3321, and FireballTower (58.2 @0x1813154a0) puts the slow-down on every tower it hits. Not a neighbour's old pool (his ended at 2627), not the stun (resumes at 2733 for all of them).
 - cmb1332 (simk, Ice Monkey 0-0-5) rt 3462 (2026-12-28): copy 20458 freezes for a fresh 90 in the game; ours copies the parent's freeze with 1 frame left,
   whose refresh gives back that 1 (P-COPYTOTAL). In the game the 2-layer pop has taken the parent's freeze first ("before -1"), as it does for its sibling
   19979 at 3417; both were copied from Rainbow 19426 at 3372, whose entries were [3 (its object's leftover), 2] in ours. The copies must have two entries

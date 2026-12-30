@@ -280,6 +280,9 @@ public class Scenario
     /// Map interactions after their frame (MapActionSpec): clicks on map interactables and map
     /// purchases (removeables, RegenRemovables, gizmos), through the player's own path.
     public List<MapActionSpec> map_actions { get; set; } = new();
+    /// The sound log ("SND frame kind args..."): every call of the simulation's and the menus' sound
+    /// methods (SoundLog* patches). Nothing about what plays or the saved settings changes.
+    public bool sound_log { get; set; } = false;
     public bool quit { get; set; } = true;
     public bool fast { get; set; } = true;
     /// A long recording past the last round: at the blocked victory, what the victory screen's
@@ -1298,6 +1301,7 @@ public class Recorder : MelonMod
                 if (!string.IsNullOrEmpty(Sc.menu))
                 {
                     Out = new StreamWriter(Path.Combine(dir, Sc.name + ".rec"), false, new UTF8Encoding(false));
+                    if (Sc.sound_log) SoundLog.Patch(HarmonyInstance);
                     Out.WriteLine("# SimRecorder " + Sc.name + " menu=" + Sc.menu);
                     LoggerInstance.Msg("opening " + Sc.menu);
                     mm.OpenMenu(Sc.menu, null, false);
@@ -1719,6 +1723,7 @@ public class Recorder : MelonMod
                     catch (Exception e) { LoggerInstance.Msg("mkplaced failed: " + e); }
                 }
                 Out = new StreamWriter(Path.Combine(dir, Sc.name + ".rec"), false, new UTF8Encoding(false));
+                if (Sc.sound_log) SoundLog.Patch(HarmonyInstance);
                 Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}" + (string.IsNullOrEmpty(Sc.custom_map) ? "" : $" custom_map={Sc.custom_map}")
                     + (Sc.btd6_mods == null || Sc.btd6_mods.Count == 0 ? "" : " btd6_mods=" + string.Join(",", Sc.btd6_mods.Select(c => c.Trim()))));
                 // GameModel.randomSeed seeds Simulation.syncedRandom / unsyncedRandom
@@ -4709,7 +4714,45 @@ static class SimulatePatch
                             tw?.OnTsmThemeAction("SetBountyHunterToggleOn", null);
                             Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} marked 1 {tw != null}");
                         }
-                        if (!string.IsNullOrEmpty(ss.press))
+                        // Buttons that are not TSM theme actions, by the calls their game buttons make:
+                        // "Spell:<CorvusSpellType number>" (the spellbook: UnityToSimulation.ActivateCorvusSpell) and
+                        // "Jump:x,y" (Rosalia: ApplyTowerBehaviorCustomInputData "JumpButton"). The written flag is
+                        // whether the call could be made. No Recharge press: its button spends Monkey Money.
+                        if (ss.press.StartsWith("Spell:") || ss.press.StartsWith("Jump:") || ss.press == "Recharge")
+                        {
+                            bool made = false;
+                            if (tw != null)
+                            {
+                                var bridge = InGame.instance.bridge;
+                                if (ss.press.StartsWith("Spell:"))
+                                {
+                                    var type = (Il2CppAssets.Scripts.Simulation.Corvus.TowerManager.CorvusSpellType)int.Parse(ss.press.Substring(6));
+                                    var spell = __instance.GetCorvusManager(tw.owner)?.LookupSpellByType(type);
+                                    var model = spell?.model.TryCast<Il2CppAssets.Scripts.Models.CorvusSpells.CorvusSpellModel>();
+                                    if (model != null) { bridge.ActivateCorvusSpell(bridge.GetInputId(), model); made = true; }
+                                }
+                                else if (ss.press.StartsWith("Jump:"))
+                                {
+                                    var xy = ss.press.Substring(5).Split(',');
+                                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                                    Il2CppAssets.Scripts.Simulation.Towers.Behaviors.RosaliaMovement rm = null;
+                                    var list = tw.towerBehaviors?.list;
+                                    for (int q = 0; rm == null && list != null && q < list.Count; q++)
+                                        rm = list[q]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.RosaliaMovement>();
+                                    if (rm != null)
+                                    {
+                                        var data = new Il2CppAssets.Scripts.Simulation.Towers.CustomInputData();
+                                        data.buttonId = "JumpButton";
+                                        data.towerBehaviorObjectId = rm.Id;
+                                        data.vector2Value = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(float.Parse(xy[0], inv), float.Parse(xy[1], inv));
+                                        bridge.ApplyTowerBehaviorCustomInputData(bridge.GetInputId(), tw.Id, data);
+                                        made = true;
+                                    }
+                                }
+                            }
+                            Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} press {ss.press} {made}");
+                        }
+                        else if (!string.IsNullOrEmpty(ss.press))
                         {
                             if (tw != null)
                             {
@@ -6784,4 +6827,91 @@ static unsafe class Visual
         }
         o.WriteLine("# lab end");
     }
+}
+
+/// Scenario.sound_log. One line per call, arguments in the method's order:
+/// "SND frame sim" AudioManagerSim.PlaySound (@0x181381a10): audioClipRef loop unique uniqueId volume pitch delay
+/// groupId groupLimit audioType. "SND frame limit open" AudioLimiterManager.PlaySound (@0x1813812e0): soundId loop
+/// unique uniqueId volume groupId groupLimitId groupLimit limitCounter delay audioType pitch; open: the key's
+/// limiter before the call (canPlaySound 1 = let through, 0 = blocked, new = no limiter yet, so it plays).
+/// "SND frame ui selected" / "uiclip selected" AudioFactory.PlaySound / PlaySoundFromUnity: the selected UI object, then
+/// the call's arguments.
+static class SoundLog
+{
+    internal static void Line(string kind, object[] args)
+    {
+        try
+        {
+            if (Recorder.Out == null || Recorder.Sc == null || !Recorder.Sc.sound_log) return;
+            var sb = new StringBuilder($"SND {Recorder.Recorded} {kind}");
+            foreach (var a in args) sb.Append(' ').Append(Text(a));
+            Recorder.Out.WriteLine(sb.ToString());
+        }
+        catch (Exception e) { MelonLogger.Msg("sound log: " + e.Message); }
+    }
+
+    static string Text(object a)
+    {
+        if (a == null) return "-";
+        var t = a.GetType();
+        foreach (var n in new[] { "guidRef", "AssetGUID", "name" })
+        {
+            var p = t.GetProperty(n);
+            if (p != null && p.PropertyType == typeof(string)) return ((string)p.GetValue(a) is { Length: > 0 } v ? v : "-").Replace(' ', '_');
+        }
+        return (a is IFormattable f ? f.ToString(null, System.Globalization.CultureInfo.InvariantCulture) : a.ToString()).Replace(' ', '_');
+    }
+
+    static bool patched;
+    internal static void Patch(HarmonyLib.Harmony harmony)
+    {
+        if (patched) return;
+        patched = true;
+        foreach (var (type, name, patch) in new[] {
+            (typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioManagerSim), "PlaySound", typeof(SoundLogSim)),
+            (typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager), "PlaySound", typeof(SoundLogLimit)),
+            (typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySound", typeof(SoundLogUi)),
+            (typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySoundFromUnity", typeof(SoundLogUiClip)) })
+        {
+            try { harmony.Patch(AccessTools.Method(type, name), prefix: new HarmonyMethod(AccessTools.Method(patch, "Prefix"))); }
+            catch (Exception e) { MelonLogger.Error($"sound log: {name} not patched: {e.Message}"); }
+        }
+    }
+
+    internal static string Selected()
+    {
+        var o = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+        return o == null ? "-" : o.name.Replace(' ', '_');
+    }
+}
+
+static class SoundLogSim
+{
+    static void Prefix(object[] __args) => SoundLog.Line("sim", __args);
+}
+
+static class SoundLogLimit
+{
+    static void Prefix(Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager __instance, object[] __args)
+    {
+        string open = "?";
+        try
+        {
+            var key = __args.Length > 6 ? __args[6] as string : null;
+            var all = __instance.audioLimiters;
+            open = key != null && all != null && all.ContainsKey(key) ? (all[key].canPlaySound ? "1" : "0") : "new";
+        }
+        catch (Exception e) { MelonLogger.Msg("sound log limiter: " + e.Message); }
+        SoundLog.Line("limit " + open, __args);
+    }
+}
+
+static class SoundLogUi
+{
+    static void Prefix(object[] __args) => SoundLog.Line("ui " + SoundLog.Selected(), __args);
+}
+
+static class SoundLogUiClip
+{
+    static void Prefix(object[] __args) => SoundLog.Line("uiclip " + SoundLog.Selected(), __args);
 }

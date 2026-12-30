@@ -1,0 +1,1 @@
+{"name": "btd6mod_dwvg_cash2", "btd6_mods": ["ZFVDWVG"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 20, "seed": 214359223, "towers": [{"id": "DartMonkey-302", "x": -112.815414, "y": -30.9}, {"id": "BananaFarm-203", "x": -96.815414, "y": -46.9}], "cash": 10000000}

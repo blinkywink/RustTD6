@@ -102,6 +102,9 @@ fn queue(clip: &str, volume: f32, delay: f32, why: &str) {
     if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
         eprintln!("ui sound: {clip} volume {volume} delay {delay} ({why})");
     }
+    if crate::game::sound_log::on() {
+        crate::game::sound_log::line(&format!("ui\t0\t{clip}\t{volume}\t{why}"));
+    }
     crate::audio::queue_ui_sound(clip, volume, delay);
 }
 

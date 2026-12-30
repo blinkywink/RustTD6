@@ -319,6 +319,13 @@ fn is_source(source: &str, code: &str) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy() == format!("{code}.json"))
         && p.parent().and_then(Path::file_name).is_some_and(|n| n.to_string_lossy() == FOLDER || std::env::var_os("RRBTD6_COMMUNITY_DIR").is_some())
 }
+/// The code of the Content Browser's mod this folder under `mods` was imported from.
+pub fn code_of(mod_dir: &Path) -> Option<String> {
+    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(mod_dir.join(".btd6_official.json")).ok()?).ok()?;
+    let source = m["source"].as_str()?;
+    let code = source.rsplit(['/', '\\']).next()?.strip_suffix(".json")?;
+    (parse_code(code).is_ok_and(|c| c == code) && is_source(source, code)).then(|| code.to_owned())
+}
 fn imported_from(mod_dir: &Path, code: &str) -> bool {
     std::fs::read(mod_dir.join(".btd6_official.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .is_some_and(|m| is_source(m["source"].as_str().unwrap_or_default(), code))
@@ -496,21 +503,19 @@ pub fn parse_listing(bytes: &[u8]) -> Result<Listing, String> {
 }
 
 /// The list's orders (the tab's sort buttons, the indexer's sorts): most upvoted first by default.
+/// (No "Most played": NK counts no plays for mods, all 12,552 in the index have 0; 2026-12-29.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
     #[default]
     Popular,
-    Played,
     Newest,
 }
 impl Sort {
-    pub const ALL: [(Sort, &'static str, &'static str); 3] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Played, "SortPlayed", "Most played"),
-        (Sort::Newest, "SortNewest", "Newest")];
+    pub const ALL: [(Sort, &'static str, &'static str); 2] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Newest, "SortNewest", "Newest")];
     /// The indexer's chunk folder for this order.
     pub fn key(self) -> &'static str {
         match self {
             Sort::Popular => "upvotes",
-            Sort::Played => "plays",
             Sort::Newest => "newest",
         }
     }
@@ -569,7 +574,6 @@ pub fn view<'a>(l: &'a Listing, query: &str, sort: Sort) -> Vec<&'a Listed> {
     }).collect();
     match sort {
         Sort::Popular => out.sort_by(|a, b| b.upvotes.cmp(&a.upvotes).then(b.plays.cmp(&a.plays)).then(a.id.cmp(&b.id))),
-        Sort::Played => out.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.upvotes.cmp(&a.upvotes)).then(a.id.cmp(&b.id))),
         Sort::Newest => out.sort_by(|a, b| b.created.cmp(&a.created).then(a.id.cmp(&b.id))),
     }
     out
@@ -850,7 +854,6 @@ mod tests {
         assert_eq!(l.mods[0].name, "Popular Mod");
         let ids = |v: Vec<&Listed>| v.into_iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(view(&l, "", Sort::Popular)), ["POPULAR", "PLAYEDA", "NEWESTM"]);
-        assert_eq!(ids(view(&l, "", Sort::Played)), ["PLAYEDA", "POPULAR", "NEWESTM"]);
         assert_eq!(ids(view(&l, "", Sort::Newest)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
         assert_eq!(ids(view(&l, "maker gameplay", Sort::Popular)), ["POPULAR"]);
         assert_eq!(ids(view(&l, "newestm", Sort::Popular)), ["NEWESTM"]);
@@ -883,13 +886,13 @@ mod tests {
         // A sort whose first chunk failed says why.
         p.insert("plays", 0, Err("offline".into()));
         let mut q = Pager::default();
-        q.meta = Some(parse_meta(Kind::Mods, br#"{"index":"mods","chunk_size":2,"sorts":{"plays":{"count":1,"chunks":1}}}"#));
-        q.insert("plays", 0, Err("offline".into()));
-        assert_eq!(listing_from(&q, Sort::Played), Some(Err("offline".into())));
+        q.meta = Some(parse_meta(Kind::Mods, br#"{"index":"mods","chunk_size":2,"sorts":{"upvotes":{"count":1,"chunks":1}}}"#));
+        q.insert("upvotes", 0, Err("offline".into()));
+        assert_eq!(listing_from(&q, Sort::Popular), Some(Err("offline".into())));
         let mut r = Pager::default();
         r.meta = Some(Err("no network".into()));
         assert_eq!(listing_from(&r, Sort::Newest), Some(Err("no network".into())));
-        assert_eq!(Sort::ALL.map(|s| s.0.key()), ["upvotes", "plays", "newest"]);
+        assert_eq!(Sort::ALL.map(|s| s.0.key()), ["upvotes", "newest"]);
     }
     use std::cell::Cell;
     use std::io::Write;
@@ -1084,6 +1087,7 @@ mod tests {
         }
         std::fs::write(mods.join(".btd6_official_import.json"), serde_json::json!({"imported": [{"id": "btd6-fast-darts", "source": dir.join("ABCDEFG.json").to_string_lossy()}], "skipped": []}).to_string()).unwrap();
         assert_eq!(import_state(&root, "ABCDEFG"), Import::Imported("btd6-fast-darts".into()));
+        assert_eq!((code_of(&mods.join("btd6-fast-darts")), code_of(&mods.join("none"))), (Some("ABCDEFG".into()), None));
         assert_eq!(remove(&root, "ABCDEFG").unwrap(), vec!["btd6-fast-darts".to_owned()]);
         assert!(!dir.join("ABCDEFG.json").exists() && !mods.join("btd6-fast-darts").exists());
         assert_eq!(read_state(&dir, "ABCDEFG"), State::default());

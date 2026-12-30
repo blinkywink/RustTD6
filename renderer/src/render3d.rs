@@ -441,7 +441,7 @@ impl TweenAnim {
 /// A tweened object of the prefab: its parent chain and position (`p`, export model space), its
 /// own rotation and scale, and the animators that replace them (CustomRotationAnimator: its
 /// localRotation = AngleAxis(curve x turns x 360 + offset, axis); CustomScaleAnimator: its
-/// localScale = the starting scale x curve).
+/// localScale = RootScale x curve, RootScale 1, whatever the prefab's: UpdateAnimation @0x18051cc80; the Bomber Ace's bomb rests at 0.369).
 #[derive(Clone, Debug)]
 pub struct Tween {
     meshes: Vec<usize>,
@@ -452,6 +452,8 @@ pub struct Tween {
     base_scale: Vec3,
     rot: Option<TweenAnim>,
     scale: Option<TweenAnim>,
+    /// CustomFlyoverAnimator: where it flies from and to by the curve, and how it is turned (the Sniper's supply planes).
+    fly: Option<(TweenAnim, Vec3, Vec3, Quat)>,
 }
 
 impl Tween {
@@ -460,8 +462,9 @@ impl Tween {
     fn matrix(&self, seconds: f32, chance: f32, yaw: f32) -> Mat4 {
         let r = self.rot.as_ref().map_or(self.base_rot, |a| if a.random_angle { a.turn_from(seconds, (chance * 360.0).floor()) } else { a.turn(seconds) });
         let r = if self.rot.as_ref().is_some_and(|a| a.world) { (Quat::from_rotation_y(yaw) * self.p.to_scale_rotation_translation().1).inverse() * r } else { r };
-        let s = self.scale.as_ref().map_or(self.base_scale, |a| self.base_scale * a.value(seconds));
-        self.p * Mat4::from_scale_rotation_translation(s, r, Vec3::ZERO) * self.base_inv * self.p_inv
+        let s = self.scale.as_ref().map_or(self.base_scale, |a| Vec3::splat(a.value(seconds)));
+        let (r, at) = self.fly.as_ref().map_or((r, Vec3::ZERO), |(a, from, to, face)| (*face, from.lerp(*to, a.value(seconds).clamp(0.0, 1.0))));
+        self.p * Mat4::from_scale_rotation_translation(s, r, at) * self.base_inv * self.p_inv
     }
 }
 
@@ -488,10 +491,15 @@ fn load_tweens(dir: &Path, mesh_part: &[usize]) -> Vec<Tween> {
         let (base_rot, base_scale) = (Quat::from_xyzw(b[0], b[1], b[2], b[3]).normalize(), vec3(b[4], b[5], b[6]));
         let base = Mat4::from_scale_rotation_translation(base_scale, base_rot, Vec3::ZERO);
         let (rot, scale) = (TweenAnim::parse(&t["rot"]), TweenAnim::parse(&t["scale"]));
-        if base.determinant().abs() < 1e-12 || p.determinant().abs() < 1e-12 || (rot.is_none() && scale.is_none()) {
+        if base.determinant().abs() < 1e-12 || p.determinant().abs() < 1e-12 || (rot.is_none() && scale.is_none() && t["fly"].is_null()) {
             continue;
         }
-        out.push(Tween { meshes, p, p_inv: p.inverse(), base_inv: base.inverse(), base_rot, base_scale, rot, scale });
+        let v = |n: &str, i: usize| t["fly"][n][i].as_f64().unwrap_or(0.0) as f32;
+        let fly = TweenAnim::parse(&t["fly"]).map(|a| {
+            let at = |n: &str| vec3(v(n, 0), v(n, 1), v(n, 2));
+            (a, at("from"), at("to"), Quat::from_xyzw(v("face", 0), v("face", 1), v("face", 2), v("face", 3)))
+        });
+        out.push(Tween { meshes, p, p_inv: p.inverse(), base_inv: base.inverse(), base_rot, base_scale, rot, scale, fly });
     }
     out
 }
@@ -797,7 +805,9 @@ impl Model {
             let worker_paths: Vec<std::path::PathBuf> = paths.iter().zip(&compressed).filter(|(_, c)| !**c).map(|(p, _)| half_variant(p)).collect();
             let mut imgs=crate::load_work::spawn(move||decode_batch(&worker_paths)
                 .into_iter()
-                .map(|i| i.map(|i| if half && i.width > 2048 && i.height > 1024 { half_size(&i) } else { i }))
+                .zip(&worker_paths)
+                // (With half textures the smaller ones too, but not one installed at its half size.)
+                .map(|(i, p)| i.map(|i| if half && i.width > 2048 && i.height > 1024 { half_size(&i) } else if p.to_string_lossy().ends_with(".half.png") { i } else { drawn_size(&i).into_owned() }))
                 .collect::<Vec<_>>()).await.into_iter();
             let mut cache=std::collections::HashMap::new();
             for ((name,path),c) in names_t.into_iter().zip(&paths).zip(compressed){
@@ -2050,12 +2060,84 @@ pub fn half_size(img: &Image) -> Image {
     Image { bytes: out, width: w as u16, height: h as u16 }
 }
 
+/// Whether the world is drawn with half-size textures, as the real game does when its screen is up to 1920 px wide at the start
+/// (its Half bundles, VERIFIED-DECOMP 58.2 DeviceScaleCheck.GetDesiredDeviceScale @0x1818510c0: `Screen.width < 0x781`; 98 % of the
+/// 8,306 textures there are half the Full ones' size). Set once, by init_compressed_textures. RRBTD6_HALF_TEXTURES=0 / 1: never / always.
+static HALF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn half_textures() -> bool {
+    HALF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A world texture at the size drawn (`half_textures`).
+pub fn drawn_size(img: &Image) -> std::borrow::Cow<'_, Image> {
+    if !half_textures() || img.width < 8 || img.height < 8 {
+        std::borrow::Cow::Borrowed(img)
+    } else if img.width.is_power_of_two() && img.height.is_power_of_two() {
+        std::borrow::Cow::Owned(half_size(img))
+    } else {
+        std::borrow::Cow::Owned(half_lanczos(img))
+    }
+}
+
+/// Half an image whose sides aren't powers of two (the interface's pictures), as the game's Half bundles have them: Lanczos with three lobes, the
+/// colours not multiplied by the alpha, an odd side rounded up (181 -> 91). Fitted on its files: 4 shop icons 0.5 of 255 off, the plain mean 2 to 3;
+/// the textures with sides of powers of two fit the mean as well.
+fn half_lanczos(img: &Image) -> Image {
+    let (sw, sh) = (img.width as usize, img.height as usize);
+    let (w, h) = (sw.div_ceil(2), sh.div_ceil(2));
+    // (Per output texel: its first source texel and the weight of each.)
+    let weights = |n: usize, m: usize| -> Vec<(usize, Vec<f32>)> {
+        let step = n as f32 / m as f32;
+        let sinc = |x: f32| if x.abs() < 1e-5 { 1.0 } else { (x * std::f32::consts::PI).sin() / (x * std::f32::consts::PI) };
+        (0..m)
+            .map(|i| {
+                let c = (i as f32 + 0.5) * step - 0.5;
+                let first = (c - 3.0 * step).ceil().max(0.0) as usize;
+                let last = ((c + 3.0 * step).floor() as usize).min(n - 1);
+                let w: Vec<f32> = (first..=last).map(|k| (k as f32 - c) / step).map(|x| if x.abs() < 3.0 { sinc(x) * sinc(x / 3.0) } else { 0.0 }).collect();
+                let sum: f32 = w.iter().sum();
+                (first, w.into_iter().map(|v| v / sum).collect())
+            })
+            .collect()
+    };
+    let (xs, ys) = (weights(sw, w), weights(sh, h));
+    let mut rows = vec![0.0f32; w * sh * 4];
+    for y in 0..sh {
+        for (x, (x0, wx)) in xs.iter().enumerate() {
+            let out = &mut rows[(y * w + x) * 4..][..4];
+            for (i, a) in wx.iter().enumerate() {
+                let p = &img.bytes[(y * sw + x0 + i) * 4..][..4];
+                for c in 0..4 { out[c] += a * p[c] as f32; }
+            }
+        }
+    }
+    let mut bytes = Vec::with_capacity(w * h * 4);
+    for (y0, wy) in &ys {
+        for x in 0..w {
+            let mut v = [0.0f32; 4];
+            for (j, b) in wy.iter().enumerate() {
+                let p = &rows[((y0 + j) * w + x) * 4..][..4];
+                for c in 0..4 { v[c] += b * p[c]; }
+            }
+            bytes.extend(v.map(|v| (v + 0.5).clamp(0.0, 255.0) as u8));
+        }
+    }
+    Image { bytes, width: w as u16, height: h as u16 }
+}
+
 /// Whether block-compressed textures (`.bct`, tools/assets/export_compressed.py) are used: the
 /// GPU takes S3TC (set once on the main thread, read by the decode workers).
 static COMPRESSED_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn init_compressed_textures() {
     COMPRESSED_OK.store(macroquad::miniquad::compressed::supported(), std::sync::atomic::Ordering::Relaxed);
+    let half = match std::env::var("RRBTD6_HALF_TEXTURES").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => !no_mips() && screen_width() * screen_dpi_scale() <= 1920.0,
+    };
+    HALF.store(half, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The `.bct` beside a texture PNG, when there is one and it can be used.
@@ -2097,6 +2179,10 @@ pub fn upload_bct(png: &std::path::Path, mip: bool) -> Option<Texture2D> {
         let (lw, lh, len) = (u(24 + k * 12)?, u(28 + k * 12)?, u(32 + k * 12)? as usize);
         levels.push((lw, lh, bytes.get(at..at + len)?));
         at += len;
+    }
+    // (Half textures: from the second level on.)
+    if half_textures() && levels.len() > 1 && w >= 8 && h >= 8 {
+        levels.remove(0);
     }
     if !mip {
         levels.truncate(1);
@@ -2320,7 +2406,7 @@ pub fn cache_tex(key: &TexKey, img: Option<&Image>, path: &std::path::Path) -> O
                     &decoded
                 }
             };
-            let t = upload(img);
+            let t = upload(&drawn_size(img));
             if key.2 {
                 crate::anim::mipmapped(&t);
             }
@@ -2342,7 +2428,7 @@ pub fn cache_tex_bct(key: &TexKey, path: &std::path::Path) -> Option<Texture2D> 
 
 pub async fn cache_tex_cooperative(key:&TexKey,img:&Image)->Texture2D{
     if let Some(texture)=cached_tex(key){return texture;}
-    let texture=upload_cooperative(img,key.2).await;
+    let texture=upload_cooperative(&drawn_size(img),key.2).await;
     TEX_CACHE.with(|c|c.borrow_mut().insert(key.clone(),texture.clone()));mark_uploaded(key);texture
 }
 
@@ -2541,6 +2627,15 @@ mod tween_tests {
 #[cfg(test)]
 mod half_size_tests {
     use super::*;
+    #[test]
+    fn half_of_an_odd_image_covers_all_of_it() {
+        let bytes: Vec<u8> = (0..9u8).flat_map(|i| [i * 20, 100, 7, 255]).collect();
+        let h = half_lanczos(&Image { bytes, width: 9, height: 1 });
+        assert_eq!((h.width, h.height), (5, 1));
+        // (By numpy, the version that fits the game's icons.)
+        assert_eq!(h.bytes.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [8, 43, 80, 117, 152]);
+        assert_eq!(h.bytes[1..4], [100, 7, 255]);
+    }
     /// The `.half.png` files tools/assets/pack_storage.py writes are made with the same box filter:
     /// the expected bytes come from its numpy version on the same input.
     #[test]

@@ -178,7 +178,7 @@ RESERVED_KEYS = {"Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F
 
 # The mod API versions the game loads (renderer/src/modding.rs API_VERSION is the newest): a manifest
 # with any other api_version, or one that isn't a whole number, is refused when the game loads it.
-API_VERSIONS = (1, 2)
+API_VERSIONS = (1, 2, 3)
 
 
 class Mod:
@@ -676,8 +676,8 @@ class Mod:
         if len(self.manifest["content"]) > 100_000:
             raise ValueError("At most 100,000 content edits per mod")
         data = json.dumps(self.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-        if len(data.encode("utf-8")) > 4 * 1024 * 1024:
-            raise ValueError("Manifest exceeds 4 MiB")
+        if len(data.encode("utf-8")) > 8 * 1024 * 1024:
+            raise ValueError("Manifest exceeds 8 MiB")
         path = Path(path)
         # Modules, icons and shader files travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]

@@ -138,17 +138,17 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
 4. build_game_data.py compiles base and modded sets; the diff (deepest differing value) becomes
    `{"op":"set","path":...,"value":...}` edits. Shop cost / icon copies are dropped (content
    compilation re-syncs them). A diff touching roots `set` can't address, an empty diff, or more than
-   64 KiB is reported instead.
-5. Output: `mods/btd6-<package id>/mod.json` (compact JSON: the client reads at most 64 KiB,
-   `renderer/src/modding.rs`; author "BTD6 Mod Editor", the package's name, version, description) plus `.btd6_official.json` (source path, sha256, data key). The report
+   8 MiB is reported instead.
+5. Output: `mods/btd6-<package id>/mod.json` (compact JSON: the client reads at most 8 MiB,
+   `MAX_MANIFEST` in `renderer/src/modding.rs`; author "BTD6 Mod Editor", the package's name, version, description) plus `.btd6_official.json` (source path, sha256, data key). The report
    (`mods/.btd6_official_import.json`) lists each import's changes as `[path, before, after]` of
    the compiled data (up to 200; kept for an unchanged source), which the Mod Editor's summary
    shows. Unchanged sources are
    skipped; a removed source removes its folder; a hand-made folder of the same name is never
    overwritten. When the profile's Mod Manager has 2+ mods switched on, they also import together
    as `mods/btd6-mod-manager` ("BTD6 Mod Manager (n mods)"), applied in its load order with the
-   game's conflict skips; switch that one on alone to play them as BTD6 does (each per-mod import is
-   exactly that mod on its own; RustTD6's own composition of several imports is not the game's).
+   game's conflict skips. Imports the player switches on together in RustTD6 are combined the same way
+   (section "Several BTD6 mods at once", "In a match").
    Its stamp hashes the order and the packages' files.
 6. The client (`renderer/src/official_mods.rs`) runs the import in the background with the
    launcher's Python at startup and on Reload Mods when 58.0 data (sim_guids.bytes) and a source
@@ -877,6 +877,15 @@ guids; patch Set cost 300) and mod B (the same rule with Set 7; patch Inc cost 5
 A's rule and A's patch op are skipped (pierce 7 on every Dart Monkey projectile copy the walk
 reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 300).
 
+**In a match.** Each import holds one mod's difference from the shipped values, so two of them can't be stacked.
+With two or more imports switched on, `renderer/src/mod_merge.rs` plays one made of them all: `official_mods.py
+combine <root> --mods <dir> --id <a> --id <b>` runs the packages in the Mod Manager's order (`convert_many`, as above)
+and writes `mods/.btd6_combined/<key>/mod.json` with `of.json` (the ids and their imports' checksums; the last 6 lists
+are kept). It is made 3 s after a change in the Mod Manager, or while the match loads (one or two minutes).
+Other RustTD6 mods stay where they are in the order. In a room or a challenge the first import by id carries what all do
+together and the others travel without content, so names and codes stay the same. A saved game keeps the order
+(`ModSetup::order`, setting `mods_order` for that match).
+
 ## Mods in a challenge (58.2 decompiles)
 
 Decompiles in `research/dumps/decomp/{RuntimeModService,ChallengePayloads,ModSwitches,PackageApply}`.
@@ -1024,34 +1033,72 @@ The import (`Importer.round_set_records`, `round_set_content`) builds those reco
 reads the set back as RustTD6's rounds: DefaultRoundSet -> game data `rounds`, AlternateRoundSet ->
 `round_sets.AlternateRoundSet` (game.rs plays groups from start / duration the same way). An
 unchanged group stays the asset's dict; a changed one is inverted to an f32 start / duration whose
-frames are the same exactly (refused when none is). Refused: other sets (Mastery, Endurance,
-Accelerated, Rogue...: RustTD6 doesn't have them), a set a bundle makes from another (`sourceId`
-other than `rootId`), modifier rules on a RoundSetModel, a changed linked income set, a bloon the
+frames are the same exactly (refused when none is). Played too: the shipped Accelerated, Mastery,
+Endurance and Rogue sets, and a mod's own sets (content edit `round_set`: `id`, `base`, `name`,
+`income`), made from a shipped set or from nothing (`RoundSetSources.Clone` 58.2 @0x18060d0d0: the
+"blank" source is an empty set on DefaultIncomeSet). The linked income set comes with it
+(P-ROUNDSETINCOME, `GameModel.SetRoundSet` 58.2 @0x1813ab6d0). A set left without rounds isn't
+offered, a round without a groups list is empty; both are named to the player. Refused: a bloon the
 game data doesn't have. A patch Add's node takes its recorded guid text (`FillEmptyGuid`), so the
 editor's follow-up Sets (segments naming `mod_<op id>`) find it.
 
-## Real packages (58.0 Content Browser, December 2026)
+## Real packages
 
 The Community tab downloads a package by its share code (`static-api.nkstatic.com/appdocs/11/es/mods/<code>`:
-base64 of zlib of `{"modPackage": ...}`). The 41 most upvoted of the community list, run through the
-import against the 58.0 data: 3 imported before the fixes above, 14 after (Bigger Beacons, Dart
-Monkey Buff, the free dart monkey, lore accurate dart monkey, display / skin swaps, money and
-targeting mods...). The shapes they use: patch selectors with `key` / `equals` / `whereIndex` beside
+base64 of zlib of `{"modPackage": ...}`). The 100 most upvoted are measured with
+`tools/assets/mod_survey.py <root> <folder> --json <file>`; the table is in
+[research/mods-import.md](research/mods-import.md) ("The 100 most upvoted"). NK counts no plays for
+mods, so upvotes are the only popularity there is.
+
+A mod is **fully**, **partly** or not imported. Partly: `lost_writes` compares every field the mod
+wrote with what build_game_data.py read, and `note_missed` counts changes that have no effect here (a
+node type nothing reads, a step that finds nothing to write). The player reads them first in the mod's
+description (`lost_note`: "Works only partly in RustTD6. Without effect: ...").
+Not counted, as BTD6 does nothing with them either: a filter only `ProjectileModel.filters` holds (`live_nodes`), the
+listed copy of a sub tower or of a form no ability holds (`unplaced`), an upgraded model's cost (`idle_cost`), and the
+fields in `IDLE`; a support's `customRadius` without `isCustomRadius`.
+
+**Importing is not starting.** The ignored test `imported_mods_play_rounds` (RRBTD6_REAL_MODS=<folder of imports>,
+RRBTD6_REAL_PLAIN / RRBTD6_REAL_KNOWLEDGE=<base data>) loads every import into a match with the towers it changes, on both
+versions of the data, plays it twice and compares it with the same towers without the mod. Run it after every importer change:
+on its first run 17 of 99 imports did not start (a `copy` onto a boss's rules, crit bounds and bounces below 0,
+weapon rates Knowledge takes below 0, 17,680,000 bloons in one Alternate Bloons round).
+BTD6 takes such values: a crit bound is signed (`CritMultiplier.SetNextCrit` @0x180c716b0), bounces below 1 are none
+(`RetargetOnContact.Collide` 58.2 @0x180ffde40), a rate below 0 fires every frame like 0 (`Weapon.get_IsReloadReady` 58.2
+@0x180f44260).
+
+The shapes they use: patch selectors with `key` / `equals` / `whereIndex` beside
 the guid, segment steps with `whereKey` / `whereEquals` / `whereIndex` / `dupCount` / `dupIndex`
 beside their guids (the guids resolve, so the identity fallbacks aren't reached), `valueType`
 labels ("Single", "Int32", "BloonProperties:Lead, White"), `parentAddOpId` on ops inside a node a
-rule added, `cascade` "AllDescendants" with `minTiers`, `exclude` guid lists. Left out, by frequency:
-- bundles rooted on a TowerFamilyModel (new towers; their patch sets have no guid) - 8;
-- patches rooted on a RoundSetModel: done for DefaultRoundSet / AlternateRoundSet (section "Round
-  sets"); other sets and new sets stay refused - 5;
-- rule segments naming nodes an earlier Add rule made (`mod_<op id>-<entity guid>`, children
-  `<that>/weapons.0.projectile.behaviors.0`) - 5 (section "Not done yet");
-- Adds of plain values into lists (BloonModel `children` strings): done (strings into string lists);
-- more than 64 KiB of RustTD6 edits (the client's manifest cap) - 3 (ZFVDAXG "Double Projectiles
-  Every Upgrade" applies exactly but is 1,763 edits / 260 KB compact);
-- changes RustTD6 content `set` can't address (heroes, power_towers) - 2; ApplyModModel (Monkey
-  Knowledge links) not read by build_game_data.py - 1.
+rule added, `cascade` "AllDescendants" with `minTiers`, `exclude` guid lists.
+
+**An added tower** (TowerFamilyModel): `TowerFamilyModel.ExtractFrom` (58.2 @0x1813cdbc0) takes every
+tower with the source's baseId in the GameModel's order, the Paragon included, then the sub towers
+named by a TowerModel nested in them (Sentry, Phoenix...), and the upgrades their `upgrades` and
+`paragonUpgrade` name; `Rescope` (@0x1813ce710) renames all of them in every string. In RustTD6 the
+copy's sub towers keep their own names (`family_subs`), because our rules for them go by name, and
+`Game::def_kind` gives the source tower to the rules that go by a tower's name. The test
+`a_copied_tower_plays_as_its_source` plays a plain copy of every tower and hero against its source.
+
 Regression shapes: `tools/tests/data/btd6_real_mod_shapes.json` (synthetic guids and values).
+
+**Powers and bosses** live beside game.json (`game/powers.json`, `bosses.json`, `boss_minions.json`).
+`Importer.rule_edits` reads them from the modded model with the exporters' own readers and writes each
+changed one whole (`power_rules`, `boss_rules`, `minion_rules`); `Game::own_power` and `set_boss_game`
+put them before the shipped ones.
+
+**Order in a match** (58.2: LoadGameEnumerator @0x180841fd0, `GameModel.CreateModded` @0x1813a6770, GameLoad.BeforeGameMods
+@0x180606eb0 / AfterGameMods @0x180606c70): the shipped model is cloned; every mod's added towers are copied from it as they ship; the
+changes to Knowledge itself run (phase 0); mode, difficulty and the active Knowledge go on (`CreateModded`); then all other mod changes
+run (phase 1). So a price, speed or health a mod Sets is final, one it adds to is added after the difficulty's share of the shipped value
+(`base_cost`, `postMode`), and Knowledge never changes a Set value. The importer compiles each mod a second time
+that way with the player's items (`Importer.compile(knowledge=)`, `before_mods`, `mk_mutate.mutate`, `after_knowledge`) and writes
+`knowledge: {key, content}` into mod.json: the edits against the Knowledge data, runs shared with `content`
+written as `[first, count]`. The loader takes them when the data's `mk_key` is that key
+(`Manifest::content_for`). Other Knowledge: `knowledge_json` runs the import again after its build. Changed
+Knowledge items and links work this way too. A match with items the mod wasn't worked out for (a co-op room's
+other set) uses the plain edits.
 
 ## Not done yet (in order of value)
 
@@ -1061,16 +1108,12 @@ Regression shapes: `tools/tests/data/btd6_real_mod_shapes.json` (synthetic guids
      Add's follow-up ops, `JToken.Value<T>` conversions across JSON kinds in seed values.
    - Remove rules with `replaces` (`TryRemoveCascadedTypes`,
      `<>c__DisplayClass59_0.<TryRemoveCascadedTypes>b__0`).
-   - Types the seeds add that build_game_data.py doesn't read yet (another session owns it; until it
-     does, such an add stays refused): ApplyModModel (knowledge.link).
 2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
    `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
    select by position (identity steps are ported: `TryMatchByIdentity` on `GetMemberString`, `type`
    or a field / `name`; properties other than `name` refused), Set of a whole list element.
-3. Round sets RustTD6 doesn't play (Mastery, Endurance, Accelerated, Rogue, a mod's own set),
-   modifier rules on round sets, the linked income set.
-4. Bundles rooted on a TowerFamilyModel (new towers); `TowerLook` edits; the mod icon
-   (`ModIconModel` layers) in the Mods screen.
+3. Modifier rules on round sets; `TowerLook` edits; the mod icon (`ModIconModel` layers) in the
+   Mods screen.
 
 ## Open questions
 

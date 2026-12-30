@@ -622,15 +622,13 @@ AdoraLevel20SunGod(-Vengeful) and MatrixBenjaminPlacement move no part it draws,
 - Pixel diff real vs ours (tools/pixdiff.py, skin-free scenes): crowd 200/300/309/420 5.9/8.9/8.6/9.9 %, overtake 205/334 6.5/5.2 %,
   pile 184/303 6.5/6.1 %.
 
-## Picture timing: real extrapolation vs ours (2026-12-24)
-- Real game: UnityDisplayNode.SetPosition draws position + velocity x TimeSinceLastSimulate (extrapolated, so a picture can be up to one
-  step ahead of the last simulated state). Recorder pictures (capture_dt 1/60, one sim step per picture) of vis_blimp_crowd label 309
-  (rec line `F 328 309`): replaying to F 326/327/328/329/330 gives 10.4/9.5/8.2/6.3/7.5 % differing pixels; +1 also helps at 300
-  (8.8 -> 6.5 %) and 420 (9.8 -> 7.4 %) but not at 200 (5.8 -> 6.6 %, bloons just spawned and slow): not a constant offset.
-  Compare with SIMFRAMES = F-line frame + 1 and check neighbouring steps per scene.
-- Ours (normal play): the game thread simulates in steps and the draw takes the state of the last finished step (Game::view; with
-  RRBTD6_PLAY_REC / RRBTD6_SYNC_SIM the replay steps synchronously and draws the state just stepped), without extrapolating by velocity.
-  Not changed; a velocity x fraction-of-step extrapolation would be the way to match.
+## Picture timing: a real picture lies between two steps
+- The game draws place + speed x the time left over since the last step (UnityDisplayNode.SetPosition; the rule is under "Between two steps the game moves
+  its displays on"). Ours does too in play (glide.rs).
+- A replay (RRBTD6_PLAY_REC) stops on a step with nothing left over. Real pictures with the recorder's `visual_seed` have nothing left over either; older ones
+  and those without it have a fixed part of a step per run. `RRBTD6_PLAY_LEFT=<part>` draws the replay with it.
+- To find the part: shift of each bloon between our steps n and n+1 against its shift from our n to the real picture; the ratio is the same for slow and fast
+  bloons. The front page's battle (vis_press_battle picture 600 = step 613): 0.277, sideways 0.00.
 
 ## Status note (2026-12-24, WIP hand-over)
 
@@ -929,6 +927,9 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 - **maxParticleSize is a share of the map view's width** (3:2, 301.4 units across), for every billboard mode, with no factor √2: the Tack Paragon's ring (size 160, limit 0.5) is drawn 1.0567 times larger than with the height's limit (measured 150.1, expected 150.7), and Lych's drain rings (460, 500; limit 2 = 603) are whole.
 - **Averaging all pictures of a set** (real mean against ours) takes the random particles out and shows steady faults only: Vortex' clouds, the missing glow below.
 - **A display used before** (the game's pool) keeps its animated scales: True Sun God's blast has its wide glow in its first picture unless its display was made for it (99 of 100 pictures against 0 of 4). `ShotLoads::made`.
+  Which one (58.2, 2026-12-29): `Factory.pool` is a stack per name. Tidy (@0x18186f660) walks the displays in use from the newest to the oldest, so the oldest
+  shot of a step is put back last and CreateAsync takes it first. Ours kept one leftover age per name, chosen by a HashMap's order: the glow changed from run
+  to run (vq5_Vortex 2700, vq5_Lych 4170: 7.9 and 11.0 % of the pixels off in two builds). `ShotLoads::free`.
 - **Effect texts** ('Immune', TextFloatGeneric) are renderers in the shots' sorting layer at order 0: a shot covers them or not by its own order (vq_Dreadbloon_elite 595, 1195). Exported as the text's `layer`/`order`.
 - **Turned child under an uneven scale** is sheared (full matrices for effect sprites and meshes): VortexAmbientMapFx, LegendOfTheNightFX, TheAntiBloonSacrificeFX.
 - **OffsetTowardsCamera in a boss' rig** (`toward` in rig.json): Bloonarius' entrance fog stands 50 nearer the camera and covers him. A boss'
@@ -1310,10 +1311,61 @@ to 31 degrees wrong; on the whole quaternion 14 of the 15 tilted displays are 0.
   SniperParagonLaserAbilityCharge at the gun, SniperParagonLaserAimReticle on the target until the shot. The gun turns from its own eject height
   (RotateToTarget.ApplyRotation 58.2 @0x18110ce60, useThrowMarkerHeight; `RRBTD6_NO_ROTMARKER`). The line ends where the target was when the tower
   acted, not where it is after the bloons moved; its quad lies 1.65 below the display's origin.
+- **A spell's attack display** (Corvus: AncestralHandSingle, MalevolenceFx) is there from the start with its particles running, at scale 0 while the
+  attack is paused (45 of 45 pictures of va_Corvus_l20). Ours showed both all the time: the pink hand, the green ring and streaks.
 - **BeamLightMesh's edge** starts at `_EdgeClip + 0.07`: thinner beams. Seen in the Single Out pictures; the Plasma Accelerator's and the Sentry's beams
   use the same shader and follow from its code.
 
-Open: the leap effects (LeapingSmashUpFX / DownFX of DanD, SaudaLeapingSwordFXDown / Finish, JiangshiSpookyPlacement) hold a skinned hero with a clip of
-its own (LeapStart, 0.25 s at speed 2). The effect export leaves skinned meshes out, so only the hero's eyelids are drawn (va_DanDMonke_l20 1203 to 1222).
-Wanted: that model exported by export_animated.py and drawn with the effect. In the Sniper Paragon scene the bullets resume too late after Single Out (rule).
-va_Corvus_l20_1260: ours draws a pink spirit above Corvus that the real picture lacks.
+- **Effects with a skinned model** (58 shared ones, a scan of every prefab for active SkinnedMeshRenderers): the hero in DanD's and Sauda's leaps, Super
+  Monkey Storm's monkeys, hero and skin placements, the Vengeful Sun God, Diamondback's entrances and deaths. export_effect_models.py bakes each
+  into effects/<name>/anim, `Particles::models` lists those on screen and main.rs draws them by the effect's age. Plain meshes the model has too
+  (the eyelids) are left out of the effect. Not compared with real pictures yet: Super Monkey Storm (full screen), the placements.
+
+Open: In the Sniper Paragon scene the bullets resume too late after Single Out (rule).
+
+### Object check over every pair, and what it led to (2026-12-28/29)
+
+`tools/rec/visual_objects.py` measures each tower, hero, bloon, shot, effect, map cell and interface part by itself (offset, sharpness, colour);
+limits come from the real game against itself (`--noise`), pictures after a recording's first differing step (`--steps`) are "not comparable".
+Before the fixes below (v77 / v69 / v79): outside the interface the median picture has 89.0 % of its objects within the limits (real against real:
+100 %), 4 of 4,047 pictures all of them (real: 136 of 213); the interface none of 133,032 parts. Causes found:
+
+- Wood frame, shop cards: the game's overlay canvases aren't multisampled, our window is. Edges at 25.4 covered two fifths of a pixel column.
+  `ui::draw_quad` ends upright pictures on whole pixels and samples where it did.
+- Letters: TMP stretches a letter's atlas rectangle (whole pixels) over its metric size ("U" 20 over 20.75), with ShaderUtilities.GetPadding
+  (@0x183dcf1b0: reach x gradient scale + 1.25, at most the gradient scale) around both; and 945 kerning pairs in the title font. `font_data.py`.
+- CustomFlyoverAnimator (Sniper supply planes), CustomScaleAnimator (localScale = 1 x curve, not the prefab's scale: Ace bombs, stun stars),
+  Animators on UnscaledTime (25 effects), a prefab root saved switched off is still shown (Etienne's drone lights).
+- Etienne's drones: AbilityDroneController starts in DroneStart (1 s), the spawn effect is at 250, where the drone is drawn.
+- Lych's chain and censer (standard 5, every elite), the elite Phayze's fins: PlayableAnimatorSimple players inside a boss belong in its rig
+  (`export_boss_rig`), counting from the boss's first step (real: 0.2333 s at step 54, boss from 40); the smoke hangs from the chain's last link.
+- The replay's real clock (`RRBTD6_REAL_CLOCK`): seven tenths of a picture's stall pass at the step after it. Only the check, not the game.
+
+Tier 5 bosses and deaths, 16 pictures by eye at equal steps: models, backdrops, bars and minions agree; vqd_Blastapopoulos 1695 to 1800 differ by the
+towers' shots (simulation). Missing real captures: everything of Diamondback; Dreadbloon's death.
+
+**Drawn against simulated place, the real game** (VN against B lines at the same step, 71 `va` scenes, 9,624 bloon places): the same, 0.0000 steps
+apart. Nothing lags; between two steps a display runs ahead by speed x the time left over (rule above, glide.rs has it). The front page's real
+picture stands 0.277 of a step after step 613: bloons moving left, right and down are all further along in it than in ours, which was a replay
+picture without time left over.
+
+**The shop, 23 parts x 32 pictures, by cause**: letters 11 parts (10 prices, "Upgrades"; 407 to 1,643 pixels each over 2 levels, up to 123);
+half-covered edge lines 20 parts (10 cards, 10 price strips; up to 76); the Tack Shooter's card (2,374 pixels, up to 186): its icon is a picture of
+its own, 000-TackShooter, not the atlas's TackShooterIcon. Without these at most 4 levels are left,
+but for 53 pixels of the Sniper's card (up to 30, likely a broken edge line). Not in the check yet: lives, cash, round,
+health bar, ability buttons, tower panel.
+
+**After the card, frame and letter fixes (v80, 5 pictures)**: cards and the two round buttons at most 2 to 4 levels off; the letters were still
+0.13 px too far left: a line ends before its last letter's spacing (GenerateTextMesh @0x183df658b, maxAdvance), a preferred width after it.
+The interface's pictures are half size too where the game loads its Half set (Screen.width < 0x781), its font atlases not: ui.rs drawn_ui. The
+Tack Shooter's card stayed wrong in the test copy only, whose game_mk.json was older than its game.json; an install rebuilds it (extract_all drops the key).
+
+**Shots saved away from their place** (v80, real vt_MonkeyAce_050): the real bombs stand on their simulated place, ours 40 px off in a direction
+that turned with the bomb. Its mesh has an OffsetTowardsCamera and was saved at the place that gives it (0, 10, -17.32); the script sets the
+position anew every frame, straight toward the camera, so it never shows. Such a node now stands at its parent's place in the exports
+(export_model.camera_offsets, export_tweens.place). Of 44 shots with the script only the bomb and four Firework missiles were saved with one.
+
+**Confirmed with v81 (5 pictures)**: bombs on their place (vt_MonkeyAce_050 120: 0.63 % of the pixels off, now 0.02); prices, "Upgrades", round, cash,
+settings and all cards 1 to 5 levels off at most, but for a few pixels (round 11, cash 28, the Ice Monkey's price 64 beside the locked Desperado). The lives text was 0.07 px off: TMP finds the size of a text that sizes itself by halving,
+rounded to a twentieth (uitree.rs auto_size); ours stopped within 0.5. The game's Half interface pictures are Lanczos (3 lobes), not the mean
+(render3d.rs half_lanczos); textures with sides of powers of two fit either.

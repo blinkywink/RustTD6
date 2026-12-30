@@ -44,9 +44,9 @@ impl Hud {
         // on the real 58.2 pictures).
         self.tsm.set_img_color(b, if ready && mine { WHITE } else { Color::new(164.0 / 255.0, 184.0 / 255.0, 187.0 / 255.0, 1.0) });
         for n in ["ActiveEffect", "Button", "MaxGraveyardPip", "GlowPulse"] { self.tsm.set_active(&format!("{b}/{n}"), false); }
-        self.tsm.set_text(&format!("{b}/Count"), "");
+        self.tsm.set_text(&format!("{b}/Count"), &if g.stack >= 2 { g.stack.to_string() } else { String::new() });
         let timer = format!("{b}/TimerCountContainer/TimerCount");
-        let shown = !ready && self.ability_timers && g.secs_left > 0.0;
+        let shown = self.ability_timers && g.secs_left > 0.0;
         self.tsm.set_active(&timer, shown);
         if shown {
             self.tsm.set_text(&timer, &if g.secs_left >= 100.0 { format!("{:.0}", g.secs_left) } else { format!("{:.1}", g.secs_left) });

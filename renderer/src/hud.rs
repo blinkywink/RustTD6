@@ -766,7 +766,9 @@ impl Hud {
             crate::support_popup::SupportPopup::load(&worker_dir),(crate::geraldo_shop::GeraldoShop::load(&worker_dir),
             crate::corvus_spellbook::Spellbook::load(&worker_dir))
         )).await;
-        menus.loc.extend(game.mod_text.clone());
+        let names = game.tower_defs.iter().map(|d| d.0.as_str())
+            .chain(game.tower_tiers.iter().flatten().flat_map(|t| t.upgrades.iter().map(|u| u.name.as_str())));
+        crate::lang::add_mod_text(&mut menus.loc, &game.mod_text, names);
         Some(Hud {
             shop_keys: None,
             named: crate::named_monkeys::NamedUi::load(root, &dir),
@@ -884,16 +886,28 @@ impl Hud {
         let Some(bars) = self.black_bars.as_mut() else { return };
         let (s, canvas_h) = (l.scale, screen_height() / l.scale);
         let ui = R { min: vec2(l.ui.x / s, canvas_h - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
-        for b in &mut bars.children {
-            let seen = match b.name.as_str() {
-                "BlackBarL" => l.ui.x,
-                "BlackBarR" => screen_width() - l.ui.right(),
-                "BlackBarT" => l.ui.y,
-                _ => screen_height() - l.ui.bottom(),
+        // (Each ends on a whole pixel, the last one whose middle it covers: the game's overlay canvases aren't multisampled, our window is. With
+        // its edge at 25.4 the left one stood two fifths over the map's first column in every picture.)
+        let (w, h, d) = (screen_width(), screen_height(), screen_dpi_scale());
+        let whole = |v: f32| (v * d - 0.5).ceil() / d;
+        let (x0, x1, y0, y1) = (whole(l.ui.x), whole(l.ui.right()), whole(l.ui.y), whole(l.ui.bottom()));
+        for k in 0..bars.children.len() {
+            let (seen, own) = match bars.children[k].name.as_str() {
+                "BlackBarL" => (l.ui.x, Rect::new(0.0, 0.0, x0, h)),
+                "BlackBarR" => (w - l.ui.right(), Rect::new(x1, 0.0, w - x1, h)),
+                "BlackBarT" => (l.ui.y, Rect::new(0.0, 0.0, w, y0)),
+                _ => (h - l.ui.bottom(), Rect::new(0.0, y1, w, h - y1)),
             };
-            b.active = seen > 0.01 && which(&b.name);
+            if seen <= 0.01 || !which(&bars.children[k].name) || own.w <= 0.0 || own.h <= 0.0 {
+                continue;
+            }
+            for (i, b) in bars.children.iter_mut().enumerate() {
+                b.active = i == k;
+            }
+            crate::uitree::set_scissor(Some(own));
+            draw_tree(bars, ui, &mut Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: Some(own) });
+            crate::uitree::set_scissor(None);
         }
-        draw_tree(bars, ui, &mut Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None });
     }
 
     /// Everything outside the UIRect (render3d::layout): BlackBars, or on older installs the shop's extra panel (ExtraSide:
@@ -1086,10 +1100,10 @@ impl Hud {
             for n in ["ActiveEffect", "MaxGraveyardPip", "GlowPulse"] {
                 b.set_active(n, false);
             }
-            b.set_active("StackCountIcon", g.ready >= 2 && !g.no_count);
-            b.set_text("StackCountIcon/StackCount", &g.ready.to_string());
+            b.set_active("StackCountIcon", g.stack >= 2 && !g.no_count);
+            b.set_text("StackCountIcon/StackCount", &g.stack.to_string());
             const TIMER: &str = "TimerCountContainer/TimerCount";
-            let timer = !ready && self.ability_timers && g.secs_left > 0.0;
+            let timer = self.ability_timers && g.secs_left > 0.0;
             b.set_active(TIMER, timer);
             if timer {
                 let secs = if g.secs_left >= 100.0 { format!("{:.0}", g.secs_left) } else { format!("{:.1}", g.secs_left) };
@@ -1823,13 +1837,13 @@ impl Hud {
             // the other mode shows.
             if theme_id.starts_with("TechBot") {
                 let toggle = game.tier(t).is_some_and(|x| x.tech_toggle);
-                let manual = tw.tech_manual;
+                let manual = tw.tech_manual; let stunned = game.stun_locks_buttons(t);
                 self.tsm.set_active(&format!("{th}/AutoActivateButton"), toggle && manual);
                 self.tsm.set_active(&format!("{th}/ManualActivateButton"), toggle && !manual);
-                if toggle && self.tsm.clicked(&format!("{th}/AutoActivateButton")) {
+                if toggle && !stunned && self.tsm.clicked(&format!("{th}/AutoActivateButton")) {
                     out.push(Action::TechManual(false));
                 }
-                if toggle && self.tsm.clicked(&format!("{th}/ManualActivateButton")) {
+                if toggle && !stunned && self.tsm.clicked(&format!("{th}/ManualActivateButton")) {
                     out.push(Action::TechManual(true));
                 }
             }
@@ -2193,13 +2207,13 @@ impl Hud {
                 self.tsm.set_active(&input, default);
                 self.tsm.set_active(&back, !default);
                 // (UpdateFromSimInfo @0x180b940a0: both buttons interactable once now - lastSwapAt
-                // > 359 (and not stunned: tower stuns aren't modelled); till then the
+                // > 359 and not stunned; till then the
                 // targetButtonCooldownFade shows, filled 1 - age / 360.)
                 let age = game.point_swap_age(t);
-                let ready = age > 359;
+                let ready = age > 359 && !game.stun_locks_buttons(t); // (P-STUNBUTTONS)
                 self.tsm.set_active(&format!("{th}/CooldownEffect"), !ready);
                 if let Some(i) = self.tsm.find_mut(&format!("{th}/CooldownEffect")).and_then(|n| n.img.as_mut()) {
-                    i.fill_amount = if ready { 0.0 } else { 1.0 - age as f32 / 360.0 };
+                    i.fill_amount = if ready { 0.0 } else { (1.0 - age as f32 / 360.0).max(0.0) };
                 }
                 if !ready {
                 } else if default && self.tsm.clicked(&input) {
@@ -2257,10 +2271,10 @@ impl Hud {
                 // (UpdateFromSimInfo @0x180babc80: interactable once now - lastSwapAt > 359; the
                 // targetButtonCooldownFade fills 1 - age / 360 till then.)
                 let age = game.point_swap_age(t);
-                let ready = age > 359;
+                let ready = age > 359 && !game.stun_locks_buttons(t); // (P-STUNBUTTONS)
                 self.tsm.set_active(&format!("{th}/CooldownEffect"), stance && !ready);
                 if let Some(i) = self.tsm.find_mut(&format!("{th}/CooldownEffect")).and_then(|n| n.img.as_mut()) {
-                    i.fill_amount = if ready { 0.0 } else { 1.0 - age as f32 / 360.0 };
+                    i.fill_amount = if ready { 0.0 } else { (1.0 - age as f32 / 360.0).max(0.0) };
                 }
                 if stance && ready && (self.tsm.clicked(&long) || self.tsm.clicked(&short)) {
                     out.push(Action::Stance);

@@ -247,7 +247,7 @@ impl Game {
     /// onlyMoveDuringRound false).
     pub(crate) fn ability_redeploy(&mut self, h: usize, name: &str, target: usize, p: [f32; 2]) -> bool {
         let Some(a) = self.tier(h).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
-        if !Self::is_redeploy(&a) || self.towers[h].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(h, &a) {
+        if !Self::is_redeploy(&a) || self.towers[h].cd_left(name) > 0.0 || !self.ability_ready(h, &a) {
             return false;
         }
         self.tower_ability_used(h, &a);
@@ -604,6 +604,7 @@ impl Game {
                             shots: cap,
                             max_count: s.count,
                             block: None,
+                            stack: 0,
                             target_ignore: Vec::new(),
                             lifespan: 0.0,
                             damage: 0.0,
@@ -679,16 +680,31 @@ impl Game {
             && kinds.iter().all(|k| BUILT.contains(k) || matches!(*k, "CreateEffectOnPowerModel" | "CreateSoundOnPowerModel"))
     }
 
+    /// A mod's own rules for Power `id`, else `shipped` (game/powers.json's).
+    fn own_power<'a>(&'a self, id: &str, shipped: &'a serde_json::Value) -> &'a serde_json::Value {
+        self.power_rules.get(id).map_or(shipped, |p| &p["behaviors"])
+    }
+
+    /// The match's boss, with what a mod changed about bosses and their minions.
+    pub fn set_boss_game(&mut self, mut boss: Option<BossGame>) {
+        if let Some(b) = boss.as_mut().filter(|_| !self.boss_rules.is_empty() || !self.minion_rules.is_empty()) {
+            crate::boss_logic::with_rules(std::sync::Arc::make_mut(&mut b.tiers), &self.boss_rules);
+            crate::boss_logic::with_rules(std::sync::Arc::make_mut(&mut b.minions), &self.minion_rules);
+        }
+        self.boss_game = boss;
+    }
+
     /// Whether Power `id` can be used in the clone: its behaviours are built, or it places a tower
     /// the clone simulates.
     pub fn power_usable(&self, id: &str, behaviors: &serde_json::Value) -> bool {
-        Self::power_supported(behaviors) || self.power_tower_defs.contains_key(id)
+        Self::power_supported(self.own_power(id, behaviors)) || self.power_tower_defs.contains_key(id)
     }
 
     /// Activates Power `id` (its game/powers.json behaviours) at `at` (game frame); false when it
     /// can't be used. Not modelled: CreateEffectOnPower (the full-screen effects).
     /// Whether `use_power` would take Power `id` at `at` (its checks, nothing done).
     pub fn power_ok(&self, id: &str, behaviors: &serde_json::Value, at: [f32; 2]) -> bool {
+        let behaviors = self.own_power(id, behaviors);
         if let Some(&def) = self.power_tower_defs.get(id) {
             return self.can_place(def, at);
         }
@@ -722,6 +738,8 @@ impl Game {
     }
 
     pub fn use_power(&mut self, id: &str, behaviors: &serde_json::Value, at: [f32; 2]) -> bool {
+        let own = self.power_rules.get(id).map(|p| p["behaviors"].clone());
+        let behaviors = own.as_ref().unwrap_or(behaviors);
         // A tower Power (PowerManager.GetPowerTowerFromId @0x180f383a0): its TowerModel placed free
         // where a tower of it may go. HYPOTHESIS P-POWERTOWERPLACE: Power.CheckLocation is the tower's
         // own placement rule (Game::place).
@@ -1400,7 +1418,7 @@ impl Game {
                 let ok = self.tech_try_activate(tb, zt, &x.name, true);
                 if ok && (r as f32) < gg.skip {
                     if let Some(zt) = self.towers.iter().position(|t| t.id == id) {
-                        self.towers[zt].ability_cd.insert(x.name.clone(), 0.0);
+                        self.clear_cooldown(zt, &x.name);
                     }
                 }
             }
@@ -1460,7 +1478,7 @@ impl Game {
         let (id, p, r) = (self.towers[t].id, self.towers[t].pos, self.range(t));
         let near = |g: &Self, o: usize| {
             let q = g.towers[o].pos;
-            g.tower_defs[g.towers[o].def].0 == "BananaFarm" && (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]) <= r * r
+            g.def_kind(g.towers[o].def) == "BananaFarm" && (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]) <= r * r
         };
         let mut list = self.camo_farms.iter().find(|c| c.0 == id).map(|c| c.1.clone()).unwrap_or_default();
         list.retain(|f| self.towers.iter().position(|x| x.id == *f).is_some_and(|o| near(self, o)));
@@ -1493,7 +1511,7 @@ impl Game {
     /// clone's other tower zones), in tower order.
     fn bankers_holding(&self, t: usize) -> Vec<usize> {
         let tw = &self.towers[t];
-        if env_flag!("RRBTD6_NO_BANKER") || self.tower_defs[tw.def].0 != "BananaFarm" || tw.tiers[1] <= 2 {
+        if env_flag!("RRBTD6_NO_BANKER") || self.def_kind(tw.def) != "BananaFarm" || tw.tiers[1] <= 2 {
             return Vec::new();
         }
         let p = tw.pos;
@@ -1599,7 +1617,7 @@ impl Game {
     /// MonkeyBanker.OnTowerUpgraded (VERIFIED-DECOMP @0x18106cee0): a Banana Farm whose middle path
     /// reaches tier 3 gets each Banana Financier's deposit, in range or not.
     pub(super) fn banker_on_upgrade(&mut self, t: usize, path: usize) {
-        if path != 1 || self.towers[t].tiers[1] != 3 || self.tower_defs[self.towers[t].def].0 != "BananaFarm" || env_flag!("RRBTD6_NO_BANKER") {
+        if path != 1 || self.towers[t].tiers[1] != 3 || self.def_kind(self.towers[t].def) != "BananaFarm" || env_flag!("RRBTD6_NO_BANKER") {
             return;
         }
         for b in 0..self.towers.len() {
@@ -1616,7 +1634,7 @@ impl Game {
     /// The mutators share one isUnique id: Mutable.ApplyMutation (VERIFIED-DECOMP @0x1812758b0,
     /// entries sorted higher priority first) applies the strong one (priority 2) over the weak.
     pub(super) fn regrow_per(&self, t: usize) -> u32 {
-        if env_flag!("RRBTD6_NO_REGROW") || self.tower_defs[self.towers[t].def].0 != "BananaFarm" {
+        if env_flag!("RRBTD6_NO_REGROW") || self.def_kind(self.towers[t].def) != "BananaFarm" {
             return 0;
         }
         let (id, p) = (self.towers[t].id, self.towers[t].pos);
@@ -1804,7 +1822,7 @@ impl Game {
     /// Pro `t` links Banana Farm `farm` (any of TowerManager.GetTowersByBaseId(BananaFarm), no owner
     /// test), its old link let go. False when it can't.
     pub fn regrow_link(&mut self, t: usize, farm: usize) -> bool {
-        if t >= self.towers.len() || farm >= self.towers.len() || self.tier(t).and_then(|tr| tr.regrow.as_ref()).is_none() || self.tower_defs[self.towers[farm].def].0 != "BananaFarm" {
+        if t >= self.towers.len() || farm >= self.towers.len() || self.tier(t).and_then(|tr| tr.regrow.as_ref()).is_none() || self.def_kind(self.towers[farm].def) != "BananaFarm" {
             return false;
         }
         self.towers[t].regrow_link = Some(self.towers[farm].id);

@@ -270,10 +270,12 @@ pub fn dress_wave_bosses(root: &std::path::Path, d: &mut crate::data::GameData) 
     if !d.mod_scripts.is_empty() {
         sent.extend(d.bloons.iter().filter(|b| b.1.is_boss).map(|b| b.0.clone()));
     }
-    let tiers = if sent.is_empty() { return } else { crate::boss_logic::load(root) };
+    let mut tiers = if sent.is_empty() { return } else { crate::boss_logic::load(root) };
+    crate::boss_logic::with_rules(&mut tiers, &d.boss_rules);
     let mut wave = boss_game(root, "", false, Vec::new());
+    crate::boss_logic::with_rules(std::sync::Arc::make_mut(&mut wave.minions), &d.minion_rules);
     wave.wave = true;
-    let mut own = (*wave.tiers).clone();
+    let mut own = tiers.clone();
     for id in sent {
         // (The boss rules measure skulls and phases against this game's health, which a mod may change.)
         if let (Some(b), Some(t)) = (d.bloons.get(&id), own.get_mut(&id)) {

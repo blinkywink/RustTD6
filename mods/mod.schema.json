@@ -1740,6 +1740,39 @@
         ]
       }
     },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "content"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The set of Monkey Knowledge items this is for (game data \"mk_key\")."
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "description": "A content edit, or [first, count]: that run of the mod's own `content`.",
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op"]
+              }
+            ]
+          }
+        }
+      },
+      "description": "Written by the importer of BTD6 Mod Editor mods, not by hand: what plays instead of `content` in a match with exactly that Monkey Knowledge."
+    },
     "utility": {
       "type": "object",
       "description": "Removed: the RustTD6 Utility switches are gone (Monkey Knowledge and Monkey Money are built in). Still accepted, so an older mod loads, and ignored."

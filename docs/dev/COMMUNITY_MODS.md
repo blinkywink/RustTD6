@@ -340,7 +340,8 @@ client never downloads a whole index: it loads chunks as the player pages throug
   <= chunk_size), meta too (`parse_meta`).
 - Mods: `community_mods::listing_from` turns what is loaded of the sort into the old `Listing`
   (`listed` = the sort's full count for paging; other sorts' rows in `known` for lookups by code).
-  The sorts are the indexer's three (Most upvoted, Most played, Newest; "Recently updated" is gone:
+  The sorts are the indexer's Most upvoted and Newest (its Most played is left out: NK counts no plays
+  for mods, every one has 0; "Recently updated" is gone:
   the chunks have no update date, author, type or counts beyond plays / upvotes). Search filters
   the rows loaded; a 7-letter code still adds any mod. The client no longer reads community.json
   (RRBTD6_COMMUNITY_LISTING autotests still can).

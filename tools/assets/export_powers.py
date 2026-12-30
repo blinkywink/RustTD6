@@ -17,19 +17,14 @@ OUT = ROOT / "game/powers.json"
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants", "tower"}
 
 
-def main():
-    objs = {}
-    with open(ROOT / "decoded/named/objects.jsonl", encoding="utf-8") as stream:
-        for line in stream:
-            record = json.loads(line)
-            objs[record["i"]] = record
-    values = {int(k): v for k, v in json.loads((ROOT / "decoded/values.json").read_text(encoding="utf-8")).items()}
-    prefabs = json.loads((ROOT / "catalog_prefabs.json").read_text(encoding="utf-8"))
-    audio = json.loads((ROOT / "catalog_audio.json").read_text(encoding="utf-8"))
-
+def rules(objs, values, prefabs, audio, seen=None):
+    """({Power id: its rules}, items, deref) of a decoded game model (official_mods.py reads a mod's
+    changed Powers with it too; `seen` collects the nodes looked at)."""
     def deref(value):
         if isinstance(value, dict) and "$ref" in value:
             i = value["$ref"]
+            if seen is not None:
+                seen.add(i)
             return objs[i] if i in objs else values.get(i)
         return value
 
@@ -38,6 +33,8 @@ def main():
         if isinstance(value, list):
             return value
         if isinstance(value, dict) and "items" in value:
+            if seen is not None:
+                seen.update(i for i in value["items"] if isinstance(i, int))
             return [objs.get(i) if i in objs else values.get(i) for i in value["items"] if i]
         return []
 
@@ -79,6 +76,21 @@ def main():
                         "screen_centre": bool(f.get("alwaysPlaceAtScreenCentre")), "tower": placed,
                         "mode": f.get("availableInMode") or None,
                         "behaviors": [b for b in (plain(x) for x in items(f.get("behaviors"))) if b]}
+    return powers, items, deref
+
+
+def main():
+    objs = {}
+    with open(ROOT / "decoded/named/objects.jsonl", encoding="utf-8") as stream:
+        for line in stream:
+            record = json.loads(line)
+            objs[record["i"]] = record
+    values = {int(k): v for k, v in json.loads((ROOT / "decoded/values.json").read_text(encoding="utf-8")).items()}
+    prefabs = json.loads((ROOT / "catalog_prefabs.json").read_text(encoding="utf-8"))
+    audio = json.loads((ROOT / "catalog_audio.json").read_text(encoding="utf-8"))
+
+    powers, items, deref = rules(objs, values, prefabs, audio)
+    game = next(o for o in objs.values() if o["type"] == "GameModel")
     OUT.write_text(json.dumps(powers, separators=(",", ":")), encoding="utf-8")
     containers = json.loads((ROOT / "all_container_paths.json").read_text(encoding="utf-8"))
     plan = {}

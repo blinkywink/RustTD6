@@ -1,0 +1,1 @@
+{"name": "btd6mod_wgl_rounds_boomer", "btd6_mods": ["ZFWFWGL"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 12, "seed": 2064452515, "towers": [{"id": "mod_363c1066b93e_BoomerangMonkey-203", "x": -112.815414, "y": -30.9, "flip": true}, {"id": "mod_8b6567c659e0_BombShooter-320", "x": -96.815414, "y": -46.9}], "cash": 10000000}

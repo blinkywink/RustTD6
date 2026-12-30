@@ -1776,7 +1776,9 @@ impl Hud {
             .map(|tr| tr.portrait.clone())
             .filter(|p| !p.is_empty() && self.sprites.has(p));
         let portrait = if portrait_key == "Paragon" {
-            menus.paragon_portraits.get(&id).filter(|n| self.sprites.has(n)).cloned()
+            // (paragon_portraits.json is the shipped one; a mod may change TowerModel.portrait.)
+            tt.and_then(|t| t.paragon.as_ref()).map(|p| p.portrait.clone()).filter(|p| !p.is_empty() && self.sprites.has(p))
+                .or_else(|| menus.paragon_portraits.get(&id).filter(|n| self.sprites.has(n)).cloned())
                 .or(tier_portrait)
                 .or_else(|| portrait_name(&mut self.sprites, &id, &portrait_key, paragon.as_deref()))
         } else {

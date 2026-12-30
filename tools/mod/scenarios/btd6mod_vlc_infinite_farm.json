@@ -1,0 +1,1 @@
+{"name": "btd6mod_vlc_infinite_farm", "btd6_mods": ["ZFWKVLC"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 2400, "quit": true, "round": 10, "seed": 699336078, "towers": [{"id": "mod_af512d52a9a7_BananaFarm-300", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey-200", "x": -96.815414, "y": -46.9}], "cash": 10000000}

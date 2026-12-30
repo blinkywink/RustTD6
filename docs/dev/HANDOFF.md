@@ -220,12 +220,11 @@ erec581.log; old ones to
   particles 41); no recording of the real game yet: `research/diamondback.md`, scenarios `tools/mod/scenarios/diamondback/`.
 - **Community custom maps** (2026-12-09, merged to master): RE in `research/custom-maps.md` + `research/custom-maps-render.md`; `custom_maps.rs` builds the sim map for `custommap-<code>`, `custom_map_render.rs` bakes its picture (mean 1.8-3.9/255 vs the game's bakes; corner sprites/borders open) and draws props live; challenges load their referenced map and mods (type 3, instead of the player's, OFFICIAL_MODS.md "Mods in a challenge"); all 6 custommap_* recordings MATCH (`--root custommap`). Left: the owner's signed-in `--index maps --show-fields` probe (tools/indexer/README.md); solo challenge Restart drops its rules/mods (pre-existing).
 - **Bloonscrapper** (58.0's new tower): port in progress, see `research/towers/bloonscrapper.md`.
-- **Mods (2026-12-17):** BTD6 Mod Editor mods import as RustTD6 mods: 33 of 41 popular real mods
-  (`research/mods-import.md` end). Blockers of the other 8: writes to gameplay fields build_game_data.py
-  never reads, refused by UNREAD_FIELDS (TowerModel.ignoreStun: GBM, HGE, UEV, HGD; FreezeModel chance:
-  SKD; AbilityModel.additionalCharges + Knowledge mod models: AMT, XGT), ApplyModModel (VXM). Tower
-  families, round sets and hero / power roots import since 2026-12-03. `tools/assets/mod_read_audit.py`
-  finds dropped writes. Mod maker screens vs the game: `research/mod-maker-ui.md`. Mods screens follow 58.0's Content Browser / Mod Manager / Creator Hub
+- **Mods (2026-12-29):** BTD6 Mod Editor mods import as RustTD6 mods. Of the 100 most upvoted, all import; table and what
+  is left in `research/mods-import.md` ("The 100 most upvoted"). Several at once: OFFICIAL_MODS.md "Several BTD6 mods at once".
+  After every importer change run the ignored test `imported_mods_play_rounds` (OFFICIAL_MODS.md "Importing is not starting").
+  Pictures and simulation against the real game: 48 recordings `btd6mod_*`: 47 match (vpu_wizard_engi: Sentry numbers); 25 more scenarios not recorded yet. Mod maker screens vs the
+  game: `research/mod-maker-ui.md`. Mods screens follow 58.0's Content Browser / Mod Manager / Creator Hub
   (docs/dev/DEVIATIONS_DETAILS.md "Mods" lists what's left out). Community list: mini PC indexer every 12 h
   (`COMMUNITY_MODS.md`). Mod versions / updates as 58.2 (found, never auto-installed; pip, row
   Update, page Update; old version deleted): `mod_updates.rs`, `research/mod-versions.md`.

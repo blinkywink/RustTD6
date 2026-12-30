@@ -1,7 +1,7 @@
 //! Load-time content API. Authors write manifests; gameplay uses native compiled models.
 use serde::{Deserialize,Serialize};
 use serde_json::{Value,json};
-use std::collections::HashSet;
+use std::collections::{HashMap,HashSet};
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
@@ -32,7 +32,9 @@ pub enum Edit {
     Mode {id:String,base:String,#[serde(default)] patch:Value},
     /// Clone a round set under a new name (`DefaultRoundSet` is the plain `rounds` list); later `set` edits
     /// at `/round_sets/<id>/..` change the copy, and a mode or challenge selects it by name.
-    RoundSet {id:String,base:String},
+    /// `income`: the income set it brings along (else the base's); `name`: what the player reads.
+    RoundSet {id:String,base:String,#[serde(default,skip_serializing_if="Option::is_none")] name:Option<String>,
+        #[serde(default,skip_serializing_if="Option::is_none")] income:Option<String>},
     /// Strict JSON-pointer replacement. Includes weapon/projectile/upgrade/round data.
     Set {path:String,value:Value},
     /// Raises a limit: `field` to at least `to` in every object of `tower`'s states that has `has`
@@ -200,8 +202,10 @@ impl Edit {
                 if !identifier(id)||base.is_empty()||base.len()>96{return Err("Content needs a short unique ID and a base ID".into());}
                 if !patch.is_null()&&!patch.is_object(){return Err("Content patch must be an object".into());}
             },
-            Self::RoundSet{id,base}=>{
+            Self::RoundSet{id,base,name,income}=>{
                 if !identifier(id)||id=="DefaultRoundSet"||!identifier(base){return Err("A round set needs a new short ID and a base round set".into());}
+                if income.as_ref().is_some_and(|n|!identifier(n)){return Err("A round set's income is the name of an income set".into());}
+                if name.as_ref().is_some_and(|n|n.trim().is_empty()||n.len()>128||n.chars().any(char::is_control)){return Err("Invalid round set name".into());}
             },
             Self::Insert{path,..}|Self::Remove{path,..}=>{Self::Set{path:path.clone(),value:Value::Null}.validate()?;},
             Self::Copy{from,path}=>{
@@ -214,7 +218,7 @@ impl Edit {
             },
             Self::Set{path,..}=>{
                 let root=path.split('/').nth(1).unwrap_or("");
-                if path.len()>512||!path.starts_with('/')||!matches!(root,"towers"|"tower_tiers"|"bloons"|"modes"|"start"|"rounds"|"round_sets"|"freeplay"|"heroes"|"power_towers"|"power_projectiles"){
+                if path.len()>512||!path.starts_with('/')||!matches!(root,"towers"|"tower_tiers"|"bloons"|"modes"|"start"|"rounds"|"round_sets"|"round_set_income"|"freeplay"|"heroes"|"power_towers"|"power_projectiles"|"power_rules"|"boss_rules"|"minion_rules"|"mk_sim"|"geraldo"){
                     return Err("Set path must address game content (towers, tower_tiers, bloons, modes, start, rounds, heroes, power_towers or power_projectiles)".into());
                 }
             },
@@ -258,7 +262,7 @@ impl Edit {
         },replaced))
     }
     /// Puts this content entry of a mod into the game data.
-    fn apply(&self,game:&mut Value)->Result<(),String>{
+    pub(crate) fn apply(&self,game:&mut Value)->Result<(),String>{
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
@@ -439,31 +443,54 @@ impl Edit {
             },
             Self::Copy{from,path}=>{
                 let value=game.pointer(from).ok_or_else(||format!("Copy source does not exist: {from}"))?.clone();
-                *game.pointer_mut(path).ok_or_else(||format!("Copy target does not exist: {path}"))?=value;
+                // (A target `set` may make, a boss's rules, is made here too.)
+                Self::Set{path:path.clone(),value}.apply(game).map_err(|e|format!("Copy target: {e}"))?;
             },
             Self::Raise{tower,field,has,to}=>{
                 let states=game.pointer_mut(&format!("/tower_tiers/{tower}/tiers")).ok_or_else(||format!("Unknown tower {tower}"))?;
                 raise(states,field,has.as_deref().unwrap_or(field),to.value()?);
             },
             Self::Set{path,value}=>{
-                if let Some(target)=game.pointer_mut(path) {
+                if path.starts_with("/tower_tiers/")&&path.ends_with("/visuals")&&value.is_object()
+                    &&game.pointer(path).is_some_and(Value::is_object) {
+                    merge(game.pointer_mut(path).ok_or("No looks")?,value)?; // two mods' looks for one tower
+                } else if let Some(target)=game.pointer_mut(path) {
                     *target=value.clone();
                 } else if let Some((parent,field))=path.rsplit_once('/')
-                    && parent.starts_with("/tower_tiers/")
-                    && matches!(field,"mod_point"|"mod_targets")
+                    && (parent.starts_with("/tower_tiers/")
+                        && matches!(field,"mod_point"|"mod_targets"|"visuals"|"display_scale"|"icon"|"base_cost")
+                        || parent.starts_with("/towers/")&&field=="base_cost"
+                        || parent.starts_with("/bloons/")&&field=="postMode")
                     && let Some(obj)=game.pointer_mut(parent).and_then(Value::as_object_mut)
                 {
                     obj.insert(field.to_owned(),value.clone());
+                // (A Power or boss a mod changes: whole, before the shipped files' own.)
+                } else if let [_,root @ ("power_rules"|"boss_rules"|"minion_rules"),id]=path.split('/').collect::<Vec<_>>()[..]
+                    && !id.is_empty() && value.is_object()
+                {
+                    if !game[root].is_object(){game[root]=json!({});}
+                    game[root][id]=value.clone();
                 } else {
                     return Err(format!("Content path does not exist: {path}"));
                 }
             },
-            Self::RoundSet{id,base}=>{
+            Self::RoundSet{id,base,income,..}=>{
                 if game["round_sets"].get(id).is_some(){return Err(format!("Round set {id} already exists"));}
                 let rounds=if base=="DefaultRoundSet"{game.get("rounds")}else{game["round_sets"].get(base)}
                     .filter(|r|r.is_array()).ok_or_else(||format!("Unknown base round set {base}"))?.clone();
                 if !game["round_sets"].is_object(){game["round_sets"]=json!({});}
                 game["round_sets"][id]=rounds;
+                let income=match income{
+                    Some(n)=>{
+                        if game["income_sets"].get(n).is_none(){return Err(format!("Unknown income set {n}"));}
+                        json!(n)
+                    },
+                    None=>game["round_set_income"].get(base).cloned().unwrap_or(Value::Null),
+                };
+                if !income.is_null(){
+                    if !game["round_set_income"].is_object(){game["round_set_income"]=json!({});}
+                    game["round_set_income"][id]=income;
+                }
             },
             Self::AllModes{patch}=>{for mode in game["modes"].as_object_mut().ok_or("No modes found")?.values_mut(){merge(mode,patch)?;}},
             Self::Text{entries}=>{
@@ -476,7 +503,13 @@ impl Edit {
                 let mut tower=game["towers"].get(base).ok_or_else(||format!("Unknown base tower {base}"))?.clone();
                 merge(&mut tower,patch)?;
                 let model=tower["model"].as_str().unwrap_or(base).to_owned();*slot(&mut tower,"model")?=json!(model);
-                let tiers=game["tower_tiers"].get(base).ok_or("Base tower has no tiers")?.clone();
+                let kind=game["towers"][base]["kind"].as_str().unwrap_or(base).to_owned();*slot(&mut tower,"kind")?=json!(kind);
+                let mut tiers=game["tower_tiers"].get(base).ok_or("Base tower has no tiers")?.clone();
+                // The tiers' own names go with it ("DartMonkey-200" -> "<id>-200", TowerFamilyModel.Rescope): rules tell towers apart by them.
+                let rename=|t:&mut Value|if let Some(rest)=t["name"].as_str().and_then(|n|n.strip_prefix(base.as_str())){let new=format!("{id}{rest}");t["name"]=json!(new);};
+                if let Some(all)=tiers["tiers"].as_object_mut(){all.values_mut().filter(|t|t.is_object()).for_each(rename);}
+                if tiers["paragon"]["tier"].is_object(){rename(&mut tiers["paragon"]["tier"]);}
+                own_lists(&mut tiers,base,id);
                 // The shop holds only the chosen hero; every hero's entry is in `heroes`. A hero copy joins
                 // `heroes` (the F4 / profile hero choice puts it into the shop's hero slot), not the shop.
                 let find=|list:&Value|list.as_array().and_then(|s|s.iter().find(|s|s["id"]==*base)).cloned();
@@ -496,6 +529,20 @@ impl Edit {
             },
         }
         Ok(())
+    }
+}
+/// A copied tower's lists of towers that name its source name the copy instead (Rescope): a Ninja's Shinobi Tactics
+/// counts its own kind, an Alchemist's brew leaves its own kind out.
+fn own_lists(v:&mut Value,base:&str,id:&str){
+    match v{
+        Value::Array(a)=>a.iter_mut().for_each(|x|own_lists(x,base,id)),
+        Value::Object(o)=>for (k,x) in o.iter_mut(){
+            match x.as_array_mut(){
+                Some(a) if matches!(k.as_str(),"bases"|"ignore"|"target_ignore"|"affect")=>a.iter_mut().filter(|s|s.as_str()==Some(base)).for_each(|s|*s=json!(id)),
+                _=>own_lists(x,base,id),
+            }
+        },
+        _=>{}
     }
 }
 /// The most JSON values a mod set's edits may add to the game data by copying parts of it, and
@@ -519,7 +566,8 @@ fn size(v:&Value,depth:usize)->Result<i64,String>{
 /// The most shots, orbiting blades and such one tower entry may ask for (its `count`s), and bloons a round:
 /// the match makes them all at once, so billions of either ended the game for want of memory.
 const MAX_SHOTS:f64=10_000.0;
-const MAX_ROUND:u64=1_000_000;
+/// ("X100 bloons!" has 17,680,000 in one Alternate Bloons round: 16 bytes each while it comes.)
+const MAX_ROUND:u64=20_000_000;
 /// The largest `count` in `v`.
 fn most(v:&Value)->f64{
     match v{
@@ -544,15 +592,25 @@ fn compile_all(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     let (mut copied,mut kept)=(0,0);
     let shots=most(&game["tower_tiers"]).max(MAX_SHOTS);
     let mut writes=HashSet::new();
+    // Who wrote each path. Two of BTD6's own mods on the same place: the last to load wins, as in the game
+    // (PackageApply.ApplySetGeneric's ScopedOpId skips, docs/dev/OFFICIAL_MODS.md "Patch skips"). Anything else is an error.
+    let mut btd6:HashMap<String,String>=HashMap::new();
     for manifest in super::dependency_order(mods)? {
+        let imported=manifest.id.starts_with("btd6-");
         // (Settings the caller didn't fill in, `Manifest::with_settings`, take their defaults.)
         let filled;
         let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{manifest};
-        for (i,edit) in manifest.content.iter().enumerate() {
+        // (An imported BTD6 mod's edits worked out with this data's Monkey Knowledge on top of it.)
+        let content=manifest.content_for(game["mk_key"].as_str());
+        for (i,edit) in content.into_iter().enumerate() {
             let key=match edit{Edit::Set{path,..}|Edit::Copy{path,..}=>Some(path.clone()),_=>None};
             // (Which edit: its place in the manifest, `content[3]`, and its op.)
             let at=||format!("content[{i}] ({})",serde_json::to_value(edit).ok().and_then(|v|v["op"].as_str().map(str::to_owned)).unwrap_or_default());
-            if let Some(key)=key&& !writes.insert(key.clone()){return Err(format!("{}: {}: conflicting content edits at {key}",manifest.name,at()));}
+            if let Some(key)=key{
+                let first=writes.insert(key.clone());
+                let theirs=if imported{btd6.insert(key.clone(),manifest.id.clone())}else{None};
+                if !first&& !(imported&&theirs.is_some_and(|id|id!=manifest.id)){return Err(format!("{}: {}: conflicting content edits at {key}",manifest.name,at()));}
+            }
             let (copies,replaced)=edit.copies(&game).map_err(|e|format!("{}: {}: {e}",manifest.name,at()))?;
             copied+=copies;kept+=copies-replaced;
             if kept>MAX_COPIED||copied>8*MAX_COPIED{return Err(format!("{}: {}: the mods copy too much game data",manifest.name,at()));}
@@ -660,7 +718,8 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
     for tiers in data.tower_tiers.values(){
         let state=|k:&str|super::tiers::triple(k).is_some();
         if tiers.look_like.iter().any(|(key,from)|!state(key)||!state(from)||!tiers.tiers.contains_key(from)){return Err("Invalid look_like tier state".into());}
-        if tiers.visuals.iter().any(|(key,model)|key.len()!=3||!key.bytes().all(|b|b.is_ascii_digit())||crate::mod_assets::segments(model).is_none()) {return Err("Invalid per-tier model reference".into());}
+        // (A hero's level 10 and up has four digits.)
+        if tiers.visuals.iter().any(|(key,model)|!matches!(key.len(),3|4)||!key.bytes().all(|b|b.is_ascii_digit())||crate::mod_assets::segments(model).or(crate::mod_assets::borrowed(model).map(|m|(m,""))).is_none()) {return Err("Invalid per-tier model reference".into());}
     }
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{
         if !weapon.rate.is_finite()||weapon.rate<0.0{return Err("Weapon rate cannot be negative".into());}
@@ -671,6 +730,21 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
 #[cfg(test)]
 mod tests{
     use super::*;
+    /// An imported mod's own edits for a match with Monkey Knowledge, only on the data built with those items.
+    #[test]
+    fn knowledge_edits_stand_in_for_the_plain_ones(){
+        let mod_json=json!({"api_version":1,"id":"btd6-x","name":"X","version":"1",
+            "content":[{"op":"set","path":"/start/cash","value":100},{"op":"set","path":"/start/lives","value":5}],
+            "knowledge":{"key":"k1","content":[{"op":"set","path":"/start/cash","value":300},[1,1]]}});
+        let m=super::super::Manifest::parse(mod_json.to_string().as_bytes()).unwrap();
+        let cash=|key:Option<&str>|{
+            let mut out=json!({"start":{"cash":650,"lives":200}});
+            for e in m.content_for(key){e.apply(&mut out).unwrap();}
+            assert_eq!(out["start"]["lives"].as_f64(),Some(5.));
+            out["start"]["cash"].as_f64()
+        };
+        assert_eq!((cash(None),cash(Some("k1")),cash(Some("other"))),(Some(100.),Some(300.),Some(100.)));
+    }
     #[test]
     fn added_tiers_require_the_previous_tier_and_clone_only_its_states() {
         let mut data = json!({"tower_tiers":{"DartMonkey":{
@@ -791,16 +865,16 @@ mod tests{
     #[test]
     fn round_set_clones_are_independent_copies(){
         let mut game=json!({"rounds":[[{"bloon":"Red","count":3,"start":0.0,"duration":1.0}]],"round_sets":{"Alt":[[]]}});
-        Edit::RoundSet{id:"mine".into(),base:"DefaultRoundSet".into()}.apply(&mut game).unwrap();
+        Edit::RoundSet{id:"mine".into(),base:"DefaultRoundSet".into(),name:None,income:None}.apply(&mut game).unwrap();
         Edit::Set{path:"/round_sets/mine/0/0/count".into(),value:json!(9)}.apply(&mut game).unwrap();
         assert_eq!(game["round_sets"]["mine"][0][0]["count"],9);assert_eq!(game["rounds"][0][0]["count"],3);
-        Edit::RoundSet{id:"mine2".into(),base:"Alt".into()}.apply(&mut game).unwrap();
+        Edit::RoundSet{id:"mine2".into(),base:"Alt".into(),name:None,income:None}.apply(&mut game).unwrap();
         assert_eq!(game["round_sets"]["mine2"],json!([[]]));
-        assert!(Edit::RoundSet{id:"mine".into(),base:"Alt".into()}.apply(&mut game).is_err());
-        assert!(Edit::RoundSet{id:"x".into(),base:"Nope".into()}.apply(&mut game).is_err());
-        assert!(Edit::RoundSet{id:"DefaultRoundSet".into(),base:"Alt".into()}.validate().is_err());
+        assert!(Edit::RoundSet{id:"mine".into(),base:"Alt".into(),name:None,income:None}.apply(&mut game).is_err());
+        assert!(Edit::RoundSet{id:"x".into(),base:"Nope".into(),name:None,income:None}.apply(&mut game).is_err());
+        assert!(Edit::RoundSet{id:"DefaultRoundSet".into(),base:"Alt".into(),name:None,income:None}.validate().is_err());
         let mut bare=json!({"rounds":[[]]});
-        Edit::RoundSet{id:"a".into(),base:"DefaultRoundSet".into()}.apply(&mut bare).unwrap();
+        Edit::RoundSet{id:"a".into(),base:"DefaultRoundSet".into(),name:None,income:None}.apply(&mut bare).unwrap();
         assert_eq!(bare["round_sets"]["a"],json!([[]]));
     }
     #[test]
@@ -811,6 +885,15 @@ mod tests{
         let g:crate::data::Group=serde_json::from_value(json!({"bloon":"Red","count":3,"start":251.3,"duration":13.5,
             "start_frames":15078.0,"end_frames":15888.0})).unwrap();
         assert_eq!((g.start_frames,g.end_frames),(Some(15078.0),Some(15888.0)));
+    }
+    #[test]
+    fn a_boss_changed_as_another_one_is_copied(){
+        let mut game=json!({"start":{"cash":1}});
+        let edit=|v:Value|serde_json::from_value::<Edit>(v).unwrap();
+        edit(json!({"op":"set","path":"/boss_rules/Bloonarius1","value":{"health":5}})).apply(&mut game).unwrap();
+        edit(json!({"op":"copy","from":"/boss_rules/Bloonarius1","path":"/boss_rules/Bloonarius2"})).apply(&mut game).unwrap();
+        assert_eq!(game["boss_rules"]["Bloonarius2"]["health"],5);
+        assert!(edit(json!({"op":"copy","from":"/start/cash","path":"/start/none"})).apply(&mut game).unwrap_err().starts_with("Copy target"));
     }
     #[test]
     fn clones_share_models_and_add_shop_entries(){

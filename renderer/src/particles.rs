@@ -839,6 +839,10 @@ struct ClipJson {
     looping: bool,
     #[serde(default = "one")]
     speed: f32,
+    /// Its Animator's update mode is UnscaledTime: it runs by the real clock, whatever the game speed (Homeland Defense's flash, Rosalia's target
+    /// mark; 1,411 of the game's 9,627 Animators, most of them in menus).
+    #[serde(default)]
+    unscaled: bool,
     tracks: Vec<TrackJson>,
     #[serde(default)]
     states: Vec<StateJson>,
@@ -1293,7 +1297,7 @@ impl EffectDef {
         let mut textures=HashMap::new();let mut budget=crate::load_work::Budget::new();
         for (name,image) in names.into_iter().zip(images){
             if let Some(t)=crate::render3d::upload_bct(&dir.join(&name),false){textures.insert(name,t);}
-            else if let Some(image)=image{textures.insert(name,crate::render3d::upload_cooperative(&image,false).await);}
+            else if let Some(image)=image{textures.insert(name,crate::render3d::upload_cooperative(&crate::render3d::drawn_size(&image),false).await);}
             budget.checkpoint().await;
         }
         Self::from_json(&dir,j,true,textures)
@@ -1334,9 +1338,8 @@ impl EffectDef {
                 Some(t) => t,
                 None => {
                     let b = std::fs::read(dir.join(name)).ok()?;
-                    let t = Texture2D::from_file_with_format(&b, None);
-                    t.set_filter(FilterMode::Linear);
-                    t
+                    let img = Image::from_file_with_format(&b, None).ok()?;
+                    crate::render3d::upload(&crate::render3d::drawn_size(&img))
                 }
             };
             textures.insert(name.to_string(), t.clone());
@@ -1723,6 +1726,12 @@ fn key_frame(n: f32, c: &ClipJson, state: usize) -> usize {
 /// `emit_step`'s way of a display that stands still.
 const STILL: (Vec3, Vec3) = (Vec3::ZERO, Vec3::ZERO);
 
+/// An effect's skinned model (effects/<folder>/anim).
+struct PosedModel {
+    folder: String,
+    parts: std::collections::HashSet<String>,
+}
+
 struct Instance {
     def: Rc<EffectDef>,
     at: Vec3,
@@ -1752,6 +1761,8 @@ struct Instance {
     next_state: Option<(i32, u8)>,
     /// Made by an attack (`Particles::shots`): still loading when a test scene restarts.
     shot: bool,
+    /// It holds a posed model of its own (`Particles::models`): its folder and its parts' names.
+    model: Option<Rc<PosedModel>>,
     /// Its display's place in its sorting layer, added to each renderer's order (`set_display_order`).
     base: i32,
     hidden: bool,
@@ -2569,7 +2580,7 @@ impl Instance {
         let clip_t = vec![0.0; def.clips.len()];
         let clip_n = clip_t.clone();
         let clip_state: Vec<usize> = def.clips.iter().map(|(_, c)| if c.states.is_empty() { 0 } else { c.entry }).collect();
-        Self { def, stretch: 1.0, at, scale, states, age: 0.0, ambient: false, ambient_toggle: false, placed: None, tag: None, back: false, object: None, wait: 0, lag: 0.0, again: false, scripts_late: false, next_state: None, hidden: false, grows: None, stopped: false, anim_state, disabled: Vec::new(), paint: None, clip_t, clip_n, clip_from: vec![None; clip_state.len()], clip_state, anim_value: None, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), rig_on: None, posed: None, life: None, nudge: Vec::new(), prev_at: None, prev_rot: None, shot: false, base: 0, cat: CAT_EFFECT, fullscreen: false, line_pts: Vec::new(), line_rot: None }
+        Self { placed: None, def, stretch: 1.0, at, scale, model: None, states, age: 0.0, ambient: false, ambient_toggle: false, tag: None, back: false, object: None, wait: 0, lag: 0.0, again: false, scripts_late: false, next_state: None, hidden: false, grows: None, stopped: false, anim_state, disabled: Vec::new(), paint: None, clip_t, clip_n, clip_from: vec![None; clip_state.len()], clip_state, anim_value: None, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), rig_on: None, posed: None, life: None, nudge: Vec::new(), prev_at: None, prev_rot: None, shot: false, base: 0, cat: CAT_EFFECT, fullscreen: false, line_pts: Vec::new(), line_rot: None }
     }
 
     /// The nodes' local transforms and sprite colours now (prefab space): the export's, with the
@@ -3017,6 +3028,7 @@ impl Instance {
             }
         }
         for (((((_, c), t), n), si), from) in def.clips.iter().zip(self.clip_t.iter_mut()).zip(self.clip_n.iter_mut()).zip(self.clip_state.iter_mut()).zip(self.clip_from.iter_mut()) {
+            let dt = if c.unscaled { real_dt } else { dt };
             let Some(st) = c.states.get(*si) else {
                 *t += dt * c.speed;
                 *n += dt * c.speed / c.len.max(1e-6);
@@ -3525,6 +3537,8 @@ pub struct Particles {
     factory: Factory,
     /// The scripted animators' clocks, speeds and angles of each pooled object that has any (`AnimJson::reset`).
     anims_kept: HashMap<u64, Vec<(f32, bool, f32, f32)>>,
+    /// Per effect name: its posed model (`modelled`).
+    modelled: HashMap<String, Option<Rc<PosedModel>>>,
     /// This frame's step (game and real seconds), still to come for the effects on bosses' rigs (`update_posed`).
     posed_step: Option<(f32, f32)>,
     /// The frame of `restart_lasting`: what it still makes is there at once, as the restarted ones are.
@@ -3621,7 +3635,11 @@ pub fn real_clock_dt(step: u64) -> Option<f32> {
     });
     let k = at.partition_point(|a| a.0 < step);
     let (a, b) = (at.get(k.checked_sub(1)?)?, at.get(k)?);
-    Some(((b.1 - a.1) / (b.0 - a.0) as f64) as f32)
+    // (Saving a picture holds the game up: seven tenths of what the wall clock runs over 1/60 s a step pass at the first step after it, as the
+    // four skulls of vq5_Blastapopoulos have it, whose bursts began 0.23 to 0.38 of 0.43 to 0.54 s over.)
+    let steps = (b.0 - a.0) as f64;
+    let over = (b.1 - a.1 - steps / 60.0).max(0.0) * 0.7;
+    Some(((b.1 - a.1 - over) / steps + if step == a.0 + 1 { over } else { 0.0 }) as f32)
 }
 
 impl Particles {
@@ -3648,8 +3666,8 @@ impl Particles {
     }
 
     pub fn new(root: &Path) -> Self {
-        Self { shown: HashMap::new(), root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, drawn_to: before(i32::MIN), pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: before(i32::MAX), low: Vec::new(), low_at: 0, low_range: (i32::MIN, i32::MAX), effects_scale: 1.0, ambient_fx: true, boss_map: None, placed: Vec::new(), placed_map: String::new(), map_off: Default::default(),
-            dump_open: false, dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0, sim_step: 0, factory: Factory::load(root), anims_kept: HashMap::new(), posed_step: None, restarted: false, shots: false }
+        Self { placed: Vec::new(), placed_map: String::new(), map_off: Default::default(), shown: HashMap::new(), root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, drawn_to: before(i32::MIN), pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: before(i32::MAX), low: Vec::new(), low_at: 0, low_range: (i32::MIN, i32::MAX), effects_scale: 1.0, ambient_fx: true, boss_map: None,
+            dump_open: false, dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0, sim_step: 0, factory: Factory::load(root), anims_kept: HashMap::new(), modelled: HashMap::new(), posed_step: None, restarted: false, shots: false }
     }
 
     pub fn is_prepared(&self,name:&str)->bool{self.defs.contains_key(name)}
@@ -3673,6 +3691,25 @@ impl Particles {
         self.anims_kept.clear();
         self.factory.ready.clear();
         self.shown.clear();
+    }
+
+    /// The skinned model (effects/<folder>/anim) effect `name` plays its own clip on (DanD's and Sauda's leaps).
+    fn modelled(&mut self, name: &str) -> Option<Rc<PosedModel>> {
+        let root = &self.root;
+        self.modelled.entry(name.to_string()).or_insert_with(|| {
+            let dir = effect_dir(root, name);
+            let j: serde_json::Value = serde_json::from_slice(&crate::packed::read(&dir.join("anim/meta.json")).ok()?).ok()?;
+            let parts = j["parts"].as_array()?.iter().filter_map(|p| p["name"].as_str()).map(str::to_string).collect();
+            Some(Rc::new(PosedModel { folder: dir.file_name()?.to_str()?.to_string(), parts }))
+        }).clone()
+    }
+
+    /// The effects on screen that hold a posed model: (folder, place, yaw, age in seconds, scale).
+    pub fn models(&self) -> Vec<(String, [f32; 3], f32, f32, f32)> {
+        self.live.iter().filter(|i| !i.hidden).filter_map(|i| {
+            let yaw = 2.0 * i.rot.y.atan2(i.rot.w);
+            Some((i.model.as_ref()?.folder.clone(), i.at.to_array(), yaw, i.age, i.scale * display_scale(self.effects_scale, i.cat, i.fullscreen)))
+        }).collect()
     }
 
     /// Plays effects/<name> at Unity position `at`, scaled by `scale`. False if it isn't exported.
@@ -3746,6 +3783,7 @@ impl Particles {
             inst.again = true;
         }
         inst.shot = shots;
+        inst.model = self.modelled(name);
         inst.layout();
         let (step, wait) = (self.sim_step, inst.wait);
         inst.lag = wait as f32 / 60.0;
@@ -4596,6 +4634,10 @@ impl Particles {
                     if pts.is_empty() { 0.0 } else { toward.dot(gl(c.x, c.y, c.z)) }
                 } else {
                     let Some((world, _)) = &posed else { continue };
+                    // (A part the posed model draws itself: the leaping hero's eyelids.)
+                    if kind == 2 && inst.model.as_ref().is_some_and(|m| def.nodes[node].path.rsplit('/').next().is_some_and(|n| m.parts.contains(n))) {
+                        continue;
+                    }
                     let q = if kind == 1 {
                         let sp = &def.sprites[k];
                         ((Vec2::splat(0.5) - sp.pivot) * sp.size).extend(0.0)

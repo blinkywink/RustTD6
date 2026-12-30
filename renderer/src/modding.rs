@@ -19,7 +19,7 @@ pub mod world;
 pub const API_VERSION:u32=3;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
-pub(crate) const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
+pub(crate) const MAX_MANIFEST:u64=8*1024*1024; // a converted BTD6 mod can hold thousands of edits (the largest popular one: 4.5 MB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
 pub const MAX_CUSTOM_SETTINGS:usize=16;
@@ -45,6 +45,9 @@ pub struct Manifest {
     #[serde(default)] pub on_new_sandbox:SandboxRules,
     #[serde(default)] pub settings:SandboxSettings,
     #[serde(default)] pub content:Vec<content::Edit>,
+    /// The content for a match with Monkey Knowledge (tools/assets/official_mods.py): BTD6 puts the Knowledge on
+    /// the modded model, so its bonuses count from the mod's values.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub knowledge:Option<KnowledgeContent>,
     /// Other enabled mod IDs whose content must be applied first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
@@ -70,6 +73,29 @@ pub struct Manifest {
     #[serde(default,skip_serializing_if="Option::is_none")] pub shaders:Option<crate::mod_shaders::Shaders>,
     /// Mod API 2: key and mouse claims, and whether `on_mouse` gets moves (`mod_input`), api_version 2 only.
     #[serde(default,skip_serializing_if="Option::is_none")] pub input:Option<crate::mod_input::Decl>,
+}
+/// `Manifest::content` for the Monkey Knowledge items `key` stands for (mk_mutate.py names_key; game data "mk_key").
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnowledgeContent {
+    pub key:String,
+    pub content:Vec<KnowledgeEdit>,
+}
+/// One of its edits, or [first, count]: that run of the manifest's `content` (official_mods.py shared_runs).
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeEdit {Same([usize;2]),Edit(Box<content::Edit>)}
+impl Manifest {
+    /// The content on game data built with the Monkey Knowledge `key` ("mk_key"; none: the plain models).
+    pub fn content_for(&self,key:Option<&str>)->Vec<&content::Edit>{
+        match self.knowledge.as_ref().filter(|k|key==Some(&k.key)){
+            None=>self.content.iter().collect(),
+            Some(k)=>k.content.iter().flat_map(|e|match e{
+                KnowledgeEdit::Same([first,n])=>self.content.iter().skip(*first).take(*n).collect(),
+                KnowledgeEdit::Edit(e)=>vec![&**e],
+            }).collect(),
+        }
+    }
 }
 /// The RustTD6 Utility mod that older clients wrote into the mods folder: removed (its Monkey
 /// Knowledge and Monkey Money parts are built in now; DEVIATIONS.md). Only a folder whose manifest
@@ -309,7 +335,7 @@ impl SandboxRules {
 impl Manifest {
     /// Reads a mod.json and checks it; the error says where the mistake is.
     pub fn parse(bytes:&[u8])->Result<Self,String>{
-        if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
+        if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 8 MiB".into());}
         if let Some(problem)=encoding_problem(bytes){return Err(problem.into());}
         // (The mistake's JSON path first, `content[2].op`, then serde's message with its line and column.)
         let m:Self=serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(bytes)).map_err(|e|{
@@ -389,12 +415,19 @@ impl Manifest {
                 }
             }
         }
-        // The 4 MiB manifest cap already bounds this; converted BTD6 mods hold thousands of edits (SVM: 11,462).
+        // The 8 MiB manifest cap already bounds this; converted BTD6 mods hold thousands of edits (SVM: 11,462).
         if m.content.len()>MAX_CONTENT_EDITS{return Err(format!("A mod may contain at most {MAX_CONTENT_EDITS} content edits"));}
         // (Each script has its own step budget and its own module instance, so their number is the limit.)
         if m.content.iter().filter(|e|matches!(e,content::Edit::Script{..})).count()>MAX_SCRIPTS{return Err(format!("A mod may have at most {MAX_SCRIPTS} scripts"));}
         for edit in &m.content{edit.validate()?;}
-        if m.api_version<3&&m.content.iter().any(|e|matches!(e,content::Edit::Raise{..})){return Err("raise needs api_version 3".into());}
+        if let Some(k)=&m.knowledge{
+            let long=k.content.iter().map(|e|if let KnowledgeEdit::Same([_,n])=e{*n}else{1}).fold(0usize,usize::saturating_add);
+            if long>MAX_CONTENT_EDITS{return Err(format!("A mod may contain at most {MAX_CONTENT_EDITS} content edits"));}
+            // (The same mod, in numbers only: what it adds is in `content`.)
+            if k.content.iter().any(|e|matches!(e,KnowledgeEdit::Edit(e) if matches!(**e,content::Edit::Script{..}|content::Edit::Map{..}))){return Err("Scripts and maps belong in content, not knowledge".into());}
+            for edit in &k.content{if let KnowledgeEdit::Edit(e)=edit{e.validate()?;}}
+        }
+        if m.api_version<3&&(m.content.iter().any(|e|matches!(e,content::Edit::Raise{..}))||m.knowledge.as_ref().is_some_and(|k|k.content.iter().any(|e|matches!(e,KnowledgeEdit::Edit(e) if matches!(**e,content::Edit::Raise{..}))))){return Err("raise needs api_version 3".into());}
         let mut m=m;
         let refs=m.setting_refs()?;
         if let Some(name)=refs.iter().find(|r|!m.settings.custom.contains_key(*r)){
@@ -447,7 +480,7 @@ impl Catalog {
             let path=folder.join("mod.json");
             let manifest=own_files(&folder).and_then(|()|std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind()))).and_then(|m|{
                 let m_len=m.len();
-                if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
+                if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 8 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
                     .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
                     .and_then(|m|crate::mod_shaders::check_files(&folder,&m.id,m.shaders.as_ref()).map(|_|m))
@@ -573,18 +606,39 @@ pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Opt
         return Err(format!("{id}: {why}. Fix it or switch it off in the Mod Manager."));
     }
     let mods = dependency_order(&load_order(root, &catalog, &ids))?;
-    if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
+    // (Several BTD6 mods: one made of them all stands where the first of them is.)
+    let merged=crate::mod_merge::get(root,&mods.iter().map(|m|m.id.as_str()).collect::<Vec<_>>())?;
+    let mods:Vec<&Manifest>=match &merged{
+        None=>mods,
+        Some((one,of))=>{
+            let mut first=true;
+            mods.into_iter().filter_map(|m|if !of.contains(&m.id){Some(m)}else if std::mem::take(&mut first){Some(one)}else{None}).collect()
+        },
+    };
+    if mods.iter().all(|m|m.content.is_empty()&&m.knowledge.is_none()){return Ok(None);}
     // Each mod's own settings, as the player set them in the Mods screen.
     let overrides=overrides(root);
     let filled:Vec<Option<Manifest>>=mods.iter().map(|m|m.uses_settings().then(||m.with_settings(&m.resolved(&overrides)?.values)).transpose()).collect::<Result<_,_>>()?;
     let mods:Vec<&Manifest>=mods.iter().zip(&filled).map(|(m,f)|f.as_ref().unwrap_or(m)).collect();
     prebuilt::load(root,json,&mods,needs_json).map(Some)
 }
+/// The Mod Manager's list; before it, the order of the saved game being played ("mods_order", set for that match only).
+fn list_order(root:&Path)->Vec<String>{
+    let mut order:Vec<String>=serde_json::from_value(crate::read_settings(root)["mods_order"].clone()).unwrap_or_default();
+    let list:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    order.extend(list);order
+}
+/// The enabled mods' ids in the order they apply.
+pub fn enabled_order(root:&Path)->Vec<String>{
+    let catalog=Catalog::scan(&directory(root));
+    let mods=load_order(root,&catalog,&enabled(root));
+    dependency_order(&mods).unwrap_or(mods).into_iter().map(|m|m.id.clone()).collect()
+}
 /// The enabled mods in the order they apply.
 fn load_order<'a>(root:&Path,catalog:&'a Catalog,ids:&HashSet<String>)->Vec<&'a Manifest>{
     let mut mods:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
     // (The Mod Manager's list order: mods at the top are applied first, as 58.0's says; the rest by id.)
-    let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let order=list_order(root);
     let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
     mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
     mods
@@ -710,6 +764,14 @@ pub fn room_packages_with(root:&Path,ids:&[String],overrides:&Overrides)->Result
     let catalog=Catalog::scan(&directory(root));let mut packages=Vec::new();
     let mut store=rrbtd6_coop::AssetStore::new();let mut folders=Vec::new();
     let mut sorted=ids.to_vec();sorted.sort();sorted.dedup();
+    // (Several BTD6 mods: the first by id carries what they do together, the others go along without content. In the
+    // Mod Manager's order; mods it has no place for, a challenge's, in the order they are named.)
+    let known=load_order(root,&catalog,&ids.iter().cloned().collect());
+    let ranked=list_order(root);
+    let mut order:Vec<&str>=known.iter().map(|m|m.id.as_str()).filter(|i|ranked.iter().any(|r|r==i)).collect();
+    for id in ids{if !order.contains(&id.as_str()){order.push(id);}}
+    let mut merged=crate::mod_merge::get(root,&order)?;
+    if let Some((_,of))=&mut merged{of.sort();}
     for id in sorted{
         let (folder,manifest)=catalog.entries.iter().find_map(|e|e.manifest.as_ref().ok().filter(|m|m.id==id).map(|m|(e.folder.clone(),m)))
             .ok_or_else(||format!("Missing or invalid room mod: {id}"))?;
@@ -717,6 +779,11 @@ pub fn room_packages_with(root:&Path,ids:&[String],overrides:&Overrides)->Result
         let mut rules=manifest.resolved(overrides)?;
         let mut manifest=manifest.with_settings(&rules.values)?;
         rules.values.clear();manifest.on_new_sandbox=rules;
+        if let Some((one,of))=merged.as_ref().filter(|(_,of)|of.contains(&id)){
+            let first=of[0]==id;
+            manifest.content=if first{one.content.clone()}else{Vec::new()};
+            manifest.knowledge=one.knowledge.clone().filter(|_|first);
+        }
         let (assets,files)=mod_art(&directory(root).join(&folder))?;
         // Art keys are mod:<folder>/<asset>; players get it in a folder named after the ID.
         if !assets.is_empty()&&folder!=id{return Err(format!("{}: rename its folder to \"{id}\" to share its art in co-op",manifest.name));}

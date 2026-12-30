@@ -349,6 +349,24 @@ def settled_pose(af, root_tr):
     return posed
 
 
+def camera_offsets(af, root_tr):
+    """POSED for a prefab's nodes with an OffsetTowardsCamera: at their parent's place. Its LateUpdate (@0x181873450) sets the position whatever
+    was saved, straight toward the camera, which changes the depth and not the place on the screen (the drawing adds it:
+    export_projectile_sorting.py). A saved one turned with the shot: the Bomber Ace's bomb hung 8 units off its own."""
+    out, stack = {}, [(root_tr, True)]
+    while stack:
+        tid, top = stack.pop()
+        t = af.objects[tid].read_typetree()
+        stack.extend((ch["m_PathID"], False) for ch in t["m_Children"])
+        for c in [] if top else af.objects[t["m_GameObject"]["m_PathID"]].read_typetree()["m_Component"]:
+            mb = af.objects.get(c["component"]["m_PathID"])
+            s = mb.read_typetree() if mb is not None and mb.type.name == "MonoBehaviour" else {}
+            if set(s) - {"m_GameObject", "m_Enabled", "m_Script", "m_Name"} == {"offset"} and s.get("m_Enabled", 1):
+                out[tid] = np.array(POSED[tid] if tid in POSED else trs(t))
+                out[tid][:3, 3] = 0.0
+    return out
+
+
 def mat4(m):
     return np.array([[getattr(m, f"e{r}{c}") for c in range(4)] for r in range(4)])
 
@@ -1042,6 +1060,7 @@ def main(env=None):
                        if af.objects[c["component"]["m_PathID"]].type.name == "Transform")
         if SETTLE_ANIMATORS:
             POSED.update(settled_pose(af, root_tr))
+        POSED.update(camera_offsets(af, root_tr))
         stack = [root_tr]
         while stack:
             t = af.objects[stack.pop()].read_typetree()

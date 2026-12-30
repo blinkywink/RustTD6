@@ -23,6 +23,9 @@ import sys
 
 import UnityPy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import font_data
+
 GAME, OUT = sys.argv[1:3]
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 LOCS = "Assets/Data/Localization/Locs/"
@@ -79,19 +82,10 @@ print(len(tables), "text tables")
 
 def font_json(t, tex, fallbacks):
     aw, ah = t["m_AtlasWidth"], t["m_AtlasHeight"]
-    by_index = {g["m_Index"]: g for g in t["m_GlyphTable"]}
-    glyphs = {}
-    for c in t["m_CharacterTable"]:
-        g = by_index.get(c["m_GlyphIndex"])
-        if g is None:
-            continue
-        r, m = g["m_GlyphRect"], g["m_Metrics"]
-        glyphs[c["m_Unicode"]] = [r["m_X"], ah - r["m_Y"] - r["m_Height"], r["m_Width"], r["m_Height"],
-                                  m["m_HorizontalBearingX"], m["m_HorizontalBearingY"], m["m_HorizontalAdvance"]]
     fi = t["m_FaceInfo"]
     return {"family": fi["m_FamilyName"], "point_size": fi["m_PointSize"], "line_height": fi["m_LineHeight"],
             "ascent": fi["m_AscentLine"], "descent": fi["m_DescentLine"], "padding": t["m_AtlasPadding"],
-            "atlas": [aw, ah], "glyphs": glyphs, "fallbacks": fallbacks,
+            "atlas": [aw, ah], "glyphs": font_data.glyphs(t), "kerning": font_data.kerning(t), "fallbacks": fallbacks,
             "spacing": t.get("normalSpacingOffset", 0.0)}
 
 

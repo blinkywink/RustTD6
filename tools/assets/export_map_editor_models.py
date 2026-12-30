@@ -30,6 +30,12 @@ for p in props:
             effects.append(pf)
     else:
         jobs.append([str(L / "models" / "map_editor" / p["name"].strip()), paths[pf].rsplit("_", 1)[0], pf])
+# The folder's other prefabs too (the pets as props): a BTD6 mod can show them as anything (official_mods.py model_folders).
+done = {Path(j[2]).stem for j in jobs}
+for pf in sorted(paths):
+    n = Path(pf).stem
+    if "/MapEditor/Props/" in pf and pf.endswith(".prefab") and n not in done and not n.lower().startswith(("fx", "ambientfx")) and (not only or n in only):
+        jobs.append([str(L / "models" / "map_editor" / n), paths[pf].rsplit("_", 1)[0], pf])
 print(len(jobs), "prop models,", len(effects), "ambient effects", flush=True)
 run_models(GAME, jobs)
 for i in range(0, len(effects), 40):

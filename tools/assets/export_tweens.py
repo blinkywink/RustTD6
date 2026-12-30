@@ -8,8 +8,8 @@ to 0.59 as it falls; potions, bombs, mines, bananas, rockets...). CustomAnimatio
 at most 1 (or the animation loops) UpdateAnimation(progress) (looping: its fraction), else
 UpdateAnimation(1). CustomRotationAnimator.UpdateAnimation (@0x1804e3600): the target's
 localRotation = AngleAxis(curve(progress) x rotationsPerDuration x 360 + angleOffset, axis).
-CustomScaleAnimator.UpdateAnimation (@0x1804e3a60): its localScale = the starting scale x
-curve(progress).
+CustomScaleAnimator.UpdateAnimation (@0x1804e3a60): its localScale = RootScale (1) x
+curve(progress), whatever the prefab's own.
 
 For every models/projectiles/<name> folder whose prefab has them, writes tweens.json:
 {"targets": [{"parts": [meta.json part indices at or under the target], "depth": n,
@@ -20,6 +20,9 @@ For every models/projectiles/<name> folder whose prefab has them, writes tweens.
           "axis": [x, y, z], "random_angle" (Awake @0x180522480: offset = Random.Range(0, 360))} or null, "scale": {... no turns / offset / axis} or null}, ...],
  "root": [degrees a second, first angle] (a CustomRotationSimple on the prefab root itself: that angle about the vertical stands in for
           the shot's heading; real vb_MonkeyVillage_500, Shuriken: 72, 96, 120 .. at ages 3, 4, 5)}
+CustomFlyoverAnimator (Awake @0x18051bf00, UpdateAnimation @0x18051c150: the Sniper's supply planes) moves its target from (0, 150, -d) to
+(0, 150, d) by the curve within 0 to 1, d = approachDistance, 350 (the constructor's; not serialized), turned by Euler(0, -90, 0):
+"fly": {... no turns / offset / axis, "from", "to", "face": [x, y, z, w]}.
 CustomRotationSimple (Start @0x18051ca00, Update @0x18051cab0) turns its own transform: AngleAxis(speed x 360 x seconds + Random.Range(
 minStartingOffset, maxStartingOffset), rotationAxis): a looping turn of 1 / speed seconds.
 """
@@ -55,11 +58,28 @@ def trs(t):
     return m
 
 
+def place(t):
+    """A transform's local position, none under an OffsetTowardsCamera (export_model.camera_offsets)."""
+    for c in t.m_GameObject.read().m_Component:
+        ptr = c.component if hasattr(c, "component") else c
+        if ptr.type.name == "MonoBehaviour":
+            try:
+                s = ptr.read_typetree()
+            except Exception:
+                continue
+            if set(s) - {"m_GameObject", "m_Enabled", "m_Script", "m_Name"} == {"offset"} and s.get("m_Enabled", 1):
+                return [0.0, 0.0, 0.0]
+    p = t.m_LocalPosition
+    return [p.x, p.y, p.z]
+
+
 def chain(t, root):
     """The transform's matrix up to, not including, the prefab root (export_model.world_matrix)."""
     m = np.eye(4)
     while t is not None and pid(t) != pid(root):
-        m = trs(t) @ m
+        own = trs(t)
+        own[:3, 3] = place(t)
+        m = own @ m
         t = t.m_Father.read() if t.m_Father and t.m_Father.path_id else None
     return m
 
@@ -150,6 +170,11 @@ def main():
                             tt = ptr.read_typetree()
                             target = tt.get("target", {}).get("m_PathID") or pid(go)
                             tweens[target]["rot" if name == "CustomRotationAnimator" else "scale"] = anim(tt, "rot" if name == "CustomRotationAnimator" else "scale")
+                        elif name == "CustomFlyoverAnimator":
+                            tt = ptr.read_typetree()
+                            d = float(tt.get("approachDistance", 350.0))
+                            tweens[tt.get("target", {}).get("m_PathID") or pid(go)]["fly"] = dict(
+                                anim(tt, "fly"), **{"from": [0.0, 150.0, -d], "to": [0.0, 150.0, d], "face": [0.0, -(0.5 ** 0.5), 0.0, 0.5 ** 0.5]})
                         elif name == "CustomRotationSimple":
                             a = simple(ptr.read_typetree())
                             if a:
@@ -205,7 +230,8 @@ def main():
                         print(f.name, "a tween on the prefab root left out:", an)
                     continue
                 parent = tr.m_Father.read() if tr.m_Father and tr.m_Father.path_id else None
-                p = (chain(parent, root_tr) if parent else np.eye(4)) @ np.array([[1, 0, 0, tr.m_LocalPosition.x], [0, 1, 0, tr.m_LocalPosition.y], [0, 0, 1, tr.m_LocalPosition.z], [0, 0, 0, 1.0]])
+                x, y, z = place(tr)
+                p = (chain(parent, root_tr) if parent else np.eye(4)) @ np.array([[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1.0]])
                 q, s = tr.m_LocalRotation, tr.m_LocalScale
                 under = [i for i, r in zip(range(len(parts)), index) if go_id in renderers[r][1]]
                 if not under:
@@ -213,13 +239,14 @@ def main():
                 # (Its depth in the hierarchy: the root is 0.)
                 depth = next(renderers[r][1].index(go_id) for r in index if go_id in renderers[r][1])
                 targets.append({"parts": under, "depth": depth, "p": p.flatten().tolist(),
-                                "base": [q.x, q.y, q.z, q.w, s.x, s.y, s.z], "rot": an.get("rot"), "scale": an.get("scale")})
+                                "base": [q.x, q.y, q.z, q.w, s.x, s.y, s.z], "rot": an.get("rot"), "scale": an.get("scale"),
+                                **({"fly": an["fly"]} if "fly" in an else {})})
             if targets or turn:
                 # Deepest first (a parent's tween moves its children's already-tweened vertices).
                 targets.sort(key=lambda t: -t["depth"])
                 (f / "tweens.json").write_text(json.dumps({"targets": targets, **({"root": turn} if turn else {})}), encoding="utf-8")
                 written += 1
-                print(f.name, [(len(t["parts"]), "rot" if t["rot"] else "", "scale" if t["scale"] else "") for t in targets])
+                print(f.name, [(len(t["parts"]), "rot" if t["rot"] else "", "scale" if t["scale"] else "", "fly" if "fly" in t else "") for t in targets])
     print(f"tweens.json written for {written} projectile models")
 
 

@@ -187,6 +187,12 @@ fn mod_page(root:&Path)->Option<Node>{
 }
 /// The Content Browser's challenge rules node (under `{BASE}/ContentBrowser`).
 const CHAL_RULES:&str="ChallengeRules";
+/// The two insets of the mod page's info panel, behind the likes and the share code.
+fn set_info_insets(node:&mut Node,info:&str,shown:bool){
+    if let Some(panel)=node.find_mut(&format!("{info}/Panel")){
+        for bg in panel.children.iter_mut().filter(|c|c.name=="Bg"){bg.active=shown;}
+    }
+}
 /// BTD6's ChallengeRulesScreen (ChallengeRulesUI) as the rules of a community challenge opened
 /// from the Content Browser: its click blocker as the backdrop, no jewel bar or relics (no
 /// odysseys / boss relics here), plus the challenge card's Play button (ChallengePanel.playBtn)
@@ -281,6 +287,15 @@ fn plain_reason(why:&str)->String{
     if lower.contains("towerfamily"){return "It adds or changes a whole new tower (a tower family), which RustTD6 can't import yet.".into();}
     if lower.contains("doesn't resolve")||lower.contains("no guid")||lower.contains("no such field")||lower.contains("isn't a shipped"){return format!("It changes something this BTD6 version's data doesn't have ({w}).");}
     if lower.contains("supported")||lower.contains("ported"){return format!("It uses a Mod Editor feature RustTD6 can't reproduce exactly yet ({w}).");}
+    // "changes TowerModel.ignoreStun, FreezeModel.x, which RustTD6's game data doesn't read yet (...)": the settings by name.
+    if let Some(list)=w.strip_prefix("changes ").and_then(|r|r.split_once(", which RustTD6")).map(|x|x.0){
+        let names:Vec<String>=list.split(", ").map(|f|{
+            let (of,what)=f.split_once('.').unwrap_or(("",f));
+            let what=crate::spaced(what).to_lowercase();
+            match crate::spaced(of.strip_suffix("Model").unwrap_or(of)).to_lowercase(){o if o.is_empty()=>format!("\u{201c}{what}\u{201d}"),o=>format!("\u{201c}{what}\u{201d} ({o})")}
+        }).collect();
+        return format!("It changes {}, which RustTD6 can't do yet.",names.join(", "));
+    }
     let mut s=w.to_owned();if let Some(c)=s.get_mut(..1){c.make_ascii_uppercase();}s.push('.');s
 }
 /// How many reasons a greyed-out mod lists before "and N more".
@@ -1112,6 +1127,7 @@ impl Browser {
         self.extra.order=self.rows.iter().map(|c|c.key.clone()).collect();
         let dir=modding::directory(&self.root);
         let _=crate::save_file::write_json(&dir.join(ORDER_FILE),&self.extra.order);
+        crate::mod_merge::prepare(&self.root);
     }
     /// Grafts 58.0's Content Browser (ContentBrowserUI's ContentBrowser, its mod card from
     /// ContentBrowserModPanel) as `{BASE}/ContentBrowser`, on its Mods tab: the other content
@@ -1323,6 +1339,8 @@ impl Browser {
         let likes = listed.map(|m| cm::count(m.upvotes)).unwrap_or_else(|| "Unknown".to_owned());
         node.set_text(&format!("{info}/LikeGroup/RatingTxt"), &likes);
         node.set_text(&format!("{info}/CodeAndCopy/Code/Text"), &code);
+        set_info_insets(node,&format!("{c}/PlayModeStuff/PlayerContentInfo"),true);
+        node.set_active(&format!("{c}/ModContent/ContentTitle"),true);
         // Content: what the package changes, as its items' labels (no per-item icons offline).
         let changes=preview.as_ref().map(|p|p.changes.clone()).unwrap_or_default();
         if let Some(t)=node.find(&format!("{c}/ModContent/ModContentPreview/ContentLayout/Template")).cloned(){
@@ -1368,6 +1386,27 @@ impl Browser {
             }
         }
     }
+    /// A catalogue mod's first two screenshots, side by side in the page's content strip
+    /// (ModContent); the strip stays hidden for a mod that lists none.
+    fn show_screenshots(&mut self,node:&mut Node,c:&str,m:&crate::mod_catalog::CatalogMod){
+        const SHOT:Vec2=Vec2::new(748.0,421.0);
+        let strip=if c.is_empty(){"ModContent".to_owned()}else{format!("{c}/ModContent")};
+        node.set_active(&strip,!m.gallery.is_empty());
+        if m.gallery.is_empty(){return;}
+        node.set_active(&format!("{strip}/ContentTitle"),false);
+        let shots:Vec<Node>=m.gallery.iter().take(2).enumerate().map(|(i,art)|{
+            let sprite=self.catalog_art(format!("mod-catalog/{}/g{i}",m.id),art);
+            let mut shot=panel(&format!("Shot{i}"),SHOT,WHITE);
+            if let Some(img)=&mut shot.img{img.sprite=Some(sprite.unwrap_or_else(||"ModLoadingImage".into()));img.kind=0;img.preserve=true;}
+            shot.le_pref=SHOT;
+            shot
+        }).collect();
+        if let Some(l)=node.find_mut(&format!("{strip}/ModContentPreview/ContentLayout")){
+            // (The first child is the published page's item template.)
+            l.children.truncate(1);
+            l.children.extend(shots);
+        }
+    }
     /// A RustTD6 catalogue mod on the game's mod page: its name, icon, description, maker and
     /// version; Add (Install), Update (a newer version than the installed one) or Remove. No
     /// likes or share code: the catalogue has neither.
@@ -1387,7 +1426,10 @@ impl Browser {
         node.set_active(&format!("{info}/VersionTxt"),true);
         node.set_text(&format!("{info}/VersionTxt"),&format!("V{}",m.version));
         for part in ["LikeGroup","CodeAndCopy"]{node.set_active(&format!("{info}/{part}"),false);}
-        node.set_active(&format!("{c}/ModContent"),false);
+        // (The two insets behind them go too: left in, they are empty boxes.)
+        set_info_insets(node,&info,false);
+        // The mod's screenshots, in the strip where a published mod shows its content.
+        self.show_screenshots(node,&c,&m);
         let standing=crate::mod_catalog::standing(&m,&self.catalog);
         let busy=self.extra.installing.is_some();
         let updated=self.extra.updated_at.is_some_and(|t|t.elapsed()<UPDATED_FOR);
@@ -2217,7 +2259,8 @@ impl Browser {
             let can_reset=card.error.is_none()&&(!card.settings.is_empty()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
             let mut version=if card.version.is_empty(){if card.btd6{crate::lang::ours("BTD6 mod")}else{crate::lang::ours("Local mod")}}else{format!("{} {}",crate::lang::ours("Version"),card.version)};
             if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} Code {code}"));}
-            if !card.author.is_empty(){version.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),card.author));}
+            // ("BTD6 Mod Editor" is what every import carries, not who made it.)
+            if !card.author.is_empty()&& !card.btd6{version.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),card.author));}
             let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)))
                 .or_else(||(card.created.is_some()).then(||self.control_button("EditMod","Edit Mod",vec2(560.0,120.0))))
                 .or_else(||(card.community.is_some()).then(||self.control_button("RemoveCommunity","Remove",vec2(560.0,120.0))));
@@ -2810,7 +2853,7 @@ mod tests {
         let (mut browser,mut node)=fixture(Vec::new(),HashSet::new());
         browser.root=root.clone();
         assert!(browser.graft_browser(&mut node));
-        let mods:Vec<_>=(0..20u64).map(|i|json!({"id":format!("MODA{}XY",(b'A'+i as u8) as char),"name":format!("Mod {i}"),"created":"2026-11-01T00:00:00Z","plays":i,"upvotes":100-i})).collect();
+        let mods:Vec<_>=(0..20u64).map(|i|json!({"id":format!("MODA{}XY",(b'A'+i as u8) as char),"name":format!("Mod {i}"),"created":format!("2026-11-{:02}T00:00:00Z",i+1),"plays":0,"upvotes":100-i})).collect();
         browser.extra.listing_file=true;
         browser.extra.listing=Some(crate::community_mods::parse_listing(json!({"community_version":1,"updated":"2026-12-02T00:00:00Z","total":20,"mods":mods}).to_string().as_bytes()));
         browser.show_browser(&mut node);
@@ -2841,7 +2884,7 @@ mod tests {
         click(&mut browser,&mut node,&format!("{cb}/TopTabs/ContentBrowserTab"));
         click(&mut browser,&mut node,&format!("{cb}/Pagination/NextPageBtn"));
         assert_eq!(name(&node,8).as_deref(),Some("Mod 8"));
-        // The sort dropdown steps to the next order; search narrows the list.
+        // The sort dropdown steps to the next order (Newest); search narrows the list.
         click(&mut browser,&mut node,&format!("{cb}/FlavorDropdown"));
         assert_eq!(name(&node,0).as_deref(),Some("Mod 19"));
         click(&mut browser,&mut node,&format!("{cb}/CenterGroup/VerticalLayout/SearchBar/SearchPanel/SearchField"));
@@ -2977,6 +3020,8 @@ mod tests {
         assert!(node.find(&format!("{DETAILS}/Header/RemoveCommunity")).is_some());
         assert_eq!(plain_reason("bad CRC - expected 0"),"Its package file is damaged. Remove it and add it again.");
         assert!(plain_reason("modifier rules on a TowerFamilyModel (editor) aren't supported yet").contains("new tower"));
+        assert_eq!(plain_reason("changes TowerModel.ignoreStun, FreezeModel.percentChanceToFreeze, which RustTD6's game data doesn't read yet (the game would change and RustTD6 wouldn't)"),
+            "It changes \u{201c}ignore stun\u{201d} (tower), \u{201c}percent chance to freeze\u{201d} (freeze), which RustTD6 can't do yet.");
         assert!(plain_reason("seed 'x' isn't ported yet (its builder)").contains("can't reproduce exactly yet"));
         let same:Vec<String>=vec!["no such field".into();5];
         assert_eq!(plain_reasons(&same).lines().count(),1);
@@ -3074,6 +3119,29 @@ mod tests {
         assert!(browser.click(node,vec2(20.0,20.0))||(path.starts_with(DETAILS)&&browser.click_details(node,vec2(20.0,20.0))),"{path}");
         // A real layout replaces every rect after the action.
         if let Some(n)=node.find_mut(path){n.screen=Rect::default();}
+    }
+    #[test]
+    fn a_catalogue_mods_page_shows_its_screenshots_and_no_empty_boxes(){
+        fn n(name:&str,children:Vec<serde_json::Value>)->serde_json::Value{json!({"name":name,"active":true,"children":children})}
+        let art=|i:usize|json!({"url":format!("https://raw.githubusercontent.com/x/y/main/mods/m/gallery/{i}.png"),"size":10,"sha256":"0".repeat(64)});
+        let entry=|gallery:Vec<serde_json::Value>|crate::mod_catalog::parse_index(json!({"index_version":1,"mods":[{"id":"m","name":"M","version":"1.0.0","api_version":1,
+            "description":"d","author":"a","folder":"m","download":"https://github.com/x/y/releases/download/v/m.zip","size":10,"sha256":"0".repeat(64),"gallery":gallery}]}).to_string().as_bytes()).unwrap().mods.remove(0);
+        let mut node=Node::from_json(&n("Page",vec![n("ModContent",vec![n("ContentTitle",vec![]),n("ModContentPreview",vec![n("ContentLayout",vec![n("Template",vec![])])])]),
+            n("Info",vec![n("Panel",vec![n("Bg",vec![]),n("Bg",vec![])])])]));
+        let (mut browser,_)=fixture(Vec::new(),HashSet::new());
+        for i in 0..2{browser.extra.art_ready.insert(format!("mod-catalog/m/g{i}"));}
+        let shots=|node:&Node|node.find("ModContent/ModContentPreview/ContentLayout").unwrap().children.len()-1;
+        browser.show_screenshots(&mut node,"",&entry(vec![art(1),art(2),art(3)]));
+        assert!(node.find("ModContent").unwrap().active&&!node.find("ModContent/ContentTitle").unwrap().active);
+        // Two fit beside the picture; shown again, they aren't added twice.
+        browser.show_screenshots(&mut node,"",&entry(vec![art(1),art(2),art(3)]));
+        assert_eq!(shots(&node),2);
+        browser.show_screenshots(&mut node,"",&entry(Vec::new()));
+        assert!(!node.find("ModContent").unwrap().active);
+        set_info_insets(&mut node,"Info",false);
+        assert!(node.find("Info/Panel").unwrap().children.iter().all(|c|!c.active));
+        set_info_insets(&mut node,"Info",true);
+        assert!(node.find("Info/Panel").unwrap().children.iter().all(|c|c.active));
     }
     #[test]
     fn the_rusttd6_mods_tab_lists_the_catalogue_as_cards_and_marks_installed_ones(){

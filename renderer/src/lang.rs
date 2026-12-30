@@ -63,6 +63,29 @@ pub const ENGLISH: i64 = 10;
 /// Index into LANGUAGES of the active language (English until `set_active`).
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
+/// A BTD6 mod's new tower names itself, its tiers and its upgrades "<family id>_<source name>"
+/// (TowerFamilyModel.ScopedName; the family id is "mod_" and hex digits): the source name. Any other name as it is.
+pub fn unscoped(name: &str) -> &str {
+    name.strip_prefix("mod_").and_then(|r| r.split_once('_'))
+        .filter(|(id, rest)| id.len() >= 8 && !rest.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map_or(name, |x| x.1)
+}
+
+/// The mods' own texts into a menu's table, and for each name a BTD6 mod's new tower scopes (`unscoped`) the
+/// source's texts: its LocsKeys keep the original (TowerFamilyModel.Rescope). A mod's own text wins.
+pub fn add_mod_text<'a>(table: &mut HashMap<String, String>, own: &HashMap<String, String>, names: impl Iterator<Item = &'a str>) {
+    for name in names {
+        let from = unscoped(name);
+        if from == name { continue; }
+        for tail in ["", " Description", " Short Description"] {
+            if let Some(text) = table.get(&format!("{from}{tail}")).cloned() {
+                table.insert(format!("{name}{tail}"), text);
+            }
+        }
+    }
+    table.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+}
+
 pub fn by_id(id: i64) -> Option<&'static Language> {
     LANGUAGES.iter().find(|l| l.id == id)
 }
@@ -431,6 +454,19 @@ fn shape_line(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_btd6_mods_new_tower_reads_its_sources_texts() {
+        assert_eq!(super::unscoped("mod_f44d7574e229_Banana Farm"), "Banana Farm");
+        for own in ["Banana Farm", "mod_x_Farm", "mod_f44d7574e229_", "mod_f44d7574e229"] {
+            assert_eq!(super::unscoped(own), own);
+        }
+        let map = |l: &[(&str, &str)]| l.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<std::collections::HashMap<_, _>>();
+        let mut t = map(&[("Farm", "Bananenfarm"), ("Farm Description", "D"), ("EZ", "Leicht")]);
+        super::add_mod_text(&mut t, &map(&[("mod_f44d7574e229_Farm", "Paragon")]), ["mod_f44d7574e229_Farm", "mod_f44d7574e229_EZ", "EZ"].into_iter());
+        assert_eq!((t["mod_f44d7574e229_Farm"].as_str(), t["mod_f44d7574e229_Farm Description"].as_str()), ("Paragon", "D"));
+        assert_eq!((t["mod_f44d7574e229_EZ"].as_str(), t["Farm"].as_str()), ("Leicht", "Bananenfarm"));
+    }
+
     use super::*;
 
     #[test]

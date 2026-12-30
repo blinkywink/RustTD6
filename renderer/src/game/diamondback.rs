@@ -79,6 +79,8 @@ pub struct DiamondState {
     pub fort: String,
     /// CapReceivedDamageModel.cap by bloon kind (the diamond bloons'); kept after the boss.
     pub caps: Vec<(usize, f32)>,
+    /// Segments destroyed at this frame's start (id, object): they wait for the next flush (P-BOSSDEADFLUSH).
+    pub gone_now: Vec<(u64, u32)>,
 }
 
 impl Segment {
@@ -133,7 +135,13 @@ impl Game {
             return dmg;
         }
         let k = self.bloons[i].kind;
-        b.diamond.caps.iter().find(|c| c.0 == k).map_or(dmg, |c| if dmg as f32 > c.1 { c.1 as i32 } else { dmg })
+        // VERIFIED-DECOMP P-CAPINSIGHT: Bloon.GetModifiedBloonDamage (58.2 @0x1812f1a10) asks the bloon's behaviours in turn and stops at the one
+        // that sets its flag; the cap, on it from the start, sets it only for a hit it cuts. A hit of no more than the cap goes on to the
+        // Sniper Paragon's mark behind it (IncreaseDamageFromAllTypes.GetModifiedDamage @0x181353950: + 5). Recording diamondback_split
+        // rt 1523: a marked Diamond Bloon goes from 9 to 3 by a hit of 1, the 119 larger ones take 1. RRBTD6_NO_CAPINSIGHT.
+        let mark = if env_flag!("RRBTD6_NO_CAPINSIGHT") { 0.0 } else { self.bloons[i].insight_damage() };
+        let before = dmg as f32 - mark;
+        b.diamond.caps.iter().find(|c| c.0 == k).map_or(dmg, |c| if dmg as f32 > c.1 && !(mark > 0.0 && before >= 0.0 && before <= c.1) { c.1 as i32 } else { dmg })
     }
 
     /// DiamondbackBehavior.Initialise (VERIFIED-DISASM @0x181325340: tailShieldBrokenAt -1,
@@ -205,6 +213,11 @@ impl Game {
             b.height = h;
             b.boss_off = true;
             b.spawn_round = u32::MAX;
+            // (P-SAVEBORN: a save's segments are newer than the towers' attacks, as its bloons are. Recording save_boss_diamondback rt 5510: as the
+            // tail's Corrosive Glue runs out, the Glue Gunner takes it a frame later.)
+            if load.is_some() && std::env::var_os("RRBTD6_NO_SAVEBORN").is_none() {
+                b.born = b.born.max((self.sim_elapsed + 1) * 4);
+            }
             let trigger = minions.get(&name).and_then(|m| m.behaviors.iter().find(|b| b["type"] == "DamageTakenTriggerModel"));
             let trigger = trigger.and_then(|t| t["actionId"].as_str()).unwrap_or("").to_string();
             let s = d.segs.len();
@@ -300,6 +313,13 @@ impl Game {
         }
         for (s, id) in gone {
             if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                // P-SEGDEADFLUSH (VERIFIED-DECOMP, as P-BOSSDEADFLUSH: the same SpawnDeathAnim.Process 58.2 @0x181363040, after this frame's
+                // flush). Recording diamondback_defence_elite_t1 rt 4380: 1001, gone, keeps its place in the L lines while
+                // the dead around it are filled. RRBTD6_NO_SEGDEADFLUSH.
+                let obj = self.bloons[j].obj;
+                if !env_flag!("RRBTD6_NO_SEGDEADFLUSH") {
+                    self.boss_game.as_mut().unwrap().diamond.gone_now.push((id, obj));
+                }
                 self.remove_bloon(j);
             }
             let b = self.boss_game.as_mut().unwrap();
@@ -371,10 +391,30 @@ impl Game {
         // HealthPercentTrigger's Damage, then the health, or at 0 its death animation.
         let dmg = self.boss_modified_damage(c, dmg, false);
         let mut skulls = 0;
-        for t in &mut self.boss_game.as_mut().unwrap().triggers {
-            skulls += t.damage(health, dmg);
+        // VERIFIED-DECOMP P-DIAMONDSKULLEVENT: the core's skulls come from the same HealthPercentTrigger.Trigger (58.2 @0x181352a20) as every
+        // boss's (`boss_hit`): an Eclipse can stop one, the "IceParagon" mutators go, a Jungle's Bounty is paid (P-BOUNTYEVENTS), and a shot
+        // keeps the skulls left as it was made (P-WRATHSKULLOLD). Recording diamondback_defence_normal_t3 rt 1970: + 1700, 5 x 340.
+        // RRBTD6_NO_DIAMONDSKULLEVENT.
+        let events = !env_flag!("RRBTD6_NO_DIAMONDSKULLEVENT");
+        let step = self.sim_elapsed;
+        let bg = self.boss_game.as_mut().unwrap();
+        for t in &mut bg.triggers {
+            let n = t.damage(health, dmg);
+            if let Some(left) = t.skulls_left().filter(|_| n > 0 && events) {
+                bg.skull_was = Some((step, left + 1));
+            }
+            skulls += n;
         }
         for _ in 0..skulls {
+            if events {
+                if let Some(c) = bloon_idx(&self.bloons, &self.bidx, core) {
+                    if self.boss_skull_ignored(c) {
+                        continue;
+                    }
+                    self.bounty_event(true);
+                    self.boss_skull_ice(c);
+                }
+            }
             self.diamond_skull(core);
         }
         let Some(c) = bloon_idx(&self.bloons, &self.bidx, core) else { return };

@@ -2563,7 +2563,7 @@ impl Hud {
                         // 690 image; three exports come out trimmed (Wizard 632x1007, Ninja 871x802,
                         // Skywarden 1024x953), so each is drawn at 690/1024 per pixel, centred
                         // (recording menu_monkeys_magic: neither stretched, the Ninja that much smaller).
-                        let px = icon.and_then(|n| self.sprites.get(n)).map(|s| vec2(s.tex.width(), s.tex.height()));
+                        let px = icon.and_then(|n| self.sprites.get(n)).map(|s| vec2(s.tex.width(), s.tex.height()) * (10.8 / s.ppu));
                         if let (Some(px), Some(node)) = (px, m.find_mut(&format!("{button}/Monkey"))) {
                             node.rt.size = px * (690.0 / 1024.0);
                         }

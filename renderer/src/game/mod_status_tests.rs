@@ -60,6 +60,39 @@ fn mod_free_support_game_digest() {
     }
 }
 
+/// A burn's own effect plays at the bloon with each of its ticks (DamageOverTime.CheckTick @0x181323da0, tick_fx), none without one.
+#[test]
+#[ignore = "requires locally extracted game data"]
+fn a_burn_shows_its_effect_with_each_tick() {
+    for (fx, want) in [(true, true), (false, false)] {
+        let mut g = game();
+        let d = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        let at = g.track.length() * 0.3;
+        let t = place_near(&mut g, d, at);
+        let owner = g.towers[t].id;
+        let k = g.names.iter().position(|n| n == "Moab").unwrap();
+        let id = g.spawn_at(k, at, 0, Birth::New);
+        let i = g.bloons.iter().position(|b| b.id == id).unwrap();
+        let mut spec = g.tower_tiers[d].as_ref().unwrap().tiers["000"].attacks[0].weapons[0].projectile.clone();
+        let mut e: crate::data::EffectSpec = serde_json::from_value(json!({"id": "Mod:Burn", "kind": "dot", "damage": 1.0, "interval": 0.5, "lifespan": 3.0, "layers": 1})).unwrap();
+        e.tick_fx = fx.then(|| ("ExplosionMedium".into(), 2.0, false));
+        spec.effects = vec![e];
+        let after = spec.effects[0].after();
+        g.apply_effects(i, &spec, owner, 0.0, after);
+        assert!(g.bloons[i].effects.iter().any(|e| &*e.id == "Mod:Burn"));
+        let (mut shown, mut near) = (0, true);
+        for _ in 0..150 {
+            g.shot_fx.clear();
+            g.step();
+            for f in g.shot_fx.iter().filter(|f| f.fx == "ExplosionMedium" && f.uid == 0) {
+                shown += 1;
+                near &= g.bloons.iter().find(|b| b.id == id).is_some_and(|b| (b.pos[0] - f.at[0]).hypot(b.pos[1] - f.at[1]) < 5.0) && f.life == 2.0;
+            }
+        }
+        assert_eq!((shown >= 4, near), (want, true), "{fx}: {shown}");
+    }
+}
+
 use crate::mod_refs::{self as m, Api, Call};
 use crate::mod_runtime::{Definition, Runtime};
 use crate::mod_status as st;

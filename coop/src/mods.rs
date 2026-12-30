@@ -50,8 +50,8 @@ pub const IMAGE_BYTES:u64=4*1024*1024;
 /// fetched by hash, so one message stays small however large the mods are.
 pub const INLINE_MANIFESTS:usize=24*1024;
 /// One mod's manifest (the game's own limit, modding.rs MAX_MANIFEST) and a room's together.
-pub const MAX_MANIFEST:usize=4*1024*1024;
-pub const MAX_MANIFESTS:usize=16*1024*1024;
+pub const MAX_MANIFEST:usize=8*1024*1024;
+pub const MAX_MANIFESTS:usize=32*1024*1024;
 /// The encoded room mod set's limit, as sent (large manifests left out).
 pub const MAX_ENCODED:usize=40*1024;
 /// `mods` as a message carries them: None when the manifests go along.
@@ -98,7 +98,7 @@ fn windows_device(segment:&str)->bool{
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
     if mods.len()>16{return Err("A room takes at most 16 mods".into());}
     if mods.iter().any(|m|m.manifest.len()>MAX_MANIFEST)||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>MAX_MANIFESTS{
-        return Err("These mods are too large for co-op: a mod's mod.json is at most 4 MiB, a room's together 16 MiB".into());}
+        return Err("These mods are too large for co-op: a mod's mod.json is at most 8 MiB, a room's together 32 MiB".into());}
     if mods.iter().any(|m|m.files().try_fold(m.manifest.len() as u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>=MAX_MOD_BYTES)){return Err(MOD_TOO_BIG.into());}
     let files:Vec<&AssetFile>=mods.iter().flat_map(|m|m.files()).collect();
     if files.len()>MAX_ASSET_FILES||files.iter().try_fold(0u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>MAX_ASSET_BYTES){return Err("Room mod art exceeds 128 files / 32 MiB".into());}

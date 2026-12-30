@@ -199,13 +199,13 @@ mod tests{
     #[test]
     fn a_megabyte_of_mod_json_is_fetched(){delivered(vec![made_up("big",1<<20)],"1 MB");}
     #[test]
-    fn the_largest_mod_json_is_fetched(){delivered(vec![made_up("huge",mods::MAX_MANIFEST)],"4 MiB");}
+    fn the_largest_mod_json_is_fetched(){delivered(vec![made_up("huge",mods::MAX_MANIFEST)],"8 MiB");}
     #[test]
     fn sixteen_mods_are_fetched(){delivered((0..16).map(|i|made_up(&format!("mod-{i}"),50_000+i)).collect(),"16 mods");}
     #[test]
     fn a_mod_over_the_limit_is_refused_in_words(){
         let e=ModPackage::new(format!(r#"{{"api_version":1,"id":"over","name":"Over","version":"1","pad":"{}"}}"#,"x".repeat(mods::MAX_MANIFEST))).unwrap_err();
-        assert!(e.contains("too large for co-op")&&e.contains("4 MiB"),"{e}");
+        assert!(e.contains("too large for co-op")&&e.contains("8 MiB"),"{e}");
     }
     #[test]
     fn a_host_that_never_sends_the_manifests_fills_no_memory(){

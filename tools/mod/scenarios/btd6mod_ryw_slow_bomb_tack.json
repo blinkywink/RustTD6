@@ -1,0 +1,1 @@
+{"name": "btd6mod_ryw_slow_bomb_tack", "btd6_mods": ["ZFWGRYW"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 30, "seed": 979868818, "towers": [{"id": "BombShooter-203", "x": -112.815414, "y": -30.9}, {"id": "TackShooter-300", "x": -96.815414, "y": -46.9}, {"id": "GlueGunner-300", "x": -60.0, "y": -62.0}], "cash": 10000000}

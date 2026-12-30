@@ -1,0 +1,1 @@
+{"name": "btd6mod_ryg_elemental", "btd6_mods": ["ZFWMRYG"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 40, "seed": 699336078, "towers": [{"id": "DartMonkey-501", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey-103", "x": -96.815414, "y": -46.9}], "cash": 10000000, "shots": [300, 600]}

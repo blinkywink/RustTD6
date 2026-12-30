@@ -4,7 +4,7 @@
 
 The real-mod set (41 packages from the Content Browser, kept private in research/realmods) against
 the 58.0 data: **22 of 41 import**. The three large ones (Double Projectiles Every Upgrade, Hypersonic
-Towers, pigeon td 6: 1,763 / 3,345 / 2,798 edits) import under the 4 MiB mod.json cap.
+Towers, pigeon td 6: 1,763 / 3,345 / 2,798 edits) import under the mod.json cap (8 MiB since 2026-12-29).
 
 Remaining refusals (a mod can have more than one):
 
@@ -450,8 +450,18 @@ proves dropped). Over the 41 real mods against the 58.2 data (40 imported before
   guids); WeaponModel rate on some Hypersonic Towers weapons (VPU); RectangleFootprintModel widths
   (SVM); GenerateArmourActionModel (VUY); ArcEmissionModel on an emission a later op replaced (AXG,
   likely harmless).
-- **Visual only** (not refused): ProjectileModel display / scale, TowerModel display / displayScale,
-  DamageOverTimeModel displayPath: 16 mods' look changes don't show.
+- **Looks** (2026-12-28, shown now): the model's own `display` beats its first DisplayModel: Tower.UpdatedModel @0x180d17cb0
+  (TowerModel.display, animationSpeed), Projectile.Attatched @0x180fb0720 and Bloon.UpdateDisplay @0x1812f5830 put it on the
+  display node, displayScale / scale size it. All shipped models have the two equal, so build_game_data.py writes `look` and
+  `display_scale` only for a mod's, and `official_mods.py` `take_looks` / `icon_edits` / `show_bloons` turn them into edits of
+  their own (`/tower_tiers/X/visuals`, `display_scale`, upgrade `icon`, bloon `model`). "as:<folder under models/>" names one of
+  the game's exported models. A new tower's `displayName` is a `text` edit; its other texts are its source's (`lang::unscoped`).
+  Since 2026-12-29: DamageOverTimeModel.displayPath plays at the bloon with each tick (DamageOverTime.CheckTick @0x181323da0,
+  `tick_fx`; the Ninja's Sticky Bombs and the dynamite sticks too, not only mods); every prefab under Assets/Monkeys/*/Effects and
+  the map props that are effects are exported (particles 43), and a shot that is only particles is "as:effects/<name>"; a tower can
+  be a flat shot (`anim::flat_model`: "as:projectiles/Dart") or nothing (EmptyPrefab); the pets as props are in models/map_editor
+  (map_editor 2). Still not shown: a tower or bloon that is only particles (InfernoRingLoop in Opposite Day, the muzzle flash of
+  True Camo Bloons): those keep their own look, and the import's note says so.
 - Round content (BloonGroupModel / RoundModel / RoundSetModel) shows as unread because the importer
   compiles round sets itself (round_set_content), not through build_game_data.py: not a finding.
 - Lists rewritten in values.json are not traced.
@@ -507,3 +517,124 @@ Modded recordings (2026-12-17, btd6mod_{gsc_village_dart,cbt_dart_strong,gxe_red
     game makes the single sentry at (-68.65, -62.09) (id 2934) before the pair at (-116.43, -50.78) (2959,
     2984); the clone (spawn_sub) makes the pair first. Counts agree up to there. Likely the order the
     sentry-placing projectiles expire in; not traced further.
+
+## The 100 most upvoted (2026-12-29)
+
+Packages of the 100 most upvoted mods of our own index, imported against the 58.2 data with 145 Monkey Knowledge items on (importer
+of 7b300f636, `game_data` 196). NK counts no plays for mods (0 everywhere), so upvotes are the only order. Two separate questions:
+
+**Import**: does the change reach RustTD6's data, in a field the compiled game reads? Fully 67; looks only 25 (every rule arrives, the
+listed looks don't); partly 8 (the listed rules don't arrive either: the Mod Manager, the mod's page and the room say so); refused 0.
+
+**Against the real game**: a recording of the real game with the mod on, replayed frame by frame. Of the 100: 30 match every recording
+they have, 1 differs in at least one, 69 are not compared (for 18 of them a scenario is written). So of the 67 full imports 26 are
+shown to play as in the game, 1 differs, 40 are unproven. A recording proves its towers and rounds, not the whole mod.
+
+All 48 recordings (`btd6mod_*`), build ab0575278 (651e1ad7e): 47 match. `vpu_wizard_engi` differs: which of the Sentries placed in the
+same frame has which number; every bloon and position matches.
+
+Changes left out most often (mods): TowerModel.ignoreBlockers 22, ProjectileModel.display 11, TowerModel.display 8, BloonModel.display 2,
+CreateProjectileOnExhaustPierceModel.displayLifetime 2; every other one in a single mod.
+
+| Code | Name | Upvotes | Import | Against the real game | Edits | Rules without effect | Looks without effect |
+|---|---|---|---|---|---|---|---|
+| ZFVDGSP | Monkey Tower Defence | 6774 | fully | matches gsp_wizard | 437 | - | - |
+| ZFVDVPU | Hypersonic Towers | 3525 | fully | differs: vpu_wizard_engi | 3308 | - | - |
+| ZFVDVAF | pigeon td 6 | 1786 | fully | matches vaf_pigeon | 4834 | - | - |
+| ZFVDGBM | lore accurate dart monkey | 1034 | looks only | matches gbm_lore_dart | 421 | - | TowerModel.ignoreBlockers |
+| ZFVDHGV | troll rounds | 607 | fully | matches hgv_r1 | 48 | - | - |
+| ZFVDGXE | Comically difficult red bloon | 564 | fully | matches gxe_red_dart | 365 | - | - |
+| ZFVDGSC | Bigger Beacons | 481 | fully | matches gsc_village_dart | 129 | - | - |
+| ZFVELYR | Prodigies | 472 | looks only | not compared (scenario written) | 13502 | - | TowerModel.ignoreBlockers |
+| ZFVRYTR | Paragon 100 | 425 | fully | not compared | 990 | - | - |
+| ZFVPRDM | Boss rush | 373 | fully | matches rdm_boss_rounds | 3 | - | - |
+| ZFVYVRW | Frontier Bloon Takeover | 230 | fully | not compared (scenario written) | 191 | - | - |
+| ZFVOMYU | Balanced Mastery Mode v4 | 216 | fully | not compared | 1319 | - | - |
+| ZFWMXBY | x5 Cash but x10 bloon health | 216 | fully | matches xby_health10 | 575 | - | - |
+| ZFWMUVY | The giant monkey | 193 | fully | matches uvy_giant | 948 | - | - |
+| ZFWMRYG | Elemental monkey | 152 | fully | matches ryg_elemental | 726 | - | - |
+| ZFWKTAG | Difficulty: Insane | 142 | fully | not compared | 143 | - | - |
+| ZFWKXFG | tier 10 dreadbloon | 132 | fully | not compared | 210 | - | - |
+| ZFWUUSK | Monkey sentry/turret -new tower- | 131 | fully | matches usk_turret | 878 | - | - |
+| ZFWULFA | 5-5-5 towers | 129 | partly | not compared (scenario written) | 17932 | DamageOverTimeModel.isFireBased | ProjectileModel.display, TowerModel.ignoreBlockers, UpgradeModel.icon |
+| ZFVOVPO | Bloons Super Monkey Tower Mod | 123 | looks only | not compared | 1682 | - | TowerModel.ignoreBlockers |
+| ZFVEHME | Double Projectiles Every Upgrade | 86 | fully | matches hme_double_shots | 2788 | - | - |
+| ZFVEHTR | trans glues | 86 | fully | matches htr_trans_glue | 46 | - | - |
+| ZFWGPFP | DSN - Ascendancy Beyond | 85 | looks only | not compared | 13018 | - | TowerModel.ignoreBlockers |
+| ZFWFWSH | Tewbre banana farm | 76 | fully | matches wsh_tewbre_farm | 3815 | - | - |
+| ZFWVFRS | Bloons Enhanced | 57 | looks only | not compared | 6261 | - | TowerModel.ignoreBlockers |
+| ZFVDYXY | Mod 10X money | 53 | fully | matches yxy_money_knowledge | 0 | - | - |
+| ZFVRMMV | Winter's mercy over quincy | 47 | fully | not compared | 61 | - | - |
+| ZFWFMLA | True Mastery Mode 2.3 | 47 | looks only | not compared | 1825 | - | BloonModel.display |
+| ZFVDWTW | 10x speed mode | 43 | fully | not compared | 3778 | - | - |
+| ZFVEHSG | Lumberjack Monkey - New Tower - | 43 | fully | not compared | 1015 | - | - |
+| ZFWFWGL | BTD6: Overtuned | 43 | partly | not compared (scenario written) | 15133 | EmissionModel.shots past 10000 at once, RoundModel.a round without bloons | ProjectileModel.display, TowerModel.display, TowerModel.ignoreBlockers |
+| ZFWVKBT | round number: bloon multiplier | 39 | fully | not compared | 277 | - | - |
+| ZFWGRYW | Slow Motion Projectiles | 38 | partly | not compared (scenario written) | 4875 | TravelStraitModel.lifespan, TravelStraitModel.speed | CreateProjectileOnExhaustPierceModel.displayLifetime |
+| ZFWFELS | Rorolink's Tower mod | 35 | looks only | not compared | 2744 | - | TowerModel.ignoreBlockers |
+| ZFVDVVU | plants vs monkeys | 34 | fully | not compared | 244 | - | - |
+| ZFVOCMY | Tewbre Towers V6 | 33 | looks only | not compared | 8064 | - | ProjectileModel.display |
+| ZFVDHGD | Ezili throws her stick | 30 | fully | matches hgd_ezili_stick | 113 | - | - |
+| ZFWVTKK | Leo's Custom Monkey Towers! | 30 | looks only | not compared (scenario written) | 3632 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
+| ZFVLKBB | THE F R E E DART MONKEY | 29 | looks only | matches kbb_free_dart | 404 | - | TowerModel.ignoreBlockers |
+| ZFVLLOF | 2X cash | 29 | fully | not compared | 519 | - | - |
+| ZFVDHTY | BloonChipper | 28 | fully | not compared | 75 | - | - |
+| ZFWFCRH | . | 26 | looks only | not compared | 2932 | - | ProjectileModel.display |
+| ZFWUUOH | Transform Monkey | 26 | looks only | not compared | 992 | - | TowerModel.display, TowerModel.ignoreBlockers |
+| ZFWGFAE | Magma Monkey | 25 | fully | matches fae_magma | 958 | - | - |
+| ZFVDSBP | Mini Dart Monkey Mod | 23 | fully | matches sbp_mini_dart | 916 | - | - |
+| ZFVLGHE | Monkey Barracks Tower | 22 | looks only | matches ghe_barracks | 872 | - | TowerModel.ignoreBlockers |
+| ZFWGAUV | Infinite range | 22 | fully | matches auv_infinite_range | 5624 | - | - |
+| ZFWKSSG | BEST BLOONS TD 6 MOD EVER! | 22 | looks only | not compared | 11210 | - | ProjectileModel.display, TowerModel.display, TowerModel.ignoreBlockers |
+| ZFVOFXK | Pyro Tower | 20 | fully | not compared (scenario written) | 886 | - | - |
+| ZFWHTHB | Btd6 Chaos Mode | 20 | looks only | not compared | 11594 | - | TowerModel.ignoreBlockers |
+| ZFWUHUM | Bananas | 20 | fully | not compared | 2036 | - | - |
+| ZFWGMPA | Steyb's Monkey | 19 | fully | not compared | 947 | - | - |
+| ZFWGMRY | Cal | 19 | fully | not compared | 219 | - | - |
+| ZFVDACR | No Name | 18 | looks only | not compared | 0 | - | TowerModel.display |
+| ZFVEGHW | Opposite Day - Primaries | 18 | looks only | not compared | 394 | - | TowerModel.display |
+| ZFVLUCF | V1 Ultrakill | 18 | fully | not compared (scenario written) | 2666 | - | - |
+| ZFWMLFG | Infernum Mode | 18 | looks only | not compared | 8896 | - | ProjectileModel.display |
+| ZFVEAEU | 25x money | 17 | fully | not compared | 1203 | - | - |
+| ZFVPFCY | True Camo Bloons | 17 | looks only | matches fcy_true_camo | 8 | - | BloonModel.display |
+| ZFVRXHT | CrossPath Towers Mod | 17 | fully | not compared | 9108 | - | - |
+| ZFWFGHX | Split evolution | 17 | fully | not compared | 2508 | - | - |
+| ZFVEAMX | Free | 16 | fully | not compared | 890 | - | - |
+| ZFVDRUA | Stormwrath archon over quincy | 15 | fully | matches rua_stormwrath | 61 | - | - |
+| ZFVYSVG | Green Dart Monkey | 15 | fully | not compared | 255 | - | - |
+| ZFWKEFG | Arrive: The Pets | 15 | fully | not compared | 3894 | - | - |
+| ZFVDWVG | 2x cash | 14 | partly | not compared (scenario written) | 553 | RoundSetModel.a set without rounds | - |
+| ZFVDWXV | Banana Farm Paragon | 14 | fully | not compared | 445 | - | - |
+| ZFVEYMH | Playable Bosses | 14 | looks only | not compared (scenario written) | 8807 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
+| ZFWUFYC | The forbidden one | 14 | looks only | not compared | 4761 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
+| ZFVDGBT | Space Monkey | 13 | fully | matches gbt_space_boomer | 786 | - | - |
+| ZFVDXFM | rock mod | 13 | fully | matches xfm_rock_farm | 515 | - | - |
+| ZFVORMS | X100 bloons! | 13 | fully | matches rms_bloons100 | 587 | - | - |
+| ZFWVKPD | Ted Terror: Custom Tower Mod! | 13 | looks only | not compared (scenario written) | 1253 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
+| ZFWVMPH | DSN MAGIC REIMAGINED | 13 | partly | not compared (scenario written) | 7440 | GiveCashOnPopModel.allowDoubleCash | CreateProjectileOnExhaustPierceModel.displayLifetime, ProjectileModel.display |
+| ZFWVVSC | DSN PRIMARY REIMAGINED | 13 | partly | not compared (scenario written) | 4576 | TowerModel.damage | TowerModel.display |
+| ZFVDXTU | boss sandbox | 12 | fully | not compared | 2 | - | - |
+| ZFWKCYD | 10x Cash | 12 | fully | matches cyd_cash10 | 53 | - | - |
+| ZFWKTTB | No Name | 12 | fully | not compared (scenario written) | 936 | - | - |
+| ZFVDVRS | Bloons TD 1 | 11 | fully | matches vrs_children | 1950 | - | - |
+| ZFVEUBC | NO COOLDOWN! | 11 | fully | matches ubc_no_cooldown | 1201 | - | - |
+| ZFVEXRO | Plasmapults | 11 | fully | not compared | 28 | - | - |
+| ZFVPVKX | undead monkey | 11 | fully | not compared (scenario written) | 1214 | - | - |
+| ZFVYFBL | 5x more bloons | 11 | fully | not compared | 1007 | - | - |
+| ZFWFDDL | DSN Support Reimagined | 11 | looks only | not compared (scenario written) | 2402 | - | TowerModel.display |
+| ZFWKVLC | Infinite Cash Banana Farm | 11 | fully | matches vlc_infinite_farm | 378 | - | - |
+| ZFWMKGB | Tier 5-5-5's cross paths | 11 | partly | not compared (scenario written) | 14156 | DamageOverTimeModel.damageOnDestroy | - |
+| ZFWUVBO | DSN Military Reimagined | 11 | partly | not compared (scenario written) | 1356 | RectangleFootprintModel.xWidth, RectangleFootprintModel.yWidth, WingmonkeyPatternModel.maxSpeed, WingmonkeyPatternModel.turningSpeed | TowerModel.ignoreBlockers |
+| ZFWVGHD | Craaaaaaaaaaaaaaaaaaaaaaazzy Projectiles | 11 | fully | not compared | 2156 | - | - |
+| ZFVEWAP | T5 crosspathing | 10 | fully | not compared | 6748 | - | - |
+| ZFVOHMC | 6x elite boss | 10 | fully | not compared | 413 | - | - |
+| ZFVPGDF | Infinite money | 10 | fully | not compared | 40 | - | - |
+| ZFVPWEU | Buyable powers | 10 | looks only | not compared | 1289 | - | TowerModel.display |
+| ZFVRFBA | Sentry Tower | 10 | fully | not compared | 811 | - | - |
+| ZFVYAFS | 5-5-5 Towers! | 10 | fully | not compared | 4442 | - | - |
+| ZFWHSFC | banner / thumbnail practice | 10 | fully | not compared | 2 | - | - |
+| ZFWKFRC | Cosmetics: Pet Towers | 10 | fully | not compared | 51 | - | - |
+| ZFWKHVY | Bloonscrapper Bloonchipper reskin | 10 | fully | not compared | 1 | - | - |
+| ZFVEUCD | Wumpus Tower | 9 | looks only | not compared | 612 | - | TowerModel.ignoreBlockers |
+| ZFVEWGU | gojo dart monkey | 9 | fully | not compared | 406 | - | - |
+| ZFVLYHK | Balloon chipper | 9 | fully | not compared | 345 | - | - |

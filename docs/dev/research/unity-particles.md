@@ -63,6 +63,11 @@ Embers 0.025 off after 10 steps), 4 without data. With the two exported (particl
 - **Texture size**: the game loads its Full bundles only when the screen is wider than 1920 px at the start, else the Half ones (DeviceScaleCheck.GetDesiredDeviceScale
   58.2 @0x1818510c0: `Screen.width > 0x780`). The textures have no mips and are sampled bilinearly. Meadow's ground at 1920x1080: Half bundle 91 % of pixels within one level,
   Full 43 %, our mipmapped Full 51 %. For comparisons: recorder `full_textures` with our `RRBTD6_NO_MIPS=1`.
+  Half against Full, all 8,306 textures of asset_library and asset_references (same path ids): about 98 % exactly half (odd sides rounded up), 95 the same size, 50
+  small differences more; made with a Lanczos-like filter (mean colour difference: Lanczos 1.5, bicubic 2.2, our box mean 2.7 of 255). Ours follows the rule
+  (render3d::half_textures, set at the start from the window's width; `RRBTD6_HALF_TEXTURES=0 / 1`): the world's textures start at the second level of their
+  `.bct`, PNGs are halved when loaded. RRBTD6_NO_MIPS keeps them full, so comparisons with `full_textures` pictures don't change. Not done: menu and HUD pictures,
+  and the Half bundles' own pixels as that second level (export_compressed.py makes it by box mean).
 - **Clocks**: recorder `visual_seed` restarts particles, animators and `_Time` (100 s) at the first recorded frame (`# visual_restart`, VC lines); ours: `RRBTD6_VISUAL_SEED=<n>
   RRBTD6_VISUAL_START=<sim step of that frame>` with RRBTD6_PLAY_REC.
 

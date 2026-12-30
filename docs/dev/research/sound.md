@@ -59,3 +59,60 @@ Left:
 - Heroes' MOAB lines count only the hero's own kills; BTD6 also Benjamin's Trojan's.
 - Snow Storm's alternatives (a random one per cast); Monkey Money recharge (Totem); co-op: a hero doesn't answer (nobody's skin is known in the simulation).
 - Ringleader's barrier (not in our version), Vengeful True Sun God's own (NOT_BUILT.md).
+
+## Coverage by clip, 2026-12-29 (all 2698 clips of the game's catalogue)
+
+Compared by data: each clip name against the game's model, a fresh `game.json` (game_data 186) and our other data and code.
+"Present" means our data or code names it and reads the field: not that the moment and loudness are proven. Those need a log
+from the real game (below). Note: a `game.json` older than 186 lacks most hero lines; run setup again.
+
+| Clips | Present | Missing |
+|---|---|---|
+| Named by the game model (towers, abilities, heroes, bloons): 1114 | 1086 | 28 |
+| Outside the model (menus, skins, props, bosses, modes): 1584 | 420 | 1164 |
+
+Missing, worst first:
+
+1. (Not a gap: UIStar is the Odyssey screen's; UISuccess, UITextTick, UIHeroUnlock are in no screen field.)
+2. Boss fights: ShieldDamaged/Destroyed (named only by diamondback.rs), BossBloonariusEmerge, BossLychEtherealize,
+   BossBlastapopoulosSwitch, BossPhayzeSwitch, BossDreadBloonSceneSwap.
+3. Some games: HitImmuneGolden, IceBreak/IceCrack, MapFreeze, map props (RemovableShipDepart/Dock, WoodPlanks, SwirlingSword,
+   UIPropKiwiFoot, UIPropMagicImpact).
+4. Hero skins (built 2026-12-29): SkinData.SwapAudioContainer (export_skin_audio.py, audio/skin_swaps.json: 33 skins, 1236 swaps, 1023
+   clips, all already exported) replaces the clips of the skinned hero's own model; a clip it doesn't name keeps the default
+   (CosmeticHelper.ApplyTowerSkinToTowerModel @0x18139e270). Not proven by ear or against a real-game sound log.
+5. Unaccounted, 28 model clips whose behaviour nothing references (check the owner in the real game): Snow Storm (5), Magnum and
+   WaterJet shots (10), Sheriff (2), VineRupture (4), power sounds (5), Ringleader (2, not in our version), EmergencyUnlock (1).
+6. Not in 1.0: Legends, Contested Territory tiles, quests, Christmas.
+
+To prove moment and loudness, the recorder has to log, per call, with the simulation frame: AudioManagerSim.PlaySound
+(58.2 @0x181381a10) and AudioLimiterManager.PlaySound (@0x1813812e0): clip name, volume, group, limiter key, limit, frames,
+delay, type, pitch; and for menus the UI's SoundManager call with the clip name and the button or screen.
+
+## Comparing with the real game
+
+Scenarios: `tools/mod/scenarios/sound/` (basics with upgrades and sells, MOAB deaths, Quincy, Gwendolin, ability towers with
+Adora, a Lych fight, Cornfield props, defeat, win). Ours: `RRBTD6_SOUND_LOG=<file>` on a replay (every `start_sound` call and
+UI click). Theirs: the recorder's log in the same columns. `python -I tools/mod/sound_compare.py theirs ours`.
+Columns: `sim  frame  clip  volume  limit  limiter-frames  delay  slider  heard` or `ui  0  clip  volume  button`.
+
+## Open, 2026-12-29
+
+- Boss phase and shield clips: no owner found. Not in the model or the UI fields; a byte scan of the boss bundles
+  (`Assets/BossBloons`, `BossBloonEffects`) only met the four switch / emerge names in the asset catalogue. The recorder
+  log of `sound_boss*` should give their moments.
+- The 28 model clips nothing names, and map removable prop sounds: not looked at yet.
+- Hero skins: non-hero towers' clips that a skin also swaps stay default at the place and fire sites only; other sites
+  were not checked for that.
+
+## Props, leftovers and music, 2026-12-29
+
+- The "28 unaccounted" clips: 5 are Power sounds and do play (powers.json). VineRupture (4) and EmergencyUnlock sit on relic
+  mod models (not in 1.0), Ringleader (2) isn't in the version, and Magnum / WaterJet (10), Sheriff (2), SnowStorm (5) are on
+  behaviours no model holds. Nothing to add unless a recorder log hears one.
+- Map sounds: sales, taps, click sequences and PlaySoundUnityAction were there; added Ship Capture's dock / planks /
+  depart / break (UpdateShips @0x180f8f160) and Glacial Trail's freeze (FreezeTower @0x181259ec0). The pick among a ship's
+  three clips and each group's limit are assumed (random, one). Open: the rotating areas' start loop and stop clip
+  (RotateAreaAction.Process @0x180f8d720, AudioFactory.PlaySoundFromUnity; we have no looping sounds).
+- Music: the factory's changes (jukebox, a map's switch, a boss coming and going) are built as the code has them; in the
+  dumps only the boss handlers and PlayMusicUnityAction change tracks, none at victory or defeat. Not checked by ear.

@@ -55,6 +55,8 @@ pub struct TowerFreezeDef {
     pub rounds: u32,
     #[serde(default)]
     pub ignore: Vec<String>,
+    #[serde(default)]
+    pub sound: Vec<String>,
 }
 
 /// An OnClickHandler the player taps: its component id, GameObject, ground point (clone frame) and
@@ -408,6 +410,15 @@ pub enum Trigger {
 pub struct ShipCaptureDef {
     pub left: Vec<i64>,
     pub right: Vec<i64>,
+    /// UpdateShips' clip lists (empty on older data).
+    #[serde(default)]
+    pub dock_sounds: Vec<String>,
+    #[serde(default)]
+    pub planks_sounds: Vec<String>,
+    #[serde(default)]
+    pub depart_sounds: Vec<String>,
+    #[serde(default)]
+    pub break_sounds: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
@@ -1071,7 +1082,7 @@ impl Game {
     /// ShipCaptureController.UpdateShips -> UpdateActivePaths (@0x180f8f010): a side whose ship's
     /// state changed has its paths made active iff docked (recording map_shipcapture_dart_205_r40:
     /// round 40 runs on the right ship's two paths only, TR / BR alternately).
-    fn logic_ship_capture(&mut self, r: i32) {
+    fn logic_ship_capture(&mut self, r: i32, heard: bool) {
         let Some(sc) = self.logic.def.ship_capture.clone() else { return };
         let (l, rt) = (Self::ship_status(r, true), Self::ship_status(r, false));
         let (ol, orr) = self.logic.ship_states;
@@ -1086,6 +1097,20 @@ impl Game {
             }
         }
         self.logic.ship_states = (l, rt);
+        // (UpdateShips @0x180f8f160: each side whose state changed as a round starts; setting the round says nothing.)
+        for (now, was) in [(l, ol), (rt, orr)] {
+            if !heard || now == was {
+                continue;
+            }
+            if now == 1 {
+                self.sound(&sc.dock_sounds, Room::plain("ShipDock", 1));
+            } else if now == 2 {
+                self.sound(&sc.planks_sounds, Room::plain("PlanksDeployed", 1));
+            } else if now == 3 {
+                self.sound(&sc.depart_sounds, Room::plain("ShipDepart", 1));
+                self.sound(&sc.break_sounds, Room::plain("PlanksBreak", 1));
+            }
+        }
         // (Its Map.UpdateActivePaths runs whether or not a side changed.)
         self.logic_throw_caches();
     }
@@ -1161,7 +1186,7 @@ impl Game {
             }
         }
         // ShipCaptureController.OnRoundSet (@0x180f8eef0): the ships for the round now.
-        self.logic_ship_capture(round);
+        self.logic_ship_capture(round, false);
         // P-ARSPAWNERROUND: as at the start, CheckIfTriggered (TriggerCond(0) || TriggerCond(1), the
         // count from CurrentRound - 1) with the 1-based Spawner round: the round index or the next
         // (recording mp_quarry_sub, CHIMPS set to index 39: the round-39 event has taken the
@@ -1190,7 +1215,7 @@ impl Game {
     pub(super) fn logic_round_start(&mut self, start_round: i32) {
         let current = self.round as i32;
         // ShipCaptureController.OnRoundStart (@0x180f8ef00).
-        self.logic_ship_capture(current);
+        self.logic_ship_capture(current, true);
         // P-STARTROUNDONE (VERIFIED-DECOMP 58.2 StartRoundTrigger.TriggerCond @0x1812cfb90, Spawner.StartRound @0x1812b4cb0,
         // SetRound @0x1812b4c10): it tests Spawner.spawnedRound, which StartRound has just raised: the round index + 1 (less
         // GameModel.startRound - 1), and with usePrimeNumbers one more. Recording gaps_play/play_sanctuary rt 1: Sanctuary's

@@ -792,7 +792,7 @@ impl Game {
     /// per Eclipse and once per boss (hasIgnoredTrigger). The hit is still cut at the skull. Recording cov_bosses/cov_boss_blastapopoulos_t5:
     /// cast at rt 3180, dark at 3480, the skull at 3650 stops nothing, the next shot of the same frame hurts; the one at 4138 is as usual.
     /// cov_boss_blastapopoulos_elite_t5's at 3318, still fading in, counts. RRBTD6_NO_ECLIPSESKULL.
-    fn boss_skull_ignored(&mut self, i: usize) -> bool {
+    pub(super) fn boss_skull_ignored(&mut self, i: usize) -> bool {
         const FADE_IN: u64 = 300;
         const DARK: u64 = 1200;
         if env_flag!("RRBTD6_NO_ECLIPSESKULL") {
@@ -816,7 +816,7 @@ impl Game {
     /// a zone's comes back only by coming in again (SlowBloonsZone.BloonEnter @0x1810c0f80). Recording cov_bosses/
     /// cov_boss_blastapopoulos_elite_t5 rt 3318: IceParagon:Eclipse, map-wide, goes with the skull; full speed from 3439.
     /// RRBTD6_NO_SKULLICE.
-    fn boss_skull_ice(&mut self, i: usize) {
+    pub(super) fn boss_skull_ice(&mut self, i: usize) {
         const KEY: &str = "IceParagon";
         if env_flag!("RRBTD6_NO_SKULLICE") {
             return;
@@ -2176,6 +2176,17 @@ impl Game {
                         _ => None,
                     };
                     self.boss_game.as_mut().unwrap().flights.push(Flight { id, start, end, t0: rc, frames, walk, zc });
+                    // VERIFIED-DECOMP P-ANIMSLOT (as P-SKINSLOT: SpawnBloon 58.2 @0x181330ad0 -> AddAnimatorMutator, SortedListLite.Add
+                    // @0x1825c0700): the throw is a mutator in the bloon's list until it is down (MoveWithAnimator.Process @0x181359cc0), so
+                    // what it catches in the air is filed behind it. First in all 1.0 million BM lines that have it. Recording
+                    // diamondback_defence_normal_t5 rt 1217: BFBs thrown into the vines have [Medium, Close, Far], not [Far, ...]; their
+                    // MOABs' first burn, with the old lastTick, is Far, and Close ticks at once. RRBTD6_NO_ANIMSLOT.
+                    if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id).filter(|_| animated && !env_flag!("RRBTD6_NO_ANIMSLOT")) {
+                        self.effect_seq += 1;
+                        let e = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Unarmor { bits: 0 }, id: "MoveWithAnimator".into(),
+                            frames_left: f32::INFINITY, total: f32::INFINITY, added: self.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
+                        self.bloons[j].effects.insert(0, e);
+                    }
                 }
             }
         }
@@ -2282,6 +2293,12 @@ impl Game {
                 }
             }
         }
+        // (P-ANIMSLOT)
+        for &id in &landed {
+            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                self.bloons[j].effects.retain(|e| &*e.id != "MoveWithAnimator");
+            }
+        }
         let now = self.sim_elapsed;
         if let Some(bg) = self.boss_game.as_mut() {
             bg.flights = keep;
@@ -2324,6 +2341,10 @@ impl Game {
         // VERIFIED-DECOMP P-SKINSLOT (AddBossSkinMutator.Mutate 58.2 @0x18131ce40, SortedListLite.Add @0x1825c0700): it is a mutator in the
         // bloon's list, which shifts where later ones are filed. Recording cov_bosses/cov_boss_bloonarius_elite_t2 rt 2150: Black 5596 is
         // [Cryo, chipping, Icicles, BossSkin], so its copy's Icicle 6517 follows without a lag. RRBTD6_NO_SKINSLOT.
+        // VERIFIED-DECOMP P-SKINMOABPOP (as P-CAMOBLOCKKEEP: Bloon.RemoveAllMutators 58.2 @0x1812f46c0 leaves only those with dontRemoveOnBloonDegrade; that this one has no such flag is from the BM lines):
+        // a MOAB-class bloon's pop takes it off; a Diamond Bloon's Ceramic keeps it. BM lines of diamondback_defence_elite_t5, _t3 and
+        // split: gone at all 433 MOAB-class pops, on at all 306 others; rt 2308 there: with it off the list the copies' Carpet
+        // of Spikes comes before the vines and has the popped layer's last tick. RRBTD6_NO_SKINMOABPOP.
         if !env_flag!("RRBTD6_NO_SKINSLOT") && !self.bloons[n].effects.iter().any(|e| &*e.id == "BossSkinMutator") {
             self.effect_seq += 1;
             // (Mutate's AddOverlayToBloonModel: the BossData's overlay type at +0xb8, the boss's slime on its bloons.)
@@ -2333,7 +2354,7 @@ impl Game {
                 _ => "",
             };
             let e = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: look.into(), seq: self.effect_seq, kind: EffectKind::Unarmor { bits: 0 }, id: "BossSkinMutator".into(),
-                frames_left: f32::INFINITY, total: f32::INFINITY, added: self.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: true };
+                frames_left: f32::INFINITY, total: f32::INFINITY, added: self.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: env_flag!("RRBTD6_NO_SKINMOABPOP") };
             self.bloons[n].effects.push(e);
         }
         if self.always_rec.len() <= o {
@@ -2436,7 +2457,7 @@ impl Game {
         let mut hit: Vec<(u64, f32)> = Vec::new();
         for t in 0..self.towers.len() {
             let x = &self.towers[t];
-            if self.power_tower_defs.values().any(|&d| d == x.def) || self.tower_defs[x.def].0 == "Spirit-Tower" || x.suspended {
+            if self.power_tower_defs.values().any(|&d| d == x.def) || self.def_kind(x.def) == "Spirit-Tower" || x.suspended || self.ignores_stun(t) {
                 continue;
             }
             // (A Beast Handler pet: its handler, by distance from the pet (PerformAction @0x181332a10).)
@@ -2454,7 +2475,7 @@ impl Game {
             }
             // P-STUNPET (VERIFIED-DECOMP 58.2 @0x181332a10): measured from the pet's own place, then its handler gets it.
             // (Corvus's Spirit doesn't: gaps_boss/vortex_corvus_l20 rt 3065, both go on firing.)
-            let from = if self.tower_defs[tw.def].0 != "BeastHandler" || env_flag!("RRBTD6_NO_STUNPET") { tw.pos } else { x.pos };
+            let from = if self.def_kind(tw.def) != "BeastHandler" || env_flag!("RRBTD6_NO_STUNPET") { tw.pos } else { x.pos };
             let (dx, dy) = (pos[0] - from[0], pos[1] - from[1]);
             if r * r < dx * dx + dy * dy {
                 continue;
@@ -2487,8 +2508,10 @@ impl Game {
                     let tw = &self.towers[t];
                     let counted = bseq.is_some_and(|b| tw.cseq > b) && !(in_turn && tw.stun_counted != now)
                         || shooter.is_some_and(|b| tw.cseq > b) && tw.stun_counted == now as u64;
-                    self.towers[t].boss_stun = frames - if counted || pet { 1.0 } else { 0.0 };
-                    self.towers[t].boss_stun_fx = fx.to_string();
+                    if !self.ignores_stun(t) {
+                        self.towers[t].boss_stun = frames - if counted || pet { 1.0 } else { 0.0 };
+                        self.towers[t].boss_stun_fx = fx.to_string();
+                    }
                     // (The mutation remakes the tower's behaviours: its plane's PathMovement is a Copy,
                     // which finds its supplier again off its path; recording x_boss_vortex rt 287, the
                     // Ace's plane catching up 1.5 and truncated to 3 places for a frame.)
@@ -2603,7 +2626,7 @@ impl Game {
             }
             let def = self.towers[t].def;
             let hero = self.tower_tiers[def].as_ref().is_some_and(|tt| tt.hero.is_some());
-            let alch = self.tower_defs[def].0 == "Alchemist";
+            let alch = self.def_kind(def) == "Alchemist";
             let tw = &mut self.towers[t];
             tw.sor_absorbed = now;
             tw.absorbed_step = step;
@@ -4285,6 +4308,8 @@ impl Game {
             let name = &self.tower_defs[top.def].0;
             let cds: Vec<(String, f32)> = self.tier(t).map(|tr| tr.abilities.iter().map(|a| (a.name.clone(), (a.cooldown * 60.0) as i32 as f32)).collect()).unwrap_or_default();
             let stunned = name != "IceMonkey" && !(name == "Mermonkey" && top.tiers[1] > 1);
+            // (P-IGNORESTUN: the mutator goes on, its Mutate stuns nothing.)
+            let stun = if self.ignores_stun(t) { 0.0 } else { stun };
             let tw = &mut self.towers[t];
             if stunned {
                 tw.boss_stun = tw.boss_stun.dmax(stun);
@@ -4326,7 +4351,9 @@ impl Game {
         if own && (name == "IceMonkey" || name == "Mermonkey" && tw.tiers[1] > 1) {
             return;
         }
-        self.towers[t].boss_stun = self.towers[t].boss_stun.dmax(stun);
+        if !self.ignores_stun(t) {
+            self.towers[t].boss_stun = self.towers[t].boss_stun.dmax(stun);
+        }
     }
 
     /// Whether the OverheatMutator is on tower `t` for its plane's path (P-OVERHEATPLANE): PerformHeatActions makes the
@@ -4404,7 +4431,7 @@ impl Game {
         // others: recordings gaps_boss/blastapopoulos_beast_005 / _050, attack ranges 60 -> 55.2 and 50 -> 46 with the
         // Handler's own at 60. RRBTD6_NO_BLASTPETRANGE.)
         let tw = &self.towers[t];
-        if self.tower_defs[tw.def].0 == "BeastHandler" && (tw.sub.is_none() || env_flag!("RRBTD6_NO_BLASTPETRANGE")) {
+        if self.def_kind(tw.def) == "BeastHandler" && (tw.sub.is_none() || env_flag!("RRBTD6_NO_BLASTPETRANGE")) {
             return None;
         }
         // VERIFIED-DECOMP P-PARAGONZONE: ParagonTower.StartSacrifice (58.2 @0x181085370) takes the mutators that aren't a
@@ -4445,7 +4472,7 @@ impl Game {
             let mode = modes[k % modes.len()];
             let mut best: Option<(u64, f32)> = None;
             for t in &self.towers {
-                if t.sub.is_some() || self.power_tower_defs.values().any(|&d| d == t.def) || self.tower_defs[t.def].0 == "Spirit-Tower" {
+                if t.sub.is_some() || self.power_tower_defs.values().any(|&d| d == t.def) || self.def_kind(t.def) == "Spirit-Tower" {
                     continue;
                 }
                 if self.boss_game.as_ref().is_some_and(|b| b.fireballs.iter().any(|f| f.1 == t.id)) {
@@ -4498,7 +4525,11 @@ impl Game {
         if let Some(bg) = self.boss_game.as_mut().filter(|b| !env_flag!("RRBTD6_NO_MAGMAEXITALL") && !(b.magma_lost.is_empty() && b.magma_ended.1.is_empty())) {
             let r = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "FireballActionModel")).and_then(|m| m["magmaPoolRadius"].as_f64()).unwrap_or(0.0) as f32;
             let left: Vec<u64> = bg.magma.iter().map(|m| m.0).collect();
-            bg.magma_lost.retain(|l| left.contains(&l.1));
+            // VERIFIED-DECOMP P-MAGMAVOIDEND (P-MAGMAEXITALL's evidence): nor does a pool hold a tower it lost in its own last frame. Recording
+            // cov_bosses/cov_boss_blastapopoulos_elite_t4 rt 2627: the Ace Paragon, free since 2141 (ATR lines), keeps its path as its
+            // neighbour's pool ends. RRBTD6_NO_MAGMAVOIDEND.
+            let over = if bg.magma_ended.0 == now && !env_flag!("RRBTD6_NO_MAGMAVOIDEND") { bg.magma_ended.1.clone() } else { Vec::new() };
+            bg.magma_lost.retain(|l| left.contains(&l.1) || over.contains(&l.1));
             if bg.magma_ended.0 == now {
                 for p in bg.magma_ended.1.clone() {
                     let Some(at) = self.towers.iter().find(|t| t.id == p).map(|t| t.pos) else { continue };
@@ -4587,6 +4618,7 @@ impl Game {
             for t in 0..self.towers.len() {
                 if self.towers[t].id == id || self.towers[t].sub.as_ref().is_some_and(|s| if old { s.parent == id && !s.pet } else { Game::boss_child(s, id) }) {
                     let beast = self.is_beast(t);
+                    let sturdy = self.ignores_stun(t);
                     let tw = &mut self.towers[t];
                     // P-STUNCOUNTONCE: one whose turn is still to come this step (the boss ran inside another tower's) counts it
                     // then (recording gaps_boss/blastapopoulos_super_500 rt 557: both planes of the 5-0-0 fire again, not the
@@ -4595,7 +4627,9 @@ impl Game {
                     let counted = (past && bseq.is_some_and(|b| tw.cseq > b)) as i32 + (tw.id != id && beast) as i32;
                     let was_stunned = tw.boss_stun > 0.0 && !env_flag!("RRBTD6_NO_RESTUNPLANE");
                     tw.boss_stun_fx = m["towerStunEffect"].as_str().unwrap_or("").to_string();
-                    tw.boss_stun = tw.boss_stun.dmax((stun - counted) as f32);
+                    if !sturdy {
+                        tw.boss_stun = tw.boss_stun.dmax((stun - counted) as f32);
+                    }
                     tw.magma_in = false;
                     // HYPOTHESIS P-RESTUNPLANE: a fireball on a tower the overheat still stuns: no catch-up step for the tower's
                     // own plane (recording gaps_boss/blastapopoulos_ace_005 rt 1432); a sub-tower's makes one as it hits and one
@@ -4698,10 +4732,19 @@ impl Game {
         on.then(|| (f("rateMultiplier"), f("rangeMultiplier")))
     }
 
+    /// VERIFIED-DECOMP P-MAGMAOWNPLANE: whether tower `t` still has the mutator that makes its own magma pool. FireballTower (58.2 @0x1813154a0) puts
+    /// it on beside the slow-down, for as long, and a pool's TowerExit takes only the slow-down off; as it runs out (RemoveExpiredMutators
+    /// @0x181277070, ApplyMutation) the tower's plane finds its supplier again. Both go in one frame, so `over` as boss_magma_debuff. Recording
+    /// cov_bosses/cov_boss_blastapopoulos_elite_t4 rt 2618: the Ace Paragon, hit at 1718, its slow-down gone at 2141. RRBTD6_NO_MAGMAOWNPLANE.
+    pub(super) fn boss_magma_own(&self, t: usize) -> bool {
+        let over = (self.boss_ran != self.sim_elapsed && !env_flag!("RRBTD6_NO_MAGMAEND")) as i32;
+        self.boss_game.as_ref().is_some_and(|b| b.magma.iter().any(|m| m.0 == self.towers[t].id && m.1 > over)) && !env_flag!("RRBTD6_NO_MAGMAOWNPLANE")
+    }
+
     /// Tower `t` is a Beast Handler's beast (whose model its handler's hands on), not another tower's "pet" (Etienne's drones).
     fn is_beast(&self, t: usize) -> bool {
         let tw = &self.towers[t];
-        tw.sub.as_ref().is_some_and(|s| s.pet) && self.tower_defs[tw.def].0 == "BeastHandler"
+        tw.sub.as_ref().is_some_and(|s| s.pet) && self.def_kind(tw.def) == "BeastHandler"
     }
 
     /// P-UCAVMAGMA: UCAV.Activate / Deactivate (VERIFIED-DECOMP 58.2 @0x1811a1af0, @0x1811a29c0) give the plane they make the

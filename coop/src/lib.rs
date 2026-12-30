@@ -47,7 +47,8 @@ use serde::{Deserialize,Serialize};
 /// 43: every player has their own autoplay switch (Action::Away for who is disconnected), and a match
 /// starts with the game's co-op cash; an older build would desync.
 /// 44: TowerChange::Pursuit, Jump, ToggleAbility and Recharge; an older build can't decode them.
-pub const VERSION:u32=44;
+/// 45: a room's imported mods play as one combined mod (mod_merge.rs), up to 8 MiB each; stored ability charges are kept per ability.
+pub const VERSION:u32=45;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

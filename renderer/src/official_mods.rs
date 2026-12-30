@@ -124,6 +124,20 @@ pub fn catalog_in_background(root: &Path) -> std::sync::Arc<std::sync::atomic::A
     state
 }
 
+/// Makes one mod of the imports `ids`, in that order (official_mods.py combine; mod_merge.rs), and waits for it.
+pub fn combine(root: &Path, ids: &[&str]) -> Result<(), String> {
+    let install = root.parent().map(Path::to_path_buf).unwrap_or_default();
+    let script = install.join("tools/assets/official_mods.py");
+    let mut cmd = std::process::Command::new(python(&install));
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+    cmd.arg("-I").arg(&script).arg("combine").arg(root).arg("--mods").arg(crate::modding::directory(root));
+    for id in ids {
+        cmd.arg("--id").arg(id);
+    }
+    let out = cmd.output().map_err(|e| format!("couldn't put the BTD6 mods together: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(format!("couldn't put the BTD6 mods together: {}", failure_line(&String::from_utf8_lossy(&out.stderr)))) }
+}
+
 /// Starts one import in the background (none while one runs). Its mods show after Reload Mods.
 pub fn refresh_in_background(root: &Path) {
     let Some(save) = save_dir() else { return };

@@ -43,7 +43,7 @@ DATA_DIRS = ("audio", "data", "decoded", "decoded_mk", "display_plans", "game", 
 # shipped its maker's saved game, settings and XP backups, a co-op rejoin ticket and text dumps.)
 ALLOWED = re.compile("|".join((
     r"relink_manifest\.json",
-    r"audio/(clip_index|map_sounds)\.json",
+    r"audio/(clip_index|map_sounds|skin_swaps)\.json",
     r"data/(bloon_mutator_data|income_sets|mapset|modes|round_sets)\.json",
     r"decoded/((summary|values)\.json|records\.jsonl|named/(containers\.json|objects\.jsonl))",
     r"decoded_mk/(values\.json|named/objects\.jsonl)",

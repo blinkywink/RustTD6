@@ -399,11 +399,16 @@ fn a_supply_drop_sets_off_the_others() {
     assert!(used(&g, a) && used(&g, rest[0]) && !used(&g, rest[1]));
 }
 
-/// P-ABILITYCHARGES: a Monkey Boost Pro 0-0-1 stores two more uses; Recharge gives them back.
+/// P-CHARGES: a Monkey Boost Pro 0-0-1 stores two more uses; Recharge gives them back.
 #[test]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
 fn a_pro_powers_ability_stores_charges() {
-    let mut g = game();
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
+    let mut data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    // (additionalCharges: the data has it from game_data 193 on.)
+    data["power_towers"]["MonkeyBoostPro"]["tiers"]["tiers"]["001"]["abilities"][0]["charges"] = 2.into();
+    let mut g = Game::new(serde_json::from_value(data).unwrap());
+    g.cash = 1e9;
     let def = g.power_tower_defs["MonkeyBoostPro"];
     g.sandbox = true;
     let c = g.track.pos(400.0);
@@ -416,14 +421,15 @@ fn a_pro_powers_ability_stores_charges() {
     g.sync_abilities(t);
     let name = "Monkey Boost Pro 4";
     assert_eq!(g.tier(t).unwrap().abilities[0].name, name);
+    let have = |g: &Game| g.towers[t].ability_charges.get(name).copied().unwrap_or(0);
     g.towers[t].ability_cd.insert(name.into(), 1.0);
-    assert_eq!((g.recharge_menu(t), g.towers[t].ability_charges), (Some(true), 0));
-    let ready = |g: &Game| g.ability_menu().iter().find(|a| a.name == name).map(|a| a.ready).unwrap();
+    assert_eq!((g.recharge_menu(t), have(&g)), (Some(true), 0));
+    let ready = |g: &Game| g.ability_menu().iter().find(|a| a.name == name).map(|a| a.stack).unwrap();
     // The cooldown over, one is stored and the next is on its way.
     for _ in 0..3 {
         g.step();
     }
-    assert_eq!((g.towers[t].ability_charges, ready(&g)), (1, 1));
+    assert_eq!((have(&g), ready(&g)), (1, 1));
     assert!(g.towers[t].ability_cd[name] > 5000.0);
     for _ in 0..2 {
         g.towers[t].ability_cd.insert(name.into(), 1.0);
@@ -431,16 +437,16 @@ fn a_pro_powers_ability_stores_charges() {
             g.step();
         }
     }
-    assert_eq!((g.towers[t].ability_charges, ready(&g), g.recharge_menu(t)), (2, 3, Some(false)));
+    assert_eq!((have(&g), ready(&g), g.recharge_menu(t)), (2, 3, Some(false)));
     // Recharge: with some left, the cooldown too.
-    g.towers[t].ability_charges = 1;
+    g.towers[t].ability_charges.insert(name.into(), 1);
     g.towers[t].ability_cd.insert(name.into(), 900.0);
     assert!(g.recharge(t));
-    assert_eq!((g.towers[t].ability_charges, g.towers[t].ability_cd[name]), (2, 0.0));
-    g.towers[t].ability_charges = 0;
+    assert_eq!((have(&g), g.towers[t].ability_cd[name]), (2, 0.0));
+    g.towers[t].ability_charges.insert(name.into(), 0);
     g.towers[t].ability_cd.insert(name.into(), 900.0);
     assert!(g.recharge(t) && !g.recharge(t));
-    assert_eq!((g.towers[t].ability_charges, g.towers[t].ability_cd[name]), (2, 900.0));
+    assert_eq!((have(&g), g.towers[t].ability_cd[name]), (2, 900.0));
 }
 
 /// P-ITEMTAKES: which towers the Sharpening Stone takes, by the count of tiers the game's own models give (58.2), and the shop's
@@ -537,4 +543,64 @@ fn dan_teleports_the_tower_picked() {
     g.step();
     assert!(!g.towers[dart].rd_paused);
     assert!(!g.redeploy_from(None, "Teleport", dart, from), "cooling down");
+}
+
+/// P-TEMPLEREACH, P-TEMPLETIMED: a temple takes what stands within its buffed range, and its timed mutators end first.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn a_temple_reaches_as_far_as_its_villages_let_it() {
+    // Which of the Darts at 60, 69 and 75 are left (the range is 65, 71.5 with a Village).
+    let left = |village: bool, overclocked: bool| {
+        let mut g = game();
+        g.cash = 1e9;
+        let t = tower(&mut g, "SuperMonkey", [3, 0, 0]);
+        let (c, id) = (g.towers[t].pos, g.towers[t].id);
+        if village {
+            let v = tower(&mut g, "MonkeyVillage", [0, 0, 0]);
+            g.towers[v].pos = [c[0] + 25.0, c[1]];
+        }
+        let darts = [60.0, 69.0, 75.0].map(|d| {
+            let i = tower(&mut g, "DartMonkey", [0, 0, 0]);
+            g.towers[i].pos = [c[0], c[1] + d];
+            g.towers[i].id
+        });
+        if overclocked {
+            g.towers[t].overclock = Some((0.6, 1.0, 1.5, 600.0));
+        }
+        g.towers[t].boss_stun = 90.0;
+        for _ in 0..3 {
+            g.step();
+        }
+        assert!(g.upgrade(t, 0), "a stunned tower can be upgraded");
+        let tw = g.towers.iter().find(|x| x.id == id).unwrap();
+        assert!(tw.overclock.is_none() && tw.boss_stun == 0.0);
+        darts.map(|d| g.towers.iter().any(|x| x.id == d))
+    };
+    assert_eq!(left(false, false), [false, true, true]);
+    assert_eq!(left(true, false), [false, false, true]);
+    assert_eq!(left(false, true), [false, true, true]);
+}
+
+/// P-CARRIEDUPGRADE, P-SELECTBLOCKED, P-STUNBUTTONS.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn a_carried_tower_cant_be_picked_and_a_stunned_one_can() {
+    let mut g = game();
+    g.cash = 1e9;
+    let t = tower(&mut g, "DartMonkey", [0, 0, 0]);
+    let p = g.towers[t].pos;
+    assert_eq!(g.tower_at(p), Some(t));
+    g.towers[t].redeploying = true;
+    assert!(g.selection_blocked(t) && g.tower_at(p).is_none() && !g.upgrade(t, 0));
+    g.towers[t].redeploying = false;
+    // A Teleport's 15 frames: not picked, yet nothing blocks the upgrade.
+    g.towers[t].rd_paused = true;
+    assert!(g.tower_at(p).is_none() && g.upgrade(t, 0));
+    g.towers[t].rd_paused = false;
+    g.towers[t].boss_stun = 60.0;
+    assert!(g.stun_locks_buttons(t) && g.tower_at(p) == Some(t) && g.upgrade(t, 0));
+    g.set_target(t, TargetMode::Strong);
+    assert!(g.towers[t].target == TargetMode::Strong && !g.sell_blocked(t));
+    g.towers[t].boss_stun = 0.0;
+    assert!(!g.stun_locks_buttons(t));
 }

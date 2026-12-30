@@ -30,13 +30,14 @@ MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon") + SEGMENTS
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants"}
 # Version of how a boss model folder is exported (written into its meta.json as "boss_export"); a
 # folder with an older or no version is exported again. 2: boss shaders translated (Phayze, Lych, Vortex).
-BOSS_EXPORT = 7  # 7: nodes scripts turn in the rig (the Diamondback's propellers and sand); 6: another branch's; 5: material curves (Bloonarius' fog), mirrored parts keep their winding; 4: their own overlays (fire, glue, stuns), nested Animators, turning parts; 3: every boss with its rig (export_boss_rig.py)
+BOSS_EXPORT = 8  # 8: clip players in the rig (Lych's chain, the elite Phayze's fins), which the folders without an inner.json have none of; 7: nodes scripts turn in the rig (the Diamondback's propellers and sand); 6: 8 without 7; 5: material curves (Bloonarius' fog), mirrored parts keep their winding; 4: their own overlays (fire, glue, stuns), nested Animators, turning parts; 3: every boss with its rig (export_boss_rig.py)
 
 
 def current(folder):
     """Exported as the current version needs (no "boss_export" is version 1)."""
     try:
-        return json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("boss_export", 1) >= BOSS_EXPORT
+        version = json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("boss_export", 1)
+        return version >= BOSS_EXPORT or version == 7 and not (folder / "inner.json").exists()
     except (OSError, ValueError):
         return False
 
@@ -60,11 +61,9 @@ def load():
     return objs, values
 
 
-def main():
-    objs, values = load()
-    prefabs = json.loads((ROOT / "catalog_prefabs.json").read_text(encoding="utf-8"))
-    audio = json.loads((ROOT / "catalog_audio.json").read_text(encoding="utf-8"))
-
+def rules(objs, values, prefabs, audio, seen=None):
+    """({boss tier id: its rules}, {minion id: its rules}) of a decoded game model (official_mods.py reads a
+    mod's changed bosses with it too; `seen` collects the nodes looked at)."""
     def plain(value):
         """A model as nested JSON; asset GUIDs become their names."""
         if isinstance(value, str):
@@ -79,6 +78,8 @@ def main():
             return value
         if "$ref" in value:
             i = value["$ref"]
+            if seen is not None:
+                seen.add(i)
             value = objs[i] if i in objs else values.get(i)
             if not isinstance(value, dict):
                 return plain(value)
@@ -86,6 +87,8 @@ def main():
             fields = {k: plain(v) for k, v in value["f"].items() if k not in SKIP}
             return {"type": value["type"], **{k: v for k, v in fields.items() if v not in (None, "", [])}}
         if "items" in value:
+            if seen is not None:
+                seen.update(i for i in value["items"] if isinstance(i, int))
             return [plain(objs[i] if i in objs else values.get(i)) for i in value["items"] if i]
         return {k: plain(v) for k, v in value.items()}
 
@@ -120,6 +123,15 @@ def main():
                         "health": f.get("maxHealth"), "speed": f.get("speed"), "radius": f.get("radius"),
                         "behaviors": [b for b in plain(f.get("behaviors")) or []
                                       if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
+    return bosses, minions
+
+
+def main():
+    objs, values = load()
+    prefabs = json.loads((ROOT / "catalog_prefabs.json").read_text(encoding="utf-8"))
+    audio = json.loads((ROOT / "catalog_audio.json").read_text(encoding="utf-8"))
+
+    bosses, minions = rules(objs, values, prefabs, audio)
     OUT.write_text(json.dumps(bosses, separators=(",", ":")), encoding="utf-8")
     print(len(bosses), "boss tiers", OUT.stat().st_size >> 10, "KB", flush=True)
     MINIONS_OUT.write_text(json.dumps(minions, separators=(",", ":")), encoding="utf-8")

@@ -1,0 +1,1 @@
+{"name": "btd6mod_wsh_tewbre_farm", "btd6_mods": ["ZFWFWSH"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 2400, "quit": true, "round": 25, "seed": 699336078, "towers": [{"id": "mod_5ceadb0eee85_DartMonkey-300", "x": -112.815414, "y": -30.9}, {"id": "mod_ab10253762b1_DartMonkey-030", "x": -96.815414, "y": -46.9}], "cash": 10000000, "shots": [300, 600]}

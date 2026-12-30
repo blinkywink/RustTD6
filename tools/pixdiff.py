@@ -6,6 +6,8 @@
 Both are resized to 1920x1080 if needed. The shop panel (right 14.7%), the cash / lives / round counters (top bar) and any
 --mask rectangles (pixels, 1920x1080) are ignored. Prints the share of compared pixels that differ by more than a small
 threshold (sum of channel differences > 48, so antialiasing noise stays out) and writes a picture: ours dimmed, differing pixels red.
+
+One share hides small faults (a bloon two pixels off, a texture too sharp): a scene passes only by tools/rec/visual_objects.py, object by object.
 """
 import sys
 from PIL import Image, ImageChops

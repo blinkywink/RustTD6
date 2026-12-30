@@ -64,6 +64,9 @@ fn is_snake_fx(name: &str) -> bool {
 /// A bloon display's model folder: models/bloons/<name>, or a boss's (models/bosses/<name>), or one
 /// of the displays no exporter names (models/extra: the Diamondback's segments in older extractions).
 fn bloon_model_dir(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    if name.starts_with("as:") {
+        return mod_assets::model(root, name); // a BTD6 mod's: any other of the game's models
+    }
     let boss = root.join("models").join("bosses").join(name);
     if boss.join("meta.json").is_file() {
         return boss;
@@ -101,6 +104,7 @@ mod mod_package;
 mod mod_editor;
 mod community_mods;
 mod mod_updates;
+mod mod_merge;
 mod community_index;
 mod card_info;
 mod nk_maps;
@@ -450,14 +454,14 @@ struct ShotLoads {
     at: u64,
     /// By shot: the count when its display is there.
     late: HashMap<u64, (u64, u64)>,
-    /// Displays by name: its number here, how many were ever made, how many are in use.
+    /// Displays by name: its number here, and those free to be used again: the age (steps) the last shot of each left it with, and the count then.
     pools: HashMap<String, usize>,
-    pool: Vec<(u32, u32)>,
-    /// The age its last shot left a display with, in steps, by number.
-    ended: HashMap<usize, u64>,
-    /// By shot: its display's number, the count it came at, and the age (steps) that display's last shot ended at (None: made for this shot): a
-    /// used one is taken again while there is one.
-    of: HashMap<u64, (usize, u64, Option<u64>)>,
+    pool: Vec<Vec<(u64, u64)>>,
+    /// Shots so far.
+    made: u64,
+    /// By shot: its display's number, the count it came at, the age (steps) that display's last shot ended at (None: made for this shot), and
+    /// which shot it was.
+    of: HashMap<u64, (usize, u64, Option<u64>, u64)>,
 }
 
 impl ShotLoads {
@@ -474,14 +478,22 @@ impl ShotLoads {
         fresh
     }
 
-    /// The displays of the shots that are gone can be used again (before `begin`: `count` is still the last drawn step).
+    /// The displays of the shots that are gone can be used again (before `begin`: `count` is still the last drawn step). Factory.Tidy
+    /// (VERIFIED-DECOMP 58.2 @0x18186f660) goes through the displays in use from the newest to the oldest and puts each at the end of its name's
+    /// list, whose last CreateAsync (@0x18186e8f0) takes; DecayPools (@0x18186ec50) destroys those left for 600 steps, looking every 60.
     fn free(&mut self, live: &std::collections::HashSet<u64>) {
-        let (pool, ended, now) = (&mut self.pool, &mut self.ended, self.count);
-        self.of.retain(|uid, (k, from, _)| live.contains(uid) || {
-            pool[*k].1 -= 1;
-            ended.insert(*k, now.saturating_sub(*from));
-            false
-        });
+        let now = self.count;
+        let mut gone: Vec<_> = self.of.iter().filter(|(uid, _)| !live.contains(uid)).map(|(uid, o)| (o.3, *uid, o.0, o.1)).collect();
+        gone.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, uid, k, from) in gone {
+            self.of.remove(&uid);
+            self.pool[k].push((now.saturating_sub(from), now));
+        }
+        if now % 60 == 0 {
+            for free in &mut self.pool {
+                free.retain(|f| now < f.1 + 600);
+            }
+        }
     }
 
     /// The age (seconds) its display's last shot ended at, None: made for this one. True Sun God's blast in its first picture: a made one's wide
@@ -496,17 +508,14 @@ impl ShotLoads {
         let k = match self.pools.get(display) {
             Some(k) => *k,
             None => {
-                self.pool.push((0, 0));
+                self.pool.push(Vec::new());
                 self.pools.insert(display.to_string(), self.pool.len() - 1);
                 self.pool.len() - 1
             }
         };
-        let (made, used) = &mut self.pool[k];
-        *used += 1;
-        let new = *used > *made;
-        *made = (*made).max(*used);
-        let before = (!new).then(|| self.ended.get(&k).copied().unwrap_or(0));
-        self.of.insert(uid, (k, now, before));
+        let before = self.pool[k].pop().map(|f| f.0);
+        self.of.insert(uid, (k, now, before, self.made));
+        self.made += 1;
         let ready = match self.ready.get(display) {
             Some(r) => *r,
             None => *self.ready.entry(display.to_string()).or_insert(if fresh { now } else { now + wait }),
@@ -537,6 +546,22 @@ fn a_used_display_is_taken_again() {
     l.add(4, "Blast", 2, false);
     l.add(5, "Dart", 2, false);
     assert_eq!([2, 3, 4, 5].map(|u| l.used(u).is_none()), [true, false, true, true]);
+}
+
+#[test]
+fn the_oldest_shots_display_is_taken_first() {
+    let mut l = ShotLoads::default();
+    for (step, uid) in [(1, 1), (4, 2), (9, 3)] {
+        l.begin(step);
+        l.add(uid, "Blast", 2, false);
+    }
+    l.begin(10);
+    l.free(&Default::default());
+    l.begin(11);
+    for uid in [4, 5, 6, 7] {
+        l.add(uid, "Blast", 2, false);
+    }
+    assert_eq!([4, 5, 6, 7].map(|u| l.used(u).map(|a| (a * FPS).round())), [Some(3.0), Some(2.0), Some(1.0), None]);
 }
 
 #[test]
@@ -696,7 +721,10 @@ pub fn spaced(s: &str) -> String {
 fn overlay_mod_visuals(game:&Game,tiers:&mut [HashMap<String,String>],attacks:&mut [AttackIndex]){
     for (i,definitions) in game.tower_tiers.iter().enumerate(){if let Some(definitions)=definitions{
         for (key,model) in &definitions.visuals{
-            tiers[i].insert(key.clone(),model.clone());tiers[i].remove(&format!("{key}_top"));
+            tiers[i].insert(key.clone(),model.clone());
+            // (A BTD6 mod's body: only the tower's own display changes, its attacks' displays stay: Tower.UpdatedModel.)
+            if model.starts_with("as:"){continue;}
+            tiers[i].remove(&format!("{key}_top"));
             attacks[i].remove(key);
         }
         // Tier states a mod built (generate_tiers) are drawn as the existing state they look like.
@@ -805,6 +833,7 @@ fn restore_own_mods(root: &std::path::Path) -> bool {
     save_setting(root, "mods", serde_json::json!(own.mods));
     save_setting(root, "mod_settings", own.settings);
     save_setting(root, "mods_restore", serde_json::Value::Null);
+    save_setting(root, "mods_order", serde_json::Value::Null);
     true
 }
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
@@ -884,6 +913,8 @@ fn knowledge_json(root: &std::path::Path, owned: &std::collections::BTreeSet<Str
                 eprintln!("Monkey Knowledge models rebuilt: {ok}");
                 MK_BUILD_FAILED.store(!ok, std::sync::atomic::Ordering::SeqCst);
                 BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                // (The imported BTD6 mods' edits for this Knowledge: official_mods.py.)
+                if ok { official_mods::refresh_in_background(&root); }
             });
         } else {
             MK_BUILD_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -924,6 +955,12 @@ fn knowledge_json_wait(root: &std::path::Path, owned: &std::collections::BTreeSe
             return None;
         }
     }
+}
+
+/// The picked skin of `hero` on `game`, with the sounds it replaces.
+fn set_hero_skin(game: &mut game::Game, root: &std::path::Path, hero: Option<&str>) {
+    let swaps = std::fs::read(root.join("audio/skin_swaps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    game.set_hero_skin(hero, hero_skin_of(root, hero), &swaps);
 }
 
 /// The skin picked for `hero` in the heroes menu (settings.json hero_skins): its placed TowerModel's
@@ -1010,7 +1047,7 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
 /// `own_mods`: the player's enabled mods apply (off for a challenge that brings its own:
 /// RuntimeModService.ResolveRunMods @0x18061b6f0 plays only the challenge's, OFFICIAL_MODS.md).
 fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool,own_mods:bool) -> data::GameData {
-    game_data_for(root,json,hero,map,local_mods,own_mods,None,None)
+    game_data_for(root,json,hero,map,local_mods,own_mods,None,None,&[])
 }
 type SoloChallenge = (String, rrbtd6_coop::Challenge, Vec<String>);
 /// A match played solo, as it starts and restarts: a challenge's or Custom match's mode and rules decide
@@ -1021,8 +1058,7 @@ fn solo_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str, 
         Some(s) => modding::match_packages(root, &s.2, &s.1.mod_settings).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); Vec::new() }),
         None => Vec::new(),
     };
-    let shared = modding::room_json(json, &mods).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); None });
-    game_data_for(root, shared.as_deref().unwrap_or(json), hero, map, true, mods.is_empty() && !forced, challenge.map(|s| (s.0.as_str(), s.1.disable_mk)), knowledge)
+    game_data_for(root, json, hero, map, true, mods.is_empty() && !forced, challenge.map(|s| (s.0.as_str(), s.1.disable_mk)), knowledge, &mods)
 }
 /// A solo match's disablePowers rule.
 fn solo_rules(game: &mut Game, challenge: Option<&SoloChallenge>) {
@@ -1031,7 +1067,9 @@ fn solo_rules(game: &mut Game, challenge: Option<&SoloChallenge>) {
     }
 }
 /// `rules`: the match's own (mode, disableMK); else the saved difficulty and Monkey Knowledge as owned.
-fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool,own_mods:bool,rules:Option<(&str,bool)>,knowledge:Option<&std::collections::BTreeSet<String>>) -> data::GameData {
+/// `mods`: a challenge's own, on the models with the Knowledge (which replace `json`).
+#[allow(clippy::too_many_arguments)]
+fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool,own_mods:bool,rules:Option<(&str,bool)>,knowledge:Option<&std::collections::BTreeSet<String>>,mods:&[rrbtd6_coop::ModPackage]) -> data::GameData {
     // Monkey Knowledge: the profile's owned items, in every mode but CHIMPS (as the game's knowledge
     // works); co-op's models come in `json` already (every player's knowledge, the loader above).
     let mode = rules.map_or_else(|| read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string(), |r| r.0.to_string());
@@ -1042,6 +1080,8 @@ fn game_data_for(root: &std::path::Path, json: &str, hero: Option<&str>, map: &s
     if std::env::var_os("RRBTD6_AUTOTEST").is_some() { eprintln!("autotest: match mode {mode} knowledge {}", mk.is_some()); }
     let base = json;
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
+    let shared = modding::room_json(json, mods).unwrap_or_else(|e| { shader_guard::toast(format!("Challenge mods not applied: {e}")); None });
+    let json: &str = shared.as_deref().unwrap_or(json);
     let effects = trophy_cosmetics::tower_effects(root);
     let models = modding::local_models(root, json, own_mods, effects.is_some()).unwrap_or_else(|error| {
         shader_guard::toast(format!("Mods not applied: {error}"));
@@ -1831,7 +1871,7 @@ async fn game_main() {
         || custom_maps::code_of(m).is_some_and(|c| custom_maps::folder(&root).join(format!("{c}.json")).is_file()));
     let mut map_key: String = env_map.or_else(|| read_settings(&root)["map"].as_str().filter(|m| maps.iter().any(|k| k == m)).map(String::from)).unwrap_or_else(|| "tutorial".to_string());
     let mut game = Game::new(game_data(&root, &game_text(&root), hero.as_deref(), &map_key,true));
-    game.hero_skin = hero_skin_of(&root, hero.as_deref());
+    set_hero_skin(&mut game, &root, hero.as_deref());
     modding::apply_new_sandbox(&root,&mut game,true);
     if benchmark_input("RRBTD6_BENCH_SIM_DIR").is_some()&&benchmark_input("RRBTD6_BENCH_SETTINGS").is_some(){
         eprintln!("frame-bench-inputs: isolated mode={}",game.mode_name);
@@ -1916,11 +1956,13 @@ async fn game_main() {
     let images = boot!(1, "Inflating Bloons...", load_work::spawn(move || render3d::decode_batch(&decode_paths)));
     // Every bloon sprite in one atlas: a crowd of mixed bloons stays one batch in painter's
     // order (separate textures broke it into thousands of draw calls).
-    let atlas = render3d::build_atlas(&images[..uniq.len()].iter().map(Option::as_ref).collect::<Vec<_>>());
+    let bloon_images: Vec<_> = images[..uniq.len()].iter().map(|i| i.as_ref().map(render3d::drawn_size)).collect();
+    let atlas = render3d::build_atlas(&bloon_images.iter().map(Option::as_deref).collect::<Vec<_>>());
     // Controlled reference retains the old upload/lifetime behavior in the same build.
     let legacy_sprite_storage=std::env::var_os("RRBTD6_KEEP_SPRITE_DUPLICATES").is_some();
     let decoded_sprite_bytes:usize=images.iter().flatten().map(|i|i.bytes.len()).sum();
-    let loaded: Vec<Option<Texture2D>> = images[..uniq.len()].iter().map(|i| i.as_ref().map(render3d::upload)).collect();
+    let loaded: Vec<Option<Texture2D>> = bloon_images.iter().map(|i| i.as_deref().map(render3d::upload)).collect();
+    drop(bloon_images);
     // The terrain image (11.8 Mpx on Monkey Meadow) is only drawn by the 2D view: loaded the
     // first time that view shows.
     let mut terrain: Option<Texture2D> = None;
@@ -1999,6 +2041,9 @@ async fn game_main() {
     // its particle systems can follow the joints they hang from (anim::AnimModel::attach_mats).
     let mut held_poses: HashMap<(u64, bool), Option<(usize, f32)>> = HashMap::new();
     let mut model_poses: HashMap<(u64, String), (usize, f32, [f32; 3], f32)> = HashMap::new();
+    // Spells' attack displays that are hidden this frame, and those that have ever been.
+    let mut spell_hidden: std::collections::HashSet<(u64, String)> = std::collections::HashSet::new();
+    let mut spells_shown: std::collections::HashSet<(u64, String)> = std::collections::HashSet::new();
     // Per tower: (seconds into its attack clip, its attack_t when last drawn). The Attack state
     // isn't interruptible (MonkeyAnimationController animationStates: Attack interruptibleBehaviour
     // 0, Glaive Dominus and Apex Plasma Master): a throw while the clip plays doesn't restart it,
@@ -2169,6 +2214,8 @@ async fn game_main() {
     // "timeline": the crates and Coffin Drop falling, tentacles rising, beasts thrashing, Blade
     // Trap turning), drawn posed by the projectile's age instead of their still mesh.
     let mut proj_anims: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
+    // Effects' own skinned models (effects/<name>/anim): the hero in DanD's and Sauda's leaps.
+    let mut fx_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // Each projectile's display swapped in when it was made (TurboMutator: Turbo Charge / Perma
     // Charge's projectileDisplay), by uid.
     let mut proj_look: HashMap<u64, Option<String>> = HashMap::new();
@@ -3094,13 +3141,13 @@ const VINE_END_FRAMES: i32 = 23;
             let built = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
             let root_buf = beside.filter(|d| d.join("game/bosses.json").is_file()).unwrap_or(built);
             let root = root_buf.as_path();
-            game.boss_game = Some(crate::game::BossGame {
+            game.set_boss_game(Some(crate::game::BossGame {
                 family, elite, spawn_rounds, current: None, challenge: true,
                 tiers: std::sync::Arc::new(boss_logic::load(root)),
                 curves: std::sync::Arc::new(boss_logic::load_curves(root)),
                 minions: std::sync::Arc::new(boss_logic::load_minions(root)),
                 ..Default::default()
-            });
+            }));
             // (RRBTD6_BOSS=<family>:<elite>:<tier>: that tier's spawn round, past the mode's round count.)
             // (start_round returns at once from round >= total_rounds(): the mode's end moves past the boss round.)
             if let Some(r) = tier_round {
@@ -3389,9 +3436,9 @@ const VINE_END_FRAMES: i32 = 23;
                 let mut game=Game::new(loaded);
                 solo_rules(&mut game,worker_solo.as_ref());
                 // (InGameData.SetupBoss: a boss event's game.)
-                if let Some(b)=worker_boss{game.boss_game=Some(boss_event::set_up(&worker_root,&b));}
+                if let Some(b)=worker_boss{game.set_boss_game(Some(boss_event::set_up(&worker_root,&b)));}
                 // (The match rules' boss: a custom match's or a boss room's, the same on every peer.)
-                if game.boss_game.is_none()&&let Some(b)=game_rules_boss.as_ref(){game.boss_game=Some(b.clone());}
+                if game.boss_game.is_none()&&let Some(b)=game_rules_boss.as_ref(){game.set_boss_game(Some(b.clone()));}
                 if !worker_local&&let Some(h)=&worker_hero{game.coop_local_hero(h);}
                 modding::apply_new_sandbox(&worker_root,&mut game,worker_local);
                 // P-FASTTRACK first (its cash is doubled too): single player the settings', co-op the first player's.
@@ -3487,7 +3534,7 @@ const VINE_END_FRAMES: i32 = 23;
             // (InGame.CreateMapSave: single-player matches but sandbox; not co-op or challenges. Not in
             // an autotest, unless RRBTD6_AUTOTEST_SAVES (tools/sweep.py, in its own data folder).)
             save_meta=(coop_config.is_none()&&(solo_challenge.is_none()||solo_custom.is_some())&&!game.sandbox&&((autotest.is_none()&&std::env::var_os("RRBTD6_AUTOTEST").is_none())||std::env::var_os("RRBTD6_AUTOTEST_SAVES").is_some())).then(||{
-                let settings=read_settings(&root);let mods=saved_games::ModSetup::of(&settings);
+                let settings=read_settings(&root);let mods=saved_games::ModSetup::now(&root).described(&root,solo_custom.as_ref());
                 // (The mods of every stretch of the match: a continued save's, then these.)
                 let mut mod_history=pending_continue.as_ref().map(|s|s.mod_history.clone()).unwrap_or_default();
                 if mod_history.last().is_none_or(|(_,m)|!m.same(&mods)){mod_history.push((pending_continue.as_ref().map_or(game.round,|s|s.round),mods.clone()));}
@@ -3903,6 +3950,7 @@ const VINE_END_FRAMES: i32 = 23;
                     match saved_games::open_custom(&root,&key){
                         Err(e)=>{eprintln!("saved game: {key}: {e}");front.saved_game_unreadable(key,&saved_games::unreadable_body());}
                         Ok(None)=>front.saved_game_note(&crate::lang::ours("This saved game is gone.")),
+                        Ok(Some(s)) if let Some(body)=s.custom.as_ref().and_then(|c|s.mods.missing_body(&root,&c.mods,|k|lang::load_table(&root.join("text/English.xml")).remove(k)))=>front.saved_game_note(&body),
                         Ok(Some(s))=>{
                             let setup=s.custom.clone().unwrap_or_else(||unreachable!("load_custom keeps saves with a setup"));
                             let mut rules=setup.rules.clone();
@@ -3928,7 +3976,7 @@ const VINE_END_FRAMES: i32 = 23;
                         Err(e)=>{eprintln!("saved game: {map}: {e}");front.saved_game_unreadable(map.clone(),&saved_games::unreadable_body());}
                         Ok(None)=>front.saved_game_note(&crate::lang::ours("This saved game is gone.")),
                         Ok(Some(s))=>'cont:{
-                            let current=saved_games::ModSetup::of(&read_settings(&root));
+                            let current=saved_games::ModSetup::now(&root);
                             let installed:Vec<String>=modding::Catalog::scan(&modding::directory(&root)).entries.iter().filter_map(|e|e.manifest.as_ref().ok().map(|m|m.id.clone())).collect();
                             let missing_any=s.mods.mods.iter().any(|m|!installed.contains(m));
                             // (The catalogue's index only when a saved mod isn't installed.)
@@ -3957,6 +4005,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 if read_settings(&root).get("mods_restore").is_none_or(|v|v.is_null()){save_setting(&root,"mods_restore",serde_json::to_value(&current).unwrap_or_default());}
                                 save_setting(&root,"mods",serde_json::json!(s.mods.mods));
                                 save_setting(&root,"mod_settings",s.mods.settings.clone());
+                                if !s.mods.order.is_empty(){save_setting(&root,"mods_order",serde_json::json!(s.mods.order));}
                                 front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();
                             }
                             solo_challenge=None;solo_custom=None;solo_boss=None;
@@ -4014,7 +4063,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     save_settings(&root, v);
                 }
-                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
+                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));mod_merge::prepare(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
                 Some(frontend::FrontAction::Jukebox(change))=>{
                     save_setting(&root,"jukebox",serde_json::json!(change.tracks.iter().map(|(id,_)|id).collect::<Vec<_>>()));
@@ -4080,7 +4129,7 @@ const VINE_END_FRAMES: i32 = 23;
             if warm_kinds.len()!=game.defs.len(){warm_kinds=vec![false;game.defs.len()];}
             let new_kind=game.present_kinds().any(|k|!warm_kinds[k]);
             if warm_round!=Some(round_key)||new_kind{
-                warm_round=Some(round_key);warm_bloons=game.upcoming_bloon_models();
+                warm_round=Some(round_key);warm_bloons=game.upcoming_bloon_models();warm_bloons.retain(|m|!m.starts_with("as:"));
                 for k in game.present_kinds(){warm_kinds[k]=true;}
             }
             warm_bloons.retain(|name|!bloon_models.contains_key(name));
@@ -4310,9 +4359,9 @@ const VINE_END_FRAMES: i32 = 23;
                             game = Game::new(loaded);
                             particles.new_match();
                             solo_rules(&mut game,solo_challenge.as_ref());
-                            if coop_config.is_none()&&let Some(b)=&solo_boss{game.boss_game=Some(boss_event::set_up(&root,b));}
-                            if coop_config.is_none()&&game.boss_game.is_none()&&let Some((_,rules,_))=&solo_challenge{game.boss_game=boss_event::from_rules(&root,rules);}
-                            if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
+                            if coop_config.is_none()&&let Some(b)=&solo_boss{game.set_boss_game(Some(boss_event::set_up(&root,b)));}
+                            if coop_config.is_none()&&game.boss_game.is_none()&&let Some((_,rules,_))=&solo_challenge{game.set_boss_game(boss_event::from_rules(&root,rules));}
+                            if coop_config.is_none() { set_hero_skin(&mut game, &root, hero.as_deref()); }
             refresh_models_after_menu=true;
                             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
                             game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
@@ -4621,7 +4670,7 @@ const VINE_END_FRAMES: i32 = 23;
             save_setting(&root, "mode", serde_json::json!(next));
             game = Game::new(game_data(&root, &game_text(&root), hero.as_deref(), &map_key,coop_config.is_none()));
             particles.new_match();
-            if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
+            if coop_config.is_none() { set_hero_skin(&mut game, &root, hero.as_deref()); }
             refresh_mod_models!(front);
             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
             game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
@@ -4645,7 +4694,7 @@ const VINE_END_FRAMES: i32 = 23;
                 save_setting(&root, "hero", serde_json::json!(ids[next]));
                 game = Game::new(game_data(&root, &game_text(&root), hero.as_deref(), &map_key,coop_config.is_none()));
             particles.new_match();
-                if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
+                if coop_config.is_none() { set_hero_skin(&mut game, &root, hero.as_deref()); }
             refresh_mod_models!(front);
                 modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
                 game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
@@ -5143,7 +5192,8 @@ const VINE_END_FRAMES: i32 = 23;
         if placing.is_some() {
             selected = None;
         }
-        if selected.is_some_and(|t| t >= game.towers.len()) {
+        // (P-SELECTBLOCKED: Tower.SetSelectionBlocked deselects it.)
+        if selected.is_some_and(|t| t >= game.towers.len() || game.selection_blocked(t)) {
             selected = None;
         }
         // Upgrade path hotkeys, change targeting (Shift: backwards), sell (only on own towers in co-op).
@@ -5165,7 +5215,7 @@ const VINE_END_FRAMES: i32 = 23;
             let back = binds.pressed("reverse_targeting");
             if back || binds.pressed("targeting") {
                 let mode=game.cycle_target(t, back);
-                if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Target{tower:game.towers[t].id,mode:coop_game::target_code(mode)});}else{game.towers[t].target=mode;}
+                if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Target{tower:game.towers[t].id,mode:coop_game::target_code(mode)});}else{game.set_target(t, mode);}
             }
             // (InGame.SellTower: nothing for a blockSelling tower, Game::sell_ui.)
             if binds.pressed("sell") && !game.sell_blocked(t) {
@@ -5242,7 +5292,10 @@ const VINE_END_FRAMES: i32 = 23;
             // (RRBTD6_PLAY_REC: the replayed game stays at its frame.)
             if autotest.is_some() && std::env::var_os("RRBTD6_PLAY_REC").is_some() {
                 let n = std::env::var("RRBTD6_SIMFRAMES").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
-                acc = if game.sim_elapsed < n { 1.0 / FPS } else { 0.0 };
+                // (RRBTD6_PLAY_LEFT: the part of a step left over after every frame's steps, which glide.rs draws. A real
+                // picture without the recorder's `visual_seed` has one of its own, the same in the whole run.)
+                let left = std::env::var("RRBTD6_PLAY_LEFT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 0.99);
+                acc = (if game.sim_elapsed < n { 1.0 + left } else { left }) / FPS;
             }
         }
         // The owed steps (sim_thread::run_steps; STEP_BUDGET under load). Co-op keeps its lockstep
@@ -6185,7 +6238,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     // A particle-only prefab (Wall of Fire): its own particle effect is all the game
                     // draws.
-                    None if display.and_then(|g| proj_index.get(g)).is_some_and(|n| proj_fx.contains_key(n)) => continue,
+                    None if display.is_some_and(|g| proj_index.get(g).is_some_and(|n| proj_fx.contains_key(n)) || mod_assets::effect(g).is_some()) => continue,
                     // (A particle-only area projectile without an exported effect draws nothing, as in the game;
                     // a scan of 24 towers x 3 paths found none, so the old fiery-disc stand-in is gone.)
                     None => {}
@@ -6329,6 +6382,7 @@ const VINE_END_FRAMES: i32 = 23;
                 render3d::range_disc(p[0], p[1], game.range(t), true);
             }
             model_poses.clear();
+            spell_hidden.clear();
             // Co-op: another player's towers wear their props and pets
             // (CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel; coop PlayerProfile.trophies).
             let other_looks: Vec<(u8, std::sync::Arc<HashMap<String, Vec<trophy_cosmetics::TowerProp>>>, std::sync::Arc<HashMap<String, pets::PetDef>>)> =
@@ -6353,6 +6407,8 @@ const VINE_END_FRAMES: i32 = 23;
                 if mod_visuals {
                     anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
                 }
+                let own_size = game.tier_of(t).and_then(|x| x.display_scale).unwrap_or(1.0);
+                anim::set_display_scale(adv.tower_scale * game::world::monkey_size() * own_size);
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
                 // A base under turning attack models (Sun Temple, True Sun God, Dartling pads)
@@ -6427,7 +6483,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 // (A Beast Handler's bird: placement state 4, a step behind its handler's own clip, real vt_BeastHandler_005.)
                                 .or_else(|| {
                                     let at = (game.sim_elapsed.saturating_sub(t.placed_elapsed + 1)) as f32 / FPS;
-                                    m.bird_placement().filter(|&c| t.sub.is_some() && t.show.is_none() && at < m.clip_duration(c)).map(|c| (c, at))
+                                    m.bird_placement().or_else(|| m.drone_start()).filter(|&c| t.sub.is_some() && t.show.is_none() && at < m.clip_duration(c)).map(|c| (c, at))
                                 });
                             let attack = m.attack_clip().or_else(|| m.pet_attack_clip()).filter(|_| t.attack_t < f32::MAX && shown.is_none());
                             let pk = t.id | 1 << 63;
@@ -6998,6 +7054,12 @@ const VINE_END_FRAMES: i32 = 23;
                             if m.has_attach() {
                                 model_poses.insert((t.id, dir.clone()), (c, at, p, aim_yaw));
                             }
+                            // The display of a spell's attack (Corvus' Ancestral Might hand, Malevolence's ring) is there from the start, its
+                            // animation and particles running, at scale 0 until the spell runs: real va_Corvus_l20, 45 of 45 pictures.
+                            if game.tier_of(t).and_then(|tr| tr.attacks.get(*ai)).is_some_and(|a| a.spell && !game.corvus_attack_on(ti, &a.model_name)) {
+                                spell_hidden.insert((t.id, dir.clone()));
+                                continue;
+                            }
                             let (b, o) = m.meshes_later(c, at, p, aim_yaw, outline_scale, blink, sel_outline);
                             ab.extend(b);
                             ao.extend(o);
@@ -7022,6 +7084,7 @@ const VINE_END_FRAMES: i32 = 23;
                     None => draw_sphere(render3d::gl(t.pos[0], 6.0, t.pos[1]), 6.0, None, BROWN),
                 }
             }
+            anim::set_display_scale(adv.tower_scale * game::world::monkey_size());
             if mod_visuals {
                 anim::set_tint(None);
             }
@@ -8107,6 +8170,10 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     if let Some(&(tag, _)) = attached_fx.get(&key) {
                         particles.set_attach(tag, p, yaw, &m.attach_mats(c, at));
+                        if spells_shown.contains(&key) || spell_hidden.contains(&key) {
+                            particles.set_scale(tag, if spell_hidden.contains(&key) { 0.0 } else { 1.0 });
+                            spells_shown.insert(key);
+                        }
                     }
                 }
                 attached_fx.retain(|key, (tag, _)| {
@@ -8129,7 +8196,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // (A Turbo Charge / Perma Charge shot: its swapped display's trail.)
                     let disp = proj_look.get(&p.uid).and_then(|l| l.as_ref()).or(p.spec.display.as_ref());
                     // (By display GUID first: prefabs that share a name, the Village's Shuriken.)
-                    let Some(fx) = disp.and_then(|g| proj_fx.get(g).or_else(|| proj_index.get(g).and_then(|n| proj_fx.get(n)))) else { continue };
+                    let Some(fx) = disp.and_then(|g| proj_fx.get(g).map(String::as_str).or_else(|| proj_index.get(g).and_then(|n| proj_fx.get(n)).map(String::as_str)).or_else(|| mod_assets::effect(g))) else { continue };
                     let tag = PROJ_FX_TAG | p.uid;
                     let y = if mod_pose.is_none() { p.shown_z() } else { 10.0 };
                     let at = [p.pos[0], y, p.pos[1] - y * tilt];
@@ -8987,6 +9054,25 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(inst) = instancer.as_mut() {
                 inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);
             }
+            // An effect's skinned model, posed by the effect's age (DanD's and Sauda's leaps: the hero in the air).
+            for (name, at, yaw, age, scale) in particles.models() {
+                // (The Diamondback's own are `snake_fx` below.)
+                if is_snake_fx(&name) {
+                    continue;
+                }
+                if !fx_models.contains_key(&name) {
+                    let m = load_work::complete_asset(anim::AnimModel::load(&root.join("effects").join(&name).join("anim")));
+                    fx_models.insert(name.clone(), m);
+                }
+                if let Some(m) = fx_models.get_mut(&name).and_then(|m| m.as_mut()) {
+                    if let Some((c, t)) = m.timeline_pose(age, 0.0) {
+                        let usual = anim::display_scale();
+                        anim::set_display_scale(scale);
+                        m.draw(&shaders, c, t, at, yaw, outline_scale, false, None);
+                        anim::set_display_scale(usual);
+                    }
+                }
+            }
             for s in &snake_fx {
                 let Some((m, r)) = bloon_models.get_mut(&s.name).and_then(|m| m.as_mut()).and_then(|m| m.rig.clone().map(|r| (m, r))) else { continue };
                 (boss_looks.wait, boss_looks.yaw) = (0, s.yaw);
@@ -9275,7 +9361,8 @@ const VINE_END_FRAMES: i32 = 23;
                     let idle = m.idle_clip();
                     // InputManager.CreateTowerGraphicsAsync scales the tower in hand by the same
                     // Big / Small Monkeys factor (ProfileModel reads there too).
-                    anim::set_display_scale(adv.tower_scale * game::world::monkey_size());
+                    let own_size = game.tower_tiers[def].as_ref().and_then(|tt| tt.tiers.get("000").or(tt.tiers.get("100"))).and_then(|x| x.display_scale).unwrap_or(1.0);
+                    anim::set_display_scale(adv.tower_scale * game::world::monkey_size() * own_size);
                     m.draw(&shaders, idle, get_time() as f32, [place_at[0], 0.0, place_at[1]], std::f32::consts::PI, outline_scale, false, None);
                     if let Some(g) = snap_one {
                         m.draw(&shaders, idle, get_time() as f32, [g[0], 0.0, g[1]], std::f32::consts::PI, outline_scale, false, None);

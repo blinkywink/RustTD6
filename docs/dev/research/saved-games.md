@@ -160,7 +160,10 @@ as a solo challenge (`FrontAction::PlayCustom`) but, unlike challenges, saves: `
 `saved_games::saves_now_as(g, true)` allows the challenge. The one slot is `CUSTOM_KEY`
 (`saved-games/_custom_match.json`, `Save.custom` set); map saves are untouched. Continue
 (`FrontAction::ContinueCustom`, main.rs) reads the setup from the save: rules, map and mods are
-reapplied, the player's own mods are not used, no mod-choice popup. A new one over a saved one asks
+reapplied, the player's own mods are not used, no mod-choice popup.
+With one of the setup's mods gone it doesn't start (2026-12-29): the game's "Mods Missing" text (SaveNeedsMissingModsX,
+`ModSetup.missing_body`) lists them by name, with the Content Browser code when known (`ModSetup.about`, only in saves
+made since; an older save shows ids). A new one over a saved one asks
 through the overwrite popup (`custom_saved`). Tests: saved_games.rs `the_custom_match_has_one_slot...`.
 
 ## Save/load against the game's Continue (2026-12-17, recordings save_*, pubsync ce50b23a6 + efc927ee6)

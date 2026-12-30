@@ -139,9 +139,6 @@ pub struct TowerSave {
     /// ToggeableAbilityBehavior's toggled, flipped (Sniper 0-4-0+: Ammo Swap on).
     #[serde(default)]
     pub ability_swap: bool,
-    /// Ability's stored charges (Pro Powers).
-    #[serde(default)]
-    pub ability_charges: i32,
     /// RosaliaMovement's metaData: where she is, pursuit, a jump under way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rosalia: Option<crate::game::RosaliaSave>,
@@ -386,6 +383,18 @@ pub struct ModSetup {
     _old_switches: (),
     #[serde(default)]
     pub settings: serde_json::Value,
+    /// Name (and the Content Browser's code) of each mod, for the player: only the save's own copy has them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub about: std::collections::BTreeMap<String, ModAbout>,
+    /// The same ids in the order they apply (the Mod Manager's list); empty in a save from before this and with one mod.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ModAbout {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
 }
 fn ignored<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
     serde::de::IgnoredAny::deserialize(d).map(|_| ())
@@ -407,11 +416,42 @@ impl ModSetup {
             ..Default::default()
         }
     }
+    /// With what the installed mods are called, for a save.
+    pub fn described(mut self, root: &Path, custom: Option<&CustomSetup>) -> Self {
+        let dir = crate::modding::directory(root);
+        self.about = crate::modding::Catalog::scan(&dir).entries.iter().filter_map(|e| e.manifest.as_ref().ok()).filter(|m| self.mods.contains(&m.id) || custom.is_some_and(|c| c.mods.contains(&m.id)))
+            .map(|m| (m.id.clone(), ModAbout { name: m.name.clone(), code: crate::community_mods::code_of(&dir.join(&m.id)).unwrap_or_default() })).collect();
+        self
+    }
+    /// A mod's name, its id when the save doesn't know it.
+    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.about.get(id).map(|a| a.name.as_str()).filter(|n| !n.is_empty()).unwrap_or(id)
+    }
+    /// SaveNeedsMissingModsX for a Custom match or boss whose own mods aren't all installed: it doesn't continue without them
+    /// (RuntimeModService's blocked run). `text`: the game's text for a key.
+    pub fn missing_body(&self, root: &Path, mods: &[String], text: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let dir = crate::modding::directory(root);
+        let gone: Vec<String> = mods.iter().filter(|m| !dir.join(m).join("mod.json").is_file()).map(|m| match self.about.get(m).filter(|a| !a.code.is_empty()) {
+            Some(a) => format!("{} ({})", self.name(m), a.code),
+            None => self.name(m).to_owned(),
+        }).collect();
+        let t = text("SaveNeedsMissingModsX").unwrap_or_else(|| "This save needs mods that are not installed:\n{0}\n\nInstall them, then continue the game.".into());
+        (!gone.is_empty()).then(|| t.replace("<b>", "").replace("</b>", "").replace("\\n", "\n").replace("{0}", &gone.join("\n")))
+    }
+    /// The setup a match started now plays with, its order too.
+    pub fn now(root: &std::path::Path) -> Self {
+        let mut s = Self::of(&crate::read_settings(root));
+        if s.mods.len() > 1 {
+            s.order = crate::modding::enabled_order(root);
+        }
+        s
+    }
     /// The same setup (a missing or empty object counts as none).
     pub fn same(&self, o: &Self) -> bool {
         let empty = |v: &serde_json::Value| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()) || v.as_array().is_some_and(|a| a.is_empty());
         let eq = |a: &serde_json::Value, b: &serde_json::Value| a == b || (empty(a) && empty(b));
-        self.mods == o.mods && eq(&self.settings, &o.settings)
+        let order = self.order.is_empty() || o.order.is_empty() || self.order == o.order;
+        self.mods == o.mods && order && eq(&self.settings, &o.settings)
     }
 }
 
@@ -438,17 +478,26 @@ pub fn mod_choice(save: &ModSetup, current: &ModSetup, installed: &[String], in_
 /// The popup's text (CommonPopup body).
 pub fn mod_choice_body(save: &ModSetup, choice: &ModChoice) -> String {
     use crate::lang::{ours, ours_fmt};
-    let list = if save.mods.is_empty() { ours("No mods") } else { save.mods.join("\n") };
+    let list = if save.mods.is_empty() { ours("No mods") } else { save.mods.iter().map(|m| save.name(m)).collect::<Vec<_>>().join("\n") };
     let mut body = ours_fmt("This game was created with these mods:\n{0}", &[&list]);
     if let ModChoice::Differ { missing, saved_available } = choice
         && !missing.is_empty() {
-            let names = missing.join(", ");
-            body += "\n\n";
-            body += &if *saved_available {
-                ours_fmt("Not installed, will be downloaded: {0}", &[&names])
-            } else {
-                ours_fmt("Not installed and not in the mod catalogue: {0}", &[&names])
-            };
+            // (A mod of the Content Browser's own list isn't in the catalogue, but its code adds it.)
+            let coded = |m: &&String| !*saved_available && save.about.get(*m).is_some_and(|a| !a.code.is_empty());
+            let by_code = missing.iter().filter(coded).map(|m| format!("{} ({})", save.name(m), save.about[m].code)).collect::<Vec<_>>().join(", ");
+            let names = missing.iter().filter(|m| !coded(m)).map(|m| save.name(m)).collect::<Vec<_>>().join(", ");
+            if !names.is_empty() {
+                body += "\n\n";
+                body += &if *saved_available {
+                    ours_fmt("Not installed, will be downloaded: {0}", &[&names])
+                } else {
+                    ours_fmt("Not installed and not in the mod catalogue: {0}", &[&names])
+                };
+            }
+            if !by_code.is_empty() {
+                body += "\n\n";
+                body += &ours_fmt("Not installed. Add them with their codes in the Content Browser: {0}", &[&by_code]);
+            }
         }
     format!("{body}\n\n{}", ours("The save's mods are used for this match only. Loading a save with a different mod setup can break the game."))
 }
@@ -560,6 +609,21 @@ fn turns_by_pointer(g: &Game, t: usize) -> bool {
     g.tier(t).is_some_and(|tr| tr.attacks.iter().any(|a| a.turn_rate.is_some_and(|r| r >= 1e5 || a.turn_tower)))
 }
 
+/// The end of a cooldown entry's name that holds currentAdditionalCharges instead (Ability.GetSaveMetaData saves both; an entry only
+/// with charges, so a save without them reads as before).
+const CHARGES: &str = "#charges";
+
+fn saved_charges(t: &crate::game::Tower) -> impl Iterator<Item = (String, f32)> + '_ {
+    t.ability_charges.iter().filter(|(_, n)| **n > 0).map(|(k, n)| (format!("{k}{CHARGES}"), *n as f32))
+}
+
+fn load_cooldown(t: &mut crate::game::Tower, name: &str, v: f32) {
+    match name.strip_suffix(CHARGES) {
+        Some(ability) => t.ability_charges.insert(ability.to_string(), v as i32).map(|_| ()),
+        None => t.ability_cd.insert(name.to_string(), v).map(|_| ()),
+    };
+}
+
 /// MapSaveLoader.CreateMapSaveData: the snapshot as the round ended.
 pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint: &str) -> Save {
     let (map_difficulty, mode_name) = names(mode);
@@ -569,7 +633,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         .enumerate()
         .filter(|(_, t)| t.sub.is_none())
         .map(|(ti, t)| {
-            let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).chain(saved_charges(t)).collect();
             cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
             TowerSave {
                 id: t.id,
@@ -595,7 +659,6 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 focus: t.focus,
                 weapon_b: t.weapon_b,
                 ability_swap: t.ability_swap,
-                ability_charges: t.ability_charges,
                 rosalia: g.rosalia_save(ti),
                 mutators: t.timed_muts.clone(),
                 patrol: t.patrol_set.then_some(t.patrol.map(meta_point)),
@@ -662,7 +725,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .filter_map(|t| {
                 // (Echo's Spirit is made again by the running spell.)
                 let s = t.sub.as_ref().filter(|s| !s.spec.squad && !g.corvus_is_duplicate(t.id))?;
-                let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
+                let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).chain(saved_charges(t)).collect();
                 cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
                 Some(SubSave {
                     id: t.id,
@@ -831,7 +894,11 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         }
         // (Ability.GetSaveMetaData, VERIFIED-DECOMP 58.2 @0x181125f50, writes every ability's cooldownTimeRemaining, 0 too; SetSaveMetaData
         // @0x181127d80 sets it. Ours has no entry for a ready one: no new tower's start cooldown then.)
-        x.ability_cd = t.cooldowns.iter().cloned().collect();
+        x.ability_cd.clear();
+        x.ability_charges.clear();
+        for (name, cd) in &t.cooldowns {
+            load_cooldown(x, name, *cd);
+        }
         x.bank = t.bank;
         x.point = t.point;
         x.camo_prio = t.camo_prio;
@@ -868,7 +935,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.regrow_link = t.regrow_link;
         x.tech_manual = t.tech_manual;
         x.weapon_b = t.weapon_b;
-        (x.ability_swap, x.ability_charges) = (t.ability_swap, t.ability_charges);
+        x.ability_swap = t.ability_swap;
         x.tech_spawn = t.tech_spawn;
         // VERIFIED-DECOMP P-SAVETECHLINKS: TechBotLink.GetSaveMetaData / LateSetSaveMetaData (58.2 @0x181195d50, @0x181196870) and
         // AmbushTech's (@0x181146990, @0x181146e20) keep the links and the zone. RRBTD6_NO_SAVETECHLINKS: lost on load.
@@ -946,7 +1013,11 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             x.damage = u.damage;
             x.cash_earned = u.cash_earned;
             x.pops = u.pops;
-            x.ability_cd = u.cooldowns.iter().cloned().collect();
+            x.ability_cd.clear();
+            x.ability_charges.clear();
+            for (name, cd) in &u.cooldowns {
+                load_cooldown(x, name, *cd);
+            }
             if let Some(sb) = x.sub.as_mut() {
                 sb.frames_left = u.frames_left;
                 sb.age = u.age;
@@ -1625,12 +1696,31 @@ mod tests {
         assert_eq!(mod_choice(&a, &none, &["a".into()], &[]), ModChoice::Differ { missing: vec![], saved_available: true });
         assert_eq!(mod_choice(&setup(&["b"]), &a, &["a".into()], &["b".into()]), ModChoice::Differ { missing: vec!["b".into()], saved_available: true });
         assert_eq!(mod_choice(&setup(&["b", "c"]), &a, &["a".into()], &["b".into()]), ModChoice::Differ { missing: vec!["b".into(), "c".into()], saved_available: false });
+        // Same mods in another order; a save from before the order was kept has none.
+        let ordered = |m: &[&str], o: &[&str]| ModSetup { order: o.iter().map(|s| s.to_string()).collect(), ..setup(m) };
+        let (ab, ba) = (ordered(&["a", "b"], &["a", "b"]), ordered(&["a", "b"], &["b", "a"]));
+        let both = ["a".to_string(), "b".into()];
+        assert_eq!(mod_choice(&ab, &ba, &both, &[]), ModChoice::Differ { missing: vec![], saved_available: true });
+        assert_eq!(mod_choice(&setup(&["a", "b"]), &ba, &both, &[]), ModChoice::Same);
         // Same mods, other settings.
         let mut a3 = a.clone();
         a3.settings = serde_json::json!({"a": {"x": 1}});
         assert!(matches!(mod_choice(&a3, &a, &["a".into()], &[]), ModChoice::Differ { .. }));
         let body = mod_choice_body(&none, &mod_choice(&none, &a, &[], &[]));
         assert!(body.starts_with("This game was created with these mods:\nNo mods") && body.contains("can break the game"));
+        // The mods by name; one of the Content Browser's that is gone with the code that brings it back.
+        let mut named = setup(&["btd6-1", "b"]);
+        named.about.insert("btd6-1".into(), ModAbout { name: "Fast Darts".into(), code: "ZFVDGSC".into() });
+        assert!(named.same(&setup(&["btd6-1", "b"])));
+        let root = std::env::temp_dir().join(format!("rrbtd6-missing-mods-{}", std::process::id()));
+        let mods = crate::modding::directory(&root);
+        std::fs::create_dir_all(mods.join("b")).unwrap();
+        std::fs::write(mods.join("b/mod.json"), "{}").unwrap();
+        let gone = |m: &[&str]| named.missing_body(&root, &m.iter().map(|s| s.to_string()).collect::<Vec<_>>(), |_| Some("<b>Mods Missing</b>\\n{0}".into()));
+        assert_eq!((gone(&["b"]), gone(&["btd6-1", "b", "c"])), (None, Some("Mods Missing\nFast Darts (ZFVDGSC)\nc".into())));
+        let _ = std::fs::remove_dir_all(&root);
+        let body = mod_choice_body(&named, &mod_choice(&named, &none, &[], &[]));
+        assert!(body.starts_with("This game was created with these mods:\nFast Darts\nb\n") && body.contains("mod catalogue: b\n") && body.contains("Content Browser: Fast Darts (ZFVDGSC)"), "{body}");
         assert!(mod_choice_body(&setup(&["b"]), &ModChoice::Differ { missing: vec!["b".into()], saved_available: false }).contains("not in the mod catalogue"));
     }
 

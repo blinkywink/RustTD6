@@ -21,6 +21,8 @@ import sys
 import UnityPy
 
 GAME, OUT, *KEYS = sys.argv[1:]
+# Where clip_names finds the catalogue: beside the maps folder.
+_AUDIO = {"maps": OUT}
 # GameObject id -> its Transform's world (pos, rot, scale) as computed, unrounded (node() fills it).
 RAW_WORLD = {}
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
@@ -220,6 +222,18 @@ def sold_display(c, scripts, components, nodes, key):
                 sounds.append({"file": clip["file"], "id": clip["id"], "delay": delays[i] if i < len(delays) else 0.0})
     return {**({"sold_anims": anims} if anims else {}), **({"sold_fx": fx} if fx else {}),
             **({"sold_sounds": sounds} if sounds else {})}
+
+
+def clip_names(refs):
+    """AudioClipReference lists' clip names, by local_extracted/catalog_audio.json ({guid: file}; setup's catalogs step)."""
+    if "catalog" not in _AUDIO:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(_AUDIO["maps"])), "catalog_audio.json"), encoding="utf-8") as stream:
+                _AUDIO["catalog"] = json.load(stream)
+        except (OSError, ValueError):
+            _AUDIO["catalog"] = {}
+    names = (_AUDIO["catalog"].get((r or {}).get("guidRef")) for r in refs or [])
+    return [os.path.splitext(n)[0] for n in names if n]
 
 
 def clip_list(clips, delays=()):
@@ -757,14 +771,20 @@ def map_logic(by, components, nodes, parts, key=""):
     # (ShipCaptureControllerModel.GetLeft/RightShipStatus by round; UpdateActivePaths).
     ship = next((c for c in components if short(c) == "ShipCaptureController"), None)
     if ship:
-        out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths"))}
+        # (Its sounds: UpdateShips @0x180f8f160, a side's state changing: 1 docks, 2 the planks go out, 3 it leaves and they break.)
+        out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths")),
+                               **{k + "_sounds": clip_names(ship["fields"].get(f)) for k, f in
+                                  (("dock", "shipDockSounds"), ("planks", "planksDeployedSounds"),
+                                   ("depart", "shipDepartSounds"), ("break", "planksBreakSounds"))}}
     # ApplyTowerFreeze (Glacial Trail): towers frozen stunDurationRounds every stunFrequencyRounds
     # (map_logic.rs tower_freeze; ignoreList the base ids it leaves alone).
     freeze = next((c for c in components if short(c) == "ApplyTowerFreeze" and c.get("enabled", True)), None)
     if freeze:
         f = freeze["fields"]
         out["tower_freeze"] = {"every": f.get("stunFrequencyRounds", 0), "rounds": f.get("stunDurationRounds", 0),
-                               "ignore": [x for x in (f.get("ignoreList") or "").split(",") if x]}
+                               "ignore": [x for x in (f.get("ignoreList") or "").split(",") if x],
+                               # (FreezeTower @0x181259ec0: AudioManagerSim.PlaySound(freezeSound).)
+                               "sound": clip_names([f.get("freezeSound")])}
     return out if removeables or events or zones or ship or platforms or clicks or gizmos or freeze else None
 
 

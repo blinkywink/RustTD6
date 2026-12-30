@@ -213,26 +213,45 @@ impl Game{
         self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
         if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,id,amount,repayment);}self.coop_restore_cash();
     }
+    /// A pickup's cash to its owner. VERIFIED-DECOMP P-CASHDOUBLEABLE: Cash.Pickup (58.2 @0x180fbf2c0) and Exhausted
+    /// (@0x180fbec90) hand CashModel.isDoubleable (+0x4b) to AddCash as allowDoubleCash, and show their text x2 for a
+    /// player who has Double Cash. RRBTD6_NO_CASHDOUBLEABLE.
+    fn earn_pickup(&mut self,owner:u64,amount:f64,doubleable:bool){
+        match (self.coop_wallets.is_some(),doubleable){
+            (_,false)=>self.earn_for(owner,amount),
+            (true,true)=>self.coop_credit_x2(Some(owner),amount),
+            (false,true)=>{self.earn_x2(amount);}
+        }
+    }
+    fn pickup_doubleable(pr:&Projectile)->bool{
+        pr.spec.cash.as_ref().is_some_and(|c|c.doubleable)&&std::env::var_os("RRBTD6_NO_CASHDOUBLEABLE").is_none()
+    }
+    fn pickup_shown(&self,owner:u64,amount:f64,doubleable:bool)->String{
+        let twice=doubleable&&if self.coop_wallets.is_some(){self.cash_owner(owner).is_some_and(|s|self.coop_double[s as usize%4])}else{self.double_cash};
+        format!("+${}",crate::tower_xp::format_n0(if twice{2.0*amount}else{amount}.floor()))
+    }
     /// P-SALVAGE: an uncollected pickup's share as it goes (f32: salvage x the cash), no lives draw.
     pub(super) fn collect_salvage(&mut self,pr:&Projectile,salvage:f32){
         let v=(pr.value as f32*salvage) as f64;
         // (Cash.Exhausted, VERIFIED-DECOMP 58.2 @0x180fbec90, shows its text too.)
-        self.pickup_text(pr,format!("+${}",crate::tower_xp::format_n0(v.floor())));
+        let doubleable=Self::pickup_doubleable(pr);
+        self.pickup_text(pr,self.pickup_shown(pr.owner,v,doubleable));
         if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=v;}
         self.stats.eco+=v;
         if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=v;}
-        if self.coop_wallets.is_none(){self.earn(v);}else{self.earn_for(pr.owner,v);}
+        self.earn_pickup(pr.owner,v,doubleable);
     }
     pub(super) fn collect_projectile_cash(&mut self,pr:&Projectile){
         // Lives.Pickup (VERIFIED-DECOMP @0x180ccbf70): get_Amount (@0x180ccc140) = NextDouble x (maximum -
         // minimum) + minimum, a synced draw every time, AddHealth((int)amount) (recording
         // helipilot_040_ab_mk rt 428: the Support Chinook's lives crate).
+        let doubleable=Self::pickup_doubleable(pr);
         if let Some((lo,hi))=pr.spec.cash.as_ref().filter(|c|c.lives>0.0||c.lives_max>0.0).map(|c|(c.lives,c.lives_max)){
             let before=self.lives;
             let d=self.synced_double();let a=(d*(hi-lo) as f64+lo as f64) as f32;self.add_lives(a as i32 as f64);
             // (Its text: "+" and the lives it added.)
             self.pickup_text(pr,format!("+{}",crate::tower_xp::format_n0((self.lives-before).floor())));
-        }else{self.pickup_text(pr,format!("+${}",crate::tower_xp::format_n0(pr.value.floor())));}
+        }else{self.pickup_text(pr,self.pickup_shown(pr.owner,pr.value,doubleable));}
         if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=pr.value;}
         // The end screens' Cash Generated (ecoEarned): a 0-0-3 Farm's 1,260 over rounds 39-41.
         self.stats.eco+=pr.value;
@@ -241,13 +260,13 @@ impl Game{
         // P-DOUBLECASH: Cash.Pickup (@0x180fbf2c0): the base by AddCash with CashModel.isDoubleable
         // (false in every model), the bonus with distributeBonusIncome by AddSharedCash, doubled.
         if self.coop_wallets.is_none(){
-            if self.double_cash&&pr.spec.cash.as_ref().is_some_and(|c|c.bonus_shared){self.earn(pr.cash_base);self.earn_x2(pr.value-pr.cash_base);}
-            else{self.earn(pr.value);}
+            if self.double_cash&&!doubleable&&pr.spec.cash.as_ref().is_some_and(|c|c.bonus_shared){self.earn(pr.cash_base);self.earn_x2(pr.value-pr.cash_base);}
+            else{self.earn_pickup(pr.owner,pr.value,doubleable);}
             return;
         }
         if pr.spec.cash.as_ref().is_some_and(|c|c.bonus_shared){
-            self.earn_for(pr.owner,pr.cash_base);self.earn_x2(pr.value-pr.cash_base);
-        }else{self.earn_for(pr.owner,pr.value);}
+            self.earn_pickup(pr.owner,pr.cash_base,doubleable);self.earn_x2(pr.value-pr.cash_base);
+        }else{self.earn_pickup(pr.owner,pr.value,doubleable);}
     }
 }
 

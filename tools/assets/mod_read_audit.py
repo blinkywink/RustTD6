@@ -181,6 +181,28 @@ class Audit:
         return out
 
 
+def build_tracked(track, argv):
+    """build_game_data.py in this process with the nodes listed in `track` (a JSON list) followed; `track` then
+    holds {node: the fields it looked at, "*" for all} (official_mods.build_json)."""
+    with open(track, encoding="utf-8") as f:
+        watch = set(json.load(f))
+    tracked, real_loads = {}, json.loads
+
+    def loads(s, *a, **kw):
+        r = real_loads(s, *a, **kw)
+        if isinstance(r, dict) and r.get("i") in watch and isinstance(r.get("f"), dict):
+            r["f"] = tracked[r["i"]] = TrackDict(r["f"])
+        return r
+    json.loads = loads
+    sys.argv = ["build_game_data.py", *argv]
+    try:
+        runpy.run_path(os.path.join(HERE, "build_game_data.py"), run_name="__main__")
+    finally:
+        json.loads = real_loads
+    with open(track, "w", encoding="utf-8") as f:
+        json.dump({i: "*" if t.all else sorted(k for k in t.seen if isinstance(k, str)) for i, t in tracked.items()}, f)
+
+
 def short(v):
     s = json.dumps(v, default=str)
     return s if len(s) <= 60 else s[:57] + "..."
@@ -188,6 +210,8 @@ def short(v):
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["build"]:
+        return build_tracked(args[1], args[2:])
     out_json = None
     if "--json" in args:
         k = args.index("--json")

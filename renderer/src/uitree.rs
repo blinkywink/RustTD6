@@ -5,7 +5,7 @@
 //! Coordinates: canvas units with y up (Unity), origin at the canvas bottom-left. The canvas
 //! is the screen divided by the CanvasScaler factor.
 
-use crate::ui::{color, draw_sliced, Fonts, Sprites, TextBox, TmpStyle};
+use crate::ui::{color, draw_quad, draw_sliced, whole_span, TURNED, Fonts, Sprites, TextBox, TmpStyle};
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
 use macroquad::prelude::*;
 use serde_json::Value;
@@ -105,11 +105,11 @@ impl Txt {
             *self.cached_layout.borrow_mut()=None;
         }
         self.layout_with(fonts.layout_identity(&self.font),bw,bh,
-            |text,size|fonts.line_size(&self.font,text,size,self.spacing),
+            |text,size|fonts.fit_size(&self.font,text,size,self.spacing),
             // (The same half-unit slack as the fit checks below: a text laid out at its own
             // preferred width, as a layout group's ChildControlWidth does, never wraps; without
             // it the rect's float round-trip broke a pop count "63" into "6" / "3".)
-            |text,size|fonts.wrap(&self.font,text,size,self.spacing,bw+0.5))
+            |text,size|fonts.wrap(&self.font,text,size,self.spacing,bw+if self.auto{0.01}else{0.5}))
     }
     fn layout_with<'a>(&'a self,font_identity:(u64,[u32;4]),bw:f32,bh:f32,measure:impl Fn(&str,f32)->Vec2,wrap:impl Fn(&str,f32)->String)->std::cell::Ref<'a,TextLayout>{
         let dimensions=[bw.to_bits(),bh.to_bits(),self.size.to_bits(),self.min.to_bits(),self.max.to_bits(),self.spacing.to_bits()];
@@ -121,17 +121,13 @@ impl Txt {
                 if self.auto{
                     // (TMP_Text.GenerateTextMesh with auto sizing: a word too wide for a line
                     // makes the text smaller before it is ever broken inside.)
-                    let fits=|sz|{let l=lay(sz);let d=measure(&l,sz);d.x<=bw+0.5&&d.y<=bh+0.5&&!splits_a_word(&shown,&l)};
+                    let fits=|sz|{let l=lay(sz);let d=measure(&l,sz);d.x<=bw+0.01&&d.y<=bh+0.01&&!splits_a_word(&shown,&l)};
                     let one_line=measure(&shown,self.max);
-                    if one_line.x<=bw+0.5&&one_line.y<=bh+0.5{size=self.max;}else{
-                        let (mut lo,mut hi)=(self.min,self.max);
-                        while hi-lo>0.5{let mid=(lo+hi)/2.0;if fits(mid){lo=mid}else{hi=mid}}
-                        size=lo;
-                    }
+                    if one_line.x<=bw+0.01&&one_line.y<=bh+0.01{size=self.max;}else{size=auto_size(self.size,self.min,self.max,fits);}
                 }
                 wrapped=Some(lay(size));
             }else if self.auto{
-                let one=measure(&shown,1.0);let fit=(bw/one.x.max(1e-3)).min(bh/one.y.max(1e-3));size=unity_clamp(fit,self.min,self.max);
+                size=auto_size(self.size,self.min,self.max,|sz|{let d=measure(&shown,sz);d.x<=bw+0.01&&d.y<=bh+0.01});
             }
             *self.cached_layout.borrow_mut()=Some(CachedTextLayout{
                 key:TextLayoutKey{source:self.text.clone(),font:self.font.clone(),dimensions,case:self.case,wrap:self.wrap,auto:self.auto,font_identity},
@@ -154,6 +150,27 @@ impl Txt {
 
 /// Whether `laid` (the wrapped `text`) broke a word in two. Chinese, Japanese and Korean (from
 /// U+1100) break between any two characters.
+/// TMP's auto sizing (TextMeshProUGUI.GenerateTextMesh @0x183defc20: smaller at 0x183df485e, larger at 0x183df723f; the first size by
+/// OnPreRenderCanvas @0x183e09d60): half way to the last size that fitted or didn't, at least 0.05, rounded to a twentieth, until they are 0.051 apart.
+/// `start`: the text's own size (the game takes m_fontSizeBase, which the interface data doesn't have).
+fn auto_size(start: f32, min: f32, max: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    let twentieth = |s: f32| ((s * 20.0 + 0.5) as i32) as f32 / 20.0;
+    let (mut low, mut high, mut size) = (min, max, unity_clamp(start, min, max));
+    for _ in 0..100 {
+        if !fits(size) {
+            if size <= min { break; }
+            high = size;
+            size = twentieth(size - ((size - low) * 0.5).max(0.05)).max(min);
+        } else if high - low > 0.051 && size < max {
+            low = size;
+            size = twentieth(size + ((high - size) * 0.5).max(0.05)).min(max);
+        } else {
+            break;
+        }
+    }
+    size
+}
+
 fn splits_a_word(text: &str, laid: &str) -> bool {
     let mut rest = text.trim_end_matches('\n');
     let mut lines = laid.split('\n');
@@ -872,7 +889,7 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
-fn set_scissor(r: Option<Rect>) {
+pub(crate) fn set_scissor(r: Option<Rect>) {
     let gl = unsafe { get_internal_gl() };
     let d = screen_dpi_scale();
     gl.quad_gl.scissor(r.map(|r| ((r.x * d) as i32, (r.y * d) as i32, (r.w * d).ceil() as i32, (r.h * d).ceil() as i32)));
@@ -1397,11 +1414,13 @@ fn turn_about(a: f32, p: Vec2) -> PopModel {
     let at = vec3(p.x, p.y, 0.0);
     let m = Mat4::from_translation(at) * Mat4::from_rotation_z(a) * Mat4::from_translation(-at);
     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+    TURNED.with(|c| c.set(c.get() + 1));
     PopModel
 }
 impl Drop for PopModel {
     fn drop(&mut self) {
         unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        TURNED.with(|c| c.set(c.get() - 1));
     }
 }
 
@@ -1417,7 +1436,12 @@ fn draw_image_inner(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], 
                     rotation: a,
                     color: tint,
                 }),
-                _ => draw_rectangle(r.x, r.y, r.w, r.h, tint),
+                _ if TURNED.with(|c| c.get()) > 0 => draw_rectangle(r.x, r.y, r.w, r.h, tint),
+                _ => {
+                    let d = screen_dpi_scale();
+                    let ((x, w), (y, h)) = (whole_span(r.x, r.w, d), whole_span(r.y, r.h, d));
+                    draw_rectangle(x, y, w.max(0.0), h.max(0.0), tint);
+                }
             }
         }
         return;
@@ -1458,14 +1482,14 @@ fn draw_image_inner(img: &Img, r: Rect, piv: Vec2, alpha: f32, flip: [bool; 2], 
                 1 => (Rect::new(r.x, r.y + r.h * (1.0 - a), r.w, r.h * a), Rect::new(0.0, th * (1.0 - a), tw, th * a)),
                 _ => (r, Rect::new(0.0, 0.0, tw, th)),
             };
-            draw_texture_ex(&s.tex, dst.x, dst.y, tint, DrawTextureParams { dest_size: Some(dst.size()), source: Some(src), ..Default::default() });
+            draw_quad(&s.tex, dst.x, dst.y, tint, DrawTextureParams { dest_size: Some(dst.size()), source: Some(src), ..Default::default() });
         }
         _ => {
             let mut d = r;
             if img.preserve {
                 d = preserved(r, vec2(tw, th), piv, flip);
             }
-            draw_texture_ex(&s.tex, d.x, d.y, tint, DrawTextureParams {
+            draw_quad(&s.tex, d.x, d.y, tint, DrawTextureParams {
                 dest_size: Some(d.size()),
                 flip_x: flip[0],
                 flip_y: flip[1],
@@ -1505,7 +1529,7 @@ fn draw_tiled(tex: &Texture2D, r: Rect, tile: Vec2, tint: Color, flip: [bool; 2]
     for (d, s) in tiles(r.size(), tile) {
         let x = if flip[0] { r.right() - d.x - d.w } else { r.x + d.x };
         let y = if flip[1] { r.bottom() - d.y - d.h } else { r.y + d.y };
-        draw_texture_ex(tex, x, y, tint, DrawTextureParams {
+        draw_quad(tex, x, y, tint, DrawTextureParams {
             dest_size: Some(d.size()),
             source: Some(Rect::new(s.x * tw, s.y * th, s.w * tw, s.h * th)),
             flip_x: flip[0], flip_y: flip[1],
@@ -1521,7 +1545,7 @@ fn draw_tiled(tex: &Texture2D, r: Rect, tile: Vec2, tint: Color, flip: [bool; 2]
 fn draw_radial360(tex: &Texture2D, r: Rect, amount: f32, origin: i64, clockwise: bool, tint: Color) {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
     if amount >= 1.0 {
-        draw_texture_ex(tex, r.x, r.y, tint, DrawTextureParams { dest_size: Some(r.size()), ..Default::default() });
+        draw_quad(tex, r.x, r.y, tint, DrawTextureParams { dest_size: Some(r.size()), ..Default::default() });
         return;
     }
     // Angles counter-clockwise from +x with y up; the origin's direction.

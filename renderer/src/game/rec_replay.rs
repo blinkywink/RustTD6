@@ -623,6 +623,38 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
         Some(codes) => {
             let dir = std::env::var_os("RRBTD6_BTD6_MODS").map(std::path::PathBuf::from).or_else(|| repo_dir("mods")).unwrap_or_else(|| panic!("no mods folder beside this program (btd6_mods {codes})"));
             let ms: Vec<crate::modding::Manifest> = codes.split(',').map(|c| crate::community_mods::imported_manifest(&dir, c.trim()).unwrap_or_else(|e| panic!("btd6_mods {c}: {e}"))).collect();
+            // The data of a recording's own Knowledge items (mk_subset.py) names no "mk_key", by which a mod's edits for the models with
+            // Knowledge are chosen: without one it would get those for the plain models (btd6mod_vpu_knowledge: 6.5 - 6.49, not 0.01).
+            let key = ms.iter().find_map(|m| m.knowledge.as_ref()).filter(|_| knowledge).map(|k| k.key.clone());
+            let text = match key {
+                Some(key) => {
+                    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    // (Those edits name an item's model by its place in "mk_sim" of the data with every item: the ones this recording
+                    // lacks take their places, without effect.)
+                    let all: Option<serde_json::Value> = std::fs::read_to_string(format!("{data}/game/game_mk.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+                    if let Some(all) = all.filter(|a| a["mk_key"] == key.as_str()) {
+                        let mut own = v["mk_sim"].as_array().cloned().unwrap_or_default();
+                        let mut list = Vec::new();
+                        for x in all["mk_sim"].as_array().into_iter().flatten() {
+                            match own.iter().position(|o| o["_name"] == x["_name"] && o["type"] == x["type"]) {
+                                Some(i) => list.push(own.remove(i)),
+                                None => {
+                                    let mut x = x.clone();
+                                    for k in ["_name", "type", "knowledge"] {
+                                        x[k] = "Absent".into();
+                                    }
+                                    list.push(x);
+                                }
+                            }
+                        }
+                        list.append(&mut own);
+                        v["mk_sim"] = list.into();
+                    }
+                    v["mk_key"] = key.into();
+                    v.to_string()
+                }
+                None => text,
+            };
             crate::modding::content::compile(&text, &ms.iter().collect::<Vec<_>>()).unwrap_or_else(|e| panic!("btd6_mods {codes}: {e}"))
         }
         None => text,
@@ -1065,6 +1097,13 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
     // Etienne's "# herolevel 2").
     let mut placed_of: Vec<Option<usize>> = vec![None; towers.len()];
     for ti in 0..towers.len() {
+        // DBGCANPLACE: what our own placement rule says of each start tower's spot, against the game's `# refused` lines.
+        if !late.iter().any(|l| l.0 == ti) && env_flag!("DBGCANPLACE") {
+            let (id, x, y) = &towers[ti];
+            if let Some(def) = g.tower_defs.iter().position(|(n, _)| n == id.split_once('-').map_or(id.as_str(), |s| s.0)) {
+                eprintln!("DBGCANPLACE {ti} {id} at {x},{y}: ours {} game {}", if g.can_place(def, [*x, -*y]) { "takes" } else { "refuses" }, if refused.contains(&ti) { "refused" } else { "placed" });
+            }
+        }
         if !late.iter().any(|l| l.0 == ti) && !refused.contains(&ti) {
             place_tower(&mut g, ti);
             placed_of[ti] = g.towers.iter().rposition(|t| t.sub.is_none());
@@ -1523,6 +1562,12 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             }
         }
         // SECTION: each frame, before the step: merges, Corvus's mana
+        // (The frame before's mana, after its abilities and before this frame's presses.)
+        if let (Some(m), None, true) = (fi.checked_sub(1).and_then(|k| manas[k]), first_mana, fi > 0) {
+            if m != g.corvus_first_mana() {
+                first_mana = Some((times[fi - 1], m, g.corvus_first_mana()));
+            }
+        }
         for &(k, into, slot, at) in &merges_in {
             if at == fi {
                 let nth = |g: &Game, k: usize| g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i);
@@ -1552,6 +1597,14 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             let Some(t) = placed_id.get(*k).copied().flatten().and_then(|id| g.towers.iter().position(|t| t.id == id)) else { continue };
             match mode {
                 Some(m) if m.starts_with("press:") => match &m[6..] {
+                    "Recharge" => _ = g.recharge(t),
+                    // (The spellbook, by CorvusSpellType; a cast that is not allowed does nothing, as the game.)
+                    b if b.starts_with("Spell:") => _ = g.corvus_cast(t, b[6..].parse().unwrap()),
+                    // (Scenario coordinates, y up in the game.)
+                    b if b.starts_with("Jump:") => {
+                        let v: Vec<f32> = b[5..].split(',').map(|x| x.parse().unwrap()).collect();
+                        g.rosalia_jump_sim(t, [v[0], -v[1]]);
+                    }
                     "Deposit" => g.bank_deposit(t),
                     "DrainingBeamToggle" => g.queued_themes.push((g.towers[t].id, None)),
                     "ToggleAbility" => _ = g.toggle_ability(t),
@@ -1593,12 +1646,6 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 if verbose {
                     eprintln!("    sell tower {k} at frame {fi}: {}", t.is_some());
                 }
-            }
-        }
-        // (The frame before's mana, after its abilities.)
-        if let (Some(m), None, true) = (fi.checked_sub(1).and_then(|k| manas[k]), first_mana, fi > 0) {
-            if m != g.corvus_first_mana() {
-                first_mana = Some((times[fi - 1], m, g.corvus_first_mana()));
             }
         }
         let mut guard = 0;
@@ -2165,8 +2212,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
             g.preset_target = first_w.iter().find(|x| x.1 > fi && x.1 <= fi + 10).map(|x| x.2);
             // Ability.Activate(true) neither needs nor starts the cooldown (VERIFIED-DISASM
             // @0x180df7e20: IsReady(true), cooldown set only when false): keep what each had.
-            // (Nor does it take a stored charge: P-ABILITYCHARGES, recording powers_pro/pro_beacon_path0 rt 1000.)
-            let saved: Vec<_> = g.towers.iter().map(|tw| (tw.ability_cd.clone(), tw.ability_charges)).collect();
+            // (Nor the additional charges, P-CHARGES.)
+            let saved: Vec<_> = g.towers.iter().map(|tw| tw.ability_cd.clone()).collect();
+            let charges: Vec<_> = g.towers.iter_mut().map(|tw| std::mem::take(&mut tw.ability_charges)).collect();
             for tw in &mut g.towers {
                 tw.ability_cd.clear();
             }
@@ -2212,8 +2260,8 @@ pub(crate) fn replay_one(path: &str, verbose: bool, stop_at: Option<u64>) -> Opt
                 }
             }
             let used: Vec<Vec<String>> = g.towers.iter().map(|tw| tw.ability_cd.iter().filter(|(_, v)| **v > 0.0).map(|(k, _)| k.clone()).collect()).collect();
-            for (tw, cd) in g.towers.iter_mut().zip(saved) {
-                (tw.ability_cd, tw.ability_charges) = cd;
+            for ((tw, cd), n) in g.towers.iter_mut().zip(saved).zip(charges) {
+                (tw.ability_cd, tw.ability_charges) = (cd, n);
             }
             // (P-ICEFRAGLATE.)
             g.ice_frag_late();
@@ -2659,9 +2707,10 @@ fn tower_ability(g: &mut Game, k: usize, model: &str, force: bool, points: Optio
     let Some(name) = by_model.or_else(|| abs.iter().map(|a| &a.0).find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
         return Err(abs.into_iter().map(|a| a.0).collect());
     };
-    let saved = (g.towers[t].ability_cd.clone(), g.towers[t].ability_charges);
+    let saved = (g.towers[t].ability_cd.clone(), g.towers[t].ability_charges.clone());
     if force {
         g.towers[t].ability_cd.remove(&name);
+        g.towers[t].ability_charges.remove(&name);
     }
     let ok = g.ability_on_tower_plain(t, &name);
     if force {

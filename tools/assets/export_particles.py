@@ -1506,6 +1506,14 @@ def move_node(t):
     return dict(anim_node(t), kind="move", start=[t["startOffset"][k] for k in "xyz"], end=[t["endOffset"][k] for k in "xyz"])
 
 
+def fly_node(t):
+    """A CustomFlyoverAnimator (Awake @0x18051bf00, UpdateAnimation @0x18051c150): its target flies from (0, 150, -d) to (0, 150, d) by the
+    curve held within 0 to 1, d = approachDistance, which the constructor sets to 350 and the prefabs don't serialize; Awake also turns the
+    target to Euler(0, -90, 0) (`face`; export_root puts it in the target's node): the Sniper's supply planes."""
+    d = t.get("approachDistance", 350.0)
+    return dict(anim_node(t), kind="move", start=[0.0, 150.0, -d], end=[0.0, 150.0, d], face=[0.0, -(0.5 ** 0.5), 0.0, 0.5 ** 0.5])
+
+
 def spin_node(t):
     """A CustomRotationSimple (Start @0x18051ca00, Update @0x18051cab0): its own transform's
     rotation is AngleAxis(speed x 360 x seconds + Random.Range(min, max), rotationAxis)."""
@@ -1919,6 +1927,8 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                         a = anim_node(c.object_reader.read_typetree())
                         a["kind"] = CUSTOM_ANIMS[sc]
                         node.setdefault("anims", []).append(a)
+                    if sc == "CustomFlyoverAnimator":
+                        node.setdefault("anims", []).append(fly_node(c.object_reader.read_typetree()))
                     # (Only a standalone effect's: a projectile's or tower's own model plays these itself. And the pictures of the sprites such an
                     # effect draws: Ball Lightning's glass ball has eight.)
                     if parts is True and sc in ("CustomMoveAnimator", "CustomRotationSimple", "CustomSpriteFrameAnimator") or (
@@ -1944,6 +1954,9 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                         print("  node", go.m_Name, "clip not exported:", type(e).__name__, e, flush=True)
                         cl = None
                     if cl:
+                        # (AnimatorUpdateMode.UnscaledTime: by the real clock, not the game's speed.)
+                        if getattr(c, "m_UpdateMode", 0) == 2:
+                            cl["unscaled"] = True
                         node["clip"] = cl
         except Exception as e:
             import traceback
@@ -1983,6 +1996,9 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
     for i, n in enumerate(systems):
         for a in n.get("anims", []):
             a["target"] = by_go.get(a["target"], i)
+            if "face" in a:
+                # (From Awake on: before its first update it is at the start already.)
+                systems[a["target"]].update(rot=a.pop("face"), pos=a["start"])
     # Animator tracks: path hashes (CRC32 of the path below the Animator's node) -> node indices.
     import zlib
     for i, n in enumerate(systems):

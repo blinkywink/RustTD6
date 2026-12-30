@@ -33,7 +33,8 @@ recording; *read* = only code was read; *none*.
 
 ## 2. Not yet checked (next passes)
 
-Each control after a stun, and during a move, in a real recording (section 4 read the code only); drawing of the
+Each control after a stun, and during a move, in a real recording (section 4 read the code only); the target locks and sale
+blocks of a boss's fireball and `DisableTowersInRange`; the picks `AbilityCreateTower.HideTower` and `ChangeSuspendedState` block; drawing of the
 Ambush Tech zone; boosts of Geraldo's on selectable sub-towers (Sentries: the game allows them, ours does not).
 
 ## 3. Cash, sale, Paragon and Knowledge audit (2026-12-29)
@@ -74,14 +75,23 @@ the clone has not got), Elite Military Training's one-time XP, and icons (`AddBu
 | **Etienne's targeting** (Divide and Conquer from level 7, Zone Defense from 11; `DroneSupport.OnChangeTargetPriority` @0x18104aa50; a new type switches itself on, `TargetDivideAndConquer.Attatched` @0x181113780) | FIXED (P-ETIENNETARGET, RRBTD6_NO_ETIENNETARGET): always the newest, no choice | test |
 | **Ambush Tech** (Knowledge's Tech Bot, every Tech Bot Prime but 0-0-1+): Set Ambush with its spot, No Ambush (`NoAmbushSetting.OnSwitchedTo` @0x1810fe340, `AmbushPointsSetting` @0x1810d4110) | FIXED (P-AMBUSHPOINTS, RRBTD6_NO_AMBUSHPOINTS): the zone could not be set | test |
 | Sniper's ammo swap (`ToggeableAbilityBehavior`) | FIXED (P-ABILITYTOGGLE) | test |
-| Stored charges of the Pro Powers' abilities, their Recharge button; Energising Totem's | FIXED (P-ABILITYCHARGES) | test |
+| Stored charges of the Pro Powers' abilities, their Recharge button; Energising Totem's | FIXED (P-CHARGES) | from the code, not recorded (test `a_pro_powers_ability_stores_charges`: Ability.ClearCooldown @0x1811259b0). Recharge's payment is in the button only (TSMThemeSuperMonkeyBeacon.OnButtonPress @0x180eec3a0: Btd6Player.SpendMonkeyMoney, then PerformCustomUIAction); never recorded |
 | Supply / Support Drop also sets off every other ready tower's | FIXED (P-ALSOALL, RRBTD6_NO_ALSOALL) | test |
 | Which towers each Geraldo item takes | FIXED (P-ITEMTAKES, RRBTD6_NO_ITEMTAKES) | test |
-| Temple / True Sun God: a tower being carried or suspended is not sacrificed (`StartSacrifice` @0x181073f00, Tower +0x197, +0xbc) | FIXED (P-TEMPLECARRIED, RRBTD6_NO_TEMPLECARRIED); which towers it takes compared, the rest of the rule only its notes | read |
+| Temple / True Sun God: a tower being carried or suspended is not sacrificed (`StartSacrifice` @0x181073f00, Tower +0x197, +0xbc) | FIXED (P-TEMPLECARRIED, RRBTD6_NO_TEMPLECARRIED); which towers it takes compared, the rest of the rule only its notes | from the code, not recorded (read) |
 | Geraldo's stock, refill, costs, purchase limits; Corvus's spells, toggles, drain, recovery; Beast Handler merge, move, power, unmerge | same as the game | read |
 | A Tech Bot's links and ambush spot in a saved game (`TechBotLink.GetSaveMetaData` @0x181195d50, `LateSetSaveMetaData` @0x181196870) | FIXED (P-SAVETECHLINKS, RRBTD6_NO_SAVETECHLINKS): lost on load | test |
 | Every other ability with a second step (Darkshift, Heli Redeploy, Take Aim, Overclock, Ultraboost, Paragon sentries, Carpet Bomb, Mega Mine, Spirit Walk, Blood Sacrifice, Lake Pro's, Comortarated Strike): every tier with the model has it in ours | there | data compare |
 | Heat and overheat | bosses only | data compare |
+| **Temple radius**: the tower's own mutated range, so a Village's +10% counts, and the Sun Temple's earned range for the True Sun God (`StartSacrifice` @0x181073f00 reads Tower +0x1a0's range +0x64) | FIXED (P-TEMPLEREACH, RRBTD6_NO_TEMPLEREACH): ours always took 65 | from the code, not recorded (test; `ctl_temple_village` waits) |
+| **Temple: timed mutators end first** (removeAt != -1: brews, Overclock, Biohack, stun; round-counted ones stay) | FIXED (P-TEMPLETIMED, RRBTD6_NO_TEMPLETIMED); a Call to Arms stays on in ours, its mutators live with the Village | from the code, not recorded (test) |
+| Temple: worth per tower set, thresholds (`worth >= (float)cost`), the 3 (Sun Temple) or 4 (True Sun God) richest sets, conditional mutators, presets of a temple placed at its tier (`ActOnSacrifice` @0x18106e1d0, `OnTowerCreated` @0x181070f00), Paragons never taken | same as the game | test, read |
+| **Stunned tower**: sale, upgrade, target change and menu buttons go through at once; its abilities are refused, not queued (`IsReady` @0x181126900) | same as the game | test, read |
+| Stunned: the Mermonkey's Select Target / Default, the Skywarden's stances, Tech Bot Prime's Auto / Manual are greyed out (`UpdateFromSimInfo` @0x180eeb5e0, @0x180f04300, @0x180eedcc0; the simulation doesn't check) | FIXED (P-STUNBUTTONS, RRBTD6_NO_STUNBUTTONS) | from the code, not recorded (test (rule), read (panel)) |
+| **Carried or teleporting tower, one hidden by Warcry, a Paragon not awake yet**: can't be picked, and is deselected (`IsSelectable` @0x180d19050, `SetSelectionBlocked` @0x180d14ed0) | FIXED (P-SELECTBLOCKED, RRBTD6_NO_SELECTBLOCKED) | from the code, not recorded (test) |
+| Carried: upgrades refused as "Redeploying" (`IsUpgradeBlocked` @0x180d0ea00); sale and target change aren't checked | FIXED (P-CARRIEDUPGRADE, RRBTD6_NO_CARRIEDUPGRADE) | from the code, not recorded (test) |
+| Rosalia's jump and Darkshift | no selection block found, buttons stay | read |
+| Targeting hotkey (single player) goes the menu's way, so a lock spot or Pointer is set up too | FIXED | read |
 
 ## Recorder scenarios for buttons (to record)
 
@@ -90,7 +100,7 @@ A `sets` entry `{"frame": n, "press": "<buttonId>"}` presses a tower-menu button
 `UseRightHand`. Waiting for a recording:
 `scrapper_040_deposit`, `wizard_paragon_mana_r40`, `heli_{000,200,005,205}_patrol`, `ctl_rosalia`, `ctl_ammo_swap`,
 `ctl_supply_all`, `ctl_etienne_targets`, `ctl_ambush`, `ctl_dan_teleport`, `ctl_charges`,
-`ctl_temple`, `ctl_geraldo_stock` (Beast Handler: `beast_merge_*`). Not scriptable: Corvus's spell buttons, Rosalia's jump,
+`ctl_temple_village` (`ctl_temple` is recorded), `ctl_geraldo_stock` (Beast Handler: `beast_merge_*`). Not scriptable: Corvus's spell buttons, Rosalia's jump,
 and Recharge (it spends real Monkey Money).
 
 The targeting fixes (RRBTD6_NO_TARGETTYPES) need setup step game_data 190 re-run.
@@ -122,3 +132,14 @@ Not scriptable yet: collecting a bank by hand.
   recordings ctl_patrol_b/c prove the result.
 - Open: ctl_modes_dartling (first shots differ from rt 301; ctl_dart_plain / locked / indep split it).
 - Open: ctl_lych_sell, shot positions from rt 1858 (bloons, cash and throws equal).
+
+## Open: does placing a Pro Power tower report anything? (2026-12-29)
+
+Held until answered: no new recording places a Pro Power tower; stored ability charges stay "from the code, not recorded".
+
+- Stock: Btd6Player.ConsumePower @0x1817a19b0 has one direct caller, PowersMenu.PowerUseSuccess @0x180e53210;
+  PowerManager.CheckAndConsumePower @0x1812780d0 is reached from InGame InputManager.CursorUp @0x180db73c0. Both UI.
+  InputManager.CreateTowerAt @0x1812c1180 (the recorder's placement) calls neither. Direct calls only were scanned.
+- Server, unsettled: CreateTowerAt calls PowerManager.Activate and touches the sim's analytics tracker;
+  AnalyticsManager.UsePower @0x1818c2cb0 is called from AnalyticsManager.ReportRoundEvents @0x1818b71e0. Whether
+  that sends a power use during a recording is not known (the recorder blocks InGame.EndTrackAnalytics only).

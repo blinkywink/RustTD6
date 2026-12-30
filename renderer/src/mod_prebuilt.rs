@@ -31,7 +31,7 @@ fn key(json: &str, mods: &[&Manifest]) -> Result<blake3::Hash, String> {
     }
     for m in mods {
         // Resolved edits in application order. UI choices outside content don't affect tiers.
-        serde_json::to_writer(&mut hash, &(&m.id, &m.content)).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut hash, &(&m.id, &m.content, &m.knowledge)).map_err(|e| e.to_string())?;
     }
     Ok(hash.finalize())
 }

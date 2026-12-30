@@ -62,6 +62,15 @@ impl Game {
         if !self.rosalia_jump_ok(t, p) {
             return false;
         }
+        self.rosalia_jump_sim(t, p)
+    }
+
+    /// The simulation's half: it takes any point (the check above is the button's; recording ctl_rosalia_jump, a jump
+    /// to (500, 500) flies off the map).
+    pub(crate) fn rosalia_jump_sim(&mut self, t: usize, p: [f32; 2]) -> bool {
+        if !self.is_rosalia(t) {
+            return false;
+        }
         self.init_air(t);
         self.rosalia_toggle(t, false);
         self.rosalia_start_jump(t, p);
@@ -160,64 +169,20 @@ impl Game {
 
     // SECTION: stored ability charges, Recharge
 
-    /// AbilityModel.additionalCharges, in the 58.2 data for these two by displayName (Super Monkey Beacon 1/2/3-0-0, Monkey
-    /// Boost Pro 0-0-1/2/3); both have a rechargeMonkeyMoneyCost.
-    fn additional_charges(name: &str) -> i32 {
-        match name {
-            _ if env_flag!("RRBTD6_NO_ABILITYCHARGES") => 0,
-            "Super Monkey Beacon 3" => 4,
-            "Monkey Boost Pro 4" => 2,
-            _ => 0,
-        }
-    }
-
-    /// Ability `name` of tower `t` waits for its cooldown.
-    /// VERIFIED-DECOMP P-ABILITYCHARGES: Ability.IsReady (58.2 @0x181126900) wants the cooldown over or a charge stored;
-    /// Activate (@0x1811248c0) takes a charge, or without one starts the cooldown; Process (@0x181127a00), the cooldown over,
-    /// stores another and starts it again until the model's additionalCharges are there; Initialise (@0x181126160) starts with
-    /// none. RRBTD6_NO_ABILITYCHARGES: one use a cooldown.
+    /// Ability `name` of tower `t` waits for its cooldown, with no charge stored (P-CHARGES, `Tower::cd_left`).
     pub(crate) fn ability_cooling(&self, t: usize, name: &str) -> bool {
-        self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 && self.stored_charges(t, name) == 0
-    }
-
-    pub(crate) fn stored_charges(&self, t: usize, name: &str) -> i32 {
-        if Self::additional_charges(name) > 0 { self.towers[t].ability_charges } else { 0 }
-    }
-
-    /// How often it can be used now (StackedAbilityButton.GetReadyCount, VERIFIED-DECOMP 58.2 @0x180ed6340).
-    pub(crate) fn ability_uses(&self, t: usize, name: &str) -> usize {
-        let over = self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) <= 0.0;
-        self.stored_charges(t, name) as usize + over as usize
+        self.towers[t].cd_left(name) > 0.0
     }
 
     /// Ability.Activate's cooldown, or the charge it takes.
     pub(crate) fn start_cooldown(&mut self, t: usize, name: &str, cooldown: f32) {
-        if self.stored_charges(t, name) > 0 {
-            self.towers[t].ability_charges -= 1;
-        } else {
-            self.towers[t].ability_cd.insert(name.to_string(), cooldown_frames(cooldown));
-        }
+        self.towers[t].spend_cd(name, cooldown_frames(cooldown));
     }
 
-    /// The cooldownFrames of tower `t`'s abilities that store charges.
-    pub(crate) fn charge_frames(&self, t: usize) -> Vec<(String, f32)> {
-        self.tier(t).map_or(Vec::new(), |tr| tr.abilities.iter().filter(|a| Self::additional_charges(&a.name) > 0).map(|a| (a.name.clone(), cooldown_frames(a.cooldown))).collect())
-    }
-
-    /// Ability.Process, the cooldown `cd` just run on: a charge stored (`tw` holds the tower's).
-    pub(crate) fn store_charge(charges: &mut i32, name: &str, frames: f32, cd: &mut f32) {
-        if *cd <= 0.0 && *charges < Self::additional_charges(name) {
-            *charges += 1;
-            *cd = frames;
-        }
-    }
-
-    /// Ability.ClearCooldown (VERIFIED-DECOMP 58.2 @0x1811259b0): no cooldown, every charge back.
-    pub(crate) fn clear_cooldown(&mut self, t: usize, name: &str) {
-        self.towers[t].ability_cd.insert(name.to_string(), 0.0);
-        if Self::additional_charges(name) > 0 {
-            self.towers[t].ability_charges = Self::additional_charges(name);
-        }
+    /// Tower `t`'s ability that stores charges: its name, how many it can hold and how many are there.
+    fn charging(&self, t: usize) -> Option<(String, i32, i32)> {
+        let a = self.tier(t)?.abilities.iter().find(|a| a.charges > 0 && !env_flag!("RRBTD6_NO_CHARGES"))?;
+        Some((a.name.clone(), a.charges, self.towers[t].ability_charges.get(&a.name).copied().unwrap_or(0)))
     }
 
     /// The Recharge button: Some(it can be pressed). Ability.GetTsmThemeInfo (VERIFIED-DECOMP 58.2 @0x181126090): on an
@@ -226,8 +191,7 @@ impl Game {
         if let Some(&(_, td)) = self.totem_defs.iter().find(|x| x.0 == self.towers[t].def) {
             return Some(self.totem_rounds.iter().any(|x| x.0 == self.towers[t].id && x.1 < td.rounds));
         }
-        let a = self.tier(t)?.abilities.iter().find(|a| Self::additional_charges(&a.name) > 0)?;
-        Some(self.towers[t].ability_charges < Self::additional_charges(&a.name))
+        self.charging(t).map(|(_, most, have)| have < most)
     }
 
     /// Ability.PerformCustomUIAction "AbilityRecharge" (VERIFIED-DECOMP 58.2 @0x1811277b0): every charge back, with some left
@@ -240,9 +204,9 @@ impl Game {
         if self.totem_defs.iter().any(|x| x.0 == self.towers[t].def) {
             return self.recharge_totem(t);
         }
-        let Some(name) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| Self::additional_charges(&a.name) > 0)).map(|a| a.name.clone()) else { return false };
-        if self.towers[t].ability_charges == 0 {
-            self.towers[t].ability_charges = Self::additional_charges(&name);
+        let Some((name, most, have)) = self.charging(t) else { return false };
+        if have == 0 {
+            self.towers[t].ability_charges.insert(name, most);
         } else {
             self.clear_cooldown(t, &name);
         }
@@ -283,5 +247,70 @@ impl Game {
             }
         }
         self.by_other = false;
+    }
+
+    // SECTION: what a temple's sacrifice does first
+
+    /// VERIFIED-DECOMP P-TEMPLETIMED: MonkeyTemple.StartSacrifice (58.2 @0x181073f00) begins with RemoveMutatorIncludeSubTowers
+    /// (@0x180d12f60) for each of the tower's timed mutators whose removeAt (+0x18) isn't -1: the brews, Overclock, Blood Sacrifice,
+    /// Biohack, a stun and so on end there; those that count rounds or have no end stay. (A Super Monkey below the temple has no
+    /// sub-towers. A Call to Arms is kept with its Village in ours, so it stays.) RRBTD6_NO_TEMPLETIMED: they run on.
+    pub(crate) fn temple_drop_timed(&mut self, t: usize) {
+        if env_flag!("RRBTD6_NO_TEMPLETIMED") {
+            return;
+        }
+        let now = self.sim_elapsed;
+        let tw = &mut self.towers[t];
+        tw.brews.retain(|b| !b.frames_left.is_finite());
+        tw.brew_block.0 = 0.0;
+        (tw.overclock, tw.take_aim, tw.overclock_fx, tw.overclock_icon) = (None, None, None, None);
+        tw.blood = None;
+        tw.timed_muts.clear();
+        tw.waves.clear();
+        tw.boosts.retain(|b| !b.1.is_finite());
+        (tw.biohacked, tw.hack_stun) = (0.0, 0.0);
+        (tw.boss_stun, tw.stun_inner, tw.stun_first) = (0.0, 0.0, 0);
+        tw.boss_stun_fx.clear();
+        // (StartOfRoundRateBuff, as the Lych's drain takes it: `sor_gone`.)
+        tw.sor_absorbed = now;
+    }
+
+    /// VERIFIED-DECOMP P-TEMPLEREACH: the towers a temple takes stand within the range (+0x64) of the tower's own model (Tower
+    /// +0x1a0, StartSacrifice 58.2 @0x181073f00), which UpgradeTower (@0x180e26990) has mutated already (UpdateRootModel
+    /// @0x181277920; RangeSupport.MutatorTower.Mutate @0x1810a3210): a Village's range counts, and the Sun Temple's own earned one
+    /// for the True Sun God; not a timed one, gone just before (Mutable.RemoveMutator @0x181277250 mutates again at once).
+    /// RRBTD6_NO_TEMPLEREACH: the plain model's 65.
+    pub(crate) fn temple_reach(&self, t: usize, base: &Tier, earned: &[crate::data::TempleGroup]) -> f32 {
+        if env_flag!("RRBTD6_NO_TEMPLEREACH") {
+            return base.range;
+        }
+        self.compute_buff_raw(t).range(Self::temple_tier(base, earned).range)
+    }
+
+    // SECTION: buttons of a stunned, carried or hidden tower
+
+    /// VERIFIED-DECOMP P-CARRIEDUPGRADE: Tower.IsUpgradeBlocked (58.2 @0x180d0ea00) refuses with "Redeploying" while a Hovercraft
+    /// or Chinook carries the tower (isBeingRedeployed +0x197); a stun blocks no upgrade, sale or target change, and the Paragon's
+    /// check (@0x180e1efa0) has neither. RRBTD6_NO_CARRIEDUPGRADE.
+    pub(crate) fn carried_no_upgrade(&self, t: usize) -> bool {
+        self.towers[t].redeploying && !(0..3).any(|p| self.next_is_paragon(t, p)) && !env_flag!("RRBTD6_NO_CARRIEDUPGRADE")
+    }
+
+    /// VERIFIED-DECOMP P-SELECTBLOCKED: Tower.IsSelectable (58.2 @0x180d19050) is false while IsSelectionBlocked, and
+    /// SetSelectionBlocked(true) (@0x180d14ed0) deselects the tower. Set while it is carried (Redeploy.PickupTower @0x1811879d0,
+    /// DoorGunner.PickupTower @0x18115f940), for a Teleport's 15 frames (Redeploy.StartRedeploy @0x181188ea0), while Warcry hides it
+    /// (@0x1812572f0) and until a new Paragon wakes (ParagonTower.SetTowerActive @0x181084250). RRBTD6_NO_SELECTBLOCKED.
+    pub fn selection_blocked(&self, t: usize) -> bool {
+        let tw = &self.towers[t];
+        (tw.redeploying || tw.rd_paused || tw.warcry.is_some() || tw.paragon.is_some() && self.sim_elapsed < tw.paragon_active_at)
+            && !env_flag!("RRBTD6_NO_SELECTBLOCKED")
+    }
+
+    /// VERIFIED-DECOMP P-STUNBUTTONS: the few menu buttons that can't be pressed while Tower.IsStunned (58.2 @0x180d190b0): the
+    /// Mermonkey's Select Target / Default (TSMThemeSelectInputOrDefault.UpdateFromSimInfo @0x180eeb5e0), the Skywarden's stances
+    /// (TSMThemeZephyrSense @0x180f04300) and Tech Bot Prime's Auto / Manual (TSMThemeTechBotPrime @0x180eedcc0). Every other button
+    /// asks nothing, nor does the simulation's side of any. RRBTD6_NO_STUNBUTTONS.
+    pub fn stun_locks_buttons(&self, t: usize) -> bool {
+        (self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0) && !env_flag!("RRBTD6_NO_STUNBUTTONS")
     }
 }

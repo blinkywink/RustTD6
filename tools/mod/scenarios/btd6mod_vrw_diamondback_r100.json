@@ -1,0 +1,1 @@
+{"name": "btd6mod_vrw_diamondback_r100", "btd6_mods": ["ZFVYVRW"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 2400, "quit": true, "round": 100, "seed": 937945448, "towers": [{"id": "SuperMonkey-400", "x": -112.815414, "y": -30.9}, {"id": "SuperMonkey-300", "x": -96.815414, "y": -46.9}], "cash": 10000000}

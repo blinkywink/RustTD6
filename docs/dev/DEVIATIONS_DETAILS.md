@@ -92,7 +92,8 @@ old file.
   ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
   (Library: installed and favourited mods), the "Code / Search..." field (a 7-letter code or Mod
   share link opens its preview, other text searches the rows loaded so far), the sort dropdown (a press steps through Most
-  upvoted / Most played / Newest: the published lists' orders, not NK's flavors), Refresh,
+  upvoted / Most played / Newest: the published lists' orders, not NK's flavors; no Most played on
+  the Mods tab, as NK counts no plays for mods), Refresh,
   Create (the Creator Hub, below), pages of 8 cards with the Icon Studio icon, name, maker and
   upvote count and the installed tick, and Page X of Y. The list loads in chunks of 96 as the
   player pages (the searching spinner while a page's chunk comes). The **Maps** tab is the Maps

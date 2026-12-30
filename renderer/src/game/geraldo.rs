@@ -178,7 +178,7 @@ impl Game {
     fn geraldo_of(&self, player: Option<u8>) -> Option<usize> {
         (0..self.towers.len()).find(|&t| {
             self.towers[t].sub.is_none()
-                && self.tower_defs[self.towers[t].def].0 == "Geraldo"
+                && self.def_kind(self.towers[t].def) == "Geraldo"
                 && (player.is_none() || self.item_owner(self.towers[t].id) == player)
         })
     }
@@ -259,7 +259,7 @@ impl Game {
     /// `upgraded`: a level-up, whose tier's RestockGeraldoInventoryOnUpgrade (level 20) then
     /// stocks the shop to the maximum once (`restock_items`).
     pub(crate) fn geraldo_unlock_items(&mut self, t: usize, round: i32, upgraded: bool) {
-        if self.towers[t].sub.is_some() || self.tower_defs[self.towers[t].def].0 != "Geraldo" {
+        if self.towers[t].sub.is_some() || self.def_kind(self.towers[t].def) != "Geraldo" {
             return;
         }
         let slot = self.item_owner(self.towers[t].id).or(self.item_player()).unwrap_or(0) as usize;
@@ -412,7 +412,7 @@ impl Game {
             }),
             "track" => self.for_level(&it.projectiles).is_some() && self.track_within(p, 10.0),
             "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
-                (Some(t), Some(spec)) => self.towers[t].sub.is_none() && self.item_takes(i, t)
+                (Some(t), Some(spec)) => self.item_sub_ok(t) && self.item_takes(i, t)
                     && !self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == self.towers[t].id && s.spec.name == spec.name)),
                 _ => false,
             },
@@ -426,7 +426,7 @@ impl Game {
                     && (0..3).all(|k| self.towers[t].tiers[k] as f32 <= self.param(i, &format!("path{}TierMax", k + 1)))
                     && self.tower_defs.iter().any(|(n, _)| n == it.params.get("resultingTowerName").and_then(|v| v.as_str()).unwrap_or("SuperMonkey"))
             }),
-            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_at(p).is_some_and(|t| self.towers[t].sub.is_none() && self.item_takes(i, t)),
+            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_at(p).is_some_and(|t| self.item_sub_ok(t) && self.item_takes(i, t)),
             _ => false,
         }
     }
@@ -440,6 +440,16 @@ impl Game {
             "stone" => from("bonusPierceAtLevel") as u8,
             _ => 0,
         }
+    }
+
+    /// The boost items' tower test: Tower.IsSelectable (VERIFIED-DECOMP 58.2 @0x180d19050), which every item behaviour's
+    /// IsPositionValid / IsTowerValid asks, so a Sentry takes them. A Beast Handler's beasts are picked as their handler.
+    /// RRBTD6_NO_ITEMSENTRY: no sub-tower.
+    fn item_sub_ok(&self, t: usize) -> bool {
+        let Some(sb) = self.towers[t].sub.as_ref() else { return true };
+        sb.spec.selectable
+            && !env_flag!("RRBTD6_NO_ITEMSENTRY")
+            && self.towers.iter().find(|x| x.id == sb.parent).is_some_and(|x| self.tower_defs[x.def].0 != "BeastHandler")
     }
 
     /// VERIFIED-DECOMP P-ITEMTAKES: the towers the shop lets an item be used on, its behaviour's IsPositionValid (58.2: JarOfPickles
@@ -622,7 +632,7 @@ impl Game {
             // without one behaviour type (unresolved; STAND-IN: any other tower).
             "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
                 (Some(t), Some(spec))
-                    if self.towers[t].sub.is_none()
+                    if self.item_sub_ok(t)
                         && !self.paragon_rooted(t)
                         && !matches!(self.tower_defs[self.towers[t].def].0.as_str(), "DungeonStatue" | "TranceTotem")
                         && !self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == self.towers[t].id && s.spec.name == spec.name)) =>
@@ -682,7 +692,7 @@ impl Game {
                 None => false,
             },
             "pickles" | "stone" | "potion" | "fertilizer" => match self.tower_at(p) {
-                Some(t) if self.towers[t].sub.is_none() => {
+                Some(t) if self.item_sub_ok(t) => {
                     let mut rounds = self.param(i, "rounds").dmax(1.0);
                     // See Invisibility Potion: lasts roundsUpgradedTo from upgradeV2At.
                     if it.kind == "potion" && self.geraldo_level() as f32 >= self.param(i, "upgradeV2At") && self.param(i, "upgradeV2At") > 0.0 {

@@ -124,7 +124,7 @@ fn find_in_tier(t: &Tier, id: &str, level: u8) -> Option<Proj> {
 pub(super) fn fill_trap(p: &mut Proj) {
     let Some(eat) = &p.eat else { return };
     // STAND-IN pickup reach where the data has none (a quarter of this: 15 units), like bananas.
-    p.cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0, salvage: 0.0, text: None }));
+    p.cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, doubleable: false, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0, salvage: 0.0, text: None }));
     p.no_hit = true;
 }
 

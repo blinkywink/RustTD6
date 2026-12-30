@@ -1297,7 +1297,7 @@ impl Game {
         let cashless = cashless && on;
         let obyn = self.towers.iter().find_map(|w| w.paragon.as_ref()?.1.obyn_buff.clone()).filter(|_| !env_flag!("RRBTD6_NO_OBYNBUFF"));
         for t in 0..self.towers.len() {
-            let obyned = obyn.is_some() && self.towers[t].sub.is_none() && self.tower_defs[self.towers[t].def].0 == "ObynGreenfoot";
+            let obyned = obyn.is_some() && self.towers[t].sub.is_none() && self.def_kind(self.towers[t].def) == "ObynGreenfoot";
             if !on && !obyned {
                 self.towers[t].pab.model = None;
                 continue;

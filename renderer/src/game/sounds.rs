@@ -16,6 +16,8 @@ pub(crate) struct Room {
     frames_ff: i32,
     voice: bool,
     volume: f32,
+    /// Of a tower that isn't the hero: the picked skin's clips don't replace it.
+    unskinned: bool,
 }
 
 const fn hash_on(mut h: u64, s: &str) -> u64 {
@@ -36,12 +38,17 @@ impl Room {
     /// AudioManagerSim.PlaySound: a group without a limiter.
     pub(crate) const fn plain(group: &str, limit: i32) -> Self {
         let g = hash(group);
-        Self { group: g, key: g, limit, frames: -1, frames_ff: -1, voice: false, volume: 1.0 }
+        Self { group: g, key: g, limit, frames: -1, frames_ff: -1, voice: false, volume: 1.0, unskinned: false }
     }
 
     /// AudioLimiterManager.PlaySound.
     pub(crate) const fn limited(group: &str, key: &str, limit: i32, frames: i32) -> Self {
-        Self { group: hash(group), key: hash(key), limit, frames, frames_ff: frames, voice: false, volume: 1.0 }
+        Self { group: hash(group), key: hash(key), limit, frames, frames_ff: frames, voice: false, volume: 1.0, unskinned: false }
+    }
+
+    /// Heard in its own clip whatever skin the hero wears.
+    pub(crate) const fn unskinned(self) -> Self {
+        Self { unskinned: true, ..self }
     }
 
     /// A hero's line: one at a time over all of them, `frames` apart from the others of `key`.
@@ -140,6 +147,8 @@ pub struct SoundState {
     pub fast: bool,
     /// Nothing starts: a sub-tower or squad member made anew without being placed.
     pub mute: bool,
+    /// What the hero's skin replaces: {clip: its own} (`set_hero_skin`).
+    skin: std::sync::Arc<FastMap<String, String>>,
     /// By limiter key: the frame it played and the first at which it may again.
     shut: FastMap<u64, (u64, u64)>,
     /// By hero: CreateSoundOnSelected's (selectCounter, the frame its timer lets the next line through, selectTimer).
@@ -150,13 +159,58 @@ pub struct SoundState {
     traps: Vec<(u64, u64, String)>,
 }
 
+/// RRBTD6_SOUND_LOG=<file>: each sound our game starts, a line, to lay beside the recorder's log of the real game's
+/// (tools/mod/sound_compare.py). Tab separated: `sim`, frame, clip, volume, group limit, limiter frames, delay, slider
+/// type, whether the limiter let it through; or `ui`, frame, clip, volume, the button or screen.
+pub(crate) mod sound_log {
+    use std::io::Write;
+    static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+    fn file() -> Option<&'static std::sync::Mutex<std::fs::File>> {
+        LOG.get_or_init(|| std::env::var_os("RRBTD6_SOUND_LOG").and_then(|p| std::fs::File::create(p).ok()).map(std::sync::Mutex::new)).as_ref()
+    }
+    pub(crate) fn on() -> bool {
+        file().is_some()
+    }
+    pub(crate) fn line(l: &str) {
+        if let Some(f) = file() && let Ok(mut f) = f.lock() {
+            let _ = writeln!(f, "{l}");
+        }
+    }
+}
+
 impl Game {
+    /// The single-player hero's picked skin (heroes menu) and, from setup's audio/skin_swaps.json
+    /// ({hero: {skin: {clip: replacement}}}, export_skin_audio.py), the clips it replaces. A clip it doesn't name keeps the default
+    /// (CosmeticHelper.ApplyTowerSkinToTowerModel, VERIFIED-DECOMP 58.2 @0x18139e270). No file (older setup): the default clips.
+    pub fn set_hero_skin(&mut self, hero: Option<&str>, skin: Option<String>, swaps: &serde_json::Value) {
+        let map = hero.zip(skin.as_deref()).and_then(|(h, s)| swaps[h][s].as_object());
+        self.snd.skin = std::sync::Arc::new(map.into_iter().flatten().filter_map(|(a, b)| Some((a.clone(), b.as_str()?.to_owned()))).collect());
+        self.hero_skin = skin;
+    }
+
+    /// `room` for a sound of tower `t`'s: a skin replaces only the clips of the hero's own model (and its sub-towers'), not the same
+    /// clip played by another tower.
+    pub(crate) fn skin_room(&self, mut t: usize, room: Room) -> Room {
+        while let Some(parent) = self.towers[t].sub.as_ref().and_then(|s| self.towers.iter().position(|o| o.id == s.parent)) {
+            t = parent;
+        }
+        if self.hero_def(self.towers[t].def).is_some() { room } else { room.unskinned() }
+    }
+
     /// Starts `name` if its limiter key is open. The queue holds what its group could still play.
     pub(crate) fn start_sound(&mut self, name: &str, room: Room, delay: f32) {
+        let skin = self.snd.skin.clone();
+        let name = skin.get(name).filter(|_| !room.unskinned).map_or(name, String::as_str);
         if name.is_empty() || self.snd.mute {
             return;
         }
         let now = self.sim_elapsed;
+        // (Every call, as the recorder logs the game's: before the limiter.)
+        if sound_log::on() {
+            let frames = if self.snd.fast { room.frames_ff } else { room.frames };
+            let shut = room.frames >= 0 && self.snd.shut.get(&room.key).is_some_and(|&(at, open)| at <= now && now < open);
+            sound_log::line(&format!("sim\t{now}\t{name}\t{}\t{}\t{frames}\t{delay}\t{}\t{}", room.volume, room.limit, if room.voice { 2 } else { 0 }, u8::from(!shut)));
+        }
         if room.frames >= 0 {
             if self.snd.shut.get(&room.key).is_some_and(|&(at, open)| at <= now && now < open) {
                 return;
@@ -384,6 +438,69 @@ mod tests {
         g.sim_elapsed = 2500;
         g.start_sound("C", Room::speech("BloonLeakSpeech", 2400), 0.0);
         assert!(heard(&mut g).is_empty());
+    }
+
+    /// Quincy in a skin: his clips are the skin's, one it doesn't name stays, and another tower's same clip stays.
+    #[test]
+    fn a_skin_replaces_the_clips_it_names() {
+        let mut g = super::super::tests_support::game();
+        g.sfx.clear();
+        let swaps = serde_json::json!({"Quincy": {"CyberQuincySkinName": {"A": "B", "Gone": ""}}});
+        g.set_hero_skin(Some("Quincy"), Some("CyberQuincySkinName".into()), &swaps);
+        for name in ["A", "C", "Gone"] {
+            g.start_sound(name, Room::UPGRADE, 0.0);
+        }
+        g.start_sound("A", Room::UPGRADE.unskinned(), 0.0);
+        assert_eq!(heard(&mut g), ["B", "C", "A"]);
+        g.set_hero_skin(Some("Quincy"), None, &swaps);
+        g.start_sound("A", Room::UPGRADE, 0.0);
+        assert_eq!(heard(&mut g), ["A"]);
+    }
+
+    /// A match with a skinned Quincy on the real data: what is heard names the skin's clips where the skin has a line and the default
+    /// where it has none. Run by hand: RRBTD6_GAME_JSON, RRBTD6_SKIN_SWAPS (and RRBTD6_SOUND_LOG for the log).
+    #[test]
+    #[ignore = "needs RRBTD6_GAME_JSON and RRBTD6_SKIN_SWAPS"]
+    fn a_skinned_match_log() {
+        let read = |v: &str| std::fs::read_to_string(std::env::var(v).expect(v)).unwrap();
+        let mut d: crate::data::GameData = serde_json::from_str(&read("RRBTD6_GAME_JSON")).unwrap();
+        d.mode = String::new();
+        let swaps: serde_json::Value = serde_json::from_str(&read("RRBTD6_SKIN_SWAPS")).unwrap();
+        let skin = swaps["Quincy"].as_object().unwrap().keys().find(|k| k.contains("Cyber")).unwrap().clone();
+        let map = swaps["Quincy"][&skin].as_object().unwrap().clone();
+        let mut heard = [std::collections::BTreeSet::new(), std::collections::BTreeSet::new()];
+        for (k, on) in [None, Some(skin.clone())].into_iter().enumerate() {
+            let mut g = crate::game::Game::new(d.clone());
+            g.cash = 1e9;
+            g.lives = 1e9;
+            g.set_hero_skin(Some("Quincy"), on, &swaps);
+            let def = g.tower_defs.iter().position(|(x, _)| x == "Quincy").unwrap();
+            let t = super::super::tests_support::place_near(&mut g, def, 200.0);
+            for frame in 0..60 * 240 {
+                if frame % 600 == 0 {
+                    g.start_round();
+                    g.add_hero_xp(t, 4000.0);
+                    let names: Vec<String> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+                    for n in names {
+                        g.activate_ability(&n);
+                    }
+                }
+                g.step();
+                heard[k].extend(g.sfx.drain(..).map(|s| s.name));
+            }
+        }
+        let [plain, skinned] = heard;
+        let swapped: Vec<_> = plain.iter().filter_map(|n| Some((n, map.get(n)?.as_str()?))).collect();
+        let kept: Vec<_> = plain.iter().filter(|n| !map.contains_key(*n) && skinned.contains(*n)).collect();
+        eprintln!("skin {skin}: {} of {} heard lines swapped, {} kept", swapped.len(), plain.len(), kept.len());
+        for (a, b) in &swapped {
+            eprintln!("  {a} -> {b} {}", if skinned.contains(*b) && !skinned.contains(*a) { "ok" } else { "NOT HEARD" });
+        }
+        eprintln!("  kept: {kept:?}");
+        // (Which of a group plays is a draw, so the two matches needn't name the same one.) No clip the skin has its own of is heard.
+        let old: Vec<_> = skinned.iter().filter(|n| map.get(*n).and_then(|v| v.as_str()).is_some_and(|b| b != n.as_str())).collect();
+        eprintln!("  skinned heard: {:?}", skinned.iter().filter(|n| n.contains("Quincy") || n.contains("Activated")).collect::<Vec<_>>());
+        assert!(old.is_empty(), "default lines heard with the skin on: {old:?}");
     }
 
     /// The Sword of Power placed while Dan D wears his He-Man skin: he answers a second later; in his own skin he doesn't.

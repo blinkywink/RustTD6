@@ -508,6 +508,7 @@ def main():
     for bid, b in bloons.items():
         if (raw_bloons.get(bid) or {}).get("leakDamageSet", 0.0) > 0:
             b["leakDamage"] = total_leak(bid) - sum(total_leak(c) for c in b["children"])
+            b["leakDamageSet"] = total_leak(bid)
 
     def freeplay_groups():
         out = []
@@ -853,6 +854,8 @@ def main():
                             # to Bloon.AddMutatorForNumLayers -> Mutable.AddMutator as its refresh
                             # switch (P-FREEZEDUP; tools/rec/patch_freeze_refresh.py for built data).
                             "freeze_cascade": bool(sf.get("cascadeMutators", False)),
+                            # Freeze.Collide draws NextDouble and freezes only under percentChanceToFreeze (P-FREEZECHANCE).
+                            **({"freeze_chance": sf.get("percentChanceToFreeze") or 0.0} if sf.get("enablePercentChanceToFreeze") else {}),
                             # Its damageModel's immuneBloonProperties: bloons it can't hold.
                             "immune": ((deref(sf.get("damageModel")) or {}).get("f") or {}).get("immuneBloonProperties", 0)})
         # PsiEffectModel (Psi): no effects here. PsiEffect.Collide (@0x180cd3850) removes every
@@ -894,6 +897,10 @@ def main():
                                     # Mutable.AddMutator: an isUnique mutator the bloon already has
                                     # is left as it is (no new timer, damage or tick).
                                     "refresh": not sf.get("isUnique", False),
+                                    # Its own effect at the bloon with each tick (displayPath for displayLifetime seconds, turned as the bloon
+                                    # with rotateEffectWithBloon): the Ninja's sticky bombs, and most burns of BTD6's Mod Editor.
+                                    **({"tick_fx": [n, df.get("displayLifetime") or 0.0, bool(df.get("rotateEffectWithBloon"))]}
+                                       if (n := prefab_name(df.get("displayPath"))) else {}),
                                     "distribute": bool(df.get("distributeToChildren", False)),
                                     "distribute_override": bool(df.get("overrideDistributionBlocker", False)),
                                     "only_if_damaged": sf.get("applyOnlyIfDamaged", False),
@@ -1035,6 +1042,10 @@ def main():
             # mutatorId equals the mutationId.
             for e in effects[n0:]:
                 e["abtb"] = True
+                # (applyOnlyIfDamaged of any behaviour it gives, not only burns: recording btd6mod_ghe_barracks rt 672, a mod's
+                # cash on pop that a Lead its shot can't damage doesn't get.)
+                if sf.get("applyOnlyIfDamaged"):
+                    e["only_if_damaged"] = True
                 # AddBehaviorToBloonModel.glueLevel: its mutator's (GetMutatorForTower @0x1811ba000),
                 # in the bloon's highestGlueLevel (Mutable.ApplyMutation), FilterGlueLevel's test.
                 if sf.get("glueLevel"):
@@ -1163,6 +1174,8 @@ def main():
                     "pickup_delay": float(int(struct.unpack("<f", struct.pack("<f", struct.unpack("<f", struct.pack("<f", (pb.get("PickupModel") or [{"f": {}}])[0]["f"].get("delay", 0.0)))[0] * 60.0))[0])),
                     "pickup_camo": bool((pb.get("PickupModel") or [{"f": {}}])[0]["f"].get("isCamoPickup", False)),
                     "bonus_shared": cf.get("distributeBonusIncome", False),
+                    # CashModel.isDoubleable (P-CASHDOUBLEABLE; false in every shipped model).
+                    **({"doubleable": True} if cf.get("isDoubleable") else {}),
                     # CashModel.salvage: the share of an uncollected pickup's cash paid as it goes
                     # (Cash.Exhausted; P-SALVAGE).
                     "salvage": float(cf.get("salvage", 0.0))}
@@ -1272,7 +1285,11 @@ def main():
                           **({"buffed": True} if m["f"].get("isBuffedByRate") else {})}
                          for m in pb.get("CreateEffectProjectileAfterTimeModel", [])
                          for em in [deref(m["f"].get("effectModel"))] if em and prefab_name(em["f"].get("assetId"))],
-            "display": "#empty" if disp.get("display") in empty_displays else disp.get("display"),
+            # The model's own display: Projectile.Attatched (VERIFIED-DECOMP 58.2 @0x180fb0720) puts it on the display node
+            # over the DisplayModel's. The same in every shipped projectile; a BTD6 mod changes only this one.
+            "display": "#empty" if (shown := disp and f.get("display") or disp.get("display")) in empty_displays else shown,
+            # ProjectileModel.scale (display only), 1 in every shipped one: written for a mod's.
+            **({"display_scale": f["scale"]} if f.get("scale") not in (None, 0.0, 1.0) else {}),
             "tag_mods": [tag_mod(b) for b in pb.get("DamageModifierForTagModel", []) + pb.get("DamageModifierOnRetargetModel", [])] + sauda_mods(pb.get("SaudaAfflictionDamageModifierModel", [])),
             # DamageModifierWrathModel (Avatar of Wrath): + total RBE on screen / rbeThreshold x
             # damage, between 0 and maxDamageBoost (DamageModifierWrath.GetDamageAdditive).
@@ -1823,7 +1840,7 @@ def main():
             # shot this frame when a delayed bounce re-aims it.)
             kinds = [b["type"] for b in items(f["behaviors"]) if b]
             after = "TravelStraitModel" in kinds and kinds.index("TravelStraitModel") < kinds.index("RetargetOnContactModel")
-            out["retarget"] = {"distance": rf["distance"], "max_bounces": rf["maxBounces"], "delay": rf["delay"],
+            out["retarget"] = {"distance": rf["distance"], "max_bounces": max(rf["maxBounces"], 0), "delay": rf["delay"],
                                # RetargetOnContact.BloonFilter (VERIFIED-DECOMP @0x180cd7e90): none nearer than minDistance.
                                "min_distance": rf.get("minDistance", 0.0),
                                "expire_if_none": rf.get("expireIfNoTargetFound", False), "after_travel": after,
@@ -2491,6 +2508,7 @@ def main():
         attacks = []
         abilities = []
         tower_behaviors = {b["type"] for b in items(f["behaviors"]) if b}
+        displays = [b for b in items(f["behaviors"]) if b and b["type"] == "DisplayModel"]
 
         def parse_attack(b):
             af = b["f"]
@@ -2791,7 +2809,7 @@ def main():
                                           or [x["f"].get("baseSubTowerId", "")],
                                   "max": int(x["f"].get("maxNumberOfSubTowers", 0))}
                                  for x in items(w["f"].get("behaviors")) if x and x["type"] == "SubTowerFilterModel"), None)
-                weapons.append({"name": (w["f"].get("_name") or "").removeprefix("WeaponModel_"), "rate": w["f"]["rate"],
+                weapons.append({"name": (w["f"].get("_name") or "").removeprefix("WeaponModel_"), "rate": max(w["f"]["rate"], 0.0),  # (below 0, a mod's: Weapon.get_IsReloadReady 58.2 @0x180f44260 is as at 0)
                                 # WeaponRateMinModel: buffs can't take the interval below this.
                                 "rate_min": next((x["f"].get("min", 0.0) for x in items(w["f"].get("behaviors"))
                                                   if x and x["type"] == "WeaponRateMinModel"), 0.0),
@@ -3257,6 +3275,8 @@ def main():
                    "full_start": bool(bf.get("resetCooldownOnTierUpgrade")),
                    # AbilityModel.livesCost (Sacrificial Totem: 10; recording ezili_l10_r40 rt 400).
                    "lives_cost": bf.get("livesCost", 0) or 0,
+                   # AbilityModel.additionalCharges (Ability.Process 58.2 @0x181127a00, P-CHARGES).
+                   **({"charges": int(bf["additionalCharges"])} if (bf.get("additionalCharges") or 0) > 0 else {}),
                    # AbilityModel.animation: the display's animation state (Ability.Activate 58.2 @0x1811248c0).
                    # Not when it holds an attack of its own (Entity.GetBehavior<Attack>, what ActivateAttack puts there): that one's weapons
                    # animate; alwaysSetAnimationState does it all the same. animateOnMainAttackDisplay: on the display of the tower's first attack.
@@ -4056,7 +4076,7 @@ def main():
                     # RicochetMutator.Mutate (VERIFIED-DISASM @0x180e26bf0): every ProjectileModel in the
                     # tower's model with a TravelStraitModel and no InstantModel gets a RetargetOnContactModel
                     # (distance, maxBounces, delay, targetType, expireIfNoTargetFound) added at the end.
-                    ric = {"distance": xf.get("distance", 0.0), "max_bounces": int(xf.get("maxBounces", 0) or 0), "delay": xf.get("delay", 0.0),
+                    ric = {"distance": xf.get("distance", 0.0), "max_bounces": max(int(xf.get("maxBounces", 0) or 0), 0), "delay": xf.get("delay", 0.0),
                            "expire_if_none": bool(xf.get("expireIfNoTargetFound")), "after_travel": True} if kind == "ricochet" else None
                     # Its displayModel: on each tower it buffs while it runs (Thunder's Decree's
                     # ThundersDecreeAbilityOnTowers; visual).
@@ -4781,8 +4801,13 @@ def main():
                             **({"offset": [b["f"].get("?None@2", 0.0), b["f"].get("?None@3", 0.0)]} if b["f"].get("?None@2") or b["f"].get("?None@3") else {}),
                             # (It never turns with the tower: every Mermonkey's rock, the Sniper Paragon's platform.)
                             **({"still": True} if b["f"].get("ignoreRotation") else {})}
-                           for b in items(f["behaviors"]) if b and b["type"] == "DisplayModel"
-                           and b["f"].get("display") and b["f"].get("display") != f.get("display") and prefab_name(b["f"].get("display"))],
+                           for b in displays[1:] if b["f"].get("display") and b["f"]["display"] != displays[0]["f"].get("display")
+                           and prefab_name(b["f"]["display"])],
+                # Tower.UpdatedModel (VERIFIED-DECOMP 58.2 @0x180d17cb0) puts TowerModel.display on the display node over the
+                # first DisplayModel's: the same in every shipped tower, so written (as its GUID) only for a mod's body.
+                # TowerModel.displayScale likewise (1 in every shipped tower).
+                **({"look": f["display"]} if displays and f.get("display") and f["display"] != displays[0]["f"].get("display") else {}),
+                **({"display_scale": f["displayScale"]} if f.get("displayScale") not in (None, 0.0, 1.0) else {}),
                 # CreateEffectOnUpgradeModel: the effect this tier plays as it's bought (Beast
                 # Handler's BeastUpgradeFx, Etienne's radar pulse; most towers the generic ones).
                 "upgrade_fx": next((prefab_name((deref(b["f"].get("effectModel")) or {"f": {}})["f"].get("assetId"))
@@ -4833,6 +4858,8 @@ def main():
                 # tower targets targetType, a ReloadTimeTowerMutator (rate - rate x multiplier).
                 "reload_prio": [[b["f"].get("targetType"), b["f"].get("multiplier", 0.0)] for b in items(f["behaviors"])
                                 if b and b["type"] == "WeaponReloadPercentageOnTargetPrioModel"],
+                # TowerModel.ignoreStun (BehaviorMutator.StunTower 58.2 @0x181270ac0, P-IGNORESTUN).
+                **({"ignore_stun": True} if f.get("ignoreStun") else {}),
                 "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "buffed_fx": buffed_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "blowback": blowback, "temple": temple,
                 "round_start_rate": round_start_rate, "druid_wrath_start": druid_wrath_start, "cold_chain": cold_chain, "vigilante": vigilante, "vigilante_fx": vigilante_fx,
                 # VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while the buff runs,
@@ -5454,7 +5481,8 @@ def main():
         if "[" in icon:
             return icon.split("[")[-1].rstrip("]")
         if icon:
-            return name + "Icon"  # a bare GUID (Tack Shooter's): its MonkeyIcons sprite
+            # A bare GUID (Tack Shooter's): its MonkeyIcons sprite; a mod's copy of the tower ("mod_<id>_TackShooter") has the same.
+            return re.sub(r"^mod_[0-9a-f]+_", "", name) + "Icon"
         power = power_icons.get(name, "").split("[")[-1].rstrip("]")
         # (The Power's spelling: TechBot's is TechbotIcon, which "TechBotIcon" found only on a
         # case-insensitive file system.)
@@ -5657,7 +5685,8 @@ def main():
         t = next(r for r in objs.values() if r["type"] == "TowerModel" and r["f"]["_name"] == tid)
         icon = t["f"].get("icon") or ""
         return {"id": tid, "cost": t["f"]["cost"], "set": t["f"].get("towerSet", 1), "hero": hero,
-                "icon": icon.split("[")[-1].rstrip("]") if "[" in icon else None}
+                # (The Tack Shooter's is a picture of its own, its 000 portrait, not one of the atlas.)
+                "icon": icon.split("[")[-1].rstrip("]") if "[" in icon else sprite_ref(t["f"].get("icon")) or None}
     heroes = sorted((r["f"] for r in objs.values() if r["type"] == "HeroDetailsModel"), key=lambda f: f["towerIndex"])
     shop = [shop_entry(heroes[0]["towerId"], True)] if heroes else []
     shop += [shop_entry(f["towerId"], False) for f in sorted(
@@ -6162,6 +6191,10 @@ def main():
                 print("power tower", pid, name, "not exported:", type(e).__name__, e, flush=True)
         return res
 
+    # IncomeSet assets (export_rounds.py): GetIncomeMultiplierForRound's tables.
+    income_sets = {k: {"thresholds": [[t["threshold"], t["multiplier"]] for t in st["thresholds"]["items"]],
+                       "final_mult": st["finalMultiplier"]}
+                   for k, st in json.load(open(os.path.join(root, "data", "income_sets.json"))).items()}
     out = {
         "geraldo": geraldo_items(),
         "power_projectiles": power_projectiles(),
@@ -6186,9 +6219,13 @@ def main():
         "end_round": medium.get("EndRoundModModel", {}).get("round", len(rounds)),
         "freeplay": freeplay_groups(),
         # GameModel.incomeSet (DefaultIncomeSet; export_rounds.py): GetIncomeMultiplierForRound.
-        "income_set": (lambda st: {"thresholds": [[t["threshold"], t["multiplier"]] for t in st["thresholds"]["items"]],
-                                   "final_mult": st["finalMultiplier"]})(
-            json.load(open(os.path.join(root, "data", "income_sets.json")))["DefaultIncomeSet"]),
+        "income_set": income_sets["DefaultIncomeSet"],
+        # The others, and which one a round set brings along (RoundSetModel.linkedIncomeSet: GameModel.SetRoundSet
+        # 58.2 @0x1813ab6d0 makes it the incomeSet).
+        "income_sets": income_sets,
+        "round_set_income": {k: v["linkedIncomeSet"]["name"] for k, v in
+                             json.load(open(os.path.join(root, "data", "round_sets.json"))).items()
+                             if (k in ROUND_SETS_EXPORTED or k == "DefaultRoundSet") and (v.get("linkedIncomeSet") or {}).get("name")},
         # GameData.bloonMutatorData (export_rounds.py): BadImmunity.FilterMutation's lists.
         "bloon_mutator_data": (json.load(open(md)) if os.path.exists(md := os.path.join(root, "data", "bloon_mutator_data.json")) else {}),
         "shop": shop,
@@ -6244,6 +6281,8 @@ def main():
         if "type" in o and isinstance(o.get("f"), dict):
             return {"type": o["type"], **{k: mk_field(x, depth + 1) for k, x in o["f"].items() if k not in MK_SKIP}}
         return None
+    if (gmo or {"f": {}})["f"].get("mkKey"):
+        out["mk_key"] = gmo["f"]["mkKey"]  # (which knowledge items this data has: an imported mod's own edits for them)
     out["mk_sim"] = [{k: mk_field(v) for k, v in x.items()} for x in ((gmo or {"f": {}})["f"].get("mkSim") or [])]
     if not os.environ.get("RRBTD6_GAME_JSON"):
         # EffectModel.lifespan by effect prefab: how long the display factory's object is in use (particles.rs Factory). The commonest where

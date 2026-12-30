@@ -29,13 +29,16 @@ not individual local enabled lists.
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
-Text metadata has no control characters. Limit: 4 MiB per `mod.json`, 100,000 content edits per mod, and under 10 MiB (10,485,760
+Text metadata has no control characters. Limit: 8 MiB per `mod.json`, 100,000 content edits per mod, and under 10 MiB (10,485,760
 bytes) for a mod in all: the manifest plus its `assets/` files (models, sounds, Wasm modules, status
 icons) and the icon and gallery pictures it names (sources and build output aren't counted). The
 game, `modsdk.py`, the online catalogue and co-op rooms all refuse a mod at or over that:
 "A mod is at most 10 MiB in all: manifest plus resources".
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
+
+`knowledge` is written by the importer of BTD6 Mod Editor mods, not by hand: the content that plays instead of `content` in a
+match with exactly the Monkey Knowledge it was imported with.
 
 ## Utility switches (removed)
 
@@ -135,7 +138,7 @@ the pair so players can choose which one to disable.
   edits written after it reach it by its digits (a 5-5-0 includes the middle path's tier 3-5
   upgrades). Not for heroes. Three paths and five tiers stay the limit.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
-- `raise` (`api_version: 3`): `{op,tower,field,to,has?}` lifts a limit in every state of one tower. `field` becomes at
+- `raise`: (`api_version: 3`) `{op,tower,field,to,has?}` lifts a limit in every state of one tower. `field` becomes at
   least `to` in every object that has `has` (`field` itself when left out), however deep; a higher value stays.
   Example: `{"op":"raise","tower":"MonkeyVillage","field":"stacks","to":100}` lets Village buffs add up.
   The SDK uses this for reusable projectile templates, e.g.
@@ -416,8 +419,8 @@ too: the mod's `assets/` files (models, status icons) and its icon and gallery p
 listed by hash and fetched from the host in chunks (up to 128 files / 32 MiB of art per room,
 across all its mods; each mod is under 10 MiB in all). Python
 build scripts and native code are never sent or run. Initial compiled state is checked by the
-normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods /
-24 KiB of source manifest text (40 KiB encoded). Identical base client/build/data are required.
+normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods, 8 MiB per
+`mod.json` and 32 MiB of them in all (Rhai source included). Identical base client/build/data are required.
 
 ## Updater
 

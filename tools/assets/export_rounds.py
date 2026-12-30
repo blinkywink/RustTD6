@@ -18,6 +18,7 @@ def main():
     env = UnityPy.load(bundle_index.game_data(game))
     os.makedirs(out, exist_ok=True)
     rounds, income, modes, mutator_data = {}, {}, {}, {}
+    income_ids = {}
     for o in env.objects:
         if o.type.name != "MonoBehaviour":
             continue
@@ -29,9 +30,15 @@ def main():
             modes[t["m_Name"]] = [refs[m["rid"]] for m in t["mutatorMods"]]
         elif "thresholds" in t:
             income[t["m_Name"]] = {k: v for k, v in t.items() if k not in ("m_GameObject", "m_Script", "m_Enabled")}
+            income_ids[o.path_id] = t["m_Name"]
         elif "badImmunityIds" in t:
             # GameData.bloonMutatorData: mutators BadImmunity.FilterMutation keeps off a BAD.
             mutator_data = {k: v for k, v in t.items() if k not in ("m_GameObject", "m_Script", "m_Enabled", "m_Name")}
+    # RoundSet.linkedIncomeSet by name (RoundSet.get_Def gives the model its asset's name).
+    for t in rounds.values():
+        link = t.get("linkedIncomeSet")
+        if link and not link.get("m_FileID") and link.get("m_PathID") in income_ids:
+            link["name"] = income_ids[link["m_PathID"]]
     json.dump(rounds, open(os.path.join(out, "round_sets.json"), "w"), indent=0)
     json.dump(income, open(os.path.join(out, "income_sets.json"), "w"), indent=0)
     json.dump(modes, open(os.path.join(out, "modes.json"), "w"), indent=1)

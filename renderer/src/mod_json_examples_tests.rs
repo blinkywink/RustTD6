@@ -130,6 +130,20 @@ fn a_failing_content_edit_names_its_place_and_op() {
     assert!(e.contains("content[1] (set): conflicting content edits at /start/cash"), "{e}");
 }
 
+/// BTD6's own mods on the same place: "Mods at the top of the list will be applied first", so the last one wins.
+/// RustTD6's own mods still say they clash, also with one of BTD6's.
+#[test]
+fn the_last_of_two_btd6_mods_on_one_place_wins() {
+    let m = |id: &str, cash: i32| Manifest::parse(format!(r#"{{"api_version":1,"id":"{id}","name":"{id}","version":"1","content":[
+        {{"op":"set","path":"/start/cash","value":{cash}}}]}}"#).as_bytes()).unwrap();
+    let cash = |mods: &[&Manifest]| content::compile(&stand_in().to_string(), mods)
+        .map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap()["start"]["cash"].as_f64().unwrap());
+    let (a, b, own) = (m("btd6-a", 111), m("btd6-b", 222), m("own", 333));
+    assert_eq!((cash(&[&a, &b]), cash(&[&b, &a])), (Ok(222.0), Ok(111.0)));
+    assert!(cash(&[&a, &own]).unwrap_err().contains("conflicting content edits"));
+    assert!(cash(&[&own, &a]).unwrap_err().contains("conflicting content edits"));
+}
+
 /// The repo's `mods/examples` is the Mods folder's neighbour in a checkout: it is not a broken mod
 /// in the Mods screen, and a mod that happens to be named `examples` still loads.
 #[test]

@@ -403,7 +403,9 @@ def main():
         # (A prefab's root: the game puts the display on its entity, whatever place and turn the prefab was saved with. Real vb_HeliPilot_000:
         # HeliPad stands at y 0, its prefab's root at 1.5; the DdtMagpie skins' roots are up to 200 off.)
         at_origin = parent is None and not PREFAB.startswith("scene:")
-        T[tid] = {"name": go["m_Name"], "parent": parent, "go": go, "active": go.get("m_IsActive", 1),
+        T[tid] = {"name": go["m_Name"], "parent": parent, "go": go,
+                  # (The prefab's root: the game switches the display on itself, Etienne's drone lights are saved switched off.)
+                  "active": go.get("m_IsActive", 1) or parent is None,
                   "p": (0.0, 0.0, 0.0) if at_origin else (lp["x"], lp["y"], lp["z"]), "q": (0.0, 0.0, 0.0, 1.0) if at_origin else (lq["x"], lq["y"], lq["z"], lq["w"]),
                   "s": (ls["x"], ls["y"], ls["z"])}
         order.append(tid)
@@ -800,7 +802,7 @@ def main():
                 for k in order:
                     if T[k]["parent"] in own:
                         own.add(k)
-                inner.append({"tid": rig, "tids": own, "clip": _clips.get(o, Clip), "by_hash": hashes_from(rig), "speed": float(f["playbackSpeed"]),
+                inner.append({"tid": rig, "tids": own, "clip": _clips.get(o, Clip), "obj": o, "script": True, "by_hash": hashes_from(rig), "speed": float(f["playbackSpeed"]),
                               "random_start": bool(f.get("randomStartTime")),
                               "random_speed": [(f.get("randomSpeedRange") or {}).get(k, 1.0) for k in ("min", "max")] if f.get("randomizeSpeed") else None})
             # A second Animator with a controller of its own, which nothing drives: its default state's clip, from the display's start (every
@@ -873,7 +875,9 @@ def main():
         switched = export_boss_rig.switched(T, by_hash, clips) | groups
         # (The overlay groups' own Animators and turning nodes are the rig's: they start as a group is switched on.)
         # (So is one whose clip moves a material, wherever it is: Bloonarius' FogLayer, _CloudBrightness; it starts as its own node comes on.)
-        rig_inner = [p for p in inner if "obj" in p and (export_boss_rig.under(T, p["tid"], groups) or any(x[2] in (23, 137) and not x[3] for x in p["clip"].generic_layout))]
+        # (And every clip player: Lych's chain with its censer, the elite Phayze's floating fins. Apart, they hung from the body's baked idle clip
+        # instead of the pose it is in, ran on the map's clock, and the censer's smoke came from a chain at rest: real vq5_Lych 2970 to 3030.)
+        rig_inner = [p for p in inner if "obj" in p and (p.get("script") or export_boss_rig.under(T, p["tid"], groups) or any(x[2] in (23, 137) and not x[3] for x in p["clip"].generic_layout))]
         # (An Animator of several layers inside the model, the Diamondback's own in its death effect: every layer's default state, from the
         # start; nothing sets its triggers there.)
         for p in [p for p in inner if "obj" in p and not any(p is x for x in rig_inner)]:
@@ -889,6 +893,8 @@ def main():
             switched |= export_boss_rig.switched(T, p["by_hash"], [x["clip"] for x in rig_inner if x["tid"] == p["tid"]])
             inner = [x for x in inner if x is not p]
         inner = [p for p in inner if not any(p is x for x in rig_inner)]
+        if not inner and os.path.exists(os.path.join(OUT, "inner.json")):
+            os.remove(os.path.join(OUT, "inner.json"))
         turning = [t for t in turning if not export_boss_rig.under(T, t["tid"], groups)]
     for tid in order:
         n = T[tid]

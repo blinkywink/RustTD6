@@ -14,6 +14,7 @@ keep it local.
 """
 import collections
 import copy
+import hashlib
 import json
 import os
 import struct
@@ -1134,18 +1135,33 @@ GAME_LEVEL = {"SimTowerDiscountModModel", "ComeOnEverybodyModModel", "FreeTowerM
               *POWER_LEVEL}
 
 
-def main():
-    src, out = sys.argv[1], sys.argv[2]
-    oracle = sys.argv[sys.argv.index("--oracle") + 1] if "--oracle" in sys.argv else None
-    oracle_dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else None
-    m = Model(os.path.join(src, "decoded"))
+def read_names(path):
+    """Knowledge names: one per line, or a JSON list."""
+    txt = open(path, encoding="utf-8").read().strip()
+    return json.loads(txt) if txt.startswith("[") else [x.strip() for x in txt.splitlines() if x.strip()]
+
+
+def names_key(names):
+    """What says two sets of knowledge items are the same (game data "mk_key", a mod's knowledge.key)."""
+    return hashlib.sha256("\n".join(sorted(set(names))).encode()).hexdigest()
+
+
+def write(m, out):
+    os.makedirs(os.path.join(out, "named"), exist_ok=True)
+    with open(os.path.join(out, "named", "objects.jsonl"), "w", encoding="utf-8") as f:
+        for i in sorted(m.objs):
+            f.write(json.dumps(m.objs[i]) + "\n")
+    with open(os.path.join(out, "values.json"), "w") as f:
+        json.dump({str(k): v for k, v in m.values.items()}, f)
+
+
+def mutate(m, names=None):
+    """The knowledge items `names` (all otherwise) applied to the decoded model `m`: (mutators not ported,
+    the upgrades whose cost changed, the towers)."""
     objs = m.objs
     mods = {name_of(o): o for o in objs.values() if o["type"] == "ModModel"}
     active = {name_of(o) for o in objs.values() if o["type"] == "KnowledgeModel"}
-    # --active FILE: the knowledge items to apply (one name per line, or a JSON list); all otherwise.
-    if "--active" in sys.argv:
-        txt = open(sys.argv[sys.argv.index("--active") + 1], encoding="utf-8").read().strip()
-        names = json.loads(txt) if txt.startswith("[") else [x.strip() for x in txt.splitlines() if x.strip()]
+    if names is not None:
         active &= set(names)
     gm = next(o for o in objs.values() if o["type"] == "GameModel")
     tower_ids = [i for i in m.items(gm["f"]["towers"]) if i in objs]
@@ -1178,6 +1194,11 @@ def main():
 
     # (Every tower copied from the base model first: a tower model is also inside others.)
     views = [Tower(m, tid) for tid in tower_ids]
+    m.copies = {}  # node -> its copies (official_mods.py after_knowledge)
+    for tw in views:
+        for k, v in tw.memo.items():
+            if isinstance(k, int) and k != v:
+                m.copies.setdefault(k, []).append(v)
     for tw in views:
         apply(tw)
     # HYPOTHESIS P-MKLINK: a tower inside another that is itself a GameModel.towers entry is that
@@ -1247,6 +1268,18 @@ def main():
             # on Hard; so kept as steps for the cost code, not folded into the base cost.)
             u["f"].setdefault("mkCost", []).append([f32(mm["f"].get("percentageReduced", 0.0)), mm["f"].get("amountReduced", 0)])
             up_changes[name_of(u)] = u["f"]["mkCost"]
+    gm["f"]["mkKey"] = names_key(active if names is None else names)
+    return missing, up_changes, tower_ids
+
+
+def main():
+    src, out = sys.argv[1], sys.argv[2]
+    oracle = sys.argv[sys.argv.index("--oracle") + 1] if "--oracle" in sys.argv else None
+    oracle_dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else None
+    m = Model(os.path.join(src, "decoded"))
+    # --active FILE: the knowledge items to apply (one name per line, or a JSON list); all otherwise.
+    names = read_names(sys.argv[sys.argv.index("--active") + 1]) if "--active" in sys.argv else None
+    missing, up_changes, tower_ids = mutate(m, names)
     if oracle_dump:
         # (All-knowledge against no-knowledge dump: the difficulty's cost scaling is in both.)
         def costs(path):
@@ -1263,11 +1296,7 @@ def main():
     print("mutators not ported (uses):", missing.most_common(80))
     if oracle:
         compare(m, Model(oracle), tower_ids)
-    os.makedirs(os.path.join(out, "named"), exist_ok=True)
-    with open(os.path.join(out, "named", "objects.jsonl"), "w", encoding="utf-8") as f:
-        for i in sorted(objs):
-            f.write(json.dumps(objs[i]) + "\n")
-    json.dump({str(k): v for k, v in m.values.items()}, open(os.path.join(out, "values.json"), "w"))
+    write(m, out)
 
 
 def compare(a, b, tower_ids):

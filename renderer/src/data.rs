@@ -51,6 +51,14 @@ pub struct GameData {
     pub mod_projectiles: HashMap<String, Proj>,
     #[serde(default)]
     pub mod_text: HashMap<String, String>,
+    /// Powers and bosses a mod changed (tools/assets/official_mods.py rule_edits), each whole: they stand before
+    /// game/powers.json, bosses.json and boss_minions.json.
+    #[serde(default)]
+    pub power_rules: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub boss_rules: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub minion_rules: HashMap<String, serde_json::Value>,
     #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
     /// A mod's world size (`world`, game/world.rs); the game's arena when none.
@@ -91,6 +99,12 @@ pub struct GameData {
     /// finalMultiplier, for Simulation.GetIncomeMultiplierForRound.
     #[serde(default)]
     pub income_set: Option<IncomeSet>,
+    /// Every IncomeSetModel by name, and the one a round set brings along (RoundSetModel.linkedIncomeSet;
+    /// none listed: the match keeps its own).
+    #[serde(default)]
+    pub income_sets: HashMap<String, IncomeSet>,
+    #[serde(default)]
+    pub round_set_income: HashMap<String, String>,
     /// GameData.bloonMutatorData.
     #[serde(default)]
     pub bloon_mutator_data: BloonMutatorData,
@@ -244,6 +258,15 @@ pub struct PostMode {
     pub speed: Option<f32>,
     #[serde(default, rename = "maxHealth")]
     pub max_health: Option<i32>,
+    /// An added amount: what the mode's changes start from, and what is added after them.
+    #[serde(default, rename = "speedFrom")]
+    pub speed_from: Option<f32>,
+    #[serde(default, rename = "speedAdd")]
+    pub speed_add: f32,
+    #[serde(default, rename = "maxHealthFrom")]
+    pub max_health_from: Option<i32>,
+    #[serde(default, rename = "maxHealthAdd")]
+    pub max_health_add: i32,
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -295,6 +318,9 @@ pub struct BloonDef {
     pub normal_health: Option<i32>,
     pub radius: f32,
     pub leak_damage: f32,
+    /// BloonModel.leakDamageSet (+0xc0): what it costs in all, its children not added.
+    #[serde(default)]
+    pub leak_damage_set: Option<f32>,
     pub children: Vec<String>,
     pub sprite: Option<String>,
     #[serde(default)]
@@ -474,6 +500,9 @@ pub struct TowerDef {
     /// Shared visual model of a data-authored custom tower.
     #[serde(default)]
     pub model:Option<String>,
+    /// The shipped tower a mod's own tower was copied from (`Game::def_kind`; set by Edit::Tower).
+    #[serde(default)]
+    pub kind:Option<String>,
     /// TowerModel.areaTypes: where it can be placed (1 water, 2 land).
     #[serde(default)]
     pub areas: Vec<i32>,
@@ -481,6 +510,10 @@ pub struct TowerDef {
     #[serde(default)]
     pub foot: Option<Footprint>,
     pub cost: f64,
+    /// The unmodded game's price, which a difficulty raises instead of `cost` where a BTD6 mod changed that; 0 for a
+    /// tower the mod added (P-MODPRICE, `game::price`).
+    #[serde(default)]
+    pub base_cost: Option<f64>,
     pub range: f32,
     pub radius: f32,
     /// TowerModel.icon's sprite name; empty where it has none (null in game.json: SheRa, Skeletor,
@@ -666,6 +699,10 @@ impl MapData {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct ParagonDef {
+    /// The unmodded game's price, which a difficulty raises instead of `cost` where a BTD6 mod changed that; 0 for a
+    /// tower the mod added (P-MODPRICE, `game::price`).
+    #[serde(default)]
+    pub base_cost: Option<f64>,
     /// TowerModel.portrait: the upgrade panel's portrait sprite.
     #[serde(default)]
     pub portrait: String,
@@ -1113,6 +1150,10 @@ pub struct HeroLevel {
 pub struct Upgrade {
     pub name: String,
     pub cost: f64,
+    /// The unmodded game's price, which a difficulty raises instead of `cost` where a BTD6 mod changed that; 0 for a
+    /// tower the mod added (P-MODPRICE, `game::price`).
+    #[serde(default)]
+    pub base_cost: Option<f64>,
     pub path: usize,
     pub tier: usize,
     /// Optional custom icon sprite key (`mod:<owner>/<asset>` or sprite name).
@@ -1126,6 +1167,12 @@ pub struct Upgrade {
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Tier {
+    /// TowerModel.displayScale (display only): 1 in the shipped game, so written only by a mod.
+    #[serde(default)]
+    pub display_scale: Option<f32>,
+    /// TowerModel.ignoreStun: nothing stuns it (P-IGNORESTUN).
+    #[serde(default)]
+    pub ignore_stun: bool,
     /// CreateEffectOnAirUnitModel: an effect kept on the tower's air unit (display only).
     #[serde(default)]
     pub air_fx: Option<String>,
@@ -3085,9 +3132,9 @@ fn one_u() -> u32 {
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Crit {
     pub damage: f32,
-    pub lower: u32,
+    pub lower: i32,
     #[serde(default)]
-    pub upper: u32,
+    pub upper: i32,
     /// CritMultiplierModel.displayModel: what a crit shot looks like.
     #[serde(default)]
     pub display: Option<String>,
@@ -3158,6 +3205,9 @@ pub struct Brew {
     /// AddBerserkerBrewToProjectileModel.rebuffBlockTime, seconds (P-BREWBLOCKTIME).
     #[serde(default)]
     pub block: Option<f32>,
+    /// A mod's: brews on one tower add up to this many and never run out (0: the game's one, timed).
+    #[serde(default)]
+    pub stack: u32,
     /// The targeting model's ignore list (TargetFriendlyModel / BrewTargettingModel).
     #[serde(default)]
     pub target_ignore: Vec<String>,
@@ -3747,6 +3797,9 @@ pub struct Proj {
     /// CreateProjectileOnContactModel: sub-projectiles spawned at each bloon hit (bomb explosions, frags).
     #[serde(default)]
     pub on_contact: Vec<Contact>,
+    /// ProjectileModel.scale (display only): 1 in the shipped game, so written only by a mod.
+    #[serde(default)]
+    pub display_scale: Option<f32>,
     /// DisplayModel asset GUID (keys models/projectiles/index.json).
     #[serde(default)]
     pub display: Option<String>,
@@ -4188,6 +4241,9 @@ impl Ability {
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct Ability {
+    /// AbilityModel.additionalCharges: uses it stores beyond the one of its cooldown (P-CHARGES).
+    #[serde(default)]
+    pub charges: i32,
     /// CreateSoundOnAbilityModel.heroSound / heroSound2: a hero's lines for it.
     #[serde(default)]
     pub voice: Vec<String>,
@@ -5859,6 +5915,9 @@ pub struct Cash {
     pub pickup_camo: bool,
     #[serde(default)]
     pub bonus_shared: bool,
+    /// CashModel.isDoubleable: Double Cash doubles it (no shipped model; Mod Editor mods. P-CASHDOUBLEABLE).
+    #[serde(default)]
+    pub doubleable: bool,
     /// LivesModel (the Support Chinook's lives crate): minimum / maximum lives given when picked up.
     #[serde(default)]
     pub lives: f32,
@@ -6188,6 +6247,15 @@ pub struct PetPower {
     /// display only.
     #[serde(default)]
     pub steps: Vec<(Option<String>, f32, Option<String>)>,
+    /// A mod's: merging may go on up to this power, past `max` (0: no further).
+    #[serde(default)]
+    pub limit: i32,
+}
+impl PetPower {
+    /// The most power merging gives.
+    pub fn cap(&self) -> i32 {
+        self.limit.max(self.max)
+    }
 }
 
 /// AddBehaviorModifierForTagModel (see `Proj::ab_mods`).
@@ -6239,6 +6307,9 @@ pub struct EffectSpec {
     /// DamageOverTimeModel.damageModifierModels (DamageModifierForTag).
     #[serde(default)]
     pub tag_mods: Vec<TagMod>,
+    /// DamageOverTimeModel.displayPath, displayLifetime, rotateEffectWithBloon: the effect of each tick (display only).
+    #[serde(default)]
+    pub tick_fx: Option<(String, f32, bool)>,
     /// DamageOverTimeModel.triggerImmediate: the first tick comes at once.
     #[serde(default)]
     pub trigger_immediate: bool,
@@ -6292,6 +6363,9 @@ pub struct EffectSpec {
     /// FreezeModel.cascadeMutators (P-FREEZEDUP; None on data built before it).
     #[serde(default)]
     pub freeze_cascade: Option<bool>,
+    /// FreezeModel.percentChanceToFreeze with enablePercentChanceToFreeze (P-FREEZECHANCE).
+    #[serde(default)]
+    pub freeze_chance: Option<f32>,
     /// SlowMinusAbilityDurationModel: the lifespan less the time since the ability went off.
     #[serde(default)]
     pub minus_age: bool,

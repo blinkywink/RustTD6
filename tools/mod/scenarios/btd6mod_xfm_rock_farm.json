@@ -1,0 +1,1 @@
+{"name": "btd6mod_xfm_rock_farm", "btd6_mods": ["ZFVDXFM"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 2400, "quit": true, "round": 20, "seed": 699336078, "towers": [{"id": "mod_00861ac680da_BananaFarm-040", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey-300", "x": -96.815414, "y": -46.9}], "cash": 10000000, "ability": 600}

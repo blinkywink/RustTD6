@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("official_mods", ROOT / "tools/assets/official_mods.py")
@@ -675,11 +676,12 @@ class PatchSegmentTests(unittest.TestCase):
         self.assertEqual(failed, [])
         self.assertEqual([m.objs[i]["f"]["pierce"] for i in (41, 42, 43)], [4.0, 3.0, 4.0])
         # No guid index for patches: an upgrade's copies don't stand in for the recorded nodes.
-        _, failed = self.apply(seg_patch(g(12), [{"op": "Inc", "path": "pierce", "value": 2, "segments": DART_SEGS}]))
-        self.assertTrue(failed and "doesn't resolve" in failed[0])
+        # (TryLocateOp fails: the game leaves the op out, and so does this, naming it.)
+        m, failed = self.apply(seg_patch(g(12), [{"op": "Inc", "path": "pierce", "value": 2, "segments": DART_SEGS}]))
+        self.assertEqual((failed, bool(m.missed)), ([], True))
         # The leaf must be a member of the node the trail ends on.
-        _, failed = self.apply(seg_patch(g(11), [{"op": "Set", "path": "nothing", "value": 2, "segments": DART_SEGS}]))
-        self.assertTrue(failed and "no such field" in failed[0])
+        m, failed = self.apply(seg_patch(g(11), [{"op": "Set", "path": "nothing", "value": 2, "segments": DART_SEGS}]))
+        self.assertEqual((failed, bool(m.missed)), ([], False))  # (no such member: the game skips the step too)
         # A Set whose last step selects an element of the list its path names replaces it.
         segs = [{"member": "behaviors", "whereIndex": 0}]
         _, failed = self.apply(seg_patch(g(11), [{"op": "Set", "path": "behaviors", "value": 1, "segments": segs}]))
@@ -872,8 +874,8 @@ class RemoveTests(unittest.TestCase):
         m, failed, _ = self.run_pkgs([rm_patch(g(12), segs)])
         self.assertEqual((failed, self.items(m, 42, "behaviors")), ([], [84]))
         # A node build_game_data.py doesn't read; a BuffIndicatorModel (childDependants re-sync).
-        _, failed, _ = self.run_pkgs([rm_patch(g(11), steps(("behaviors", 51)))])
-        self.assertTrue(failed and "doesn't read" in failed[0])
+        m, failed, _ = self.run_pkgs([rm_patch(g(11), steps(("behaviors", 51)))])
+        self.assertEqual((failed, bool(m.missed)), ([], True))
         _, failed, _ = self.run_pkgs([rm_patch(g(13), steps(("behaviors", 25)))])
         self.assertTrue(failed and "childDependants" in failed[0])
         # A property named like the list takes the write: refused.
@@ -904,11 +906,25 @@ class RemoveTests(unittest.TestCase):
         self.assertEqual([self.items(m, i, "behaviors") for i in (41, 42)], [[81, 82], [84]])
         # Structural before the package's patches: a patch on the removed filter misses.
         pkg["patches"] = seg_patch(g(11), [{"op": "Set", "path": "isActive", "value": False, "segments": attack}])["patches"]
-        _, failed, _ = self.run_pkgs([pkg])
-        self.assertTrue(failed and "doesn't resolve" in failed[0])
+        m, failed, _ = self.run_pkgs([pkg])
+        self.assertEqual((failed, bool(m.missed)), ([], True))
         # Not ported: Remove rules that replace types.
         self.assertTrue(any("replace types" in w for w in om.check(
             {"modifiers": [{"rules": [rrule(attack, replaces=["FilterInvisibleModel"])]}]})))
+
+    def test_the_family_tree_leaves_out_sub_towers(self):
+        """UpgradeTree.GroupByTiers / AddVariant: a sub tower (two added Wizards each bring a DarkPhoenix) has no parent;
+        of two towers with the same tiers the first counts, unless only the later one is named for the family."""
+        def tower(name, tiers, base="Wiz", **f):
+            return {"f": {"_name": name, "baseId": base, "tiers": tiers, **f}}
+        towers = [tower("Wiz", (0, 0, 0)), tower("Odd", (1, 0, 0)), tower("Wiz-100", (1, 0, 0)), tower("Wiz-100b", (1, 0, 0)),
+                  tower("Wiz-200", (2, 0, 0)), tower("Wiz-300", (3, 0, 0), powerName="P"),
+                  tower("DarkV1", (0, 0, 0), "Dark", isSubTower=True), tower("DarkV2", (1, 0, 0), "Dark", isSubTower=True),
+                  tower("mod_DarkV2", (1, 0, 0), "Dark", isSubTower=True)]
+        eng = om.RuleEngine(None, {}, {})
+        eng.entities, eng._exactly, eng._tuple = lambda kind: towers, lambda *a: True, lambda t: t["f"]["tiers"]
+        got = [(eng.lineage_parent(t, "x") or {"f": {"_name": None}})["f"]["_name"] for t in towers]
+        self.assertEqual(got, [None, None, "Wiz", None, "Wiz-100", None, None, None, None])
 
     def test_structural_remove_of_a_seeds_nodes(self):
         """RemoveOn -> TryRemoveSeedMatches: a Remove rule whose value is a seed with a matcher
@@ -1345,7 +1361,7 @@ class AddTests(unittest.TestCase):
     def test_knowledge_link(self):
         """knowledge.link: Seeds.LinkToKnowledge builds an ApplyModModel naming the seed's knowledge
         (none: nothing built, a miss); LinksKnowledge holds a tower that has that mod already. RustTD6
-        doesn't read ApplyModModel yet, so a link that would be added is refused."""
+        reads ApplyModModel in the Knowledge step (mk_mutate.py)."""
         def link(values, tiers=True):
             r = add_rule_of(dict(seed("knowledge.link"), values=values), segs=[], tiers=tiers)
             r["patch"]["operations"][0]["path"] = "mods"
@@ -1353,7 +1369,7 @@ class AddTests(unittest.TestCase):
         m, failed, _ = self.run_pkgs([link({})])
         self.assertEqual((failed, self.items(m, 11, "mods")), ([], []))
         m, failed, _ = self.run_pkgs([link({"knowledge": "MonkeyEducation"}, tiers=False)])
-        self.assertTrue(failed and "ApplyModModel, which RustTD6's game data doesn't read" in failed[0])
+        self.assertEqual((failed, set(m.missed)), ([], set()))
         # 12 has MonkeyEducation: held there (and only there).
         m = add_world()
         engine = om.RuleEngine(m, self.chains, self.info)
@@ -1457,8 +1473,8 @@ class AddTests(unittest.TestCase):
         # A public parameterless constructor (its defaults aren't ported); a type RustTD6 doesn't read.
         _, failed, _ = self.run_pkgs([self.rules(add_rule_of({"fullName": MD + "Bloons.Behaviors.GrowModel"}))])
         self.assertTrue(failed and "parameterless" in failed[0])
-        _, failed, _ = self.run_pkgs([self.rules(add_rule_of({"fullName": PB + "UnreadWidgetModel"}))])
-        self.assertTrue(failed and "doesn't read" in failed[0])
+        m, failed, _ = self.run_pkgs([self.rules(add_rule_of({"fullName": PB + "UnreadWidgetModel"}))])
+        self.assertEqual((failed, bool(m.missed)), ([], True))  # (without effect here: named to the player)
 
     def test_patch_add_and_its_follow_up_ops(self):
         """A patch Add of a recorded type (PackageEditingSession.RecordAdd) and the values recorded as
@@ -1505,7 +1521,10 @@ class RoundTests(unittest.TestCase):
         self.groups = [{"bloon": "Red", "count": 20, "start": 0.0, "duration": 17.5125, "stamp": stamp(1)},
                        {"bloon": "Blue", "count": 3, "start": 2.5, "duration": 1.0, "stamp": stamp(2)}]
         data = {"scale": 1.0, "rounds": [{"bloonGroups": self.groups, "stamp": stamp(3)}]}
-        stub = type("S", (), {"stored": None, "round_sets": lambda self: {"DefaultRoundSet": data}})()
+        data["linkedIncomeSet"] = {"name": "DefaultIncomeSet"}
+        stub = type("S", (om.Importer,), {"__init__": lambda self: None, "stored": None, "_base": {"income_sets": {"Low": {}}},
+                                          "round_sets": lambda self: {"DefaultRoundSet": data}})()
+        self.stub = stub
         self.root = om.Importer.round_set_records(stub, self.model, "DefaultRoundSet")
         self.bloons = {"Red": {}, "Blue": {}, "Pink": {}}
 
@@ -1548,7 +1567,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(got["stamp"], self.groups[1]["stamp"])
         # a set built from such a group (a clone of an imported set) reads back unchanged
         data = {"scale": 1.0, "rounds": [{"bloonGroups": [got], "stamp": {"high": 3, "low": -3}}]}
-        stub = type("S", (), {"stored": None, "round_sets": lambda self: {"X": data}})()
+        stub = type("S", (om.Importer,), {"__init__": lambda self: None, "stored": None, "round_sets": lambda self: {"X": data}})()
         om.Importer.round_set_records(stub, self.model, "X")
         self.assertEqual(om.round_set_content(self.model, "X", 1.0, "here", self.bloons), [[got]])
 
@@ -1621,20 +1640,35 @@ class RoundTests(unittest.TestCase):
         om.drop_round_clone(self.model, "mod_rs_1", made)
 
     def test_round_roots_names_the_clones(self):
-        stub = type("S", (), {"round_sets": lambda self: {"DefaultRoundSet": {}, "AlternateRoundSet": {}}})()
-        pkg = lambda rid, src, key="patches": {key: [{"rootType": "RoundSetModel", "rootId": rid, "sourceId": src}]}
+        stub = type("S", (), {"round_sets": lambda self: {"DefaultRoundSet": {}, "AlternateRoundSet": {}, "Rare": {}}})()
+        pkg = lambda rid, src, key="patches", targets=({},): {key: [{"rootType": "RoundSetModel", "rootId": rid, "sourceId": src,
+                                                                     "targets": list(targets)}]}
         roots = lambda *pkgs: om.Importer.round_roots(stub, list(pkgs))
         self.assertEqual(roots(pkg("mod_rs_1", "DefaultRoundSet"), pkg("mod_rs_1", "DefaultRoundSet")),
                          ([], [("mod_rs_1", "DefaultRoundSet")], []))
         self.assertEqual(roots(pkg("AlternateRoundSet", "AlternateRoundSet"))[0], ["AlternateRoundSet"])
+        # A game set's bundle without targets changes nothing; a set made from "blank" is one of its own.
+        self.assertTrue(roots(pkg("Rare", None))[2])
+        self.assertEqual(roots(pkg("Rare", None, targets=())), ([], [], []))
+        self.assertEqual(roots(pkg("mod_rs_2", "blank")), ([], [("mod_rs_2", "blank")], []))
         for rid, src in (("mod_rs_1", "Nope"), ("bad id", "DefaultRoundSet"), ("AlternateRoundSet", "DefaultRoundSet")):
             self.assertTrue(roots(pkg(rid, src))[2], (rid, src))
         self.assertTrue(roots(pkg("mod_rs_1", "DefaultRoundSet", "modifiers"))[2])
 
     def test_income_set_change(self):
+        income = lambda: self.stub.round_set_income(self.model, "DefaultRoundSet", "here")
+        self.assertIsNone(income())
+        self.model.objs[self.root]["f"]["linkedIncomeSet"] = "Low"
+        self.assertEqual((income(), self.content()), ("Low", [self.groups]))
         self.model.objs[self.root]["f"]["linkedIncomeSet"] = "other"
         with self.assertRaises(om.Unsupported):
-            self.content()
+            income()
+
+    def test_blank_set(self):
+        root = self.stub.round_set_records(self.model, "blank")
+        self.assertEqual(self.model.guid_of[root], "6bef329c86bf0a7da6592ac296a85d6c")
+        self.assertEqual(om.round_set_content(self.model, "blank", 1.0, "here", self.bloons), [])
+        self.assertIsNone(self.stub.round_set_income(self.model, "blank", "here"))
 
 
 class ConflictTests(unittest.TestCase):
@@ -1824,7 +1858,9 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(m["author"], "BTD6 Mod Editor")
             self.assertTrue(m["description"].startswith("Darts cost more."))
             # The shop's cost follows the tower's in content compilation: only the tower is set.
-            self.assertEqual(m["content"], [{"op": "set", "path": "/towers/DartMonkey/cost", "value": 250.0}])
+            # (+ 50: a difficulty raises only the shipped 200.)
+            self.assertEqual(m["content"], [{"op": "set", "path": "/towers/DartMonkey/cost", "value": 250.0},
+                                            {"op": "set", "path": "/towers/DartMonkey/base_cost", "value": 200.0}])
             self.assertTrue((fx.mods / om.REPORT).is_file())
             # Unchanged: no rebuild. The decoded set is put back after each mod.
             builds = fx.builds
@@ -2277,7 +2313,7 @@ class FamilyGuidTests(unittest.TestCase):
         objs = {1: {"i": 1, "type": "GameModel", "f": {"towers": {"$ref": 2}, "upgrades": {"$ref": 3}}},
                 10: dict(tower("Hero", behaviors={"$ref": 4}, upgrades={"$ref": 5}), i=10),
                 11: dict(tower("Hero 2"), i=11),
-                14: dict(tower("Heroic"), i=14),  # same baseId, not one of the hero's level towers
+                14: dict(tower("Heroic"), i=14),  # same baseId: ExtractFrom takes it too
                 12: {"i": 12, "type": "HeroModel", "f": {"xpScale": 1.0}},
                 13: {"i": 13, "type": "UpgradePathModel", "f": {"upgrade": "Hero Fast"}},
                 20: {"i": 20, "type": "UpgradeModel", "f": {"_name": "Hero Fast"}},
@@ -2292,12 +2328,86 @@ class FamilyGuidTests(unittest.TestCase):
         om.clone_family(model, "m", "Hero", [], "family m")
         self.assertEqual(model.family_bases["m"], ("m_Hero", "Hero"))
         names = sorted(r["f"]["_name"] for r in model.objs.values() if r["type"] in ("TowerModel", "UpgradeModel"))
-        self.assertEqual(names, ["Hero", "Hero 2", "Hero Fast", "Heroic", "m_Hero", "m_Hero 2", "m_Hero Fast"])
+        self.assertEqual(names, ["Hero", "Hero 2", "Hero Fast", "Heroic", "m_Hero", "m_Hero 2", "m_Hero Fast", "m_Heroic"])
         copy = next(r for r in model.objs.values() if r["f"].get("_name") == "m_Hero")
         self.assertEqual(copy["f"]["baseId"], "m_Hero")
         path = next(r for r in model.objs.values() if r["type"] == "UpgradePathModel" and r["i"] > 30)
         self.assertEqual(path["f"]["upgrade"], "m_Hero Fast")
         self.assertEqual(sum(r["type"] == "HeroModel" for r in model.objs.values()), 2)  # the copy has its own
+
+    def test_a_mods_numbers_come_after_the_knowledges(self):
+        """GameLoad.AfterGameMods: + on what the Knowledge made, a Set value as it is, a node the mod added untouched."""
+        objs = {1: {"i": 1, "type": "GameModel", "f": {}},
+                2: {"i": 2, "type": "ProjectileModel", "f": {"pierce": 2.0, "damage": 1.0, "radius": 3.0}}}
+        model = om.Model(objs, {}, {"GameModel"}, ["00000000000000000000000000000001"])
+        for table in (om.FOLDS, om.DERIVED_WRITES):
+            table.clear()
+        f, undo = objs[2]["f"], []
+        for k, new, a, b in (("pierce", 10.0, 1.0, 8.0), ("damage", 5.0, 0.0, 0.0)):
+            undo.append((f, k, f[k]))
+            f[k] = new
+            om.note_fold(f, k, a, b, (lambda v, b=b: v + b) if a else (lambda _, n=new: n))
+        new = model.new_object("ProjectileModel", {"pierce": 4.0}, undo)
+        m = mock.Mock(objs=json.loads(json.dumps(objs), object_hook=lambda d: {int(k) if k.isdigit() else k: v for k, v in d.items()}))
+        writes = om.before_mods(model, m, undo)
+        self.assertEqual(m.objs[2]["f"], {"pierce": 2.0, "damage": 1.0, "radius": 3.0})
+        m.objs[13] = {"i": 13, "type": "ProjectileModel", "f": dict(m.objs[2]["f"])}  # a tower's own copy of it
+        m.objs[14] = {"i": 14, "type": "ProjectileModel", "f": {"pierce": 5.0}}
+        m.copies = {2: [13], new: [14]}
+        for i in (2, 13):
+            m.objs[i]["f"].update(pierce=3.0, damage=2.0)  # the Knowledge: + 1 each
+        om.after_knowledge(model, m, undo, writes, {}, {}, None)
+        for i in (2, 13):
+            self.assertEqual(m.objs[i]["f"], {"pierce": 11.0, "damage": 5.0, "radius": 3.0})
+        self.assertEqual(m.objs[14]["f"], {"pierce": 4.0})
+        om.FOLDS.clear()
+
+    def test_a_shipped_knockback_keeps_its_mutators_values(self):
+        objs = {1: {"i": 1, "type": "GameModel", "f": {}},
+                2: {"i": 2, "type": "KnockbackModel", "f": {"moabMultiplier": 0.0, "lifespan": 0.15}}}
+        model = om.Model(objs, {}, {"GameModel"}, ["00000000000000000000000000000001"])
+        undo = []
+        new = model.new_object("KnockbackModel", {"moabMultiplier": 0.0}, undo)
+        for i in (2, new):
+            f = model.objs[i]["f"]
+            undo.append((f, "moabMultiplier", 0.0))
+            f["moabMultiplier"] = 0.5
+        undo.append((objs[2]["f"], "lifespan", 0.15))
+        objs[2]["f"]["lifespan"] = 1.0
+        om.keep_mutators(model, undo)
+        self.assertEqual(objs[2]["f"], {"moabMultiplier": 0.0, "lifespan": 1.0})
+        self.assertEqual(model.objs[new]["f"]["moabMultiplier"], 0.5)
+
+    def test_a_difficulty_raises_only_the_shipped_part_of_a_price(self):
+        up = lambda cost, name="A": {"path": 0, "tier": 1, "name": name, "cost": cost}
+        base = {"towers": {"Dart": {"cost": 200.0}, "Boat": {"cost": 400.0}}, "tower_tiers": {"Dart": {"upgrades": [up(100)]}}}
+        data = {"towers": {"Dart": {"cost": 250.0}, "Boat": {"cost": 400.0}, "m_Dart": {"cost": 200.0}},
+                "tower_tiers": {"Dart": {"upgrades": [up(70)]}, "m_Dart": {"upgrades": [up(100, "m_A")]}}}
+        om.unmodded_prices(base, data, {"m_Dart"}, {"Dart": 1.0, "A": 0.0})
+        self.assertEqual(data["towers"], {"Dart": {"cost": 250.0, "base_cost": 200.0}, "Boat": {"cost": 400.0},
+                                          "m_Dart": {"cost": 200.0, "base_cost": 0.0}})
+        self.assertEqual([data["tower_tiers"][t]["upgrades"][0]["base_cost"] for t in ("Dart", "m_Dart")], [0.0, 0.0])
+        self.assertIn(("/towers/Dart/base_cost", 200.0), om.diff(base["towers"]["Dart"], data["towers"]["Dart"], "/towers/Dart"))
+
+    def test_a_filter_only_the_shots_own_list_holds_is_not_missing(self):
+        """Hits ask the projectile's behaviours (Projectile.FilterBloon 58.2 @0x180fb52b0), not ProjectileModel.filters."""
+        def lost(where):
+            objs = {1: {"i": 1, "type": "GameModel", "f": {"towers": [{"$ref": 2}]}},
+                    2: {"i": 2, "type": "TowerModel", "f": {"_name": "Dart", "baseId": "Dart", "shot": {"$ref": 3}}},
+                    3: {"i": 3, "type": "ProjectileModel", "f": {"filters": [], "behaviors": [], where: [{"$ref": 4}]}},
+                    4: {"i": 4, "type": "FilterInvisibleModel", "f": {"isActive": False}}}
+            model = mock.Mock(objs=objs, values={}, root=1)
+            return om.lost_writes(model, {4: {"isActive"}}, {})
+        self.assertEqual(lost("filters"), {})
+        self.assertEqual(lost("behaviors"), {"FilterInvisibleModel.isActive": 1})
+
+    def test_a_form_no_ability_holds_is_never_on_the_map(self):
+        objs = {1: {"i": 1, "type": "GameModel", "f": {"towers": {"$ref": 9}}},
+                2: {"i": 2, "type": "TowerModel", "f": {"_name": "Alch-040", "baseId": "Alch", "morph": {"$ref": 5}}},
+                3: {"i": 3, "type": "TowerModel", "f": {"_name": "FormA", "baseId": "Alch"}},
+                4: {"i": 4, "type": "TowerModel", "f": {"_name": "FormB", "baseId": "Alch"}},
+                5: {"i": 5, "type": "MorphTowerModel", "f": {"secondaryTowerModel": {"$ref": 3}}}}
+        self.assertEqual(om.unplaced(mock.Mock(objs=objs, values={9: {"_container": "array", "items": [2, 3, 4]}}, root=1)), {4})
 
     def test_family_edits_leave_a_hero_copys_entry_to_the_tower_edit(self):
         base = {"towers": {"Q": {"cost": 5}}, "tower_tiers": {"Q": {"tiers": {}}}, "heroes": [{"id": "Q", "cost": 5}]}
@@ -2306,6 +2416,60 @@ class FamilyGuidTests(unittest.TestCase):
         towers, sets = om.family_edits(base, modded, {"m": ("m_Q", "Q")})
         self.assertEqual((towers, sets), ([{"op": "tower", "id": "m_Q", "base": "Q"}], []))
         self.assertEqual(om.diff(base, modded), [])
+
+    def test_a_bloons_new_look_is_a_model_or_a_flat_bloons_layers(self):
+        i = object.__new__(om.Importer)
+        flat = [{"png": "Blue_0.png", "w": 1, "h": 2, "offset": [0, 0, 0]}]
+        i._catalogs = {"bloon_displays/displays": {"Blue": flat, "CeramicDamageState1": flat}, "catalog_guids": {"cr": "CeramicDamageState1.prefab"}, "catalog_prefabs": {}}
+        i._base_bloons = {"Red": ("r", []), "Blue": ("b", []), "Ceramic": ("c", [("cr", 0.5)]), "Moab": ("m", []), "Lead": ("l", [])}
+        i.shown_as = {"tulip": "as:map_editor/TulipFlower", "m": "as:bloons/Moab3D"}.get
+        data = {"bloons": {k: {"model": "Moab3D" if k == "Moab" else None, "display": k, "damage_models": [], "damage_displays": ["cracks"]}
+                           for k in i._base_bloons}}
+        i.show_bloons(data, {"Red": ("tulip", []), "Blue": ("b", []), "Ceramic": ("m", [("tulip", 0.5), ("cr", 0.2)]), "Moab": ("b", []), "Lead": ("gone", [])})
+        b = data["bloons"]
+        self.assertEqual((b["Red"]["model"], b["Ceramic"]["model"], b["Moab"]["model"]), ("as:map_editor/TulipFlower", "Moab3D", None))
+        self.assertEqual(b["Moab"]["display"][0]["png"], "bloon_displays/Blue_0.png")
+        self.assertEqual(b["Ceramic"]["damage_models"], [{"model": "as:map_editor/TulipFlower", "health": 0.5}])
+        self.assertEqual([x["health"] for x in b["Ceramic"]["damage_displays"]], [0.2])
+        self.assertEqual((b["Blue"]["display"], b["Lead"]["model"], b["Lead"]["damage_displays"]), ("Blue", None, ["cracks"]))
+
+    def test_a_co_op_rooms_copy_becomes_the_players_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            i = object.__new__(om.Importer)
+            i.mods, i.last_lost, i._changes_before, i._partly_before = d, {}, {}, {}
+            stamp = {"source": "ABCDEFG.json", "sha256": "a", "data": "b"}
+            for name, folder in (("room", "ROOM"), ("own", "notes.txt")):
+                os.makedirs(os.path.join(d, name))
+                for f in (folder, "mod.json"):
+                    with open(os.path.join(d, name, f), "w") as h:
+                        h.write("{}")
+                report = {"imported": [], "skipped": []}
+                i._emit(name, stamp, name, lambda: ({"content": []}, None), report, {})
+                self.assertEqual((len(report["imported"]), len(report["skipped"])), (1, 0) if name == "room" else (0, 1))
+            self.assertEqual(sorted(os.listdir(os.path.join(d, "room"))), [om.MARKER, "mod.json"])
+            self.assertEqual(sorted(os.listdir(os.path.join(d, "own"))), ["mod.json", "notes.txt"])
+
+    def test_changed_looks_become_edits_of_their_own(self):
+        body, shot, shipped = "a" * 32, "b" * 32, "c" * 32
+        shown = {body: "as:SkyWarden/tiers/SkyWarden050", shot: "as:map_editor/Duck"}.get
+        modded = {"tower_tiers": {"Q": {"tiers": {
+            "100": {"look": body, "display_scale": 2.0, "attacks": [{"display": shot, "display_scale": 0.5}, {"display": shipped}]},
+            "200": {"look": "d" * 32}}}}}  # (a body that isn't exported: the tower keeps its own)
+        sets = om.take_looks(modded, shown, shown, {shipped})
+        self.assertEqual(dict(sets), {
+            "/tower_tiers/Q/visuals": {"100": "as:SkyWarden/tiers/SkyWarden050"},
+            "/tower_tiers/Q/tiers/100/display_scale": 2.0,
+            "/tower_tiers/Q/tiers/100/attacks/0/display_scale": 0.5})
+        looks = {str(i): "as:SkyWarden/tiers/SkyWarden050" for i in range(100, 120)}
+        self.assertEqual([e["op"] for e in om.content_edits([(f"/tower_tiers/{t}/visuals", looks) for t in "QR"])], ["set", "set"])
+        self.assertEqual(modded["tower_tiers"]["Q"]["tiers"],  # only the shipped data's keys are left to compare
+                         {"100": {"attacks": [{"display": "as:map_editor/Duck"}, {"display": shipped}]}, "200": {}})
+
+    def test_shots_past_what_a_match_loads_are_capped(self):
+        tiers = lambda n: {"tower_tiers": {"A": {"tiers": {"000": {"attacks": [{"emission": {"count": n}, "max_count": 9999999}]}}}}}
+        data = tiers(9999999)
+        self.assertEqual((om.cap_shots(tiers(3), data), data), (1, tiers(10_000)))
+        self.assertEqual((om.cap_shots(tiers(3), data), data), (0, tiers(10_000)))
 
 
 if __name__ == "__main__":

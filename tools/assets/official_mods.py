@@ -52,12 +52,25 @@ import tempfile
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:  # (python -I leaves it out: export_bosses, export_powers, mk_mutate)
+    sys.path.insert(0, HERE)
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 # PatchOpKind (Assets.Scripts.Unity.GameEditor.Modding), serialized by name (TolerantEnumConverter).
 # (id(field dict), key) of the numbers a package Set (a later op starts from that Set): their final
 # value doesn't depend on what the field held before (see post_mode_values).
 CONSTANT_WRITES = set()
+# (id(field dict), key) -> [a, b, steps]: what the mods did to a number, final = a x the value before + b, and the exact steps
+# (value -> value); and the ones a written field's own derived values took (refresh). See after_knowledge.
+FOLDS = {}
+DERIVED_WRITES = set()
+
+
+def note_fold(f, key, a, b, step):
+    old = FOLDS.setdefault((id(f), key), [1.0, 0.0, []])
+    old[0], old[1] = old[0] * a, old[1] * a + b
+    old[2].append(step)
+
 
 OP_KINDS = {"Unknown": -1, "Set": 0, "Add": 1, "Remove": 2, "Inc": 3, "Mul": 4, "Transform": 5, "Retype": 6, "Logic": 7}
 EXACT_OPS = {"Set", "Inc", "Mul"}
@@ -66,10 +79,11 @@ EXACT_OPS = {"Set", "Inc", "Mul"}
 # TryApplyOpWithTracking applies none ("This build applies no transform op").
 NOOP_OPS = {"Transform", "Retype", "Logic", "Unknown"}
 # Roots a RustTD6 content `set` may address (renderer/src/mod_content.rs, Edit::Set validate).
-SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "freeplay",
-             "heroes", "power_towers", "power_projectiles"}
-MAX_MANIFEST = 4 * 1024 * 1024  # renderer/src/modding.rs MAX_MANIFEST
+SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "round_set_income", "freeplay",
+             "heroes", "power_towers", "power_projectiles", "power_rules", "boss_rules", "minion_rules", "mk_sim", "geraldo"}
+MAX_MANIFEST = 8 * 1024 * 1024  # renderer/src/modding.rs MAX_MANIFEST
 MARKER = ".btd6_official.json"
+ROOM = "ROOM"  # a copy from a co-op room (coop_mods_popup.rs ROOM_MARK): the player adding the mod makes it theirs
 COMBINED_ID = "mod-manager"  # mods/btd6-mod-manager: the Mod Manager's enabled mods together
 REPORT = ".btd6_official_import.json"
 # ModPolicy's entity identity fields and its type stamp: never patched by a leaf write here.
@@ -297,13 +311,18 @@ class Model:
         # their records (compile leaves them out: build_game_data reads the asset JSON); group id ->
         # (the asset's group, its (bloon, start, end, count) as built).
         self.round_roots, self.round_ids, self.round_groups = {}, set(), {}
+        self.round_labels = {}  # a mod's own round set -> the name its author gave it
         # A RoundSetModel bundle with a sourceId (PatchResolveUtil.ResolveRoot clones the source set under
         # rootId): rootId -> source set name; the clone's records are made by clone_round_set.
         self.round_clones = {}
         # TowerFamilyModel packages: rootId -> {path: value} of the Set ops on the family model itself
         # (displayName), recorded by apply (clone_family makes the tower copies).
         self.family_ops = {}
+        self.family_nodes = set()  # the records clone_family made
         self.family_bases = {}  # rootId -> (the copy's base tower id, the source family id)
+        self.missed = {}  # Type.what -> changes without effect here (note_missed)
+        self.missed_on = []  # (that, the listed model the step was for)
+        self.family_subs = {}  # the copy's base tower id -> {sub tower's scoped name: its own}
 
     def _id(self):
         if self._next is None:
@@ -536,8 +555,13 @@ def stored_fields(dumps):
             lo = max([x for _, x, c in reads[:k] if is_int(x) and not c] or [0])
             hi = min([x for _, x, c in reads[k + 1:] if is_int(x) and not c] or [1 << 30])
             windows.setdefault((lo, hi), []).append((kind, cond))
+        # A field with a known store inside it, past its first byte, is a struct that reads of its own
+        # fill (TargetType: its id, then isActionable at +0x10): not a candidate for a loose read
+        # (RetargetOnContactModel: delay, then targetType with the store at 96 inside it).
+        ends = sorted(o for _, o in own)
+        inside = {n for n, o in own if any(is_int(s) and o < s < min([e for e in ends if e > o] or [o]) for _, s, _ in reads)}
         for (lo, hi), rs in windows.items():
-            cands = [n for n, o in own if lo < o < hi and not n.endswith("Frames")]
+            cands = [n for n, o in own if lo < o < hi and n not in inside and not n.endswith("Frames")]
             if len(cands) == len(rs) and not any(c for _, c in rs) and all(
                     fits(kind, ptypes.get(full, {}).get(n)) for (kind, _), n in zip(rs, cands)):
                 names.update(cands)
@@ -740,7 +764,7 @@ def locate(model, rec, op, engine, setters, where):
             raise Unsupported(f"{where}: segments need the model's types")
         node = engine.navigate(rec, segs, None, where)
         if node is None:
-            raise Unsupported(f"{where}: its trail doesn't resolve on this game data")
+            raise Missed(f"{where}: its trail doesn't resolve on this game data")
         return _leaf(node, path, engine, setters, where)
     parts = path.split(".")
     for p in parts[:-1]:
@@ -763,10 +787,12 @@ def _leaf(node, name, engine, setters, where):
         if field is None:
             if name in (setters or {}).get(node.get("type"), ()):
                 raise Unsupported(f"{where}: writes the property '{name}' (not supported yet)")
-            raise Unsupported(f"{where}: no such field")
+            raise (NoSuchMember if fields else Unsupported)(f"{where}: no such field")
     key, _ = decoded_key(chains, node, field)
     if key is not None and key not in node["f"]:
-        raise Unsupported(f"{where}: no such field")
+        # (Written in the game; the field's name isn't known here, which matters only where the type is read.)
+        raise (Unsupported if engine is None or reads_type(node.get("type") or "", engine.exported) else Missed)(
+            f"{where}: no such field")
     return node, field, key
 
 
@@ -822,7 +848,9 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             model.family_ops.setdefault(bundle.get("rootId"), {})[op["path"]] = op.get("value")
             continue
         if clone is not None and kind == "Set" and op.get("path") == "name":
-            continue  # the clone's label (HGV "troll rounds"): the set stays selectable under its rootId
+            # The clone's label (HGV "troll rounds"): the set stays selectable under its rootId.
+            model.round_labels[bundle.get("rootId")] = op.get("value")
+            continue
         if kind == "Remove":
             # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
             # (ApplyDeferredRemoves). An op whose trail doesn't end in a list element fails.
@@ -849,6 +877,15 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             continue
         try:
             rec, leaf, key = locate(model, model.objs[node], op, engine, setters, where)
+        except NoSuchMember:
+            continue  # (Count on a SingleEmissionModel: nothing in the game either)
+        except Missed:
+            # TryLocateOp fails and the game leaves that one op out (a step for a node the mod's author has
+            # changed since). The player is told: it could also be our own walk that misses.
+            key = f"{ps.get('type') or 'node'}.{op['path'].split('.')[-1]}"
+            note_missed(model, key)
+            model.missed_on.append((key, node))
+            continue
         except Unsupported as e:
             failed.append(str(e))
             continue
@@ -862,6 +899,9 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             continue
         if not decoded_key(chains, rec, leaf)[1] and not _stored(stored, rec, key) and not _through_property(
                 setters, rec, key):
+            if engine is not None and not reads_type(rec.get("type") or "", engine.exported):
+                note_missed(model, f"{rec['type']}.{leaf}")
+                continue
             failed.append(f"{where}: the decoded data doesn't name that field for sure")
             continue
         old = f[key]
@@ -895,6 +935,7 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             if undo is not None:
                 undo.append((f, key, old))
             f[key] = converted
+            note_fold(f, key, 0.0, 0.0, lambda _, to=converted: to)
             refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
             continue
         if not isinstance(old, (int, float)) or (isinstance(old, bool) and kind != "Set"):
@@ -920,13 +961,19 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             if undo is not None:
                 undo.append((f, key, old))
             f[key] = converted
+            if kind == "Inc":
+                note_fold(f, key, 1.0, float(value), lambda v, by=float(value): _convert(v, float(v) + by))
+            elif kind == "Mul":
+                note_fold(f, key, float(value), 0.0, lambda v, by=float(value): _convert(v, float(v) * by))
+            else:
+                note_fold(f, key, 0.0, 0.0, lambda _, to=converted: to)
             refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
         except (ValueError, Unsupported) as e:
             failed.append(f"{where}: {e}")
     return failed
 
 
-def post_mode_values(model, modded):
+def post_mode_values(model, base, modded):
     """A bloon's speed / maxHealth a package Set, for after the game mode's own changes.
     VERIFIED-DECOMP: RuntimeModService.GameLoad applies a run's packages in two phases,
     BeforeGameMods @0x180606eb0 (PackageApply.Run phase 0) and AfterGameMods @0x180606c70 (phase 1);
@@ -934,16 +981,21 @@ def post_mode_values(model, modded):
     entity kind FeedsGameMods (ModifierResolver's kinds, .cctor @0x1806591b0: only Knowledge) or
     it changes knowledge links, and its root is the GameModel. So a Bloon change lands after the
     difficulty's GlobalSpeedModModel (Hard x1.25) and BloonHealthModel: a Set value is final
-    (recording btd6mod_gxe_red_dart: Red Set to speed 1 moves 1/60 a frame on Hard). A Mul / Inc
-    on top of the shipped value isn't marked (HYPOTHESIS: a Mul commutes with the mode's x;
-    an Inc after the mode's x is left as before). RRBTD6_NO_POSTMODE (game.rs) skips it."""
-    bloons = modded.get("bloons") or {}
+    (recording btd6mod_gxe_red_dart: Red Set to speed 1 moves 1/60 a frame on Hard), and an Inc is
+    added to what the mode made (`from`: the value the mode starts at, `add`: the mods' part). A Mul
+    commutes with the mode's x. RRBTD6_NO_POSTMODE (game.rs) skips it."""
+    bloons, shipped = modded.get("bloons") or {}, base.get("bloons") or {}
     for rec in model.objs.values():
         if rec.get("type") != "BloonModel":
             continue
         f = rec["f"]
         out = {k: f[k] for k in ("speed", "maxHealth") if (id(f), k) in CONSTANT_WRITES and k in f}
-        b = bloons.get(f.get("id"))
+        b, was = bloons.get(f.get("id")), shipped.get(f.get("id")) or {}
+        for k, name in (("speed", "speed"), ("maxHealth", "max_health")):
+            a, add, _ = FOLDS.get((id(f), k), (1.0, 0.0, None))
+            if k not in out and add and isinstance(was.get(name), (int, float)):
+                whole = isinstance(was[name], int)
+                out[k + "From"], out[k + "Add"] = [int(round(v)) if whole else _f32(v) for v in (a * was[name], add)]
         if out and isinstance(b, dict):
             b["postMode"] = out
 
@@ -958,6 +1010,14 @@ def post_mode_values(model, modded):
 
 class Unsupported(Exception):
     """A rule uses something the import can't reproduce exactly (the package is left out)."""
+
+
+class NoSuchMember(Unsupported):
+    """The step ends on a node whose type has no such field or property: TryLocateOp fails in the game as well."""
+
+
+class Missed(Unsupported):
+    """A patch op the game finds nothing to write for (it leaves that op out)."""
 
 
 # ModifierResolver.Kinds, in order (KindOf takes the first kind that claims a model): name, the
@@ -1252,7 +1312,9 @@ MODELS = "Assets.Scripts.Models."
 # that window is Count (field_offsets: SliceSize float @72, Count int @76), which name_records
 # guessed as "SliceSize". The real SliceSize (and offsetStart) is what set_count derives: not
 # serialized, recomputed by every write's DerivedFields refresh.
-KEY_ALIASES = {(ARC, "Count"): "SliceSize", (ARC, "SliceSize"): None}
+# IncreaseRangeModModel (Strong Tonic) has one field, so its one value is that.
+KEY_ALIASES = {(ARC, "Count"): "SliceSize", (ARC, "SliceSize"): None,
+               (MODELS + "Towers.Mods.IncreaseRangeModModel", "additionalFrames"): "additionalFrames"}
 # Writable properties PackageApplier.FindPropertyForLeaf finds for a patch leaf that names no field
 # (GetProperty(name, Instance | Public | NonPublic), case-sensitive): (base type, property) -> the
 # field its getter reads and its setter stores. ArcEmissionModel.get_count = `mov eax, [rcx+0x4c]`
@@ -1268,6 +1330,10 @@ def decoded_key(chains, rec, name):
     for (base, member), key in KEY_ALIASES.items():
         if member == name and base in c:
             return key, True
+    # Two classes are called BloonHealthModModel: Models.Gameplay.Mods' (multiplier, addition, targets; the modes) and
+    # Models.Towers.Mods' (percentageHealthReduced alone; Big Bloon Sabotage), whose value is decoded as "multiplier".
+    if name == "percentageHealthReduced" and rec.get("type") == "BloonHealthModModel" and "addition" not in rec["f"]:
+        return "multiplier", True
     return name, False
 
 
@@ -1337,6 +1403,7 @@ def refresh(rec, field, chains, info, undo, stored=None):
             return  # not serialized (rateFrames, Count...): what reads the data derives it the same way
         if undo is not None:
             undo.append((f, k, f[k]))
+            DERIVED_WRITES.add((id(f), k))
         f[k] = v
     decl = _declaring(info, rec.get("type"), field)
     spec = DERIVED.get(decl[len(MODELS):], {}).get(field) if decl and decl.startswith(MODELS) else None
@@ -1431,37 +1498,216 @@ def exported_types():
     return _EXPORTED
 
 
-# Gameplay fields build_game_data.py never reads (tools/assets/mod_read_audit.py over the 41 real
-# mods, 2026-12-17: written by a mod, never looked at while compiling, and the field name is nowhere
-# in build_game_data.py). A write to one compiles to no change, so without this check the mod
-# imported as exact while RustTD6 ignored part of it. Knowledge mod models (*ModModel) are baked
-# at extraction (apply_mk.py), so a mod's change to them never reaches the game data either.
-# Visual-only fields (displays, displayScale) are not listed: docs/dev/research/mods-import.md.
+# Gameplay fields build_game_data.py never reads: our own Mod Editor doesn't offer them. (An imported mod is
+# checked by what the compile really looked at: lost_writes.)
 UNREAD_FIELDS = {
-    ("AbilityModel", "additionalCharges"), ("TowerModel", "ignoreStun"), ("MonkeyBoostModel", "rateScale"),
-    ("DartTimeModel", "bloonSpeed"), ("DartTimeModel", "towerAttackSpeed"), ("ThriveModel", "cashScale"),
-    ("FreezeModel", "percentChanceToFreeze"), ("FreezeModel", "enablePercentChanceToFreeze"),
-    ("UpgradeCostModModel", "amountReduced"), ("StartingShieldModModel", "startingShield"),
+    ("MonkeyBoostModel", "rateScale"), ("DartTimeModel", "bloonSpeed"), ("DartTimeModel", "towerAttackSpeed"),
+    ("ThriveModel", "cashScale"), ("UpgradeCostModModel", "amountReduced"), ("StartingShieldModModel", "startingShield"),
     ("StartingShieldModModel", "shieldPerRound"), ("EmissionArcCountModModel", "additionalCount"),
     ("SimTowerDiscountModModel", "subtraction"), ("ProjectileRangePercentageModModel", "percentIncrease"),
     ("SlowModifierModModel", "slowModifier"),
 }
 
+# Fields the importer keeps in step itself (dependency lists, names), and the round records it compiles on
+# its own (round_set_content): never "lost".
+BOOKKEEPING = {"childDependants", "_name", "name"}
+ROUND_TYPES = {"RoundSetModel", "RoundModel", "BloonGroupModel"}
+# Fields that only change what is seen or heard.
+LOOKS = re.compile(r"display|^scale$|sprite|icon|portrait|effect|sound|assetid|mesh|animation|colou?r|description|locs", re.I)
 
-def unread_writes(model, undo):
-    """'<Type>.<field>' for every logged write that changed an UNREAD_FIELDS field of a node."""
-    if not undo:
-        return []
-    owner = {id(o.get("f")): o for o in model.objs.values() if isinstance(o.get("f"), dict)}
-    out = set()
-    for d, k, old in undo:
-        o = owner.get(id(d))
-        if o is None:
+# TowerModel.ignoreBlockers only draws the range past the map's blockers (InputManager.GetRangeMeshes 58.2
+# @0x1812c2310, DroneSupport); the search for targets reads AttackModel.attackThroughWalls (Attack.InitTargetPathSegments @0x1810d8100).
+LOOKS_ONLY = {"TowerModel.ignoreBlockers"}
+# Fields BTD6 does nothing with. RandomArcEmission.Emit (58.2 @0x180f3b6d0) turns and stretches a vector by startOffset, then
+# passes BaseEmit the eject point as it came.
+IDLE = {"RandomArcEmissionModel.startOffset"}
+
+
+def logged_writes(model, undo):
+    """{node: {top-level field}} for every logged write that changed a value."""
+    owner = {}
+
+    def walk(v, i, top):
+        if isinstance(v, dict):
+            owner[id(v)] = (i, top)
+            for x in v.values():
+                walk(x, i, top)
+        elif isinstance(v, list):
+            owner[id(v)] = (i, top)
+            for x in v:
+                walk(x, i, top)
+    for i, o in model.objs.items():
+        f = o.get("f")
+        if isinstance(f, dict):
+            owner[id(f)] = (i, None)
+            for k, v in f.items():
+                walk(v, i, k)
+    out = {}
+    for d, k, old in undo or ():
+        hit = owner.get(id(d))
+        if hit is None:
             continue
-        short = str(o.get("type", "")).rsplit(".", 1)[-1]
-        if (short, k) in UNREAD_FIELDS and (old is ABSENT or d.get(k, ABSENT) != old):
-            out.add(f"{short}.{k}")
-    return sorted(out)
+        i, top = hit
+        new = d.get(k, ABSENT) if isinstance(d, dict) else ABSENT
+        if old is ABSENT or new != old:
+            out.setdefault(i, set()).add(k if top is None else top)
+    return out
+
+
+def idle_cost(model, i):
+    """The game reads the cost of a tower's upgraded model nowhere but in IncreaseTowerWorthOverRounds (.Process
+    58.2 @0x18105f0a0) and HeroXpInjection (@0x181251c57): what is paid is the UpgradeModel's."""
+    f = model.objs[i]["f"]
+    if not f.get("tier") and f.get("_name") == f.get("baseId"):  # (the shop's price; a transformed Alchemist has none)
+        return False
+    held = _resolve(model, f.get("behaviors")) or {}
+    held = held.get("items", ()) if isinstance(held, dict) else held
+    return not any(model.objs.get(b, {}).get("type") in ("IncreaseTowerWorthOverRoundsModel", "HeroXpInjectionModel")
+                   for b in held if isinstance(b, int))
+
+
+def live_nodes(model):
+    """The nodes the GameModel holds through its fields, childDependants (a list of what to update) apart, and a
+    projectile's own `filters`: a hit (Projectile.FilterBloon 58.2 @0x180fb52b0) and what it can't take
+    (CalcCantTargetCamo @0x180fb0950) ask its behaviours, so a filter only that list holds does nothing."""
+    seen, stack = set(), [i for i, o in model.objs.items() if o.get("type") == "GameModel"]
+    while stack:
+        i = stack.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        shot = str(model.objs[i].get("type", "")).endswith(".ProjectileModel") or model.objs[i].get("type") == "ProjectileModel"
+        for k, v in model.objs[i]["f"].items():
+            todo = [v] if k != "childDependants" and not (shot and k == "filters") else []
+            while todo:
+                v = todo.pop()
+                if isinstance(v, dict):
+                    r = v.get("$ref")
+                    if r in model.objs:
+                        stack.append(r)
+                    elif r is not None:
+                        todo.append(model.values.get(r))
+                    else:
+                        todo += [{"$ref": x} if isinstance(x, int) and not isinstance(x, bool) and x in model.objs else x
+                                 for x in (v["items"] if isinstance(v.get("items"), list) else v.values())]
+                elif isinstance(v, list):
+                    todo += v
+    return seen
+
+
+def unplaced(model):
+    """The nodes only the GameModel's own list of a sub tower (Phoenix, Sentry...) holds, when a tower holds a
+    copy of it: that copy is the one placed (CreateTower.Exhausted 58.2 @0x180fd4f30 passes CreateTowerModel.tower
+    +0x38 to TowerManager.CreateTower, TowerCreateTower.Process @0x1810e22c0 its towerModel); of the callers of
+    GetTowerFromId (@0x1813aab60) and GetTowerWithName (@0x1813aac70) only loading a save asks for a sub tower.
+    So too an entry its tiers don't name (TransformedMonkey, of the Alchemist; MasquedMacaque, of DanDMonke) that no
+    ability holds: MorphTower.Activate (@0x181173be0) turns towers into MorphTowerModel.towerModel +0x40 /
+    secondaryTowerModel +0x48."""
+    top = set(_container_items(model, model.objs[model.root]["f"].get("towers")))
+    towers = [o for o in model.objs.values() if o.get("type") == "TowerModel"]
+    held = {o["f"].get("_name") for o in towers if o["i"] not in top}
+    dead = {o["i"] for o in towers if o["i"] in top and (o["f"].get("_name") in held if o["f"].get("isSubTower") else
+                                                         not str(o["f"].get("_name")).startswith(str(o["f"].get("baseId"))))}
+
+    def reach(roots):
+        seen, stack = set(), list(roots)
+        while stack:
+            k = stack.pop()
+            if k in seen:
+                continue
+            seen.add(k)
+            rec = model.objs.get(k)
+            v = {n: x for n, x in rec["f"].items() if n != "childDependants"} if rec else model.values.get(k)
+            stack += _child_ids(model, v)
+        return seen
+    return reach(dead) - reach(o["i"] for o in towers if o["i"] not in dead and o["i"] in top)
+
+
+def base_footprints(model):
+    """The footprints of upgraded models that say the same as their 0-0-0's, the one RustTD6 takes."""
+    if model._base_foot is None:
+        def foot(o):
+            r = o["f"].get("footprint")
+            return r.get("$ref") if isinstance(r, dict) else None
+
+        def says(i):
+            return {k: v for k, v in model.objs[i]["f"].items() if k != "childDependants"} if i in model.objs else None
+        towers = [o for o in model.objs.values() if o.get("type") == "TowerModel"]
+        base = {o["f"].get("baseId"): foot(o) for o in towers if not o["f"].get("tier")}
+        model._base_foot = {foot(o) for o in towers if o["f"].get("tier") and base.get(o["f"].get("baseId")) is not None
+                            and says(foot(o)) == says(base[o["f"].get("baseId")])}
+    return model._base_foot
+
+
+def base_radius(model, i):
+    """An upgraded model whose radius is its 0-0-0's: the one RustTD6 takes for every tier."""
+    f = model.objs[i]["f"]
+    radii = model._base_radii
+    if f.get("baseId") not in radii:
+        radii.update((o["f"].get("baseId"), o) for o in model.objs.values()
+                     if o.get("type") == "TowerModel" and o["f"].get("_name") == o["f"].get("baseId"))
+    base = radii.get(f.get("baseId"))
+    return base is not None and base["f"].get("radius") == f.get("radius")
+
+
+def lost_writes(model, writes, reads):
+    """{'<Type>.<field>': nodes} for the written fields build_game_data.py never looked at while it compiled
+    the mod (`reads`: node -> the fields it read, "*" for all; build_json): a write to one leaves no
+    difference, so RustTD6 plays the mod without it. A time and its count of frames are one."""
+    model._base_radii, model._base_foot = {}, None
+    out, live, dead = {}, None, None
+    for i, fields in writes.items():
+        short = str(model.objs[i].get("type", "?")).rsplit(".", 1)[-1]
+        seen = reads.get(i, ())
+        if seen == "*" or short in ROUND_TYPES:
+            continue
+        for f in fields:
+            other = f[:-len("Frames")] if f.endswith("Frames") else f + "Frames"
+            if short == "TowerModel" and (f == "cost" and idle_cost(model, i) or f == "radius" and base_radius(model, i)):
+                continue
+            if short.endswith("FootprintModel") and i in base_footprints(model):
+                continue
+            if f"{short}.{f}" in IDLE:
+                continue
+            # Support.CalculateSupportRange (58.2 @0x1810cf670) takes customRadius with isCustomRadius only.
+            if f == "customRadius" and short.endswith("SupportModel") and model.objs[i]["f"].get("isCustomRadius") is False:
+                continue
+            if f not in BOOKKEEPING and f not in seen and other not in seen and isinstance(f, str):
+                live = live_nodes(model) if live is None else live
+                if i not in live:  # (a weapon the mod itself replaced later: only its owner's dependency list holds it)
+                    break
+                dead = unplaced(model) if dead is None else dead
+                if i in dead:
+                    break
+                out[f"{short}.{f}"] = out.get(f"{short}.{f}", 0) + 1
+    return out
+
+
+def lost_note(lost):
+    """What the player reads about a mod that comes in without some of its changes ("" for none)."""
+    def words(s):
+        return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", s).replace("_", " ").strip()
+    play, looks = [], False
+    for key in sorted(lost, key=lambda k: (-lost[k], k)):
+        typ, field = key.split(".", 1)
+        if LOOKS.search(field) or key in LOOKS_ONLY:
+            looks = True
+        else:
+            play.append(f"{words(typ[:-len('Model')] if typ.endswith('Model') else typ)}: {words(field).lower()}")
+    if len(play) > 6:
+        play = play[:6] + [f"{len(play) - 6} more"]
+    if looks:
+        play.append("some looks or sounds")
+    return "Works only partly in RustTD6. Without effect: " + ", ".join(play) + "." if play else ""
+
+
+# What Importer.icon_edits and show_bloons read of a mod's model themselves.
+SHOWN_HERE = ("UpgradeModel.icon", "TowerModel.icon", "BloonModel.display", "DamageStateModel.displayPath")
+
+
+def note_missed(model, key):
+    """One more change (Type.what) that has no effect here (lost_note tells the player)."""
+    model.missed[key] = model.missed.get(key, 0) + 1
 
 
 def reads_type(decoded_type, exported=None):
@@ -2291,10 +2537,13 @@ def _short(full):
 def _alias(engine, full):
     """The decoded type name of a type: its short name, or the full one with underscores when
     another Model type has the same short name."""
+    counts = getattr(engine, "_short_counts", None)
+    if counts is None:
+        counts = engine._short_counts = {}
+        for t in _model_types(engine):
+            counts[_short(t)] = counts.get(_short(t), 0) + 1
     short = _short(full)
-    if sum(1 for t in _model_types(engine) if _short(t) == short) == 1:
-        return short
-    return re.sub(r"[./]", "_", full)
+    return short if counts.get(short) == 1 else re.sub(r"[./]", "_", full)
 
 
 def _model_types(engine):
@@ -2387,9 +2636,9 @@ def build_records(engine, spec, undo, where, top=True):
     model, full = engine.model, spec["type"]
     typ = _alias(engine, full)
     short = _short(full)
-    if not reads_type(typ, engine.exported) and typ not in ROUND_TYPES:
-        raise Unsupported(f"{where}: adds a {short}, which RustTD6's game data doesn't read "
-                          "(build_game_data.py doesn't export it yet)")
+    if not reads_type(typ, engine.exported) and typ not in ROUND_TYPES and short != "ApplyModModel":
+        # (Nothing RustTD6 does reads such a node: it comes in without effect, and the player is told.)
+        note_missed(model, f"{short}.added")
     first, odd = _layout(engine, typ, where)
     info = engine.info.get(typ, {})
     for k in spec["f"]:
@@ -3153,6 +3402,11 @@ class RuleEngine:
             if undo is not None:
                 undo.append((f, t[2], f[t[2]]))
             f[t[2]] = new
+            if self._exactly(e, TOWER_MODEL) and e["f"].get("isGlobalRange") is not True:
+                bounds = POLICY.get((decl, field))
+                note_fold(f, t[2], 0.0, 0.0, (e["i"], lambda v, p=bounds, to=typ: coerce(clamp(_f32(float(v)), None, None, p), to)))
+            else:
+                note_fold(f, t[2], 0.0, 0.0, lambda _, to=new: to)
             refresh(node, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign
 
     # -- guids a mod made ----------------------------------------------------------------------------
@@ -3191,8 +3445,9 @@ class RuleEngine:
         (the towers of that baseId whose name contains it: IsNamedForFamily) by tier tuple
         (GetTierTuple: the first three tiers, else 0-0-0); the parent tuple by
         UpgradeTree.GetParentTiers (each non-zero path one lower, the largest PrecedenceOf, the first
-        on a tie). A tuple held by several towers (variants: GroupByTiers / LowestVariant) isn't
-        ported. None: no parent."""
+        on a tie). VERIFIED-DECOMP: UpgradeTree.GroupByTiers (58.2 @0x180665a10) leaves out sub towers, power
+        towers and Geraldo's items, which so have no parent, and AddVariant (@0x180664520) keeps one tower a
+        tuple: the first, but one named for its family takes the place of one that isn't. None: no parent."""
         if not self._exactly(e, KINDS[0][2]):
             return None
         base = e["f"].get("baseId")
@@ -3202,12 +3457,15 @@ class RuleEngine:
         if fam is None:
             fam = {}
             for t in self.entities(KINDS[0]):
-                name = t["f"].get("_name")
-                if t["f"].get("baseId") == base and isinstance(name, str) and base in name:
-                    fam.setdefault(self._tuple(t), []).append(t)
+                f = t["f"]
+                if f.get("baseId") != base or f.get("isSubTower") or f.get("powerName") is not None or f.get("geraldoItemName") is not None:
+                    continue
+                k, named = self._tuple(t), base in (f.get("_name") or "")
+                if k not in fam or named and base not in (fam[k]["f"].get("_name") or ""):
+                    fam[k] = t
             self._families[base] = fam
         mine = self._tuple(e)
-        if e not in fam.get(mine, []):
+        if fam.get(mine) is not e:
             return None  # not in the family's parent map (TryGetValue fails)
         best, pick = None, None
         for i in range(3):
@@ -3220,11 +3478,7 @@ class RuleEngine:
                     best, pick = prec, tuple(t)
         if pick is None:
             return None
-        for key in (mine, pick):
-            if len(fam.get(key, [])) > 1:
-                raise Unsupported(f"{where}: several {base} towers have the tiers {key} (variants: not supported yet)")
-        got = fam.get(pick)
-        return got[0] if got else None
+        return fam.get(pick)
 
     def _tuple(self, t):
         tiers = self._array(t, "tiers")
@@ -3287,6 +3541,11 @@ class RuleEngine:
         if self._index is None:
             parent, seen = {}, set()
             stack = [e for k in KINDS for e in reversed(self.entities(k))]
+            objs, values, base = self.model.objs, self.model.values, {t for t, c in self.chains.items() if MODEL in c}
+
+            def model_of(x):  # (_is_model of _value, which this walk asks for millions of fields)
+                rec = objs.get(x)
+                return rec if rec is not None and "f" in rec and rec.get("type") in base else None
             while stack:
                 rec = stack.pop()
                 if rec["i"] in seen:
@@ -3297,12 +3556,16 @@ class RuleEngine:
                     parent.setdefault(g, self.model.link_of.get(rec["i"], ""))
                 kids = []
                 for v in rec["f"].values():
-                    v = self._value(v)
-                    if self._is_model(v):
-                        kids.append(v)
-                    elif isinstance(v, dict) and isinstance(v.get("items"), list):
-                        kids += [self.model.objs[x] for x in v["items"] if isinstance(x, int)
-                                 and not isinstance(x, bool) and self._is_model(self.model.objs.get(x))]
+                    if type(v) is not dict:
+                        continue
+                    if "$ref" in v:
+                        kid = model_of(v["$ref"])
+                        if kid is not None:
+                            kids.append(kid)
+                            continue
+                        v = values.get(v["$ref"])
+                    if isinstance(v, dict) and isinstance(v.get("items"), list):
+                        kids += [k for k in (model_of(x) for x in v["items"] if type(x) is int) if k is not None]
                 stack += reversed(kids)
             self._index, self._roots = parent, {}
         return self._index
@@ -3599,9 +3862,9 @@ class RuleEngine:
             if self._is(r, BUFF_INDICATOR):
                 raise Unsupported(f"{where}: removes a BuffIndicatorModel (the game also re-syncs the owner's "
                                   "childDependants, ModelGraph.SyncChildDependants: not ported)")
-            if r["type"] not in ROUND_TYPES and not reads_type(r["type"], self.exported):
-                raise Unsupported(f"{where}: removes a {r['type']}, which RustTD6's game data doesn't read "
-                                  "(build_game_data.py doesn't export it yet)")
+            # (A tower's Knowledge link: mk_mutate.py goes by the tower's list as it is.)
+            if r["type"] not in ROUND_TYPES and r["type"] != "ApplyModModel" and not reads_type(r["type"], self.exported):
+                note_missed(self.model, f"{r['type']}.removed")
         why = self.blocker(owner, field, removed, kept)
         if why:
             return why  # EntityMiss.Skip: the op / rule leaves this list alone
@@ -3761,13 +4024,15 @@ class RuleEngine:
             if b["class"] == "enum" and (not isinstance(f[key], int) or isinstance(f[key], bool)):
                 raise Unsupported(f"{where}: the decoded enum '{field}' isn't a whole number")
         else:
-            v, i = b["base"], 0
-            while i < len(ordered):  # ResolveNodeValue: each author-rank group folds the last result
-                j = i
-                while j < len(ordered) and ordered[j][4] == ordered[i][4]:
-                    j += 1
-                v = fold(v, ordered[i:j])
-                i = j
+            def resolve(v, i=0):
+                while i < len(ordered):  # ResolveNodeValue: each author-rank group folds the last result
+                    j = i
+                    while j < len(ordered) and ordered[j][4] == ordered[i][4]:
+                        j += 1
+                    v = fold(v, ordered[i:j])
+                    i = j
+                return v
+            v = resolve(b["base"])
             if any(o[0] == "Set" for o in ordered):
                 CONSTANT_WRITES.add((id(f), key))
             rule = ordered[-1][3]  # the deciding rule's clamps
@@ -3777,6 +4042,14 @@ class RuleEngine:
         if undo is not None:
             undo.append((f, key, f[key]))
         f[key] = new
+        if b["class"] in ("bool", "string", "asset", "enum") or any(o[0] == "Set" for o in ordered):
+            note_fold(f, key, 0.0, 0.0, lambda _, to=new: to)
+        else:
+            by = 1.0
+            for o in ordered:
+                by *= o[1] if o[0] == "Mul" else 1.0
+            note_fold(f, key, by, resolve(0.0), lambda v, lo=rule.get("clampMin"), hi=rule.get("clampMax"), p=POLICY.get((decl, field)), to=typ:
+                      coerce(clamp(resolve(_f32(float(v))), lo, hi, p), to))
         refresh(e, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign / WriteSet's refresh
 
 
@@ -4130,22 +4403,32 @@ def is_hero_source(model, tower_id):
 
 def clone_family(model, root_id, source_id, undo, where):
     """TowerFamilySources.Build on the decoded model: deep copies of the TowerModels of base family
-    `source_id` (its base tower and the "<source>-xyz" tiers, no paragon) and of the UpgradeModels
-    they name, strings equal to an old id renamed to root_id + "_" + id (Rescope + RewriteStrings:
+    `source_id` (TowerFamilyModel.ExtractFrom, 58.2 @0x1813cdbc0: every tower with that baseId, the
+    Paragon included, then the GameModel's sub towers with the name of one nested in them) and of the
+    UpgradeModels their upgrades and paragonUpgrade name, strings equal to an old id renamed to root_id + "_" + id (Rescope + RewriteStrings:
     baseId, _name, an upgrade path's upgrade name, applied upgrade names), every guid / link masked,
     appended to the GameModel's towers / upgrades. Returns [(base record id, copy record id)] for the
     nodes that have a guid. Undo-logged."""
     if not source_id:
         raise Unsupported(f"{where}: the tower family {root_id} names no source family")
     root = model.objs[model.root]
-    order = {i: n for n, i in enumerate(_container_items(model, root["f"].get("towers")))}
-    sep = " " if is_hero_source(model, source_id) else "-"  # a hero's levels are "<id> 2" .. "<id> 20"
-    bases = sorted((r for r in model.objs.values() if r["type"] == "TowerModel" and r["f"].get("baseId") == source_id
-                    and not r["f"].get("isParagon") and isinstance(r["f"].get("_name"), str)
-                    and (r["f"]["_name"] == source_id or r["f"]["_name"].startswith(source_id + sep))),
-                   key=lambda r: (order.get(r["i"], 10 ** 9), r["i"]))
+    towers = [model.objs[i] for i in _container_items(model, root["f"].get("towers")) if i in model.objs]
+    towers = [r for r in towers if r["type"] == "TowerModel" and isinstance(r["f"].get("_name"), str)]
+    bases = [r for r in towers if r["f"].get("baseId") == source_id]
     if not bases:
         raise Unsupported(f"{where}: no tower family {source_id} in this game data")
+    subs, seen, stack = set(), set(), [r["i"] for r in bases]
+    while stack:  # GetDescendants<TowerModel>: nested sub towers
+        k = stack.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        rec = model.objs.get(k)
+        if rec is not None and rec["type"] == "TowerModel" and rec["f"].get("isSubTower") and rec["f"].get("_name"):
+            subs.add(rec["f"]["_name"])
+        stack += _child_ids(model, rec["f"] if rec is not None else model.values.get(k))
+    own = {r["i"] for r in bases}
+    bases += [r for r in towers if r["f"].get("isSubTower") and r["f"]["_name"] in subs and r["i"] not in own]
     ids = [r["f"]["_name"] for r in bases]
     mask = derive_mask(root_key({"rootType": "TowerFamilyModel", "rootId": root_id}))
     seen, stack, names = set(), [r["i"] for r in bases], []
@@ -4197,8 +4480,11 @@ def clone_family(model, root_id, source_id, undo, where):
         return [dup(i) if isinstance(i, int) and not isinstance(i, bool) and (i in model.objs or i in model.values) else i
                 for i in items]
     copies = [dup(r["i"]) for r in bases]
+    model.family_nodes.update(memo.values())
     model.family_bases[root_id] = (ren[source_id], source_id)
+    model.family_subs[ren[source_id]] = {ren[x]: x for x in subs if x in ren}
     ups = [dup(r["i"]) for r in upgrades]
+    model.family_nodes.update(memo.values())
     pairs = []
     for old, new in memo.items():
         g = model.guid_of.get(old) if old in model.objs else None
@@ -4277,6 +4563,19 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
     engine = RuleEngine(model, chains or {}, info or {}, setters, getters, stored)
     engine.flags = flags or {}
     engine.enums = enums or set()
+    mine = undo if undo is not None else []
+    # VERIFIED-DECOMP: GameLoad.BeforeGameMods (58.2 @0x180606eb0) builds every mod's tower families and adds them to the match's model
+    # (PackageApply.BuildTowerFamilies, GameModel.AddTowerFamilies) before any package's changes: a copy starts as the shipped tower.
+    # Recording btd6mod_wsh_tewbre_farm: a Dart Monkey copy of a mod that gives Dart Monkeys 8 pierce more has 2 + its own 48.
+    families = {}
+    for whole in pkgs:
+        for root_id, source in family_roots(whole).items():
+            if root_id in families:
+                continue
+            try:
+                families[root_id] = clone_family(model, root_id, source, mine, f"tower family {root_id}")
+            except Unsupported as e:
+                return [str(e)]
     off, skips = set(), set()
     if len(pkgs) >= 2:
         try:
@@ -4285,7 +4584,6 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
             return [str(e)]
         skips = patch_skips(pkgs, model, engine, setters)
     removes = []
-    mine = undo if undo is not None else []
     for whole in pkgs:
         roots = family_roots(whole)
         parts = [(whole, None)] if not roots else (
@@ -4295,14 +4593,8 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
         for pkg, family in parts:
             protected, local = set(), None
             if family is not None:
-                try:
-                    pairs = clone_family(model, family, roots[family], mine, f"tower family {family}")
-                except Unsupported as e:
-                    return [str(e)]
-                engine._ents.clear()  # the copies are new entities
-                engine._families.clear()
                 engine.invalidate_index()
-                local = enter_scope(model, pairs)
+                local = enter_scope(model, families[family])
             try:
                 failed = apply_structural(pkg, engine, undo)
                 if not failed:  # (a family's Removes run inside its scope)
@@ -4954,6 +5246,8 @@ RUSTTD6_ROUND_SETS = {"DefaultRoundSet": ("rounds",), **{n: ("round_sets", n) fo
     "AlternateRoundSet", "MasteryModeRoundSet", "EnduranceRoundSet", "AcceleratedRoundSet",
     "RogueRoundSet", "RogueBloonierSet", "RogueDenseSet", "RogueImmuneSet", "RogueLeadSet", "RoguePinkSet", "RoguePurpleSet")}}
 
+BLANK_ROUND_SET = "blank"  # RoundSetSources' source of a set made from nothing (Importer.round_set_data)
+
 
 def round_set_guid(name):
     import uuid
@@ -5100,8 +5394,6 @@ def round_group(model, gid, scale, where, bloons=None):
 def round_set_content(model, name, scale, where, bloons=None):
     """The round set's rounds as RustTD6's game data holds them (lists of groups)."""
     rec = model.objs[model.round_roots[name]]
-    if rec["f"].get("linkedIncomeSet") != model.round_groups.get(("income", name)):
-        raise Unsupported(f"{where}: changes the round set's income set (RustTD6 doesn't read it)")
     rounds = _resolve(model, rec["f"].get("rounds")) if rec["f"].get("rounds") is not None else None
     if rounds is None:
         raise Unsupported(f"{where}: a round set with no rounds list")
@@ -5112,7 +5404,9 @@ def round_set_content(model, name, scale, where, bloons=None):
             raise Unsupported(f"{where}: a round that isn't a RoundModel")
         groups = _resolve(model, r["f"].get("groups")) if r["f"].get("groups") is not None else None
         if groups is None:
-            raise Unsupported(f"{where}: a round with no groups list (not supported yet)")
+            # (An added RoundModel that never got its groups list: nothing to send, and the player is told.)
+            note_missed(model, "RoundModel.a round without bloons")
+            groups = []
         items = groups["items"] if isinstance(groups, dict) else groups
         if any(model.objs.get(g) is None or model.objs[g]["type"] != "BloonGroupModel" for g in items):
             raise Unsupported(f"{where}: a round group that isn't a BloonGroupModel")
@@ -5120,9 +5414,15 @@ def round_set_content(model, name, scale, where, bloons=None):
     return out
 
 
+ADDED_FIELDS = ("base_cost", "postMode")  # (the shipped data has neither; mod_content.rs Edit::Set makes them)
+
+
 def diff(base, new, path=""):
     """JSON-pointer (path, value) edits turning `base` into `new`, at the deepest level where both
-    are objects with the same keys (lists are compared whole unless the same length)."""
+    are objects with the same keys (lists are compared whole unless the same length). ADDED_FIELDS are written alone."""
+    added = [k for k in ADDED_FIELDS if isinstance(base, dict) and isinstance(new, dict) and k in new and k not in base]
+    if added:
+        return (diff(base, {k: v for k, v in new.items() if k not in added}, path) + [(f"{path}/{k}", new[k]) for k in added])
     if isinstance(base, dict) and isinstance(new, dict) and base.keys() == new.keys():
         out = []
         for k in base:
@@ -5166,20 +5466,93 @@ def manifest_text(value, limit, fallback):
     return text or fallback
 
 
-def manifest_for(pkg, sets, towers=()):
+def manifest_for(pkg, sets, towers=(), lost=""):
     m = pkg.get("manifest") or {}
     name = manifest_text(m.get("name"), 60, "BTD6 mod")
     note = "Made with BTD6's Mod Editor; imported by RustTD6."
+    if lost:  # (first: the player must see it wherever the description is cut)
+        note = f"{lost[:480]} {note}"
     desc = manifest_text(m.get("description"), 1024 - len(note) - 1, "")
     return {"api_version": 1, "id": slug(m.get("id") or name), "name": name,
-            "version": manifest_text(m.get("version"), 32, "1"), "description": desc + " " + note if desc else note,
+            "version": manifest_text(m.get("version"), 32, "1"),
+            "description": (f"{note} {desc}" if lost else f"{desc} {note}") if desc else note,
             "author": "BTD6 Mod Editor", "content": list(towers) + content_edits(sets)}
 
 
-def family_edits(base, modded, clones):
+def rename_strings(v, ren):
+    if isinstance(v, str):
+        return ren.get(v, v)
+    if isinstance(v, dict):
+        return {k: rename_strings(x, ren) for k, x in v.items()}
+    return [rename_strings(x, ren) for x in v] if isinstance(v, list) else v
+
+
+# The folders of models/ whose models can stand in for another; a name in two is taken from the later one.
+# (renderer/src/mod_assets.rs borrow_models has the same list for shots.)
+MODEL_GROUPS = ("props", "pets", "air", "bosses", "bloons", "subtowers", "extra", "map_editor", "projectiles")
+
+
+def model_folders(root):
+    """Exported 3D model name -> its folder under local_extracted/models, for a mod that shows one
+    thing as another ("as:<folder>", renderer/src/mod_assets.rs): towers' tiers, props, extras, bloons."""
+    out = {}
+    models = os.path.join(root, "models")
+    groups = list(MODEL_GROUPS)
+    groups += sorted(f"{t}/tiers" for t in (os.listdir(models) if os.path.isdir(models) else ()) if os.path.isdir(os.path.join(models, t, "tiers")))
+    for g in groups:
+        d = os.path.join(models, *g.split("/"))
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+            # (A shot can be a flat picture: renderer/src/anim.rs flat_model.)
+            if any(os.path.isfile(os.path.join(d, n, f)) for f in ("meta.json",) + (("layers.json", "sprite.json") if g == "projectiles" else ())):
+                out[n] = f"{g}/{n}"
+    # The game's empty prefabs: nothing to see (anim.rs).
+    out.update({n: "projectiles/Empty" for n in ("Empty", "EmptyPrefab", "#EmptyAsset")})
+    return out
+
+
+def take_looks(modded, shown, shot, known=frozenset(), missed=lambda key: None):
+    """Takes the display-only keys build_game_data.py writes for a mod (a tier's "look", "display_scale") out of
+    `modded`, so the ordinary diff sees the shipped keys: [(path, value)] edits. `shown(guid)` names what a
+    display GUID is drawn with (None: nothing exported). A shot's display that isn't one of the exported
+    projectiles (nor in `known`, the shipped data's) is named the same way in place. `missed(Type.field)`: one
+    that can't be shown."""
+    sets = []
+
+    def walk(o, path):
+        if isinstance(o, dict):
+            if "display_scale" in o:
+                sets.append((path + "/display_scale", o.pop("display_scale")))
+            o.pop("look", None)
+            d = o.get("display")
+            if isinstance(d, str) and len(d) == 32 and d not in known:
+                if s := shot(d):
+                    o["display"] = s
+                else:
+                    missed("ProjectileModel.display")
+            for k, v in o.items():
+                walk(v, f"{path}/{str(k).replace('~', '~0').replace('/', '~1')}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                walk(v, f"{path}/{i}")
+    for tid, tt in (modded.get("tower_tiers") or {}).items():
+        # (A Paragon's body is its display degree's: ParagonTower.UpdateDegree.)
+        visuals = {k: shown(t["look"]) for k, t in (tt.get("tiers") or {}).items() if isinstance(t, dict) and t.get("look")}
+        visuals = {k: name for k, name in visuals.items() if name}
+        if visuals:
+            sets.append((f"/tower_tiers/{tid}/visuals", visuals))
+        for k, t in (tt.get("tiers") or {}).items():
+            if isinstance(t, dict) and t.get("look") and k not in visuals:
+                missed("TowerModel.display")
+    for root in ("tower_tiers", "towers"):
+        walk(modded.get(root), "/" + root)
+    return sets
+
+
+def family_edits(base, modded, clones, subs=None):
     """([`tower` edits], [(path, value) Sets]) for the family copies in `modded` (rootId -> (copy id,
     source id)); the copies are taken out of `modded` so the ordinary diff sees the same keys as
-    `base`. Each Set is the copy's difference from its source tower / tiers."""
+    `base`. Each Set is the copy's difference from its source tower / tiers. `subs` (model.family_subs):
+    a copy's sub towers keep their own names here, which RustTD6's rules for them go by."""
     towers, sets = [], []
     for copy, source in clones.values():
         towers.append({"op": "tower", "id": copy, "base": source})
@@ -5188,6 +5561,8 @@ def family_edits(base, modded, clones):
         for group in ("towers", "tower_tiers"):
             new = modded[group].pop(copy, None)
             if new is not None:
+                if (subs or {}).get(copy):
+                    new = rename_strings(new, subs[copy])
                 sets += diff(base[group][source], new, f"/{group}/{copy}")
     return towers, sets
 
@@ -5199,7 +5574,8 @@ def content_edits(sets):
     out, seen = [], []
     for p, v in sets:
         whole = json.dumps(v)
-        if isinstance(v, (dict, list)) and len(whole) > 200:
+        # (A tower's looks are merged into it, and the shipped data has none: nothing to copy onto.)
+        if isinstance(v, (dict, list)) and len(whole) > 200 and not p.endswith("/visuals"):
             best = None
             for sp, sv in seen[-64:]:
                 if type(sv) is type(v) and (sv.keys() == v.keys() if isinstance(v, dict) else len(sv) == len(v)):
@@ -5213,6 +5589,23 @@ def content_edits(sets):
                 out += [{"op": "set", "path": dp, "value": dv} for dp, dv in best[2]]
                 continue
         out.append({"op": "set", "path": p, "value": v})
+    return out
+
+
+def shared_runs(plain, edits):
+    """`edits` with every run of them that `plain` holds too written as [first, count] of it (modding.rs
+    KnowledgeEdit::Same): the two lists of a mod are mostly the same."""
+    at, out = {}, []
+    for i, e in enumerate(plain):
+        at.setdefault(json.dumps(e, sort_keys=True), i)
+    for e in edits:
+        i = at.get(json.dumps(e, sort_keys=True))
+        if i is None:
+            out.append(e)
+        elif out and isinstance(out[-1], list) and sum(out[-1]) == i:
+            out[-1][1] += 1
+        else:
+            out.append([i, 1])
     return out
 
 
@@ -5232,14 +5625,24 @@ def pointer(obj, path):
     return obj
 
 
-def build_json(root, decoded, name):
-    """build_game_data.py on a decoded set -> the compiled game data (dict)."""
+def build_json(root, decoded, name, reads=None):
+    """build_game_data.py on a decoded set -> the compiled game data (dict). `reads`, {node: ()}: filled with the
+    fields of those nodes it looked at (mod_read_audit.py build runs it with them tracked)."""
     with open(os.path.join(root, "game_model", "sim_model.bytes"), "rb") as f:
         f.seek(-4, os.SEEK_END)
         root_idx = struct.unpack("<i", f.read(4))[0]
     env = dict(os.environ, RRBTD6_DECODED=decoded, RRBTD6_GAME_JSON=name)
-    subprocess.run([sys.executable, "-I", os.path.join(HERE, "build_game_data.py"), root, "tutorial", str(root_idx)],
+    script = [os.path.join(HERE, "build_game_data.py")]
+    track = os.path.join(decoded, "reads.json")
+    if reads:
+        with open(track, "w", encoding="utf-8") as f:
+            json.dump(list(reads), f)
+        script = [os.path.join(HERE, "mod_read_audit.py"), "build", track]
+    subprocess.run([sys.executable, "-I", *script, root, "tutorial", str(root_idx)],
                    check=True, env=env, stdout=subprocess.DEVNULL)
+    if reads:
+        with open(track, encoding="utf-8") as f:
+            reads.update((int(i), v) for i, v in json.load(f).items())
     path = os.path.join(root, "game", name)
     try:
         with open(path, encoding="utf-8") as f:
@@ -5269,7 +5672,7 @@ def data_key(root):
     for p in ("decoded/named/objects.jsonl", "decoded/values.json", "game_model/sim_guids.bytes"):
         st = os.stat(decoded_path(os.path.join(root, p)) if p.startswith("decoded/") else os.path.join(root, p))
         h.update(f"{p}:{st.st_size}:{int(st.st_mtime)};".encode())
-    for script in (os.path.abspath(__file__), os.path.join(HERE, "build_game_data.py")):
+    for script in (os.path.abspath(__file__), os.path.join(HERE, "build_game_data.py"), os.path.join(HERE, "mk_mutate.py")):
         with open(script, "rb") as f:
             h.update(f.read())
     return h.hexdigest()[:24]
@@ -5337,13 +5740,242 @@ def replace_import_file(path, data):
             os.remove(tmp)
 
 
+# What mk_mutate.py takes the Knowledge from (a tower's own `mods` list says which items it gets).
+KNOWLEDGE_TYPES = ("ModModel", "ApplyModModel", "KnowledgeModel")
+
+
+def unmodded_prices(base, data, clones, slopes):
+    """`base_cost` beside each price the mods changed: the part of it a difficulty raises (renderer game.rs P-MODPRICE). The mods' changes
+    come after the difficulty's, so that is `slopes` (tower or upgrade name -> what the mods multiplied its price by, 0 for a Set one)
+    x the shipped price; 0 for the towers the mods added (`clones`: their ids), which the difficulty finds no shipped price of."""
+    def mark(new, old, name):
+        if not isinstance(new, dict) or not isinstance(new.get("cost"), (int, float)):
+            return
+        if not isinstance(old, dict):
+            new["base_cost"] = 0.0
+        elif new["cost"] != old.get("cost"):
+            new["base_cost"] = float(slopes.get(name, 0.0) * (old.get("cost") or 0))
+    for tid, t in (data.get("towers") or {}).items():
+        mark(t, None if tid in clones else (base.get("towers") or {}).get(tid), tid)
+    for tid, tt in (data.get("tower_tiers") or {}).items():
+        old = {} if tid in clones else (base.get("tower_tiers") or {}).get(tid) or {}
+        ups = {(u["path"], u["tier"]): u for u in old.get("upgrades") or []}
+        for u in tt.get("upgrades") or []:
+            mark(u, ups.get((u["path"], u["tier"])), u.get("name"))
+        if tt.get("paragon"):
+            mark(tt["paragon"], old.get("paragon"), tt["paragon"].get("name"))
+
+
+MAX_SHOTS = 10_000  # (mod_content.rs MAX_SHOTS)
+
+
+def cap_shots(base, data):
+    """Takes a mod's tower `count`s past what a match loads (9,999,999 darts a throw, which BTD6 doesn't survive either) down to
+    that, instead of leaving the whole mod out: how many."""
+    def most(v):
+        if isinstance(v, dict):
+            return max([v["count"] if k == "count" and isinstance(x, (int, float)) else most(x) for k, x in v.items()], default=0)
+        return max(map(most, v), default=0) if isinstance(v, list) else 0
+
+    def walk(v):
+        n = 0
+        if isinstance(v, dict):
+            if isinstance(v.get("count"), (int, float)) and v["count"] > limit:
+                v["count"], n = limit, 1
+            return n + sum(map(walk, v.values()))
+        return sum(map(walk, v)) if isinstance(v, list) else 0
+    limit = MAX_SHOTS
+    if most(data.get("tower_tiers")) <= limit:
+        return 0
+    limit = max(limit, most(base.get("tower_tiers")))
+    return walk(data["tower_tiers"])
+
+
+# VERIFIED-DECOMP: these models keep the mutator they put on a bloon or tower, and Clone builds it from the cloned model's own fields and hands
+# the same one to the clone (KnockbackModel.Clone 58.2 @0x18153ea40, get_mutator @0x18153ef80: only built when missing; the others the same
+# way, ActivateSlowZoneOnAbilityModel and GenerateArmourActionModel in their constructors). A match's model is a clone before the mods'
+# changes reach it, so a mod's new value of a field the mutator holds does nothing on a shipped node or a copied tower's; on a node the
+# mod added there is no mutator yet and it counts. Recording btd6mod_ryg_elemental rt 129: a Dart 5-0-1 whose knockback a mod gives
+# 0.5 on MOABs doesn't slow one.
+KEPT_BY_MUTATOR = {t.split(".")[-1]: frozenset(f) for t, f in {
+    "Bloons.Behaviors.WindlashBehaviorModel": ("speedMultiplier", "distanceMin", "distanceMax"),
+    "Bloons.Behaviors.Actions.GenerateArmourActionModel": ("speedMultiplier",),
+    "Towers.Projectiles.Behaviors.AddTagToBloonModel": ("bloonTag", "mutationId", "isUnique"),
+    "Towers.Projectiles.Behaviors.IncreaseBloonWorthModel": ("mutatorId", "cash", "cashMultiplier", "bloonPropertiesToRemove"),
+    "Towers.Projectiles.Behaviors.IncreaseBloonWorthWithTierModel": ("mutatorId", "cashPerTier"),
+    "Towers.Projectiles.Behaviors.KnockbackModel": ("moabMultiplier", "heavyMultiplier", "lightMultiplier", "mutationId"),
+    "Towers.Projectiles.Behaviors.RemoveBloonTypeModifierModel": ("mutationId", "bloonPropertiesToRemove"),
+    "Towers.Projectiles.Behaviors.RemoveDamageTypeModifierModel": ("mutationId", "bloonPropertiesToRemove"),
+    "Towers.Behaviors.SlowBloonsZoneModel": ("mutationId", "isUnique", "speedScale", "speedChange"),
+    "Towers.Behaviors.WindyZoneModel": ("speedMultiplier", "distanceMin", "distanceMax", "distanceScaleForTags", "distanceScaleForTagsTags",
+                                        "overlayType"),
+    "Towers.Behaviors.Abilities.Behaviors.ActivateSlowZoneOnAbilityModel": ("mutationId", "isUnique", "speedScale", "speedChange"),
+    "Towers.Behaviors.Abilities.Behaviors.CallToArmsModel": ("mutatorId", "multiplier"),
+    "Towers.Behaviors.Abilities.Behaviors.GroundZeroBombBuffModel": ("damageIncrease",),
+}.items()}
+
+
+def keep_mutators(model, undo):
+    """Puts the shipped values back in the KEPT_BY_MUTATOR fields the mods wrote."""
+    at = {id(o["f"]): i for i, o in model.objs.items() if o.get("type") in KEPT_BY_MUTATOR}
+    added = {k for table, k, _ in undo if table is model.objs} - model.family_nodes
+    first = {}
+    for f, k, old in undo:
+        i = at.get(id(f))
+        if i is not None and i not in added and k in KEPT_BY_MUTATOR[model.objs[i]["type"]]:
+            first.setdefault((id(f), k), (f, k, old))
+    for f, k, old in first.values():
+        undo.append((f, k, f[k]))
+        f[k] = old
+        FOLDS.pop((id(f), k), None)
+
+
+def before_mods(model, m, undo):
+    """Takes the mods' numbers out of `m` (a copy of `model` with them) again, for mk_mutate.mutate: the match's Knowledge changes
+    the shipped values (after_knowledge). Their added and removed nodes stay. Returns [(node, field)] of them."""
+    at = {id(o["f"]): i for i, o in model.objs.items() if isinstance(o.get("f"), dict)}
+    made = {k for table, k, _ in undo if table is model.objs}
+    out, seen = [], set()
+    for f, k, old in undo:
+        i = at.get(id(f))
+        if i is None or (i, k) in seen or i in made - model.family_nodes or old is ABSENT or isinstance(old, (dict, list)) \
+                or str(model.objs[i].get("type", "")).endswith(KNOWLEDGE_TYPES):  # (the Knowledge itself: BeforeGameMods)
+            continue
+        seen.add((i, k))
+        if i in m.objs and k in m.objs[i]["f"]:
+            m.objs[i]["f"][k] = old
+            out.append((i, k))
+    return out
+
+
+def after_knowledge(model, m, undo, writes, chains, info, stored):
+    """The mods' numbers (`writes`: before_mods) on what the Knowledge made of `m`. VERIFIED-DECOMP: the match's
+    GameModel.CreateModded puts mode, difficulty and Knowledge on the model, and GameLoad.AfterGameMods (58.2 @0x180606c70, from
+    LoadGameEnumerator @0x180841fd0 case 9 after its CreateModded call) runs the packages on that. So a Set value is final and an Inc
+    is added to the Knowledge's value (recording btd6mod_vpu_knowledge rt 33); a node a mod added has none of it. (Not covered: a
+    rule doesn't reach the nodes a Knowledge item adds.)"""
+    def copies(i, seen):
+        if i not in seen:
+            seen.add(i)
+            for c in m.copies.get(i, ()):
+                copies(c, seen)
+        return seen
+    later = []
+    for i, k in writes:
+        f = model.objs[i]["f"]
+        fold = FOLDS.get((id(f), k))
+        if fold is None and (id(f), k) in DERIVED_WRITES:
+            continue  # (the refresh of what it comes from)
+        for c in sorted(copies(i, set())):
+            rec = m.objs.get(c)
+            if rec is None:
+                continue
+            if fold is None:
+                rec["f"][k] = f[k]
+                continue
+            v = rec["f"].get(k)
+            for step in fold[2]:
+                if isinstance(step, tuple):  # range.fromTower: that tower's range as it is in the end
+                    later.append((rec, k, fold[2], step))
+                    break
+                v = step(v)
+            else:
+                rec["f"][k] = v
+                refresh(rec, k, chains, info, None, stored)
+    for rec, k, steps, (tower, of) in later:
+        v = of(m.objs[tower]["f"].get("range"))
+        for step in steps[[isinstance(s, tuple) for s in steps].index(True) + 1:]:
+            v = of(m.objs[step[0]]["f"].get("range")) if isinstance(step, tuple) else step(v)
+        rec["f"][k] = v
+        refresh(rec, k, chains, info, None, stored)
+    for i in {k for table, k, _ in undo if table is model.objs} - model.family_nodes:
+        if i in model.objs:
+            for c in copies(i, set()):
+                for k, v in model.objs[i]["f"].items():
+                    if c in m.objs and not isinstance(v, (dict, list)):
+                        m.objs[c]["f"][k] = v
+
+
+def knowledge_kin(m, writes):
+    """Every node of the types of the written models that Knowledge mutators hold (Cold Front's FreezeModel): what
+    build_game_data.py reads of those says what it reads of these (knowledge_reads)."""
+    todo = [{k: v for k, v in o["f"].items() if k != "childDependants"} for o in m.objs.values()
+            if str(o.get("type", "")).endswith("ModModel")]
+    seen = set()
+    while todo:
+        for i in _child_ids(m, todo.pop()):
+            if i in seen:
+                continue
+            seen.add(i)
+            o = m.objs.get(i)
+            if o is None:
+                todo.append(m.values.get(i))
+            elif not str(o.get("type", "")).endswith(KNOWLEDGE_TYPES):
+                todo.append({k: v for k, v in o["f"].items() if k not in ("childDependants", "mods")})
+    types = {m.objs[i]["type"] for i in seen if i in writes and i in m.objs and not m.objs[i]["type"].endswith(KNOWLEDGE_TYPES)}
+    return [i for i, o in m.objs.items() if o.get("type") in types]
+
+
+def knowledge_reads(m, reads, used):
+    """Pre-Game Prep's spikes, Tiny Tornadoes' wind and the like: models an applied item holds in a field mk_mutate.py
+    looked at (`used`: node -> fields), which build_game_data.py reads in the Knowledge build only. They count as read
+    where it reads the same field of that type elsewhere."""
+    of_type = {}
+    for i, fields in reads.items():
+        if i in m.objs:
+            t = of_type.setdefault(m.objs[i].get("type"), set())
+            t.update(("*",) if fields == "*" else fields)
+    held = ("childDependants", "mods")
+    todo, seen = [{k: v for k, v in m.objs[i]["f"].items() if k in fields and k not in held} for i, fields in used.items()], set()
+    game = next((o for o in m.objs.values() if o.get("type") == "GameModel"), {"f": {}})
+    todo += [{k: v for k, v in x.items() if k not in held} for x in game["f"].get("mkSim") or ()]
+    while todo:
+        for i in _child_ids(m, todo.pop()):
+            if i in seen:
+                continue
+            seen.add(i)
+            o = m.objs.get(i)
+            if o is None:
+                todo.append(m.values.get(i))
+                continue
+            if str(o.get("type", "")).endswith(KNOWLEDGE_TYPES):
+                continue
+            t = of_type.get(o.get("type"), ())
+            reads[i] = "*" if "*" in t or reads.get(i) == "*" else tuple(set(reads.get(i, ())) | set(t))
+            todo.append({k: v for k, v in o["f"].items() if k not in held})
+
+
+class SeenFields(dict):
+    """A node's fields that remember which were looked at."""
+
+    def __init__(self, fields):
+        super().__init__(fields)
+        self.seen = set()
+
+    def __getitem__(self, k):
+        self.seen.add(k)
+        return super().__getitem__(k)
+
+    def get(self, k, default=None):
+        self.seen.add(k)
+        return super().get(k, default)
+
+    def items(self):
+        self.seen.update(self)
+        return super().items()
+
+
 class Importer:
     def __init__(self, root, mods_dir, build=build_json, profile=None):
         """profile: the BTD6 Profile.Save whose Mod Manager order makes the combined mod (None: none)."""
         self.root, self.mods, self.build, self.profile = root, mods_dir, build, profile
         self._model = self._base = None
+        self._base_rules = None  # rules() of the shipped model
+        self._base_mk = None  # compiled with the player's Monkey Knowledge
         self.last_changes = None  # the last conversion's [path, before, after] (report "changes")
         self._changes_before = {}  # (source, sha256, data) -> the last report's changes
+        self._partly_before = {}   # ... and what it left out
+        self.last_lost = {}        # lost_writes() of the last convert_many
 
     def model(self):
         if self._model is None:
@@ -5383,12 +6015,27 @@ class Importer:
                 self._round_sets = json.load(f)
         return self._round_sets
 
+    def round_set_data(self, name):
+        """The shipped set `name`, or "blank": RoundSetSources.Clone (58.2 @0x18060d0d0) makes a set with no
+        asset (ShippedSet @0x18060ec00 gives none for "blank") as RoundSetModel("blank", new RoundModel[0],
+        "DefaultIncomeSet") and stamps it as every set."""
+        return {"rounds": [], "linkedIncomeSet": {"name": "DefaultIncomeSet"}} if name == BLANK_ROUND_SET else self.round_sets()[name]
+
+    def round_set_income(self, model, name, where):
+        """The income set a patch gave the round set (None: it kept its own)."""
+        income = model.objs[model.round_roots[name]]["f"].get("linkedIncomeSet")
+        if income == model.round_groups.get(("income", name)):
+            return None
+        if income not in (self._base.get("income_sets") or {}):
+            raise Unsupported(f"{where}: takes the income set {income!r}, which RustTD6's game data doesn't have")
+        return income
+
     def round_set_records(self, model, name):
         """The shipped round set `name` as decoded records (once): RoundSetModel, its RoundModels and
         BloonGroupModels with the game's guids (see ROUND_TYPES)."""
         if name in model.round_roots:
             return model.round_roots[name]
-        data = self.round_sets()[name]
+        data = self.round_set_data(name)
         scale = float(data.get("scale", 1.0))
         layout = next((r for r in model.objs.values() if r["type"] == "BloonGroupModel"), None)
         if layout is None:
@@ -5423,7 +6070,7 @@ class Importer:
                 groups.append(gid)
             rounds.append(obj("RoundModel", dict(base, childDependants=None, _name="", groups=arr(groups), emissions_=None),
                               _stamp_hex(r["stamp"]) if "stamp" in r else ""))
-        income = "income:" + name  # its name isn't exported; only a change to it matters
+        income = (data.get("linkedIncomeSet") or {}).get("name") or "income:" + name  # (older exports have no name)
         model.round_groups[("income", name)] = income
         k = obj("RoundSetModel", dict(base, childDependants=None, _name=name, rounds=arr(rounds), linkedIncomeSet=income),
                 round_set_guid(name))
@@ -5440,9 +6087,13 @@ class Importer:
                     if not isinstance(b, dict) or str(b.get("rootType") or "").lower() != "roundsetmodel":
                         continue
                     rid, src = b.get("rootId"), b.get("sourceId")
+                    if (key == "patches" and not b.get("targets") and src in (None, "", rid) and rid in self.round_sets()
+                            and rid != BLANK_ROUND_SET):
+                        continue  # (IsGameSetEdit without targets: PlayableIn leaves it out, 58.2 @0x180628200)
                     if key == "modifiers":
                         why.append("modifier rules on a RoundSetModel aren't supported yet")
-                    elif (src not in (None, "", rid) and src in RUSTTD6_ROUND_SETS and src in self.round_sets()
+                    elif (src not in (None, "", rid)
+                          and (src == BLANK_ROUND_SET or src in RUSTTD6_ROUND_SETS and src in self.round_sets())
                           and rid not in self.round_sets() and rid not in RUSTTD6_ROUND_SETS
                           and isinstance(rid, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", rid)):
                         if any(r == rid and s != src for r, s in clones):
@@ -5457,8 +6108,10 @@ class Importer:
                         names.append(rid)
         return names, clones, sorted(set(why))
 
-    def compile(self, model):
-        """Compiled game data of `model` (its decoded set written to a temporary folder)."""
+    def compile(self, model, reads=None, knowledge=None, undo=()):
+        """Compiled game data of `model` (its decoded set written to a temporary folder); `reads`: build_json's;
+        `knowledge`: with these Monkey Knowledge items applied to it (mk_mutate.py, as build_mk.py does), under the
+        mods' changes `undo` logged (after_knowledge)."""
         tmp = tempfile.mkdtemp(prefix="official_mod_", dir=self.root)
         try:
             os.makedirs(os.path.join(tmp, "named"))
@@ -5473,12 +6126,33 @@ class Importer:
                 with open_decoded(os.path.join(self.root, "decoded", "values.json"), "rb") as src:
                     with open(os.path.join(tmp, "values.json"), "wb") as dst:
                         shutil.copyfileobj(src, dst)
+            if knowledge is not None:
+                import mk_mutate
+                m = mk_mutate.Model(tmp)
+                seen = {}
+                for i in (m.objs if reads else ()):
+                    if str(m.objs[i].get("type", "")).endswith(KNOWLEDGE_TYPES):
+                        m.objs[i]["f"] = SeenFields(m.objs[i]["f"])
+                        seen[i] = m.objs[i]["f"].seen
+                    elif i in reads and m.objs[i].get("type") in ("TowerModel", "BloonModel"):
+                        seen[i] = {"mods"}
+                mods = before_mods(model, m, undo)
+                mk_mutate.mutate(m, knowledge)
+                after_knowledge(model, m, undo, mods, self.chains, self.field_info, self.stored)
+                for i, fields in seen.items():
+                    if i not in reads:
+                        continue
+                    reads[i] = tuple(set(reads[i]) | fields) if reads[i] != "*" else "*"
+                if reads:
+                    knowledge_reads(m, reads, seen)
+                reads = None
+                mk_mutate.write(m, tmp)
             old = os.environ.get("RRBTD6_EXTRA_TOWERS")  # build_game_data exports a family mod's copies too
             os.environ["RRBTD6_EXTRA_TOWERS"] = ",".join(b for b, _ in model.family_bases.values())
             old_heroes = os.environ.get("RRBTD6_EXTRA_HEROES")  # ...and which of them copy a hero
             os.environ["RRBTD6_EXTRA_HEROES"] = ",".join(b for b, s in model.family_bases.values() if is_hero_source(model, s))
             try:
-                return self.build(self.root, tmp, os.path.basename(tmp) + ".json")
+                return self.build(self.root, tmp, os.path.basename(tmp) + ".json", **({"reads": reads} if reads else {}))
             finally:
                 for key, was in (("RRBTD6_EXTRA_TOWERS", old), ("RRBTD6_EXTRA_HEROES", old_heroes)):
                     if was is None:
@@ -5487,6 +6161,155 @@ class Importer:
                         os.environ[key] = was
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def rules(self, model, seen=None):
+        """{root: {id: rules}} of what a match reads beside game.json: Powers and bosses."""
+        import export_bosses
+        import export_powers
+        names = []
+        for n in ("catalog_prefabs.json", "catalog_audio.json"):
+            with open(os.path.join(self.root, n), encoding="utf-8") as f:
+                names.append(json.load(f))
+        bosses, minions = export_bosses.rules(model.objs, model.values, *names, seen)
+        powers = export_powers.rules(model.objs, model.values, *names, seen)[0]
+        # (Whether a tower's model is on disk isn't the mod's doing.)
+        powers = {k: {f: v for f, v in p.items() if f != "tower"} for k, p in powers.items()}
+        return json.loads(json.dumps({"power_rules": powers, "boss_rules": bosses, "minion_rules": minions}))
+
+    def knowledge(self):
+        """The Monkey Knowledge items the player's models are built with (build_mk.py), or None."""
+        try:
+            with open(os.path.join(self.root, "game", "game_mk.key"), encoding="utf-8") as f:
+                return [x.strip() for x in f if x.strip()] or None
+        except OSError:
+            return None
+
+    def rule_edits(self, model, writes, reads):
+        """The Powers and bosses a mod changed, each whole: Sets of game.json's power_rules, boss_rules and
+        minion_rules, which stand before game/powers.json, bosses.json and boss_minions.json."""
+        if not writes or self._base_rules is None:
+            return []
+        seen = set()
+        now = self.rules(model, seen)
+        for i in seen:
+            if i in reads:
+                reads[i] = "*"
+        return [(f"/{root}/{k}", v) for root, all_ in now.items() for k, v in all_.items()
+                if self._base_rules[root].get(k) != v]
+
+    def catalog(self, name):
+        """local_extracted/<name>.json (GUID -> asset file name), read once."""
+        cache = self.__dict__.setdefault("_catalogs", {})
+        if name not in cache:
+            path = os.path.join(self.root, name + ".json")
+            cache[name] = {}
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    cache[name] = json.load(f)
+        return cache[name]
+
+    def shown_as(self, guid):
+        """What the game's model list calls this display ("as:<folder>"), None when it isn't exported."""
+        if not isinstance(guid, str):
+            return None
+        if not hasattr(self, "_folders"):
+            self._folders = model_folders(self.root)
+        for c in ("catalog_guids", "catalog_prefabs", "models/projectiles/index"):
+            n = self.catalog(c).get(guid) or ""
+            n = n if "/" in c else os.path.splitext(n)[0]
+            if n in self._folders:
+                return "as:" + self._folders[n]
+        return None
+
+    def shown_shot(self, guid):
+        """`shown_as`, for a shot: a prefab that is only particles is drawn as its effect ("as:effects/<name>")."""
+        if s := self.shown_as(guid):
+            return s
+        n = os.path.splitext(self.catalog("catalog_guids").get(guid) or self.catalog("catalog_prefabs").get(guid) or "")[0]
+        d = os.path.join(self.root, "effects", n)
+        return f"as:effects/{n}" if n and any(os.path.isfile(os.path.join(d, "effect.json" + e)) for e in ("", ".zst")) else None
+
+    def known_displays(self):
+        """The display GUIDs the renderer already draws: exported projectiles, and all the shipped data names."""
+        if not hasattr(self, "_known"):
+            self._known = set(self.catalog("models/projectiles/index"))
+
+            def walk(o):
+                if isinstance(o, dict):
+                    if isinstance(o.get("display"), str):
+                        self._known.add(o["display"])
+                    for v in o.values():
+                        walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        walk(v)
+            walk(self._base.get("tower_tiers"))
+            walk(self._base.get("towers"))
+        return self._known
+
+    def icons(self, model):
+        """(type, _name) -> icon GUID or reference of every upgrade and tower."""
+        return {(r["type"], r["f"].get("_name")): r["f"].get("icon") for r in model.objs.values()
+                if r["type"] in ("UpgradeModel", "TowerModel")}
+
+    def bloon_displays(self, model):
+        """bloon id -> (its display GUID, [(damage state's GUID, health share)])."""
+        def states(v):
+            box = model.values.get(v["$ref"]) if isinstance(v, dict) else None
+            for x in (box or {}).get("items") or ():
+                if r := model.objs.get(x):
+                    yield r["f"].get("displayPath"), r["f"].get("healthPercent")
+        return {r["f"]["id"]: (r["f"].get("display"), list(states(r["f"].get("damageDisplayStates"))))
+                for r in model.objs.values() if r["type"] == "BloonModel" and r["f"].get("id")}
+
+    def show_bloons(self, modded, bloons, missed=lambda key: None):
+        """What a mod's changed bloons are drawn as, in place: BloonModel.display and its damage states' (Bloon.UpdateDisplay,
+        58.2 @0x1812f5830). One of the flat bloons' own layers, or a model; one that isn't exported keeps the bloon's own."""
+        if not hasattr(self, "_flat"):
+            layers = self.catalog("bloon_displays/displays")
+            self._flat = {g: layers[k] for k, (g, _) in self._base_bloons.items() if k in layers}
+            for c in ("catalog_guids", "catalog_prefabs"):
+                self._flat.update({g: layers[n] for g, f in self.catalog(c).items()
+                                   if g not in self._flat and (n := os.path.splitext(f or "")[0]) in layers})
+
+        def layers(guid):
+            return [{"png": "bloon_displays/" + l["png"], "w": l["w"], "h": l["h"], "offset": l["offset"], "trim": l.get("trim", [0.0, 0.0])}
+                    for l in self._flat[guid]]
+        for bid, (guid, states) in bloons.items():
+            was = self._base_bloons.get(bid)
+            b = (modded.get("bloons") or {}).get(bid)
+            if was is None or b is None or was == (guid, states):
+                continue
+            if guid != was[0]:
+                if guid in self._flat:
+                    b["model"], b["display"] = None, layers(guid)
+                elif s := self.shown_as(guid):
+                    b["model"] = s.removeprefix("as:bloons/").removeprefix("as:bosses/")
+                else:
+                    missed("BloonModel.display")
+            if states != was[1]:
+                b["damage_displays"] = [{"health": h, "display": layers(g)[0]} for g, h in states if g in self._flat]
+                b["damage_models"] = [{"model": s.removeprefix("as:bloons/").removeprefix("as:bosses/"), "health": h}
+                                      for g, h in states if g not in self._flat and (s := self.shown_as(g))]
+                if len(b["damage_displays"]) + len(b["damage_models"]) < len(states):
+                    missed("DamageStateModel.displayPath")
+
+    def icon_edits(self, modded, icons, missed=lambda key: None):
+        """[(path, sprite)] for the upgrades and towers whose icon the mod changed (a new tower's against its source's)."""
+        def changed(kind, name):
+            was = self._base_icons.get((kind, name), self._base_icons.get((kind, re.sub(r"^mod_[0-9a-f]+_", "", name or ""))))
+            now = icons.get((kind, name))
+            guid = now.get("guidRef") if isinstance(now, dict) else now
+            if now == was or not isinstance(guid, str):
+                return None
+            s = os.path.splitext(self.catalog("catalog_sprites").get(guid) or "")[0]
+            if not s:
+                missed(kind + ".icon")
+            return s
+        out = [(f"/towers/{t}/icon", s) for t, d in (modded.get("towers") or {}).items() if "icon" in d and (s := changed("TowerModel", t))]
+        for t, tt in (modded.get("tower_tiers") or {}).items():
+            out += [(f"/tower_tiers/{t}/upgrades/{i}/icon", s) for i, u in enumerate(tt.get("upgrades") or ()) if (s := changed("UpgradeModel", u["name"]))]
+        return out
 
     def convert(self, pkg):
         """(manifest, None) or (None, reasons)."""
@@ -5497,6 +6320,7 @@ class Importer:
         RustTD6 mod described by `head`'s manifest: (manifest, None) or (None, reasons)."""
         many = len(pkgs) > 1
         why = []
+        self.last_lost = {}
         for p in pkgs:
             name = (p.get("manifest") or {}).get("name") or package_id(p) or "a mod"
             why += [f"{name}: {w}" if many else w for w in check(p)]
@@ -5505,6 +6329,15 @@ class Importer:
         model = self.model()
         if self._base is None:
             self._base = self.compile(model)
+            self._base_icons = self.icons(model)
+            self._base_bloons = self.bloon_displays(model)
+            if self.build is build_json:
+                self._base_rules = self.rules(model)
+        # The match's model has mode, difficulty and Monkey Knowledge first and the mods' changes after them
+        # (after_knowledge): the edits for a match with Knowledge are worked out that way.
+        items = self.knowledge() if self.build is build_json else None
+        if items and self._base_mk is None:
+            self._base_mk = self.compile(model, knowledge=items)
         round_names, round_clones, why = self.round_roots(pkgs)
         if why:
             return None, why
@@ -5512,38 +6345,77 @@ class Importer:
             self.round_set_records(model, n)
         # Written in place and put back afterwards (undo log), so one decoded set serves every mod.
         undo = []
-        model.family_ops, model.family_bases = {}, {}
+        model.family_ops, model.family_bases, model.family_subs, model.round_labels = {}, {}, {}, {}
+        model.missed, model.missed_on = {}, []
+
+        def missed(key):
+            note_missed(model, key)
         clones, made, round_edits, round_sets_sets = {}, {}, [], []
         for rid, src in round_clones:  # a set cloned from a shipped one: its own records to apply the ops to
+            if src == BLANK_ROUND_SET:  # (an added RoundModel takes its layout from a shipped one)
+                self.round_set_records(model, "DefaultRoundSet")
             self.round_set_records(model, src)
             made[rid] = clone_round_set(model, rid, src)
-        CONSTANT_WRITES.clear()
+        for table in (CONSTANT_WRITES, FOLDS, DERIVED_WRITES, model.family_nodes):
+            table.clear()
         try:
             failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
                                     self.stored, self.getters, self.flags, self.enums)
             if failed:
                 return None, failed
-            unread = unread_writes(model, undo)
-            if unread:
-                return None, [f"changes {', '.join(unread)}, which RustTD6's game data doesn't read yet "
-                              "(the game would change and RustTD6 wouldn't)"]
-            modded = self.compile(model)
-            post_mode_values(model, modded)
+            keep_mutators(model, undo)
+            writes = logged_writes(model, undo) if self.build is build_json else {}
+            reads = {i: () for i in [*writes, *knowledge_kin(model, writes)]}
+            modded = self.compile(model, reads)
+            rule_sets = self.rule_edits(model, writes, reads)
+            versions = [(self._base, modded)]
+            if items:
+                versions.append((self._base_mk, self.compile(model, reads, items, undo)))
+            self.last_lost = lost_writes(model, writes, reads)
+            icons, bloon_looks = self.icons(model), self.bloon_displays(model)
+            for k in SHOWN_HERE:  # (read here, not by build_game_data.py: the ones that can't be shown are noted below)
+                self.last_lost.pop(k, None)
+            names = {copy: ops.get("displayName") for rid, ops in model.family_ops.items()
+                     for copy, _ in [model.family_bases.get(rid, (None, None))] if copy}
+            slopes = {o["f"].get("_name"): FOLDS[id(o["f"]), "cost"][0] for o in model.objs.values()
+                      if o.get("type") in ("TowerModel", "UpgradeModel") and (id(o["f"]), "cost") in FOLDS}
+            for n, (base, data) in enumerate(versions):
+                self.show_bloons(data, bloon_looks, *([missed] if n == 0 else []))
+                post_mode_values(model, base, data)
+                unmodded_prices(base, data, {copy for copy, _ in model.family_bases.values()}, slopes)
+                if cap_shots(base, data):
+                    self.last_lost["EmissionModel.shots past 10000 at once"] = 1
             clones = dict(model.family_bases)
             try:
                 for n in round_names:
                     at = RUSTTD6_ROUND_SETS[n]
                     content = round_set_content(model, n, float(self.round_sets()[n].get("scale", 1.0)), f"round set {n}",
                                                 modded.get("bloons"))
-                    if len(at) == 1:
-                        modded[at[0]] = content
-                    else:
-                        modded[at[0]][at[1]] = content
+                    for _, data in versions:
+                        if len(at) == 1:
+                            data[at[0]] = content
+                        else:
+                            data[at[0]][at[1]] = content
+                    income = self.round_set_income(model, n, f"round set {n}")
+                    if income:
+                        round_sets_sets.append((f"/round_set_income/{n}", income))
                 for rid, src in round_clones:
-                    content = round_set_content(model, rid, float(self.round_sets()[src].get("scale", 1.0)),
+                    content = round_set_content(model, rid, float(self.round_set_data(src).get("scale", 1.0)),
                                                 f"round set {rid}", modded.get("bloons"))
+                    if not content:  # (made and left empty: there is nothing to play)
+                        self.last_lost["RoundSetModel.a set without rounds"] = 1
+                        continue
+                    if src == BLANK_ROUND_SET:  # (its rounds are all its own; the copy they replace has the same income)
+                        src = "DefaultRoundSet"
                     shipped = self._base["rounds"] if src == "DefaultRoundSet" else self._base["round_sets"][src]
-                    round_edits.append({"op": "round_set", "id": rid, "base": src})
+                    edit = {"op": "round_set", "id": rid, "base": src}
+                    shown = manifest_text(model.round_labels.get(rid), 128, "")
+                    if shown:
+                        edit["name"] = shown
+                    income = self.round_set_income(model, rid, f"round set {rid}")
+                    if income:
+                        edit["income"] = income
+                    round_edits.append(edit)
                     round_sets_sets += diff(shipped, content, f"/round_sets/{rid}")
             except Unsupported as e:
                 return None, [str(e)]
@@ -5555,20 +6427,45 @@ class Importer:
             model.values_changed = False
         # A family mod's copies "<rootId>_<source>": the content `tower` edit clones the source tower with its
         # tiers and shop entry (mod_content.rs Edit::Tower), the copy's differences are plain Sets on top.
-        family = family_edits(self._base, modded, clones)
-        sets = [(p, v) for p, v in diff(self._base, modded) if not shop_synced(modded, p)]
-        sets += family[1] + round_sets_sets  # (the `round_set` edits come first in the manifest)
-        bad = sorted({p.split("/")[1] for p, _ in sets if p.split("/")[1] not in SET_ROOTS})
-        if bad:
-            return None, [f"changes {', '.join(bad)}, which RustTD6 content mods can't set yet"]
-        if not sets and not family[0] and not round_edits:
-            return None, ["changes nothing RustTD6's game data holds"]
-        m = manifest_for(head, sets, family[0] + round_edits)
+        dead = unplaced(model) if model.missed_on else ()  # (nothing the player could see: the copy a tower holds is placed)
+        for k, node in model.missed_on:
+            model.missed[k] -= node in dead
+        # A new tower's own name (TowerFamilyModel.displayName); its other texts are its source's (mod_text::add).
+        names = {k: v for k, n in names.items() if (v := manifest_text(n, 256, ""))}
+        texts = [{"op": "text", "entries": names}] if names else []
+        found = []
+        for base, data in versions:
+            note = [] if found else [missed]  # (what can't be shown counts once)
+            looks = take_looks(data, self.shown_as, self.shown_shot, self.known_displays(), *note) + self.icon_edits(data, icons, *note)
+            family = family_edits(base, data, clones, model.family_subs)
+            sets = [(p, v) for p, v in diff(base, data) if not shop_synced(data, p)]
+            sets += family[1] + looks + round_sets_sets + rule_sets  # (the `round_set` edits come first in the manifest)
+            bad = sorted({p.split("/")[1] for p, _ in sets if p.split("/")[1] not in SET_ROOTS})
+            if bad:
+                return None, [f"changes {', '.join(bad)}, which RustTD6 content mods can't set yet"]
+            found.append((family[0] + round_edits + texts, sets))
+        for k, n in ((k, n) for k, n in model.missed.items() if n):
+            self.last_lost[k] = self.last_lost.get(k, 0) + n
+        # (`sources` only number the models: with Knowledge they shift when a mod adds a node before them.)
+        if not any(towers or any("/sources/" not in p for p, _ in sets) for towers, sets in found):
+            note = lost_note(self.last_lost)
+            return None, ["changes nothing RustTD6's game data holds" + (f". {note}" if note else "")]
+        sets = found[0][1]
+        m = manifest_for(head, sets, found[0][0], lost_note(self.last_lost))
+        if items:
+            import mk_mutate
+            content = list(found[1][0]) + content_edits(found[1][1])
+            if content != m["content"]:
+                m["knowledge"] = {"key": mk_mutate.names_key(items), "content": shared_runs(m["content"], content)}
         # mod.json is written compact; 128 bytes spare for the folder id written into it (_emit).
+        if "knowledge" in m and len(json.dumps(m, separators=(",", ":")).encode()) + 128 > MAX_MANIFEST:
+            self.last_lost["MonkeyKnowledge.with this mod's values"] = 1
+            m = manifest_for(head, sets, found[0][0], lost_note(self.last_lost))
         if len(json.dumps(m, separators=(",", ":")).encode()) + 128 > MAX_MANIFEST:
-            return None, ["too many changes for one RustTD6 mod (4 MiB)"]
+            return None, ["too many changes for one RustTD6 mod (8 MiB)"]
         # What it changes, before and after (the Mod Editor's summary, mod_editor.rs).
-        self.last_changes = [[p, pointer(self._base, p), v] for p, v in sets[:CHANGES]]
+        self.last_changes = [[p, pointer(self._base, p), v]
+                             for p, v in [x for x in sets if x[0].rsplit("/", 1)[-1] not in ADDED_FIELDS][:CHANGES]]
         return m, None
 
     def _emit(self, mid, stamp, name, convert, report, before):
@@ -5590,11 +6487,14 @@ class Importer:
                     changes = self._changes_before.get((source, stamp["sha256"], stamp["data"]))
                     if changes is not None:
                         entry.update(sha256=stamp["sha256"], data=stamp["data"], changes=changes)
+                    partly = self._partly_before.get(source)
+                    if partly:
+                        entry["partly"] = partly
                     report["imported"].append(entry)
                     return
         except (OSError, ValueError):
             pass
-        if os.path.isdir(folder) and not os.path.exists(os.path.join(folder, MARKER)):
+        if os.path.isdir(folder) and not any(os.path.exists(os.path.join(folder, f)) for f in (MARKER, ROOM)):
             report["skipped"].append({"source": source, "name": name, "why": [f"mods/{mid} exists and isn't an imported BTD6 mod"]})
             return
         known = before.get((source, stamp["sha256"], stamp["data"]))
@@ -5613,14 +6513,21 @@ class Importer:
         # Mark ownership first. If the second write fails, the next run repairs the mismatch.
         replace_import_file(os.path.join(folder, MARKER), json.dumps(marker).encode())
         replace_import_file(manifest, data)
+        if os.path.exists(os.path.join(folder, ROOM)):
+            os.remove(os.path.join(folder, ROOM))
         entry = {"id": mid, "source": source, "edits": len(m["content"])}
         if self.last_changes is not None:
             entry.update(sha256=stamp["sha256"], data=stamp["data"], changes=self.last_changes)
+        if self.last_lost:
+            entry["partly"] = lost_note(self.last_lost)
         report["imported"].append(entry)
 
     def run(self, sources):
         os.makedirs(self.mods, exist_ok=True)
         key = data_key(self.root)
+        items = self.knowledge()
+        if items:  # (other Knowledge: every mod's edits for it again)
+            key += "+" + hashlib.sha256("\n".join(items).encode()).hexdigest()[:16]
         report, seen, by_id = {"imported": [], "skipped": []}, set(), {}
         # Packages left out last time, unchanged since (same file, same data): not converted again.
         try:
@@ -5629,6 +6536,7 @@ class Importer:
             before = {(s.get("source"), s.get("sha256"), s.get("data")): s for s in last.get("skipped", [])}
             self._changes_before = {(s.get("source"), s.get("sha256"), s.get("data")): s["changes"]
                                     for s in last.get("imported", []) if isinstance(s.get("changes"), list)}
+            self._partly_before = {s.get("source"): s["partly"] for s in last.get("imported", []) if s.get("partly")}
         except (OSError, ValueError, AttributeError):
             before = {}
         for path in source_files(sources):
@@ -5685,6 +6593,49 @@ class Importer:
         return report
 
 
+COMBINED_DIR = ".btd6_combined"  # renderer/src/mod_merge.rs
+COMBINED_KEPT = 6
+
+
+def combine(root, mods, ids):
+    """The imports `ids` of the folder `mods`, applied in that order as BTD6 applies them, as one mod in
+    <mods>/.btd6_combined/<key>/ with of.json: {"of": [[id, manifest_sha256]...]}, and "why" when they can't be."""
+    of, pkgs, why = [], [], None
+    for i in ids:
+        with open(os.path.join(mods, i, MARKER), encoding="utf-8") as f:
+            marker = json.load(f)
+        of.append([i, marker["manifest_sha256"]])
+        try:
+            with open(marker["source"], "rb") as f:
+                raw = f.read()
+        except OSError:
+            raw = b""
+        if hashlib.sha256(raw).hexdigest() != marker["sha256"]:
+            why = f"{i}: the file it was imported from is gone or has changed (import it again)"
+            break
+        pkgs.append(read_package(raw))
+    m = None
+    if why is None:
+        names = [p["manifest"].get("name") or i for i, p in zip(ids, pkgs)]
+        imp = Importer(root, mods)
+        m, reasons = imp.convert_many(pkgs, {"manifest": {
+            "id": "combined", "name": f"BTD6 mods together ({len(ids)})", "version": "1",
+            "description": "In this order: " + ", ".join(names) + "."}})
+        why = "; ".join(reasons) if m is None else None
+    top = os.path.join(mods, COMBINED_DIR)
+    out = os.path.join(top, hashlib.sha256(json.dumps(of).encode()).hexdigest()[:16])
+    os.makedirs(out, exist_ok=True)
+    if m is not None:
+        m["id"] = "btd6-combined"
+        replace_import_file(os.path.join(out, "mod.json"), json.dumps(m, separators=(",", ":")).encode())
+    replace_import_file(os.path.join(out, "of.json"), json.dumps({"of": of, **({"why": why} if why else {})}).encode())
+    # The lists made longest ago go (each folder holds only these two files).
+    made = sorted((os.path.join(top, d) for d in os.listdir(top)), key=os.path.getmtime, reverse=True)
+    for old in made[COMBINED_KEPT:]:
+        shutil.rmtree(old, ignore_errors=True)
+    print("combined" if why is None else why)
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "show":
         with open(sys.argv[2], "rb") as f:
@@ -5695,6 +6646,10 @@ def main():
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "catalog":
         print(write_catalog(sys.argv[2]))
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "combine":
+        a = sys.argv[3:]
+        combine(sys.argv[2], a[a.index("--mods") + 1], [a[i + 1] for i, x in enumerate(a) if x == "--id"])
         return
     if len(sys.argv) < 3 or sys.argv[1] != "import":
         raise SystemExit(__doc__)

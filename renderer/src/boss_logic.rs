@@ -49,6 +49,15 @@ pub fn load(root: &Path) -> HashMap<String, BossTier> {
     std::fs::read(root.join("game/bosses.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// `rules` (a mod's own: GameData.boss_rules, minion_rules) in place of the shipped ones.
+pub fn with_rules<T: serde::de::DeserializeOwned>(shipped: &mut HashMap<String, T>, rules: &HashMap<String, Value>) {
+    for (id, r) in rules {
+        if let Ok(r) = serde_json::from_value(r.clone()) {
+            shipped.insert(id.clone(), r);
+        }
+    }
+}
+
 /// A bloon a boss's behaviours spawn (Tombstone*, Undead*, MiniLych*, DreadRockBloon*): its
 /// behaviour models, by the game's type and field names (game.json has its stats).
 #[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]

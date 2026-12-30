@@ -260,13 +260,20 @@ struct Glyph {
     /// In the font's own units (a fallback font's glyph scaled to them).
     bearing: Vec2,
     advance: f32,
+    /// Its font's normalSpacingOffset, part of `advance`.
+    offset: f32,
     /// Atlas: 0 the font's own, k its k-th fallback's (SdfFont::extra).
     tex: usize,
     /// The glyph's font point size over this font's: 1 for its own glyphs.
     scale: f32,
     /// Its atlas' padding.
     pad: f32,
+    /// The letter's own width and height, in its atlas' units: what its rectangle there, whole pixels, is stretched over.
+    size: Vec2,
 }
+/// Pairs of letters that stand closer or further apart (TMP_FontFeatureTable): the font of the chain they are of; place and advance of the first,
+/// place and advance of the second.
+type Pairs = HashMap<(char, char), (usize, [f32; 4])>;
 
 /// A TMP font asset's font.json and its fallback chain (m_FallbackFontAssetTable, depth first, each
 /// font once): `dir`'s, then the fallbacks' (fonts/lang/<name>, export_languages.py).
@@ -306,7 +313,7 @@ fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> Glyphs {
         for (key, g) in table {
             let Some(c) = key.parse::<u32>().ok().and_then(char::from_u32) else { continue };
             let f = |i: usize| g[i].as_f64().unwrap_or(0.0) as f32;
-            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale + offset, tex: k, scale, pad });
+            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale + offset, offset, tex: k, scale, pad, size: if g[8].is_number() { vec2(f(7), f(8)) } else { vec2(f(2), f(3)) } });
         }
     }
     for (form, letter) in crate::lang::presentation_bases() {
@@ -318,12 +325,28 @@ fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> Glyphs {
     glyphs
 }
 
+fn chain_pairs(chain: &[(PathBuf, serde_json::Value)]) -> Pairs {
+    let mut pairs = Pairs::default();
+    let point = chain.first().and_then(|(_, m)| m["point_size"].as_f64()).unwrap_or(1.0) as f32;
+    for (k, (_, meta)) in chain.iter().enumerate() {
+        let scale = point / (meta["point_size"].as_f64().unwrap_or(point as f64) as f32).max(1e-3);
+        for (key, v) in meta["kerning"].as_object().into_iter().flatten() {
+            let letter = |s: &str| s.parse::<u32>().ok().and_then(char::from_u32);
+            if let Some((a, b)) = key.split_once(',').and_then(|(a, b)| Some((letter(a)?, letter(b)?))) {
+                pairs.entry((a, b)).or_insert((k, std::array::from_fn(|i| v[i].as_f64().unwrap_or(0.0) as f32 * scale)));
+            }
+        }
+    }
+    pairs
+}
+
 pub struct SdfFont {
     identity:u64,
     tex: Texture2D,
     /// The fallback fonts' atlases (Glyph::tex 1..).
     extra: Vec<Texture2D>,
     glyphs: Glyphs,
+    pairs: Pairs,
     pub point: f32,
     pub ascent: f32,
     pub descent: f32,
@@ -350,6 +373,7 @@ impl SdfFont {
             texs.push(tex);
         }
         let glyphs = chain_glyphs(&chain);
+        let pairs = chain_pairs(&chain);
         let meta = &chain[0].1;
         let tex = texs.remove(0);
         let f = |k: &str| meta[k].as_f64().unwrap_or(0.0) as f32;
@@ -358,6 +382,7 @@ impl SdfFont {
             tex,
             extra: texs,
             glyphs,
+            pairs,
             point: f("point_size"),
             ascent: f("ascent"),
             descent: f("descent"),
@@ -376,7 +401,28 @@ impl SdfFont {
     /// Width of one line in font units (multiply by size / point).
     pub fn line_width(&self, text: &str, spacing: f32) -> f32 {
         let spacing = self.spacing(spacing);
-        text.chars().map(|c| if c == WORDMARK_CHAR { self.wordmark_size().x + spacing } else { self.glyphs.get(&c).map_or(0.0, |g| g.advance + spacing) }).sum()
+        let mut before = None;
+        text.chars().map(|c| {
+            let near = before.replace(c).map_or(0.0, |b| self.pair(b, c).map_or(0.0, |p| p[1] + p[3]));
+            near + if c == WORDMARK_CHAR { self.wordmark_size().x + spacing } else { self.glyphs.get(&c).map_or(0.0, |g| g.advance + spacing) }
+        }).sum()
+    }
+
+    /// Where a line ends for its alignment: TextMeshProUGUI.GenerateTextMesh (@0x183defc20, lineInfo.maxAdvance at 0x183df658b) takes the last
+    /// letter's spacing off again, normalSpacingOffset, character and bold spacing; a text's preferred width keeps it (`line_width`).
+    fn line_end(&self, text: &str, spacing: f32) -> f32 {
+        let text = text.trim_end_matches(' ');
+        let last = text.chars().last().map_or(0.0, |c| self.glyphs.get(&c).map_or(0.0, |g| g.offset) + self.spacing(spacing));
+        self.line_width(text, spacing) - last
+    }
+
+    /// TMP_Text.GenerateTextMesh's glyph adjustments of two letters in a row, both of the font the pair is of.
+    fn pair(&self, a: char, b: char) -> Option<[f32; 4]> {
+        if self.pairs.is_empty() {
+            return None;
+        }
+        let (k, v) = self.pairs.get(&(a, b))?;
+        [a, b].iter().all(|c| self.glyphs.get(c).is_some_and(|g| g.tex == *k)).then_some(*v)
     }
 
     /// The inline wordmark's size in font units: as tall as the capital letters (plus the lettering's outline).
@@ -590,6 +636,14 @@ impl Fonts {
         vec2(w, (f.ascent - f.descent + (lines.len() as f32 - 1.0) * f.line_height) * k)
     }
 
+    /// The space the lines take where TMP checks whether they fit: `line_size` without each line's last spacing.
+    pub fn fit_size(&self, font: &str, text: &str, size: f32, spacing: f32) -> Vec2 {
+        let Some(f) = self.get(font) else { return Vec2::ZERO };
+        let own = &*crate::lang::display(text);
+        let w = own.trim_end_matches('\n').split('\n').map(|l| f.line_end(l, spacing)).fold(0.0, f32::max) * size / f.point;
+        vec2(w, self.line_size(font, text, size, spacing).y)
+    }
+
     /// Greedy word wrap of each line to `width` (same units as `size`).
     pub fn wrap(&self, font: &str, text: &str, size: f32, spacing: f32, width: f32) -> String {
         let text = &*crate::lang::display(text);
@@ -599,7 +653,7 @@ impl Fonts {
                 out.push('\n');
             }
             if para.chars().any(crate::lang::is_rtl_char) {
-                out.push_str(&wrap_rtl(para, |s| self.line_size(font, s, size, spacing).x <= width).join("\n"));
+                out.push_str(&wrap_rtl(para, |s| self.fit_size(font, s, size, spacing).x <= width).join("\n"));
                 continue;
             }
             let mut line = String::new();
@@ -607,7 +661,7 @@ impl Fonts {
             let pieces = para.split(' ').flat_map(|word| word.split_inclusive('-').enumerate().map(|(n, piece)| (if n == 0 { " " } else { "" }, piece)).chain(word.is_empty().then_some((" ", ""))));
             for (gap, word) in pieces {
                 let cand = if line.is_empty() { word.to_string() } else { format!("{line}{gap}{word}") };
-                if !line.is_empty() && self.line_size(font, &cand, size, spacing).x > width {
+                if !line.is_empty() && self.fit_size(font, &cand, size, spacing).x > width {
                     out.push_str(&line);
                     out.push('\n');
                     line = word.to_string();
@@ -616,11 +670,11 @@ impl Fonts {
                 }
                 // TMP_Text.GenerateTextMesh: a word wider than a line of its own is broken at the
                 // character that overflows (character wrap), the rest going on.
-                while self.line_size(font, &line, size, spacing).x > width && line.chars().count() > 1 {
+                while self.fit_size(font, &line, size, spacing).x > width && line.chars().count() > 1 {
                     let mut head = String::new();
                     for c in line.chars() {
                         head.push(c);
-                        if head.chars().count() > 1 && self.line_size(font, &head, size, spacing).x > width {
+                        if head.chars().count() > 1 && self.fit_size(font, &head, size, spacing).x > width {
                             head.pop();
                             break;
                         }
@@ -702,7 +756,7 @@ impl Fonts {
             1024 => b.rect.bottom() - block_h,
             4096 if lines.len() == 1 => {
                 let gs = lines[0].chars().filter_map(|c| f.glyphs.get(&c)).filter(|g| g.src.h > 1.0);
-                let (hi, lo) = gs.fold((f32::MIN, f32::MAX), |(hi, lo), g| (hi.max(g.bearing.y), lo.min(g.bearing.y - g.src.h)));
+                let (hi, lo) = gs.fold((f32::MIN, f32::MAX), |(hi, lo), g| (hi.max(g.bearing.y), lo.min(g.bearing.y - g.size.y * g.scale)));
                 if hi > lo {
                     // The glyph box [lo, hi] above the baseline, centred in the rect: baseline at
                     // the centre + its middle (screen y down); `top` is the baseline less ascent.
@@ -713,7 +767,15 @@ impl Fonts {
             }
             _ => b.rect.y + (b.rect.h - block_h) / 2.0,
         };
-        let p = f.padding;
+        // ShaderUtilities.GetPadding (VERIFIED-DECOMP 58.2 @0x183dcf1b0): what the material's outline, dilation and shadow reach, times the gradient
+        // scale, and 1.25; TMP_Text keeps it within the gradient scale. A letter's quad is its own size and this around it, its texture the atlas
+        // rectangle and this around it.
+        let reach = {
+            let (dilate, all) = (s.face_dilate * s.ratio_a, (s.face_dilate + s.outline_width + s.outline_softness) * s.ratio_a);
+            s.underlay.map_or(all, |(_, off, d, soft)| all.max(dilate + (d + soft + off.x.abs().max(off.y.abs())) * s.ratio_c)).clamp(0.0, 1.0)
+        };
+        let padding = |pad: f32| { let spread = s.gradient_scale * (pad + 1.0) / 6.0; (reach * spread + 1.25).min(spread) };
+        let p = padding(f.padding);
         // TMP_Text.SaveGlyphVertexInfo's italic lean: 0.35 of the height over the middle of the capitals.
         let lean = if s.italic { 0.35 } else { 0.0 };
         let mid = f.glyphs.get(&'H').map_or(f.point * 0.7, |g| g.bearing.y) * k / 2.0;
@@ -734,14 +796,19 @@ impl Fonts {
             }
         };
         for (i, line) in lines.iter().enumerate() {
-            let w = f.line_width(line, b.spacing) * k;
+            let w = f.line_end(line, b.spacing) * k;
             let mut pen = match b.h_align {
                 1 | 8 | 16 => b.rect.x,
                 4 => b.rect.right() - w,
                 _ => b.rect.x + (b.rect.w - w) / 2.0,
             };
             let baseline = top + (f.ascent + i as f32 * f.line_height) * k;
-            for c in line.chars() {
+            let mut letters = line.chars().peekable();
+            let mut before = None;
+            while let Some(c) = letters.next() {
+                let after = letters.peek().and_then(|&n| f.pair(c, n)).unwrap_or_default();
+                let own = before.replace(c).and_then(|b| f.pair(b, c)).unwrap_or_default();
+                let (place, near) = (after[0] + own[2], after[1] + own[3]);
                 if c == WORDMARK_CHAR {
                     flush(&mut run);
                     // The wordmark inline: capital height, centred on the capitals, in its own colours.
@@ -757,13 +824,14 @@ impl Fonts {
                 if g.src.w > 1.0 {
                     let tex = if g.tex == 0 { &f.tex } else { &f.extra[g.tex - 1] };
                     // (A fallback font's glyph: its own padding, in its own scale.)
-                    let (p, k) = if g.tex == 0 { (p, k) } else { (g.pad, k * g.scale) };
+                    let (p, k) = if g.tex == 0 { (p, k) } else { (padding(g.pad), k * g.scale) };
                     let src = Rect::new(g.src.x - p, g.src.y - p, g.src.w + 2.0 * p, g.src.h + 2.0 * p);
-                    let (x, y) = (pen + (g.bearing.x / g.scale - p) * k, baseline - (g.bearing.y / g.scale + p) * k);
+                    let (x, y) = (pen + ((g.bearing.x + place) / g.scale - p) * k, baseline - (g.bearing.y / g.scale + p) * k);
+                    let (gw, gh) = ((g.size.x + 2.0 * p) * k, (g.size.y + 2.0 * p) * k);
                     if textured.is_some() {
                         // TMP's Character uv2 at the quad's corners, through the vertex colour.
                         let (tw, th) = (tex.width(), tex.height());
-                        let (w, h) = (src.w * k, src.h * k);
+                        let (w, h) = (gw, gh);
                         let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
                         let g2 = |x: f32, y: f32| Color::new(x, y, 0.0, 1.0);
                         draw_mesh(&Mesh {
@@ -785,7 +853,7 @@ impl Fonts {
                             run_size = (tex.width(), tex.height());
                         }
                         let (tw, th) = run_size;
-                        let (w, h) = (src.w * k, src.h * k);
+                        let (w, h) = (gw, gh);
                         let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
                         let at = run.vertices.len() as u16;
                         let (hi, lo) = ((baseline - y - mid) * lean, (baseline - y - h - mid) * lean);
@@ -798,13 +866,13 @@ impl Fonts {
                         run.indices.extend_from_slice(&[at, at + 1, at + 2, at + 1, at + 3, at + 2]);
                     } else {
                         draw_texture_ex(tex, x, y, b.color, DrawTextureParams {
-                            dest_size: Some(vec2(src.w * k, src.h * k)),
+                            dest_size: Some(vec2(gw, gh)),
                             source: Some(src),
                             ..Default::default()
                         });
                     }
                 }
-                pen += (g.advance + f.spacing(b.spacing)) * k;
+                pen += (g.advance + near + f.spacing(b.spacing)) * k;
             }
         }
         flush(&mut run);
@@ -843,13 +911,33 @@ pub(crate) fn shared_decoded_ui_texture(path:&Path,img:&Image)->Option<std::rc::
     shared_ui_texture_with(path,Some(img))
 }
 
+/// A picture of the interface at the size drawn: the game's own are half size where its world's textures are (render3d::half_textures; its Half
+/// bundles hold the interface too, but the letters at full size). Not ours and not a mod's.
+fn drawn_ui<'a>(path:&Path,img:&'a Image)->std::borrow::Cow<'a,Image>{
+    if path.components().any(|c|matches!(c.as_os_str().to_str(),Some("sprites"|"ui")))&&!path.components().any(|c|matches!(c.as_os_str().to_str(),Some("Ours"|"mods"))){crate::render3d::drawn_size(img)}else{std::borrow::Cow::Borrowed(img)}
+}
+
+/// The sprite of a picture: a halved one has half the borders and pixels per unit too, as the game's have, and so its size on the screen.
+fn sprite_of(path:&Path,tex:std::rc::Rc<Texture2D>,border:[f32;4],ppu:f32)->Sprite{
+    let halved=crate::render3d::half_textures()&&png_width(path).is_some_and(|w|tex.width()<w);
+    let k=if halved{0.5}else{1.0};
+    Sprite{tex,border:border.map(|b|b*k),ppu:ppu*k}
+}
+
+fn png_width(path:&Path)->Option<f32>{
+    use std::io::Read;
+    let mut head=[0u8;24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    (&head[12..16]==b"IHDR").then(||u32::from_be_bytes([head[16],head[17],head[18],head[19]]) as f32)
+}
+
 fn shared_ui_texture_with(path:&Path,decoded:Option<&Image>)->Option<std::rc::Rc<Texture2D>>{
     UI_TEXTURES.with(|cache|{
         let mut cache=cache.borrow_mut();
         if let Some(texture)=cache.paths.get(path).and_then(|key|cache.textures.get(key)).and_then(std::rc::Weak::upgrade){return Some(texture);}
         let bytes=std::fs::read(path).ok()?;let key=blake3::hash(&bytes);
         let texture=if let Some(texture)=cache.textures.get(&key).and_then(std::rc::Weak::upgrade){texture}else{
-            let texture=std::rc::Rc::new(match decoded{Some(img)=>Texture2D::from_image(img),None=>Texture2D::from_image(&Image::from_file_with_format(&bytes,Some(ImageFormat::Png)).ok()?)});
+            let texture=std::rc::Rc::new(match decoded{Some(img)=>Texture2D::from_image(&drawn_ui(path,img)),None=>Texture2D::from_image(&drawn_ui(path,&Image::from_file_with_format(&bytes,Some(ImageFormat::Png)).ok()?))});
             texture.set_filter(FilterMode::Linear);cache.textures.insert(key,std::rc::Rc::downgrade(&texture));texture
         };
         cache.paths.insert(path.to_owned(),key);Some(texture)
@@ -900,6 +988,10 @@ impl Sprites {
                 let name = f.file_name().to_string_lossy().to_string();
                 if let Some(stem) = name.strip_suffix(".png") {
                     index.insert(stem.to_string(), (f.path(), [0.0; 4], 10.8));
+                    // (A Pro Power's upgrade icon, "<Power>__<name>": a BTD6 mod names it alone. Never over another sprite.)
+                    if let Some((_, own)) = stem.split_once("__") {
+                        index.entry(own.to_string()).or_insert((f.path(), [0.0; 4], 10.8));
+                    }
                 }
             }
         }
@@ -1022,10 +1114,11 @@ impl Sprites {
                 let jobs: Vec<_> = chunk.iter().map(|(_, (path, _, _))| {
                     let path = path.clone();
                     crate::load_work::spawn(move || {
-                        let bytes = std::fs::read(path).ok()?;
+                        let bytes = std::fs::read(&path).ok()?;
                         let key = blake3::hash(&bytes);
                         let image = Image::from_file_with_format(&bytes, Some(ImageFormat::Png)).ok()?;
-                        Some((key, image))
+                        let halved = match drawn_ui(&path, &image) { std::borrow::Cow::Owned(i) => Some(i), _ => None };
+                        Some((key, halved.unwrap_or(image)))
                     })
                 }).collect();
                 for ((name, (path, border, ppu)), job) in chunk.iter().zip(jobs) {
@@ -1041,7 +1134,7 @@ impl Sprites {
                                 cache.paths.insert(path.clone(), key);
                                 cache.textures.insert(key, std::rc::Rc::downgrade(&texture));
                             });
-                            Some(Sprite { tex: texture, border: *border, ppu: *ppu })
+                            Some(sprite_of(path, texture, *border, *ppu))
                         }
                         None => None,
                     };
@@ -1065,7 +1158,7 @@ impl Sprites {
             if record.is_none() && rrbtd6_coop::pictures::is_sprite_name(name) { return None; }
             let s = record.and_then(|(path, border, ppu)| {
                 let tex = shared_ui_texture(&path)?;
-                Some(Sprite { tex, border, ppu })
+                Some(sprite_of(&path, tex, border, ppu))
             });
             let s=s.or_else(||{
                 let fallback=self.fallbacks.get(name)?.clone();
@@ -1079,6 +1172,41 @@ impl Sprites {
 
 /// Draws `t` stretched into `r` (screen px), optionally sliced with borders given in screen px,
 /// mirrored per axis.
+thread_local! {
+    /// How many turned parents (uitree::turn_about) what is drawn now hangs in.
+    pub static TURNED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The span `x`, `w` as the whole pixels whose middle it covers.
+pub fn whole_span(x: f32, w: f32, d: f32) -> (f32, f32) {
+    let at = |v: f32| (v * d - 0.5).ceil() / d;
+    (at(x), at(x + w) - at(x))
+}
+
+/// draw_texture_ex as the game's overlay canvases have it: not multisampled, so an edge covers a pixel or it doesn't, while our window has four
+/// samples a pixel and mixed the cards' edges with what lies under them. The quad ends on whole pixels; each pixel reads the texture where it did.
+pub fn draw_quad(t: &Texture2D, x: f32, y: f32, tint: Color, mut p: DrawTextureParams) {
+    let size = p.dest_size.unwrap_or(vec2(t.width(), t.height()));
+    if p.rotation != 0.0 || TURNED.with(|c| c.get()) > 0 || size.x <= 0.0 || size.y <= 0.0 {
+        return draw_texture_ex(t, x, y, tint, p);
+    }
+    let d = screen_dpi_scale();
+    let ((nx, nw), (ny, nh)) = (whole_span(x, size.x, d), whole_span(y, size.y, d));
+    if nw <= 0.0 || nh <= 0.0 {
+        return;
+    }
+    let src = p.source.unwrap_or(Rect::new(0.0, 0.0, t.width(), t.height()));
+    let part = |flip: bool, x: f32, w: f32, nx: f32, nw: f32, s: f32, sw: f32| {
+        let before = if flip { x + w - nx - nw } else { nx - x };
+        (s + before / w * sw, nw / w * sw)
+    };
+    let (sx, sw) = part(p.flip_x, x, size.x, nx, nw, src.x, src.w);
+    let (sy, sh) = part(p.flip_y, y, size.y, ny, nh, src.y, src.h);
+    p.source = Some(Rect::new(sx, sy, sw, sh));
+    p.dest_size = Some(vec2(nw, nh));
+    draw_texture_ex(t, nx, ny, tint, p);
+}
+
 pub fn draw_sliced(t: &Texture2D, r: Rect, border_px: [f32; 4], border_dst: [f32; 4], fill_center: bool, tint: Color, flip: [bool; 2]) {
     let (tw, th) = (t.width(), t.height());
     let [l, b, rr, top] = border_px;
@@ -1098,7 +1226,7 @@ pub fn draw_sliced(t: &Texture2D, r: Rect, border_px: [f32; 4], border_dst: [f32
             if sw > 0.0 && sh > 0.0 && dw > 0.0 && dh > 0.0 && (fill_center || i != 1 || j != 1) {
                 let dx = if flip[0] { 2.0 * r.x + r.w - x - dw } else { x };
                 let dy = if flip[1] { 2.0 * r.y + r.h - y - dh } else { y };
-                draw_texture_ex(t, dx, dy, tint, DrawTextureParams {
+                draw_quad(t, dx, dy, tint, DrawTextureParams {
                     dest_size: Some(vec2(dw, dh)),
                     source: Some(Rect::new(sx, sy, sw, sh)),
                     flip_x: flip[0],
@@ -1141,6 +1269,8 @@ pub fn find_icon(icons: &std::collections::HashMap<String, String>, name: &str, 
     // The upgrade's own icon reference first; the name matching below only covers what wasn't exported.
     // (Only when that sprite was exported: a stale entry falls through to the name matching.)
     // (A mod's squad names its upgrades "<squad><path><tier>-<the game's upgrade>".)
+    // (A tower a BTD6 mod adds names its upgrades "mod_<id>_<the game's upgrade>".)
+    let (name, tower) = (crate::lang::unscoped(name), crate::lang::unscoped(tower));
     let shown = name.split_once('-').map_or(name, |x| x.1);
     if let Some(icon) = UPGRADE_ICONS.get().and_then(|m| m.get(name).or_else(|| m.get(shown))).and_then(|i| icons.get(&icon_key(i))) {
         return Some(icon.clone());
