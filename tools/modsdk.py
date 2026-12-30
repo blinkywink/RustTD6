@@ -687,6 +687,8 @@ class Mod:
                 if f.is_file() and not f.is_symlink():
                     sizes[f.relative_to(out).as_posix()] = f.stat().st_size
         for rel in shipped:
+            if not isinstance(rel, str) or out.resolve() not in (out / rel).resolve().parents:
+                raise ValueError(f"{rel!r} leaves the mod's folder; name a file inside it")
             sizes[rel] = (self.directory / rel).stat().st_size
         for rel in [self.manifest.get("icon", "icon.png"), *self.manifest.get("gallery", [])]:
             if not rel.startswith("assets/") and (out / rel).is_file():
@@ -739,16 +741,13 @@ class Mod:
         if len(data.encode("utf-8")) > 8 * 1024 * 1024:
             raise ValueError("Manifest exceeds 8 MiB")
         path = Path(path)
-        if path.is_dir():
-            raise ValueError(f"{path} is a folder; --out names the file to write, such as {path / 'mod.json'}")
         # Modules, icons and shader files travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]
         shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
         shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
-        outside = [m for m in shipped if not isinstance(m, str) or path.parent.resolve() not in (path.parent / m).resolve().parents]
-        if outside:
-            raise ValueError(f"{outside[0]!r} leaves the mod's folder; name a file inside it")
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)
+        if path.is_dir():
+            raise ValueError(f"{path} is a folder; --out names the file to write, such as {path / 'mod.json'}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
         for module in shipped:

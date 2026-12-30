@@ -12,6 +12,7 @@ import re
 import sys
 
 SCHEMA = Path(__file__).resolve().parents[1] / "mods" / "mod.schema.json"
+TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 # The game's limits: a mod.json, the levels inside it, a whole mod and the files in its zip (renderer/src/modding.rs,
 # serde_json's own, coop/src/mods.rs, renderer/src/mod_unpack.rs).
 MAX_MANIFEST = 8 * 1024 * 1024
@@ -41,7 +42,6 @@ FORMS = {
     r"^[A-Za-z][A-Za-z0-9_]{0,23}$": "use 1 to 24 letters, digits or underscores, starting with a letter",
     r"^[A-Za-z0-9_.-]{1,64}$": "use 1 to 64 letters, digits, dots, hyphens or underscores",
 }
-TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 
 
 def kind(value):
