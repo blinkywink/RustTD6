@@ -82,6 +82,8 @@ pub struct Writer<'a> {
     keep: Option<Vec<Shared>>,
     parts: Vec<(&'static str, blake3::Hash)>,
     nested: u32,
+    /// As `Reader::depth`: what is nested deeper than a load takes is refused here.
+    depth: u32,
     hash: blake3::Hasher,
     /// Where each field of a `#[snap(marks)]` type began.
     pub marks: Option<Vec<(&'static str, usize)>>,
@@ -103,6 +105,15 @@ impl<'a> Writer<'a> {
             Some(why) => Err(Error(format!("this match can't be saved: {why}"))),
             None => Ok(self.out),
         }
+    }
+    /// `Reader::deeper`'s other side.
+    fn deeper(&mut self, content: impl FnOnce(&mut Self)) {
+        if self.depth >= MAX_DEPTH {
+            return self.refuse("it is nested too deep");
+        }
+        self.depth += 1;
+        content(self);
+        self.depth -= 1;
     }
     pub fn mark(&mut self, name: &'static str) {
         if let Some(m) = &mut self.marks {
@@ -127,7 +138,7 @@ impl<'a> Writer<'a> {
         0u32.put(self);
         let from = self.out.len();
         self.nested += 1;
-        content(self);
+        self.deeper(content);
         self.nested -= 1;
         let n = self.known.map_or(0, |k| k.arcs.len()) + self.new.len();
         self.new.insert(key, n as u32);
@@ -142,17 +153,25 @@ impl<'a> Writer<'a> {
     /// Entries sorted by their first part's bytes.
     fn sorted<'t, K: Snap + 't, V: 't>(&mut self, n: usize, it: impl Iterator<Item = (&'t K, V)>, mut put: impl FnMut(&mut Self, V)) {
         let mut keys = Writer::default();
-        let mut all: Vec<(std::ops::Range<usize>, V)> = Vec::with_capacity(n);
+        let mut all: Vec<(std::ops::Range<usize>, &K, V)> = Vec::with_capacity(n);
+        let mut shared = false;
         for (k, v) in it {
             let from = keys.out.len();
             k.put(&mut keys);
-            all.push((from..keys.out.len(), v));
+            // (Each key by itself: its bytes don't depend on the ones before it.)
+            shared |= !keys.new.is_empty();
+            keys.new.clear();
+            all.push((from..keys.out.len(), k, v));
         }
         all.sort_by(|a, b| keys.out[a.0.clone()].cmp(&keys.out[b.0.clone()]));
         self.len(all.len());
-        for (k, v) in all {
-            self.out.extend_from_slice(&keys.out[k]);
+        for (bytes, k, v) in all {
+            // A key with an `Arc` is written again here, in the order it is read, so that both sides number alike.
+            if shared { k.put(self) } else { self.out.extend_from_slice(&keys.out[bytes]) }
             put(self, v);
+        }
+        if let Some(why) = keys.refused {
+            self.refuse(why);
         }
     }
 }
@@ -357,7 +376,7 @@ impl Snap for std::path::PathBuf {
 impl Snap for serde_json::Value {
     fn put(&self, w: &mut Writer) {
         use serde_json::Value as V;
-        match self {
+        w.deeper(|w| match self {
             V::Null => w.tag(0),
             V::Bool(b) => w.tag(1 + *b as u8),
             V::Number(n) => match (n.as_u64(), n.as_i64()) {
@@ -386,7 +405,7 @@ impl Snap for serde_json::Value {
                 w.tag(8);
                 o.put(w);
             }
-        }
+        })
     }
     fn get(r: &mut Reader) -> Result<Self, Error> {
         use serde_json::Value as V;
@@ -419,7 +438,9 @@ impl Snap for serde_json::Map<String, serde_json::Value> {
         let mut m = Self::new();
         for _ in 0..n {
             let k = String::get(r)?;
-            m.insert(k, Snap::get(r)?);
+            if m.insert(k, Snap::get(r)?).is_some() {
+                return r.err("a key twice");
+            }
         }
         Ok(m)
     }
@@ -482,7 +503,7 @@ impl<T: Snap> Snap for VecDeque<T> {
 }
 impl<T: Snap> Snap for Box<T> {
     fn put(&self, w: &mut Writer) {
-        (**self).put(w);
+        w.deeper(|w| (**self).put(w));
     }
     fn get(r: &mut Reader) -> Result<Self, Error> {
         r.charge(size_of::<T>())?;

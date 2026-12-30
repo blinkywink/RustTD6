@@ -10,6 +10,6 @@ publish = false
 proc-macro = true
 
 [dependencies]
-syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
+syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing", "printing", "proc-macro"] }
 quote = "1"
 proc-macro2 = "1"
