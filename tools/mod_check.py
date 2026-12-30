@@ -266,9 +266,9 @@ def load(path):
     except FileNotFoundError:
         hint = f" (build it first: python tools/modsdk.py build {path / 'mod.py'})" if (path / "mod.py").is_file() else ""
         raise ValueError(f"no such file: {file}{hint}") from None
-    except IsADirectoryError:
-        raise ValueError(f"{file} is a folder; mod.json must be a file") from None
     except OSError as error:
+        if file.is_dir():  # (Windows calls it "Permission denied".)
+            raise ValueError(f"{file} is a folder; mod.json must be a file") from None
         raise ValueError(f"can't read {file}: {error.strerror or error}") from None
     return file, read(data, file)
 

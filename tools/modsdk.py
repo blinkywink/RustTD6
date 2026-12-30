@@ -773,7 +773,7 @@ def _author_line(error, script):
 
 def _explain(error):
     """One plain line for an authoring mistake the SDK reported."""
-    if isinstance(error, IsADirectoryError) and error.filename:
+    if isinstance(error, OSError) and error.filename and Path(error.filename).is_dir():  # (Windows calls it "Permission denied".)
         return f"{error.filename} is a folder, not a file"
     if isinstance(error, FileNotFoundError) and error.filename:
         missing = Path(error.filename)
