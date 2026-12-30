@@ -1,0 +1,2 @@
+# Only for /ask (plain words). Costs money per use, so it is off until you add a key.
+anthropic==2.25.0

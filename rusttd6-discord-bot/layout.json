@@ -1,0 +1,28 @@
+{
+  "roles": [
+    {
+      "key": "moderator",
+      "name": "Moderator",
+      "permissions": ["manage_messages", "manage_threads", "moderate_members"]
+    }
+  ],
+  "channels": [
+    {"key": "rules", "name": "rules", "kind": "text", "only_owner_posts": true, "topic": "Read this first."},
+    {"key": "announcements", "name": "announcements", "kind": "announcement", "only_owner_posts": true, "topic": "RustTD6 news."},
+    {"key": "releases", "name": "releases", "kind": "text", "only_owner_posts": true, "topic": "New RustTD6 versions show up here on their own."},
+    {"key": "general", "name": "general", "kind": "text", "topic": "Talk about RustTD6."},
+    {"key": "find-co-op", "name": "find-co-op", "kind": "text", "next_to": "general", "topic": "Looking for people to play with? Say what you want to play and which RustTD6 version you're on."},
+    {
+      "key": "bugs", "name": "bugs", "kind": "forum", "next_to": "general",
+      "topic": "One bug per post. Tell us:\n- your RustTD6 version\n- Windows, Mac or Linux\n- what you did and what happened\n\nA screenshot or clip helps a lot. If setup broke, add setup.log from your RustTD6 folder. Don't attach any BTD6 game files.",
+      "tags": [{"name": "Windows"}, {"name": "Mac"}, {"name": "Linux"}, {"name": "Crash"}, {"name": "Co-op"}, {"name": "Mods"}, {"name": "Fixed", "mods_only": true}]
+    },
+    {
+      "key": "mods", "name": "mods", "kind": "forum", "next_to": "general",
+      "topic": "One post per mod. Say what it does, which RustTD6 version it's for and how to install it.\n\nOnly share stuff you made or are allowed to share. No BTD6 game files.",
+      "tags": [{"name": "Tower"}, {"name": "Bloon"}, {"name": "Mode"}, {"name": "UI"}, {"name": "Model"}, {"name": "WIP"}]
+    }
+  ],
+  "rules_text": "**Rules**\n1. Be nice. No harassment, slurs or hate.\n2. No spam, ads or random server invites.\n3. No BTD6 game files. Don't post or ask for art, audio, maps or data from the game, or pirated copies. RustTD6 reads all that from your own copy.\n4. No NSFW.\n5. Bugs go in {#bugs}, mods go in {#mods}, and if you want people to play with, try {#find-co-op}.\n6. Only download mods from people you trust, and don't post anything that messes with someone's game or PC.\n\nRustTD6 is a free fan project. It's not made by or connected to Ninja Kiwi.",
+  "automod": {"spam": true, "mention_limit": 6}
+}

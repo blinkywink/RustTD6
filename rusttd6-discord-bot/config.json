@@ -1,0 +1,8 @@
+{
+  "application_id": null,
+  "guild_id": null,
+  "owner_id": null,
+  "github_repo": "blinkywink/RustTD6",
+  "release_tags": "^v[0-9]",
+  "ai_model": "claude-haiku-5-5"
+}
