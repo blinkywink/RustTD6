@@ -263,7 +263,8 @@ class Broken(unittest.TestCase):
             "two mods": ([good, ("other/mod.json", good[1])], None, ["needs one folder", "it has 2"]),
             "out through ..": ([good, ("my-mod/../../escaped.txt", "x")], None, ['"my-mod/../../escaped.txt": is outside']),
             "absolute path": ([good, ("/tmp/escaped.txt", "x")], None, ["escaped.txt", "is outside"]),
-            "backslashes": ([good, ("my-mod\\assets\\a.txt", "x")], None, ["is outside"]),
+            # (Put in afterwards: on Windows zipfile itself turns them into slashes.)
+            "backslashes": ([good, ("my-mod|assets|a.txt", "x")], lambda data: data.replace(b"my-mod|assets|", b"my-mod\\assets\\"), ["is outside"]),
             "a device's name": ([good, ("my-mod/assets/x/con.txt", "x")], None, ["con.txt", "can't unpack a file with this name"]),
             "an odd name": ([good, ("my-mod/assets/x/caf\u00e9.txt", "x")], None, ["can't unpack a file with this name"]),
             "a link": ([good, (link, "/etc/passwd")], None, ["link or special file"]),
