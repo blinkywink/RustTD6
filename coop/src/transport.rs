@@ -371,12 +371,17 @@ fn old_frames(history:&[Frame])->(Wire,u64){
 }
 fn match_event(events:&SyncSender<Event>,message:&Wire)->Result<(),String>{
     let event=match message{Wire::Prepare(start)=>Event::Prepare(start.clone()),Wire::Running=>Event::Running,Wire::Frame(frame)=>Event::Frame(frame.clone()),_=>return Ok(())};
-    events.try_send(event).map_err(|_|"Simulation consumer stopped reading; match closed".into())
+    match events.try_send(event){
+        Err(std::sync::mpsc::TrySendError::Full(_))=>Err("Simulation consumer stopped reading; match closed".into()),
+        // (Dropped: the game left, and its Leave is next. Ending here on a frame that came first said no goodbye.)
+        _=>Ok(()),
+    }
 }
 /// Sends to every live player; those whose outgoing queue is full (their connection stalled) go
 /// in `stalled` (slot, generation), for the host loop to treat as gone rather than ending the room.
+/// (Not one whose connection just ended: Inbound::Left is on its way, behind the goodbye it may have said.)
 fn send_peers(peers:&[Peer],message:&Wire,stalled:&mut Vec<(u8,u64)>){
-    for peer in peers.iter().filter(|p|p.cursor.is_none()){if peer.tx.try_send(message.clone()).is_err(){stalled.push((peer.slot,peer.generation));}}
+    for peer in peers.iter().filter(|p|p.cursor.is_none()){if let Err(channel::error::TrySendError::Full(_))=peer.tx.try_send(message.clone()){stalled.push((peer.slot,peer.generation));}}
 }
 fn publish_match(peers:&[Peer],events:&SyncSender<Event>,message:Wire,stalled:&mut Vec<(u8,u64)>)->Result<(),String>{
     send_peers(peers,&message,stalled);match_event(events,&message)
@@ -1101,6 +1106,8 @@ const CATCH_UP_WAIT:[Duration;2]=if cfg!(test){[Duration::from_secs(3);2]}else{[
 /// A player whose game stands still this long, though its connection answers, is one whose connection
 /// dropped: a guest is away, a host hands the match over.
 const GAME_STILL:Duration=Duration::from_secs(30);
+/// The longest a player who leaves waits for its goodbye to arrive (within LEAVE_GRACE).
+const GOODBYE:Duration=Duration::from_millis(1000);
 /// Messages a guest holds past its full write queue before its connection counts as dropped.
 const GUEST_BACKLOG:usize=4096;
 /// Before the match: how long either side waits on a silent peer (both ping every second).
@@ -1108,9 +1115,10 @@ pub(crate) const LOBBY_SILENT:Duration=Duration::from_secs(15);
 const TAKEOVER_HOLD:Duration=Duration::from_secs(10);
 
 /// A room taken over before its match: how long the others have to come over to the new host, and
-/// how long a player waits for each one below it (a host that crashed is noticed by its silence, which
-/// each player times on its own).
-const LOBBY_RETURN:Duration=Duration::from_secs(20);
+/// how long a player waits for each one below it. A player who missed the host's goodbye only notices its
+/// silence (LOBBY_SILENT, a ping), asks the old host once more (4 s), and then needs a try that arrives.
+/// With 20 s here such a player came too late: the one after it hosted a second room, or its seat was gone.
+const LOBBY_RETURN:Duration=Duration::from_secs(LOBBY_SILENT.as_secs()+15);
 /// The room this player was in is no longer there to come back to.
 const ROOM_GONE:&str="The room closed.";
 const ROOM_CLOSED:&str="The host closed the room.";
@@ -1527,7 +1535,12 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&At
     let mut fetch=Fetch::default();
     loop{
         match guest_session(Some(endpoint),&mut send,&mut recv,&mut st,&mut fetch,&mut gate,&mut commands,events).await?{
-            SessionEnd::Left=>{conn.close(0u32.into(),b"left room");return Ok(Next::Done);},
+            SessionEnd::Left=>{
+                // (The goodbye has to arrive first: closing throws away what is still on its way, and the host
+                // took a player who left for one whose connection dropped.)
+                let _=send.finish();let _=tokio::time::timeout(GOODBYE,send.stopped()).await;
+                conn.close(0u32.into(),b"left room");return Ok(Next::Done);
+            },
             SessionEnd::Dropped(reason)=>{
                 debug!("connection to the host dropped: {reason}");
                 conn.close(0u32.into(),b"reconnecting");
@@ -2073,6 +2086,8 @@ mod tests{
         waits:bool,kept:Vec<Frame>,states:Vec<u64>,state_size:usize,state_wrong:bool,
         /// The files it has downloaded (their digests).
         fetched:Vec<String>,
+        /// The players its frames say have left the match (Action::Leave).
+        pub(super) gone:Vec<u8>,
     }
     impl Seat{
         pub(super) fn new(client:Client,first_host:bool)->Self{Self{client:Some(client),first_host,hosting:first_host,..Self::new_empty()}}
@@ -2081,7 +2096,7 @@ mod tests{
             let first_host=false;
             Self{client:None,first_host,rejoined:false,hosting:first_host,slot:0,loaded:[7;32],mods:false,frames:0,digest:[7;32],ticket:None,room:None,prepared:None,running:false,
                 set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None,
-                lie:None,lying:false,resyncs:Vec::new(),downloaded:0,fetched:Vec::new(),burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None}
+                lie:None,lying:false,resyncs:Vec::new(),downloaded:0,fetched:Vec::new(),burst:1,waits:false,kept:Vec::new(),states:Vec::new(),state_size:300_000,state_wrong:false,slow_load:None,loading:None,gone:Vec::new()}
         }
         /// The host set the room up and readied by hand.
         pub(super) fn ready(&mut self){self.set=true;self.ready=true;}
@@ -2112,6 +2127,7 @@ mod tests{
         fn frame(&mut self,frame:Frame){
             assert_eq!(frame.number,self.frames+1,"player {} got its frames out of order",self.slot);
             self.seen.extend(frame.actions.iter().map(|i|(i.slot,i.sequence)));
+            self.gone.extend(frame.actions.iter().filter(|i|i.action==Action::Leave).map(|i|i.slot));
             let mut hash=blake3::Hasher::new();hash.update(&self.digest);hash.update(&serde_json::to_vec(&frame).unwrap());
             self.digest= *hash.finalize().as_bytes();self.frames=frame.number;
             if let Some((from,times))=self.lie&&frame.number>=from&&self.resyncs.len()<times as usize{self.lying=true;}

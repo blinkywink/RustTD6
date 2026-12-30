@@ -60,12 +60,14 @@ fn a_player_whose_game_crashes_twice_comes_back_twice(){each(|n|{
     same_frames(&mut seats);
 });}
 
+/// The others hear that it left, not that its connection dropped (its towers and cash would wait for it to come back).
 #[test]
 fn a_player_leaving_leaves_the_others_their_match(){each(|n|{
-    let net=net(n,ROUGH);let mut seats=started(&net,n);
-    leaves(&mut seats[n-1]);
-    if n>2{goes_on(&mut seats[..n-1],30,"the others going on");same_frames(&mut seats[..n-1]);}
-    else{play(&mut seats[..1],n,30,"the host told of it",|s|s[0].ended.is_some()||s[0].room().is_some_and(|r|!r.players[1].connected||r.players.len()==1)||s[0].away.last().is_some_and(|a|!a.is_empty()));}
+    let net=net(n,ROUGH);let mut seats=started(&net,n);let who=n as u8-1;
+    leaves(&mut seats[n-1]);let others=&mut seats[..n-1];
+    play(others,n,20,"told that it left",|s|s.iter().all(|p|p.gone==[who]||!p.away.is_empty()));
+    assert!(others.iter().all(|p|p.away.is_empty()),"taken for a lost connection: {:?}",others.iter().map(|p|&p.away).collect::<Vec<_>>());
+    goes_on(others,30,"the others going on");same_frames(others);
 });}
 
 #[test]
@@ -123,6 +125,24 @@ fn a_room_goes_on_when_its_host_leaves(){each(|n|{
     play(&mut seats,n-1,90,"the match",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.frames>=20));
     nobody_out(&seats);same_frames(&mut seats);
 });}
+
+/// The host leaves the room just as one guest's network is out for a moment, so that guest never hears the goodbye
+/// and only notices the silence, 15 to 20 seconds after the others. Still one room for everyone left: the player
+/// after the late one used to host a room of its own by then, and a new host had given the late one's seat away.
+#[test]
+fn a_guest_who_misses_the_hosts_goodbye_ends_up_in_the_same_room(){
+    std::thread::scope(|s|for late in 1..=2{s.spawn(move||{
+        let net=net(3,CALM);let mut seats=room(&net,3);
+        net.out(late,true);leaves(&mut seats[0]);let since=Instant::now();
+        let mut seats=seats.split_off(1);
+        play(&mut seats,99,10,"the network out",|_|since.elapsed()>Duration::from_millis(1500));
+        net.out(late,false);
+        play(&mut seats,2,90,"the match",|s|s.iter().any(|p|p.ended.is_some())||s.iter().all(|p|p.took_over)||s.iter().all(|p|p.frames>=20));
+        nobody_out(&seats);
+        assert_eq!(seats.iter().map(|s|s.took_over).collect::<Vec<_>>(),[true,false],"guest {late} was late: one player hosts, the lowest");
+        same_frames(&mut seats);
+    });});
+}
 
 /// The host's mods reach every guest whole.
 #[test]

@@ -296,7 +296,7 @@ others).
   (docs/DEVIATIONS.md "Co-op"; transport.rs take_over_room,
   2026-12-21): on the host's goodbye, or its silence with no answer when asked again, the lowest
   player left hosts the room in slot 0 with a new invite and code; the others come over with their
-  rejoin keys (LOBBY_RETURN 20 s each) to their own seats. Everyone readies again. A room with mods
+  rejoin keys (LOBBY_RETURN 30 s each: one who missed the goodbye notices 15 to 20 s later) to their own seats. Everyone readies again. A room with mods
   that have files loses its mods (the new host may not have them all to give on).
 - The game's join texts CoopLobbyNotFound / CoopLobbyIsFull / CoopHostDisconnected are not used by
   any 58.2 code (no reference to their literal slots), so join failures keep RustTD6's own texts.
