@@ -23,6 +23,55 @@ not define the scope of the content API: content mods can change ordinary local 
 Official events bypass local content mods. Private iroh rooms use the host's room mod set,
 not individual local enabled lists.
 
+### Four ways to start
+
+Run every command from RustTD6's folder (the installed game's, or a checkout of this repository). `python`
+is `python3` on macOS and Linux and may be `py` on Windows. The mod's folder has the same name as its `id`.
+
+- **JSON, by hand.** Copy [`mods/examples/sharp-darts`](examples/sharp-darts/mod.json) from the repository to
+  `mods/my-darts`, change `id` to `my-darts`, then edit its `content` (see Content operations). There is nothing
+  to build.
+- **Python.** The quick start above. The script makes the same JSON, with checks and helpers.
+- **A Rhai script.** Put the code in `mods/my-mod/bonus.rhai` ("Actual running code" below has one to copy)
+  and name it in `mods/my-mod/mod.py`. The build embeds it in `mod.json`:
+
+  ```python
+  mod = Mod("my-mod", "My Mod")
+  mod.script("bonus", file="bonus.rhai")
+  ```
+
+- **Rust, built to WebAssembly.** Install [Rust](https://rustup.rs) (1.85 or newer) and make a mod from the
+  template. Start its name with a letter; when asked for the SDK's path, leave it empty to get the SDK from
+  GitHub, or give the full path of `tools/modsdk-rs`. The new folder's `README.md` has its build commands.
+
+  ```text
+  rustup target add wasm32-unknown-unknown
+  cargo install cargo-generate
+  cargo generate --path tools/modsdk-rs/template --name my-mod
+  ```
+
+### Check it
+
+```text
+python tools/mod_check.py mods/my-mod
+```
+
+says `OK`, or lists each mistake in `mod.json` with its place. It reads `mods/mod.schema.json`, which an installed
+game doesn't have: save [the file](https://raw.githubusercontent.com/blinkywink/RustTD6/main/mods/mod.schema.json) in
+the `mods` folder first.
+Then press Reload Mods. The game checks more (it knows the towers, fields and scripts), and shows what it found
+on the mod's row.
+
+### Share it
+
+```text
+python tools/modsdk.py package mods/my-mod
+```
+
+writes `mods/my-mod-1.0.0.zip` with the files the game reads: `mod.json`, `assets/`, the icon and the gallery, all in
+a folder named after the mod's ID. Sources such as `mod.py` stay out. A player unzips it into their Mods folder
+(Mods > Open Mods Folder) and presses Reload Mods. Raise `version` with each release and keep the `id`.
+
 ## Manifest
 
 `mods/<folder>/mod.json` is strict JSON. `api_version: 1`, `2` or `3` (2 adds field names and the entity calls of "Mod API 2" below; 3 adds the `raise` edit), unique lowercase `id` (1-64 ASCII
@@ -689,8 +738,9 @@ A script can be a Wasm module instead of Rhai source. Write it with `tools/modsd
 (example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
 
 ```text
-# in the example's folder
+cd tools/mod_examples/wasm-shield
 cargo build --release --target wasm32-unknown-unknown
+cd ../../..
 python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
     --out mods/wasm-shield/mod.json
 ```

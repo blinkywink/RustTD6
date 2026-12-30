@@ -1,6 +1,7 @@
 """Author RustTD6 mods in Python; emit data consumed by the native client.
 
 python tools/modsdk.py build path/to/mod.py --out mods/my-mod/mod.json
+python tools/modsdk.py package mods/my-mod          (a zip to give to other players)
 The author script receives Mod in its globals and must leave an instance named mod.
 Python author scripts run only on explicit build. Optional embedded Rhai event scripts run in the client.
 """
@@ -693,6 +694,77 @@ class Mod:
         return path
 
 
+# What the game unpacks from a mod's zip (renderer/src/mod_unpack.rs, mod_catalog.rs): plain names in one folder
+# named after the mod, so many files at most.
+MAX_ZIP_FILES = 512
+
+
+def _zip_name_ok(name):
+    """A file name every system can create as it is written (mod_unpack.rs, segment_ok)."""
+    device = re.fullmatch(r"(CON|PRN|AUX|NUL|(COM|LPT)[0-9])(\..*)?", name, re.IGNORECASE)
+    return bool(re.fullmatch(r"[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,62}[A-Za-z0-9_-])?", name)) and name.strip(".") != "" and not name.endswith(".") and not device
+
+
+def package(folder, out=None):
+    """Zips a built mod for other players: only what the game reads (mod.json, assets/, the icon and gallery
+    pictures), in one folder named after the mod's ID. Returns (the zip's path, the names in it)."""
+    import zipfile
+    folder = Path(folder)
+    if folder.name == "mod.json":
+        folder = folder.parent
+    manifest = folder / "mod.json"
+    if not manifest.is_file():
+        built = " Build it first: python tools/modsdk.py build " + str(folder / "mod.py") if (folder / "mod.py").is_file() else ""
+        raise ValueError(f"{folder} has no mod.json.{built}")
+    try:
+        data = json.loads(manifest.read_bytes().decode("utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{manifest} can't be read ({error}). Check it with python tools/mod_check.py {folder}") from None
+    identifier, version = (data.get(key) if isinstance(data, dict) else None for key in ("id", "version"))
+    if not isinstance(identifier, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier) or not isinstance(version, str):
+        raise ValueError(f"{manifest} needs an id and a version. Check it with python tools/mod_check.py {folder}")
+    files = {"mod.json": manifest}
+    gallery = data.get("gallery")
+    pictures = [data.get("icon") or "icon.png", *(gallery if isinstance(gallery, list) else [])]
+    for rel in pictures:
+        if isinstance(rel, str) and (folder / rel).is_file():
+            files[rel] = folder / rel
+        elif rel != "icon.png":
+            raise ValueError(f"{manifest} names the picture {rel!r}, which isn't in {folder}")
+    for file in sorted((folder / "assets").rglob("*")):
+        if file.is_file() and file.name not in (".DS_Store", "Thumbs.db", "desktop.ini"):
+            files[file.relative_to(folder).as_posix()] = file
+    inside = folder.resolve()
+    for rel, file in files.items():
+        if ".." in rel.split("/") or inside not in file.resolve().parents:
+            raise ValueError(f"{rel} is outside the mod's folder")
+        bad = next((part for part in rel.split("/") if not _zip_name_ok(part)), None)
+        if bad is not None:
+            raise ValueError(f"{rel}: the game can't unpack a file named {bad!r}; use letters, digits, . _ - and up to 64 characters")
+    seen = {}
+    for rel in files:
+        if seen.setdefault(rel.lower(), rel) != rel:
+            raise ValueError(f"{seen[rel.lower()]} and {rel} are the same name on Windows and macOS; rename one")
+    if len(files) > MAX_ZIP_FILES:
+        raise ValueError(f"A mod's zip holds at most {MAX_ZIP_FILES} files (this one has {len(files)})")
+    if sum(file.stat().st_size for file in files.values()) >= MAX_MOD_BYTES:
+        raise ValueError(MOD_TOO_BIG)
+    if out is None:
+        tail = f"-{version}" if re.fullmatch(r"[A-Za-z0-9._+-]{1,32}", version) else ""
+        out = folder.resolve().parent / f"{identifier}{tail}.zip"
+    out = Path(out)
+    if out.is_dir() or out.suffix.lower() != ".zip":
+        raise ValueError(f"--out is the zip to write, such as {identifier}.zip")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel, file in files.items():
+            # (A fixed date, so the same mod always makes the same zip.)
+            entry = zipfile.ZipInfo(f"{identifier}/{rel}", (1980, 1, 1, 0, 0, 0))
+            entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, 0o100644 << 16
+            archive.writestr(entry, file.read_bytes())
+    return out, sorted(files)
+
+
 def _author_line(error, script):
     """The author script's line an SDK call failed on ("mod.py, line 12: "), or ""."""
     import traceback
@@ -729,11 +801,21 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build"])
-    parser.add_argument("script", type=Path)
-    parser.add_argument("--out", type=Path)
+    parser.add_argument("command", choices=["build", "package"])
+    parser.add_argument("script", type=Path, help="build: the mod.py to run; package: the mod's folder")
+    parser.add_argument("--out", type=Path, help="build: the mod.json to write (default: beside mod.py); package: the zip")
     parser.add_argument("--traceback", action="store_true", help="show the full Python traceback for an SDK error")
     args = parser.parse_args()
+    if args.command == "package":
+        try:
+            written, names = package(args.script, args.out)
+        except (ValueError, OSError) as error:
+            if args.traceback:
+                raise
+            print(f"modsdk: {_explain(error)}", file=sys.stderr)
+            raise SystemExit(1)
+        print(f"{written} ({len(names)} file{'s' * (len(names) != 1)})")
+        return
     if not args.script.is_file():
         parser.error(f"no such mod script: {args.script}")
     Mod.author_directory = args.script.resolve().parent

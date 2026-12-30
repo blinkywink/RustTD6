@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 {% if sdk_path == "" -%}
 rtd6-mod = { git = "https://github.com/blinkywink/rrbtd6" }
 {%- else -%}
-rtd6-mod = { path = "{{sdk_path}}" }
+rtd6-mod = { path = "{{sdk_path | replace: "\", "/"}}" }
 {%- endif %}
 
 # Small modules: the game loads the .wasm into every match.

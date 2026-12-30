@@ -2,6 +2,7 @@
 #   cargo generate --git https://github.com/blinkywink/rrbtd6 tools/modsdk-rs/template --name my-mod
 # or from a checkout of the repository:
 #   cargo generate --path tools/modsdk-rs/template --name my-mod
+# Start the name with a letter: it is also the Rust package's name.
 # The manifest is Cargo.toml.liquid (cargo-generate drops the suffix), so cargo never reads a
 # half-filled Cargo.toml in this repository.
 [template]
@@ -9,10 +10,12 @@ cargo_generate_version = ">=0.18.0"
 
 [placeholders.mod_name]
 type = "string"
-prompt = "The mod's name, as players see it"
+prompt = "The mod's name, as players see it (no \", \\, { or })"
 default = "My Mod"
+# (It goes into quotes in mod.py and src/lib.rs.)
+regex = '^[^"\\{}\x00-\x1f]{1,80}$'
 
 [placeholders.sdk_path]
 type = "string"
-prompt = "Path to tools/modsdk-rs in a RustTD6 checkout (empty: get the SDK from GitHub)"
+prompt = "Full path of tools/modsdk-rs in a RustTD6 checkout (empty: get the SDK from GitHub)"
 default = ""
