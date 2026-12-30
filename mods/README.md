@@ -1,9 +1,10 @@
-# RustTD6 mod API 1
+# RustTD6 mod API (versions 1 to 3)
 
 [Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](../tools/modsdk.py) · [Check a hand-written mod.json](../tools/mod_check.py)
 
 Mods are authored in files, not an in-game editor. Author scripts run only on an explicit build
-command. The native client loads generated data and optional embedded Rhai event scripts, never Python or injected DLLs.
+command. The native client loads generated data and optional embedded Rhai or
+WebAssembly event scripts, never Python or injected DLLs.
 
 ## Quick start
 
@@ -34,7 +35,8 @@ bytes) for a mod in all: the manifest plus its `assets/` files (models, sounds, 
 icons) and the icon and gallery pictures it names (sources and build output aren't counted). The
 game, `modsdk.py`, the online catalogue and co-op rooms all refuse a mod at or over that:
 "A mod is at most 10 MiB in all: manifest plus resources".
-256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
+256 installed mod folders. A mod has at most 16 scripts, and `requires`, `load_after` and `conflicts` name at
+most 32 mods each. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
 
 `knowledge` is written by the importer of BTD6 Mod Editor mods, not by hand: the content that plays instead of `content` in a
@@ -97,8 +99,9 @@ the pair so players can choose which one to disable.
 - `text`: `{op,entries}` adds display text by key (at most 512 entries; keys 1-128 bytes, values
   1024 bytes, no control characters). The game shows a new tower's ID through this table.
   `{"op": "text", "entries": {"SharpDartMonkey": "Sharp Dart Monkey"}}`
-- `round_set`: `{op,id,base}` copies a round set under a new ID (`DefaultRoundSet` is the plain
-  `rounds` list). Later `set` edits at `/round_sets/<id>/...` change the copy; a mode selects it
+- `round_set`: `{op,id,base,name?,income?}` copies a round set under a new ID (`DefaultRoundSet` is the plain
+  `rounds` list). `name` is what the player reads, `income` the income set it uses in place of the base's.
+  Later `set` edits at `/round_sets/<id>/...` change the copy; a mode selects it
   with its `round_set` field. `{"op": "round_set", "id": "ShortRounds", "base": "DefaultRoundSet"}`
 - `insert` / `remove`: `{op,path,index,value}` / `{op,path,index}` add or take out one item of an
   existing array (arrays up to 4096 items), e.g. a round's bloon group:
@@ -115,12 +118,15 @@ the pair so players can choose which one to disable.
   selector; IDs are stable names, not indices.
 - `all_modes`: `{op,patch}` changes every mode present at this point in the operation list.
 - `set`: `{op,path,value}` replaces an existing JSON Pointer. Roots: `towers`, `tower_tiers`,
-  `bloons`, `modes`, `start`, `rounds`, `round_sets`, `freeplay`, `heroes`, `power_towers`,
-  `power_projectiles`. A hero's xp curve: `/tower_tiers/<hero>/hero/xp_scale` (xp gained x it),
+  `bloons`, `modes`, `start`, `rounds`, `round_sets`, `round_set_income`, `freeplay`, `heroes`, `power_towers`,
+  `power_projectiles`, `power_rules`, `boss_rules`, `minion_rules`, `mk_sim`, `geraldo`.
+  A hero's xp curve: `/tower_tiers/<hero>/hero/xp_scale` (xp gained x it),
   `.../hero/cost_per_xp` (a level's price per xp still needed), `.../hero/levels/<i>/xp`. Weapon/projectile/upgrade and
   native statistics changes use these paths. Duplicate exact `set` paths conflict.
-- `upgrade_patch`: `{op,tower,path,tier,name?,icon?,cost?,stats?,weapon?,projectile?,...}` changes
-  an upgrade and every state that includes it (later tiers, crosspaths). On a hero: path 0, `tier`
+- `upgrade_patch`: `{op,tower,path,tier,name?,icon?,cost?,stats?,weapon?,projectile?,projectile_from?,model?,muzzle?,release?,xp?,create?}`
+  changes an upgrade and every state that includes it (later tiers, crosspaths). `projectile_from` is a JSON pointer
+  to a projectile to copy before `projectile` is merged in; `model`, `muzzle` and `release` are as in `tower_model`.
+  On a hero: path 0, `tier`
   the level (1: every level), its states `<level>00` (all of them, 10-20 too), `xp` in place of
   `cost` (a level is priced from its xp), `name` changing both the level and its upgrade.
 - `ability`: `{op,tower,path?,tier,name,from?,patch?,remove?}` adds, changes or removes ability
@@ -139,7 +145,8 @@ the pair so players can choose which one to disable.
   upgrades). Not for heroes. Three paths and five tiers stay the limit.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
 - `raise`: (`api_version: 3`) `{op,tower,field,to,has?}` lifts a limit in every state of one tower. `field` becomes at
-  least `to` in every object that has `has` (`field` itself when left out), however deep; a higher value stays.
+  least `to` (0 to 1e9, or a setting) in every object that has `has` (`field` itself when left out), however deep; a
+  higher value stays. Co-op rooms take `api_version` 1 and 2 only, so a mod that uses `raise` plays alone for now.
   Example: `{"op":"raise","tower":"MonkeyVillage","field":"stacks","to":100}` lets Village buffs add up.
   The SDK uses this for reusable projectile templates, e.g.
   `bomb = mod.projectile("bomb", base_tower="BombShooter", damage=10)` and
@@ -170,8 +177,8 @@ content). The SDK-built examples are in `tools/mod_examples`.
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
 Patches reject misspelled/missing fields. Definitions are deserialized before use; an invalid
 content transaction leaves the base data unchanged and reports its error in the client log.
-The native engine executes existing behavior types: arbitrary new behavior, scripted widgets,
-custom profile counters and a custom art importer remain future API work. This is not a
+The native engine executes existing behavior types: arbitrary new behavior types and custom
+profile counters remain future API work. This is not a
 MelonLoader compatibility layer. Do not bundle or redistribute extracted BTD6 content.
 
 ## Upgrade rules and crosspaths
@@ -283,31 +290,43 @@ into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it
 
 Four operations for large battles. They work together or alone; each does nothing to a game without it.
 
-- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
+- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?}` makes every map `scale` times larger (1 to 5, any number): tracks, land, water,
   heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
   at 4 looks like the same map with everything on it a quarter as big. `lanes` (odd, to 9) splits each track
-  into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
+  into that many side by side, `gap` world units apart (0 to 40), and groups take them in turn, so a crowd fills the
   road. The player zooms with the mouse wheel over the map and drags it with the right or middle button. Moving map
   parts and events (removables, gates) are left out of a larger world.
-  `strays` (0 to 50, with lanes): about that many bloons of a hundred leave the road for a stretch and cut a bend.
+  `strays` (0 to 50, with 3 lanes or more): about that many bloons of a hundred leave the road for a stretch and cut a bend.
   Blimps, bosses and rocks never leave the road or weave, and no lane ever runs against it.
   `weave` (0 to 40): each lane wanders that far to either side as it goes, so the lanes cross and look like a crowd.
-  `boss_screens` (0 or 1, default 1): 0 leaves out a boss's map-covering effects (drawing only).
+  `boss_screens` (0 or 1, default 1, or a setting): 0 leaves out a boss's map-covering effects (drawing only).
+  Only one enabled mod may set the world.
   A crowd's `push` `{platoons,size,from,ahead,bosses?}` sends rounds as an army's pushes: each group splits into up to
   `platoons` of `size` or more, from round `from` on the strongest bloon known up to `ahead` rounds later leads them, and
-  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's). It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
-- `crowd`: `{op,count,gap?,moab_gap?,speed?,health?,cash?,endless?,push?}` turns each bloon a round sends into `count` (to 50). Together they pay
+  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's).
+  Limits: `platoons` 1 to 8, `ahead` up to 60 rounds, 30 bosses, their `health` 0.01 to 100 and `speed` 0.01 to 5.
+  It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
+- `crowd`: `{op,count,moab_count?,gap?,moab_gap?,speed?,health?,cash?,endless?,boss_size?,push?}` turns each bloon a round sends into `count` (1 to 50). Together they pay
   what the one paid; lives are `count` times as many, so a leaked crowd costs the same share. A group is made
-  longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class). Bosses stay single.
-- `squad`: `{op,id,base,set?,radius,share,price?,roster,upgrades,crosspath?}` adds a shop tower that is a whole group
+  longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class; both 0 to 5). Bosses stay single.
+  `moab_count` (1 to 50, never more than `count`) is what each MOAB-class bloon becomes instead. `speed` (0.25 to 5) times
+  every bloon's speed; `health` per cent of the health of bloons with more than one, and `cash` per cent of all money
+  (both 10 to 5000, 100 if left out). `endless: true` sends the next round once the last one is all out. `boss_size`
+  (0.5 to 4) draws bosses that many times as large.
+- `squad`: `{op,id,base,set?,radius,share,price?,top?,sight?,dip?,roster,upgrades,crosspath?}` adds a shop tower that is a whole group
   of the game's towers: bought, aimed, upgraded and sold as one. Every member is a real tower that aims, fires,
-  buffs and uses its abilities as if it had been placed; its pops are the squad's. Each `roster` entry is
+  buffs and uses its abilities as if it had been placed; its pops are the squad's. Each `roster` entry (1 to 24) is
   `{tower,count,tiers,count_by,tiers_by,reach?}`: six counts and six tier states (`"302"`), taken by the squad's
   own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
   player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
-  A squad has at most 200 members. `top`: per cent on its members' fourth and fifth tiers. `sight`: how far every
-  member that attacks sees at the least, so those in the middle see past the others.
-- `shop_only`: `{op,towers,heroes?,hero_share?,hero_price?,singles?}` leaves only these towers (and the hero) in the shop. With
+  A squad has at most 200 members. `radius` (6 to 80) is the ground it takes, `share` 1 to 1000, `price` 1 to 1000 per
+  cent. `top` (1 to 5000, 100 if left out): per cent on its members' fourth and fifth tiers. `sight` (0 to 200): how far
+  every member that attacks sees at the least, so those in the middle see past the others. `dip: true` draws each member
+  from the roster at random. A roster entry's `reach` (0.1 to 10) times its range, its attacks' and its buffs'.
+  `crosspath` is `[paths, high, above]` as in the `crosspath` operation; a fourth number is a tier only one path may
+  pass (`[3, 2, 2, 4]`: 5-4-2).
+- `shop_only`: `{op,towers,heroes?,hero_share?,hero_price?,singles?}` leaves only these 1 to 64 towers (and the hero; `heroes: false`
+  takes it out too) in the shop. `hero_share`, `hero_price` and `singles` are 1 to 1000. With
   `singles` the game's own towers stay below them at that per cent of their prices.
   `hero_share` and `hero_price` make the hero and its levels cost as a squad's member does (below).
 
@@ -315,7 +334,8 @@ A squad has no price of its own: it costs what its members cost, base price and 
 the player's own game data, divided by `share`, times `price` per cent (100 if left out). An upgrade costs what
 it changes. With `share` and `count` the same, a squad costs as much against a crowd as one tower does against one
 bloon, and does better: every shot has more bloons behind the first. `scale`, `count`, `share` and `price` may each
-be a setting of the mod's.
+be a setting of the mod's, and so may `top`, `moab_count`, `health`, `cash`, `hero_share`, `hero_price`, `singles` and
+`boss_screens`.
 
 ```python
 guard = mod.squad("guard", "DartMonkey", title="Guard", description="Twelve darts and a leader.", share=20, radius=22,
@@ -400,7 +420,7 @@ A mod may have up to 16 of its own settings. The content is checked at each sett
 lowest and highest value when the mod loads, so a range the content can't take (such as
 `max_total` up to 20) is reported then. A co-op room's host sends its own values to the room.
 
-Bounds, default and step are whole numbers. Step must be positive; both bounds and default
+Bounds, default and step are whole numbers (at most 1e12 either way for a setting of your own). Step must be positive; both bounds and default
 align to it from `min`. Overrides live in local `mod_settings`, survive disable, and use the
 same resolver for preview/gameplay. Reset restores defaults, including after an author removes
 all controls. Invalid settings in a disabled mod do not block enabled mods. Sandbox rules
@@ -456,10 +476,12 @@ tower.projectile(display=mod.model("bolt"), damage=3, pierce=4)
 Put the files in `mods/my-mod/assets/robot/` and `assets/bolt/`. The folder must match
 the mod ID. `tower.model` reads the baked `mod_socket`: it applies the primary muzzle
 and release lead to every inherited upgrade tier. Secondary weapons keep their original
-sockets. Projectile stats can be changed per tier using - `tower.upgrade(path, tier, name=..., description=..., icon=..., cost=..., ...)` now also
-  supports custom upgrade names, descriptions (`mod.text`), and `mod:<id>/<asset>.png` icons
-  (`mod.asset_png("icons/...")`), alongside `mod.text({...})` and `tower.ability(...)` for
-  scripted abilities (`on_ability` triggered via `custom_tag`).
+sockets.
+
+`tower.upgrade(path, tier, name=..., description=..., icon=..., cost=..., ...)` changes one tier: its
+projectile stats, and also its name, its description and its icon (`mod:<id>/<asset>.png`, from
+`mod.asset_png("icons/...")`). `mod.text({...})` sets any other text, and `tower.ability(...)` adds a scripted
+ability: its `custom_tag` arrives in `on_ability`.
 
 For a simple mesh, export a triangulated OBJ and a PNG atlas from your modeling tool:
 
@@ -600,9 +622,25 @@ pub extern "C" fn on_round_end() {
 }
 ```
 
-Define only the callbacks you need. Available hooks: `on_new_game`, `on_round_start`,
-`on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_tower_upgraded`, `on_set_point`, `on_towers_changed`,
-`on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step.
+Define only the callbacks you need. These hooks work in every `api_version`:
+
+| Hook | When | `ctx.event` |
+|---|---|---|
+| `on_new_game`, `on_round_start`, `on_round_end`, `on_towers_changed` | as named | `player` |
+| `on_pop` | once a step in which anything popped, however many | `player` |
+| `on_tower_placed`, `on_tower_sold` | after it is placed, before it is removed | the tower's snapshot ("Inspect live entities") |
+| `on_tower_upgraded` | after an upgrade | `tower` (snapshot), `path`, `cost`, `player` |
+| `on_set_point` | a tower's target point was set | `tower` (snapshot), `x`, `y`, `player` |
+| `on_ability` | an ability with a `custom_tag` was used | `tower` (snapshot), `ability` (its name), `tag`, `player` |
+| `on_map_pick` | the answer to `pick_map` | `tag`, `x`, `y`, `player` |
+| `on_query` | the answer to `inspect` | `kind`, `tag`, `offset`, `total`, `items` |
+| `on_tick` | every `tick_interval` steps (1-3600, 60 if left out) | empty, or the players' looks ("Camera") |
+
+Interceptors (`before_damage`, `before_fire`, `before_place`, `before_sell`, `before_upgrade`) are under "Change or
+cancel native behavior". With `api_version: 2` there are also `on_match_start`, `before_player_left`, `on_player_left`,
+`before_ability` and `before_round_start` ("Players and versus"), `on_hit`, `before_leak`, `on_bloon_spawn`,
+`on_bloon_layer`, `on_bloon_gone`, `on_projectile_spawn` and `on_projectile_end` ("Events"), `on_timer` ("Mod API 2: entities"), `on_status_tick` and `on_status_end` ("Statuses"), `on_key` and
+`on_mouse` ("Input") and `on_message` ("Presentation layer").
 `on_tower_upgraded` also comes once for each level a hero gains from xp (path 0, cost 0, the
 hero's owner as player), and for the upgrades `upgrade_tower` and `hero_xp` commands make, right
 after the callback that sent them (its commands applied first). Tick interval uses
@@ -613,13 +651,13 @@ that uses persistent state as `this.helper(ctx)` so its `this` remains bound.
 
 `ctx` contains `cash`, `lives`, `round` (completed rounds), `tick`, `popped`,
 `tower_count`, `bloon_count`, `sandbox`, and (api_version 2) `player` (see "Players and versus"). It is read-only snapshot data. Return an
-array of commands. Supported commands:
+array of commands. `FIELDS.md` ("Commands") lists every command's fields and types. Supported commands:
 
-- `#{op:"cash", amount:100}` adds cash (negative subtracts); api_version 2 takes `player` (see "Players and versus").
-- `#{op:"lives", value:200}` sets lives; does not revive an ended game.
-- `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode (api_version 2 also takes `path`, `camo`, `regrow`, `fortified`).
+- `#{op:"cash", amount:100}` adds cash (negative subtracts; at most 1e9 either way); api_version 2 takes `player` (see "Players and versus").
+- `#{op:"lives", value:200}` sets lives (0 to 1e9); does not revive an ended game.
+- `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode (`count` at most 256, `spacing` 0 to 60 seconds; api_version 2 also takes `path`, `camo`, `regrow`, `fortified`).
 - `#{op:"clear_bloons"}` / `#{op:"reset_cooldowns"}`.
-- `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup (api_version 2: `player`, see "Players and versus").
+- `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup (title at most 160 bytes, body 4096; api_version 2: `player`, see "Players and versus").
 - `#{op:"place_tower", tower:"DartMonkey", pos:[x, y]}` buys and places a tower as the acting player would (refused quietly if it can't be placed or paid for); api_version 2 takes `player`.
 - `#{op:"end_match", winners:[1]}` (api_version 2) ends the match; see "Players and versus".
 - `#{op:"ui", widget:#{id:"panel", tree:node, actions:#{"Button":"on_click"}, modal:true, tower_types:["my-mod-tower"]}}`
@@ -628,11 +666,27 @@ array of commands. Supported commands:
   `player: 1` (api_version 2) shows it to that co-op player only.
 - `#{op:"remove_ui", id:"panel"}` removes one of this script's widgets.
 - `#{op:"prop", id:"gate", asset:"mod:my-mod/portal", pos:[x, y, z], rot:0.0, scale:1.0, anim:"Idle", visible:true}`
-  and `#{op:"remove_prop", id:"gate"}` place, move, scale, animate, and remove custom 3D map props (max 256).
+  and `#{op:"remove_prop", id:"gate"}` place, move, scale, animate, and remove custom 3D map props (max 256; only `id`, `asset` and `pos` are required; `scale` 0 to 50).
 - `#{op:"pick_map", tag:"place_portal", prompt:"Click on a track"}` and `#{op:"cancel_pick"}` enter/exit
   interactive map-pick mode, delivering `on_map_pick(ctx)` with `ctx.event = #{tag, x, y, player}` (co-op synced;
   `player` on either, api_version 2: one player's pick).
-- `#{op:"spawn_effect", pos:[x, y], fx:"...", scale:1.0}` plays an existing native particle effect on the map.
+- `#{op:"spawn_effect", pos:[x, y], fx:"...", scale:1.0}` plays an existing native particle effect on the map (`scale` 0.01 to 20).
+- `inspect`, `entity_patch`, `damage_bloon` and `transform_bloon`: see "Entity queries and interception". `listen`: see
+  "Turn callbacks off without losing state". `camera`, `camera_reset` and `pointer_lock` (api_version 2): see "Camera".
+- `hero_xp {tower, amount}`: gives hero `tower` xp as the game does (its `xp_scale`, Monkey
+  Knowledge's bonus and `tower.hero.xp_rate` apply) and levels it up with the level-up's effects
+  (abilities, sounds). Not a hero, or gone: nothing. Hero numbers: `tower.tier.top` (level),
+  `tower.hero.xp`, `next_xp`, `max_level`, `xp_scale`, `xp_rate` (writable: 0-100, x every gain);
+  abilities: `tower.abilities` and the `ability(tower, index)` helper; a level's cost:
+  `hero_level_xp(tower, level)`.
+- `upgrade_tower {tower, path, player}`: buys a tower's next upgrade on `path` (0 top, 1 middle,
+  2 bottom; a hero's next level: 0) as the player would: their cash and discounts, the tower's
+  crosspath rule. `player`: from that player's wallet, and only their own tower; without it the
+  acting player's, as a bought upgrade. Refused (nothing happens) when it can't be bought; the
+  `next_upgrade(tower, path)` helper gives the cost, or nothing. `before_upgrade` isn't asked
+  (the mod chose it); `on_tower_upgraded` comes after the command's batch.
+
+One command with a value out of range, an unknown field or a missing one disables the script.
 
 ### Custom UI, not an in-game editor
 
@@ -640,7 +694,7 @@ Widgets use the same `name` / `active` / `rect` / `comps` / `children` data shap
 native exported UI. Images, text, anchoring, masks, layout groups and buttons use the
 native UI renderer. Rect coordinates are in a 3840x2160 reference canvas, with Y up;
 anchors adapt to the viewport. Bind descendant paths **relative to the widget root**
-to your own one-argument script functions. An empty path binds the root itself. Your
+to your own one-argument script functions (names of 1-64 letters, digits and `_`). An empty path binds the root itself. Your
 callback receives `ctx`, can branch/change `this`, update its UI and issue game commands.
 The topmost modal widget owns input. OK popups block the UI and map underneath.
 A visible widget can set `hide_lives: true` or `hide_round: true` to replace either native
@@ -665,19 +719,20 @@ wall clock (`timestamp()` isn't available), and a widget button runs its event f
 on behalf of the player who pressed it.
 
 Each callback has a 30,000-operation limit and 16 call levels; persistent state is limited
-to 64 KiB. A failed/over-budget script disables itself for the match. Commands validate
+to 64 KiB. A Rhai string is at most 8192 bytes, and an array or map 8192 items with the ones inside them;
+`eval` and `import` aren't available. A failed/over-budget script disables itself for the match. Commands validate
 as a batch before applying; maximum 512 per callback. Source is limited to 32 KiB within
 the manifest. There are at most 64 active widgets, 128 nodes per widget,
 12 tree levels and 32 action bindings. No filesystem/network/process APIs are exposed.
 No scripts means no engine allocation; native attacks and projectiles stay native.
-Some limits are shared by all loaded mods, so one busy mod can use them up for the others: the
-100,000 Rhai operations per step (the script running when they run out is disabled), 256 props
+Each Rhai script has 100,000 operations per step for all its callbacks together (one that runs out is disabled).
+Some limits are shared by all loaded mods, so one busy mod can use them up for the others: 256 props
 and 64 widgets in all (the script whose command passes the limit is disabled), 4096 queued
 `set` / `damage` calls and 512 api 1 `damage_bloon` per step (the rest dropped), 64
 waiting `inspect` queries, 64 `spawn_projectile`s per step and 512 mod-spawned projectiles alive
 (the rest refused). Input: 16 key and 16 button events per player per batch (the rest dropped
-and counted), 16 claimed keys per mod. Per mod: script looks and floating texts (an equal share each),
-fuel, data, timers and statuses.
+and counted), 16 claimed keys per mod. Per mod: script looks and floating texts (an equal share each)
+and statuses. Per script: Wasm fuel, data and timers.
 UI trees rebuild only when changed. Prefer round/entity hooks over frequent ticks.
 
 
@@ -763,7 +818,9 @@ until it ends); calls never see a dead bloon.
 Status: 0 done or queued, 1 gone, 2 refused (unknown field, value out of range, too many timers).
 Queued calls apply in call order (each checks its entity again) at the next simulation boundary:
 right after `on_tick`, or at the start of the next step for calls made during a step. Data and
-timers belong to the calling mod; another mod can't see them.
+timers belong to the calling script: another script can't see them, not even one of the same mod.
+Whole numbers and numbers with a point differ in Rhai: `damage`'s `amount`, `timer`'s `ticks` and every reference
+must be whole (`5`, not `5.0`).
 
 - **Fields** (Wasm: `field("bloon.hp")` once, at load; `fields!` caches them). Bloon: `bloon.id`,
   `layer`, `hp`*, `x`*, `y`*, `distance`*, `path`*, `hold`* (0/1), `camo`* (only 0: removes camo,
@@ -774,6 +831,10 @@ timers belong to the calling mod; another mod can't see them.
   `velocity.x`*, `velocity.y`*, `damage`*, `pierce`*, `remaining`* (seconds). * settable, with
   the ranges of `entity_patch`. In `before_damage` the hit bloon's fields also read with `num`,
   and `event.ref` is its reference.
+- Crosspath fields (writable, a tower's own rule over its definition's): `tower.crosspath.paths`
+  (1-3), `tower.crosspath.high` (0-3), `tower.crosspath.above` (0-5). A combination also needs a
+  state, so outside a `crosspath` edit's tower they can only make the rule stricter. A hero keeps
+  its rule (writes to it are ignored).
 - **`bloon.properties`**: the bits native immunity checks, as `query`'s `has` / `lacks` (below):
   the model's BloonProperties (1 lead, 2 black, 4 white, 8 purple; a Zebra is 6, a DDT 3, a
   Golden Bloon its round's variant, e.g. GoldenLeadPurpleZebra 15, a Dreadbloon 1), 16 while
@@ -781,15 +842,15 @@ timers belong to the calling mod; another mod can't see them.
   fortified, 128 regrow, 256 MOAB-class. Read it instead of rebuilding immunities from tags
   (tags don't name Zebra's, DDT's or Golden's properties). Boss-only rules (a Dreadbloon's
   `badImmunity`, phases) are not in it. Wasm: `entity::properties(r)`.
-- **Data**: up to 512 bytes per entity per mod; empty removes it.
-- **Timers**: up to 8 names (32 bytes) per entity per mod; `ticks` 1-10,000,000 simulation steps
-  from now, 0 cancels, setting a name again moves it. When due, the mod's `on_timer(ctx)` runs at
+- **Data**: up to 512 bytes per entity per script; empty removes it.
+- **Timers**: up to 8 names (32 bytes) per entity per script; `ticks` 1-10,000,000 simulation steps
+  from now, 0 cancels, setting a name again moves it. When due, that script's `on_timer(ctx)` runs at
   the start of a step, before `on_tick`, with `ctx.event = #{ref, kind, id, name}` (Wasm:
   `entity::event_ref()`, `event_text(fields::id::EVENT_NAME, ..)`); a fired timer is gone. Order: due step,
   then bloons, towers, projectiles by id, then mod id, then name.
 - **Inheritance**: a bloon's children copy its data and timers; a tower keeps them through
   upgrades; projectiles a projectile makes (on contact, on expiry, exhaust and the like) copy them.
-- **Query** spec: `kind` (`"bloon"`, `"tower"`, `"projectile"`), `limit` (1-256), at most one shape:
+- **Query** spec: `kind` (`"bloon"`, `"tower"`, `"projectile"`) and `limit` (1-256), both required; at most one shape:
   `circle: [x, y, r]` or (bloons) `path: [path, from, to]` along that path; filters: `has` /
   `lacks` (bloons; bits 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified,
   128 regrow, 256 MOAB-class), `name` (bloon or tower definition), `tag` (bloons: native or mod
@@ -800,7 +861,7 @@ timers belong to the calling mod; another mod can't see them.
   every bloon with health left, the hit one with its health before the hit; bloons popped earlier
   in the pass are gone.
 - **`damage`**: `amount` 0-1e9, through the normal damage path (children, cash, hooks); `credit`
-  is a tower reference (or 0) that gets the pops. `before_damage` sees the tag as `event.tag`.
+  is a tower reference (or 0) that gets the pops. `before_damage` sees the tag (at most 64 bytes) as `event.tag`.
 - **Cost**: each entity looked up or query candidate examined costs a Wasm script 10 fuel and a
   Rhai script one operation per 16. At most 4096 queued calls per step, shared by all mods (the
   rest are dropped, the same on every player).
@@ -946,7 +1007,7 @@ scale, anim, visible)` and `remove_prop(id)`. A presentation module's props are 
 sim's, gone when it stops), count with the sim's toward the 256 cap, and the effects never touch `place_fx`.
 
 `show` replaces this mod's look on a bloon, tower or projectile; `bar` is a fill of 0-1,
-`seconds` 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
+`seconds` (at most 3600) 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
 characters; projectiles too) rises from where the entity is, for a second. Status 0 done, 1 gone,
 2 refused. A bloon's first child keeps its parent's look (as its reference does); statuses'
 visuals follow the statuses. Several at once: tints are averaged, up to 4 icons and 3 bars. There
@@ -1086,22 +1147,6 @@ use them for a camera shared by every player (`player` left out):
   0.15 degrees a pixel, `pitch_min` / `pitch_max` -89 / 89. The eye is kept within 1000 of the
   map's centre and -100 to 2000 high, other numbers clamped; NaN / infinity or a player past 3
   is an invalid command (the script is disabled).
-- `hero_xp {tower, amount}`: gives hero `tower` xp as the game does (its `xp_scale`, Monkey
-  Knowledge's bonus and `tower.hero.xp_rate` apply) and levels it up with the level-up's effects
-  (abilities, sounds). Not a hero, or gone: nothing. Hero numbers: `tower.tier.top` (level),
-  `tower.hero.xp`, `next_xp`, `max_level`, `xp_scale`, `xp_rate` (writable: 0-100, x every gain);
-  abilities: `tower.abilities` and the `ability(tower, index)` helper; a level's cost:
-  `hero_level_xp(tower, level)`.
-- `upgrade_tower {tower, path, player}`: buys a tower's next upgrade on `path` (0 top, 1 middle,
-  2 bottom; a hero's next level: 0) as the player would: their cash and discounts, the tower's
-  crosspath rule. `player`: from that player's wallet, and only their own tower; without it the
-  acting player's, as a bought upgrade. Refused (nothing happens) when it can't be bought; the
-  `next_upgrade(tower, path)` helper gives the cost, or nothing. `before_upgrade` isn't asked
-  (the mod chose it); `on_tower_upgraded` comes after the command's batch.
-- Crosspath fields (writable, a tower's own rule over its definition's): `tower.crosspath.paths`
-  (1-3), `tower.crosspath.high` (0-3), `tower.crosspath.above` (0-5). A combination also needs a
-  state, so outside a `crosspath` edit's tower they can only make the rule stricter. A hero keeps
-  its rule (writes to it are ignored).
 - `camera_reset {player}`: the normal camera again (also when the script is disabled or a match
   starts). While a mod camera is active the pause menu has a **Reset camera** button (the normal
   view until the script's next `camera`).
@@ -1116,8 +1161,8 @@ use them for a camera shared by every player (`player` left out):
   `input::look_yaw()`, `look_pitch()`, `look(player)`.
 - `pointer_lock {on, player}`: grabs and hides the mouse in the match; moves carry raw `dx` / `dy`
   and clicks land at the map view's centre. Let go whenever a menu, popup, text field or modal
-  UI opens or the window loses focus (taken again after); **Escape always lets it go**, until the
-  script sends `on: true` again. macOS hides the cursor and detaches it from the mouse; Windows
+  UI opens or the window loses focus (taken again after); **Escape always lets it go**. Sending `on: true`
+  again doesn't take it back: send `on: false` first, then `on: true`. macOS hides the cursor and detaches it from the mouse; Windows
   clips it to the window and reads raw input; X11 grabs the pointer (XInput2 raw motion);
   Wayland locks it with the compositor's pointer-constraints and relative-pointer protocols (a
   compositor without them gives no raw movement while locked).
@@ -1217,6 +1262,8 @@ vec4 rtd6_fragment(vec4 stock) {
 }
 ```
 
+- **Names**: a data texture's is `a-z` first, then `a-z 0-9 _`; a uniform's a letter first, then letters, digits and
+  `_`, not starting with `rtd6` or `gl_`; both at most 24 characters. `about` is at most 200.
 - **Data textures** (at most 4, RGBA8, each side 1-1024, 4096 texels = 16 KiB in all per mod;
   `filter` `nearest` or `linear`). In every hook of the mod: `glow_at(vec2 ij)` (texel; outside:
   0), `glow_slot(float i)` (texel i, row-major), `glow_uv(vec2 uv)` (sampled). **Uniforms** (at
@@ -1247,9 +1294,9 @@ vec4 rtd6_fragment(vec4 stock) {
   paused), `rtd6_screen` (width, height, 1 / width, 1 / height in pixels). It only goes to the GPU:
   nothing reads it back.
 
-### Presentation layer (`api_version: 2`, Rust + Wasm)
+### Presentation layer (`api_version: 2`, Rust + Wasm or Rhai)
 
-A script may have a second, separate Wasm module that runs on **each player's machine every
+A script (Wasm or Rhai) may have a second, separate module, Wasm or Rhai, that runs on **each player's machine every
 rendered frame**, outside the lockstep: its *presentation module*. It is for what must not wait
 for co-op's batches (a first-person camera, shader data, screen text) and for nothing that
 changes the game. It is never in the checksum, a rejoin snapshot or a save, and a trap or an
@@ -1266,7 +1313,7 @@ imports are refused when it loads, naming the import). Limits: 1 MiB file, 8 MiB
 fuel a frame.
 
 **Rhai instead of Wasm.** The presentation module may also be Rhai source: a `.rhai` file defining
-`on_frame(dt)` (`present="present.rhai"`; the sim module is still Wasm). It runs in its own engine with
+`on_frame(dt)` (`present="present.rhai"`, in `mod.wasm_script` or `mod.script`: the sim script may be Wasm or Rhai too). It runs in its own engine with
 only the presentation calls (no `set`, `damage`, `apply`...), `this` keeps its state between frames,
 and the budget is 5,000 operations a frame (32 KiB of source). About 8 to 10 times slower than Wasm:
 a 33-call frame is about 9 microseconds, 0.05% of a 60 fps frame. The calls: `frame(field)`,
@@ -1275,7 +1322,9 @@ the helpers (`players()`, `query_bloons_near`...), `show`, `hide`, `float_text`,
 text, rgb, size)`, `camera(x, y, z, yaw, pitch, fov, look)` (`()` keeps the current yaw or pitch),
 `camera_reset()`, `pointer_lock(on)`, `eye(x, y, z)`, and the shader data by declared name:
 `shader_texel(name, index, r, g, b, a)`, `shader_texels(name, first, blob)`,
-`shader_uniform(name, x, y, z, w)`.
+`shader_uniform(name, x, y, z, w)`; and for this machine only `spawn_effect(x, z, fx, scale)`, `prop(id, asset, x, y,
+z, rot, scale, anim, visible)` and `remove_prop(id)` (see "Visuals"). A call returns 0 done, 2 refused or 3 too many this
+frame: 64 texts (128 bytes, `size` 4 to 200), 64 prop calls, 32 effects and 16 camera calls a frame.
 
 **What it can use: anything that does not change the game.** (The test: is it in the co-op
 checksum, a rejoin snapshot, or something the sim reads back? Then it is the sim module's.)
@@ -1315,11 +1364,11 @@ and in co-op for the players' input to reconcile.
 - *Presentation to sim:* `frame::send(bytes)` (at most 256 bytes, 16 per batch; `FULL` past that,
   counted as dropped; `frame::dropped()` says how many of the last frame's the batch had no room for). The bytes go out with this player's next input batch, and every player's sim
   module gets them in order, at the same step, in `on_message` (`present::message(&mut buf)`, the
-  sender `input::player()`). They are untrusted: check everything. Sent messages are in
-  `Action::ModInput` (co-op protocol 31).
+  sender `input::player()`; Rhai: `ctx.event = #{player, data}`, `data` an array of the bytes). They are untrusted: check
+  everything. Sent messages travel with the player's input (`Action::ModInput`).
 - *Sim to presentation:* `present::publish(bytes)` (the latest buffer, at most 16 KiB; read with
   `frame::published`) and `present::to_present(bytes)` (a queue: at most 1 KiB each, 16 per hook
-  call, the last 256 kept). The module reads the queue with `frame::recv(&mut buf)` on a frame after
+  call, the last 256 kept, of which a module holds the 64 newest it hasn't read). The module reads the queue with `frame::recv(&mut buf)` on a frame after
   the step that made it, never inside it.
 
 **Shader data has one writer.** Data textures and uniforms are written by the presentation module
@@ -1468,7 +1517,7 @@ also stops auto start until someone starts a round by hand, which asks again.
 
 ## Entity queries and interception
 
-These interfaces are local-only, like the rest of the script runtime. The native path
+These interfaces run inside the simulation, in co-op too (every player's copy gets the same answers). The native path
 is unchanged when no matching hook exists: no entity snapshots or script calls are made.
 
 ### Inspect live entities
@@ -1507,7 +1556,12 @@ Synchronous read helpers inside callbacks also expose bounded track and entity q
 `query_towers(offset, limit)`, `query_tower(id)`, `has_mod_tag(bloon_id, tag)`,
 `ability(tower_id, index)` (`#{cooldown_left, cooldown, ready, uses}`: seconds, this round's uses),
 `hero_level_xp(tower_id, level)` and `next_upgrade(tower_id, path)` (its cost, or nothing). (Rhai. Wasm has the track, ability and hero ones as
-`helpers::...` by number, and entities through `Query` / `rows`.)
+`helpers::...` by number, and entities through `Query` / `rows`, at most 16 fields a row.)
+In Rhai a position, distance or radius must have a decimal point: `closest_point(0.0, 0.0)`, `point_at(0, 5.0)`; with
+whole numbers the script stops ("Function not found"). `x.to_float()` converts one. `query_bloons`, `query_towers` and
+`query_bloons_near` return at most 256.
+Maths functions (`sin`, `atan(y, x)`, `hypot(x, y)`, `exp`, `ln`, `log(x, base)`, ...) also take only such numbers, and
+give the same result on every player's computer.
 
 Positions use native world coordinates. Projectile velocity is world units per step;
 `remaining` is seconds. Position/remaining snapshots may be null for native infinities.
@@ -1531,7 +1585,8 @@ includes its pre-removal snapshot.
 
 HP edits set positive current HP directly. `hold: true` pauses track progression (`off_track()`) so scripts
 can drive `position:[x,y]` smoothly while other towers keep targeting and damaging the bloon; `hold: false`
-snaps it back to the track. `tag_add` attaches timed script tags (`children: true` propagates across pops).
+snaps it back to the track. `slow` multiplies its speed (`mult` 0 to 10, `secs` up to 600). `tag_add` attaches timed
+script tags (`secs` up to 3600; `children: true` propagates across pops) and `tag_remove: "name"` takes one off.
 Use `damage_bloon` (with optional `tower` attribution) for actual damage, native child spawning, cash/pops and
 damage hooks. `transform_bloon` changes a bloon's definition ID with proportional HP. Damage commands run at the
 next simulation boundary. They do not perform a projectile immunity check. `layer` is optional but recommended: the first
@@ -1539,7 +1594,8 @@ child can reuse a bloon's object ID with a new layer ID. Missing entities and mi
 layers are ignored. State is per match; do not reuse IDs in a later game.
 
 Tower targets support First/Last/Close/Strong/Point when that tower's native model
-allows them. `point:[x,y]` updates a tower with point targeting. Unsupported modes are
+allows them. `point:[x,y]` updates a tower with point targeting. `xp_rate`, `crosspath_paths`, `crosspath_high` and
+`crosspath_above` set the tower fields of those names (`FIELDS.md`). Unsupported modes are
 ignored. Projectile movement controllers can overwrite velocity changes. These are
 specific supported fields, not arbitrary writes to engine internals.
 
@@ -1558,7 +1614,8 @@ fn before_sell(ctx) { #{cancel:ctx.event.tower=="DartMonkey"} }
 fn before_upgrade(ctx) { #{cancel:ctx.event.paragon} }
 ```
 
-An empty map `#{}` preserves native behavior. `cancel:true` stops processing subsequent
+An empty map `#{}` preserves native behavior. Returned numbers have limits: `damage` and `pierce` 0 to 1e9, `count` 1 to
+256, `speed` 0 to 1e5; one outside them disables the script. `cancel:true` stops processing subsequent
 scripts for that action. Otherwise scripts compose in stable manifest/script order;
 later scripts see earlier overrides. Interceptors can read `ctx`, update `this`, and
 return a decision. They cannot return game commands or mutate the active collision list.
@@ -1584,7 +1641,7 @@ Use ordinary callbacks/queued commands for follow-up actions.
 Bad decisions disable the offending script and preserve the native action or earlier
 valid overrides. Disabled subscriptions are removed from the hot path, along with that script's UI widgets
 so a failed modal cannot trap input. Callbacks also
-share a 100,000-operation budget per simulation tick across all scripts; the existing
+share a 100,000-operation budget per simulation tick, each script its own; the existing
 30,000-operation per-call limit still applies. This avoids multiplying the execution
 budget by thousands of damage events. Callback output is capped at 256 KiB.
 
@@ -1595,7 +1652,7 @@ All declared one-argument callbacks start subscribed for compatibility. Return a
 
 ```rhai
 fn on_toggle(ctx) {
-    this.enabled = !this.enabled;
+    this.enabled = this.enabled == false;   // unset at first: a hook starts on
     [#{op:"listen", event:"before_fire", enabled:this.enabled}]
 }
 ```
