@@ -64,7 +64,45 @@ def check_name(name):
     return name
 
 
-def add_channel(guild, name, kind="text", topic="", only_owner_posts=False, category=None, tags=(), after=None):
+def add_section(guild, name, after=None):
+    name = check_name(name)
+
+    async def run():
+        made = await guild.create_category(name, reason="asked for by the server owner")
+        if after:
+            after(made)
+
+    return Action(f"Add section **{name}**", run)
+
+
+def rename_section(category, name, after=None):
+    name = check_name(name)
+
+    async def run():
+        await category.edit(name=name, reason="asked for by the server owner")
+        if after:
+            after(category)
+
+    return Action(f"Rename the section **{category.name}** to **{name}**", run)
+
+
+def move_channel(channel, under, find_category, after=None):
+    """Only changes which section it's in. Messages and permissions stay as they are."""
+    async def run():
+        await channel.edit(category=await find_category(), reason="asked for by the server owner")
+        if after:
+            after(channel)
+
+    return Action(f"Move **{shown(channel)}** into **{under}**", run)
+
+
+def shown(channel):
+    return channel.name if kind_of(channel) in ("voice", "category") else f"#{channel.name}"
+
+
+def add_channel(guild, name, kind="text", topic="", only_owner_posts=False, category=None, tags=(), after=None,
+                under=None, find_category=None):
+    """`under` and `find_category` are for a section that only gets made earlier in the same plan."""
     name = check_name(name)
     if kind in ("forum", "announcement") and "COMMUNITY" not in guild.features:
         raise Problem(f"A {kind} channel needs Community turned on in Server Settings.")
@@ -74,7 +112,7 @@ def add_channel(guild, name, kind="text", topic="", only_owner_posts=False, cate
         raise Problem("Only-you posting doesn't work for voice channels.")
 
     async def run():
-        extra = {"category": category, "reason": "asked for by the server owner"}
+        extra = {"category": await find_category() if find_category else category, "reason": "asked for by the server owner"}
         if only_owner_posts:
             extra["overwrites"] = locked(guild)
         if kind == "voice":
@@ -91,8 +129,8 @@ def add_channel(guild, name, kind="text", topic="", only_owner_posts=False, cate
     bits = [f"Add {label} **#{name}**" if kind != "voice" else f"Add voice channel **{name}**"]
     if only_owner_posts:
         bits.append("only you and I can post")
-    if category:
-        bits.append(f"under {category.name}")
+    if under or category:
+        bits.append(f"in {under or category.name}")
     if tags:
         bits.append("tags: " + ", ".join(t["name"] for t in tags))
     text = ", ".join(bits)
@@ -158,17 +196,22 @@ def delete_channel(channel, after=None):
     if channel in (guild.rules_channel, guild.public_updates_channel):
         raise Problem(f"Discord needs #{channel.name} while Community is on, so it can't be deleted.")
     if isinstance(channel, discord.CategoryChannel):
-        raise Problem("I don't delete whole categories. Delete the channels in it one at a time.")
+        if channel.channels:
+            raise Problem("That section still has channels in it, so I won't delete it.")
+        what = f"the empty section **{channel.name}**"
+    else:
+        what = f"**{shown(channel)}**" + ("" if kind_of(channel) == "voice" else " and every message in it")
 
     async def run():
         await channel.delete(reason="asked for by the server owner")
         if after:
             after(channel)
 
-    return Action(f"Delete **#{channel.name}** and every message in it, for good", run, deletes=True)
+    return Action(f"Delete {what}, for good", run, deletes=True)
 
 
-def add_role(guild, name, permissions=(), mentionable=False, after=None):
+def add_role(guild, name, permissions=(), mentionable=False, after=None, color=None, give_to=()):
+    """`give_to` can hold "owner" and "bot"."""
     name = check_name(name)
     if any(norm(r.name) == norm(name) for r in guild.roles):
         raise Problem(f"There's already a role called {name}.")
@@ -179,15 +222,33 @@ def add_role(guild, name, permissions=(), mentionable=False, after=None):
     async def run():
         made = await guild.create_role(
             name=name, mentionable=mentionable, permissions=discord.Permissions(**{p: True for p in permissions}),
-            reason="asked for by the server owner")
+            colour=discord.Colour.from_str(color) if color else discord.Colour.default(), reason="asked for by the server owner")
+        if "owner" in give_to:
+            await (await guild.fetch_member(guild.owner_id)).add_roles(made, reason="asked for by the server owner")
+        if "bot" in give_to:
+            await guild.me.add_roles(made, reason="asked for by the server owner")
         if after:
             after(made)
 
     can = {"manage_messages": "delete messages", "manage_threads": "manage threads", "moderate_members": "time people out"}
-    text = f"Add role **{name}**"
+    text = f"Add role **{name}**" + (f" with the color {color}" if color else "")
     if permissions:
-        text += " (can " + ", ".join(can[p] for p in permissions) + "). Nobody gets it until you give it to them"
-    return Action(text, run)
+        text += " (can " + ", ".join(can[p] for p in permissions) + ")"
+    who = " and ".join({"owner": "you", "bot": "me"}[g] for g in give_to)
+    return Action(text + (f". It has no powers, and I'd give it to {who}" if who and not permissions else
+                          f". I'd give it to {who}" if who else ". Nobody gets it until you give it to them"), run)
+
+
+def color_role(role, color, after=None):
+    if role >= role.guild.me.top_role:
+        raise Problem(f"The role {role.name} is above mine, so I can't change it.")
+
+    async def run():
+        await role.edit(colour=discord.Colour.from_str(color), reason="asked for by the server owner")
+        if after:
+            after(role)
+
+    return Action(f"Give the role **{role.name}** the color {color}", run)
 
 
 def delete_role(role):
@@ -224,13 +285,14 @@ def post(channel, text, mentions=False, after=None):
     return Action(f"Post in **#{channel.name}**{first}:\n{quote(text, 2000)}", run)
 
 
-def edit_message(message, text, what, after=None):
+def edit_message(message, text, what, after=None, fill=lambda text: text):
+    """`fill` turns the shown text into what gets sent, at the last moment."""
     text = (text or "").strip()
     if not 1 <= len(text) <= 2000:
         raise Problem("A message has to be 1 to 2000 characters.")
 
     async def run():
-        await message.edit(content=text, allowed_mentions=discord.AllowedMentions.none())
+        await message.edit(content=fill(text), allowed_mentions=discord.AllowedMentions.none())
         if after:
             after(text)
 

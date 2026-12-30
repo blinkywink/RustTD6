@@ -31,7 +31,7 @@ class FakeDiscord:
         self.next, self.calls, self.said, self.modals = 1000, [], [], []
         self.token, self.ws, self.seq = "good", None, 0
         self.event_delay, self.fail = 0.0, None  # fail(method, path) -> Refuse or None
-        self.commands = {}
+        self.commands, self.member_roles = {}, {}
         self.roles = [self.role(GUILD, "@everyone", EVERYONE, 0),
                       {**self.role("901", "RustTD6 bot", bot_perms, 1), "managed": True, "tags": {"bot_id": BOT}}]
         self.channels, self.messages, self.rules = {}, {}, []
@@ -186,11 +186,32 @@ class FakeDiscord:
                 return [c for c in self.channels.values() if self.perms(c) & P["view"]]
             case ("POST", "guilds", _, "channels"):
                 return self.make_channel(body)
+            case ("PATCH", "guilds", _, "channels"):
+                self.need("channels")
+                for item in body:
+                    self.channels[str(item["id"])]["position"] = item["position"]
+                    self.tell("CHANNEL_UPDATE", self.channels[str(item["id"])])
+                return None
+            case ("GET", "guilds", _, "members", uid):
+                return {"user": user(uid, "someone"), "roles": self.member_roles.get(uid, []), "joined_at": "2026-12-30T00:00:00+00:00",
+                        "deaf": False, "mute": False, "flags": 0}
+            case ("PUT", "guilds", _, "members", uid, "roles", rid):
+                self.need("roles")
+                self.member_roles.setdefault(uid, []).append(rid)
+                return None
+            case ("PATCH", "guilds", _, "roles", rid):
+                self.need("roles")
+                role = next(r for r in self.roles if r["id"] == rid)
+                if role["managed"]:
+                    raise Refuse(403, 50013, "Missing Permissions")
+                role.update(self.color_of(body))
+                self.tell("GUILD_ROLE_UPDATE", {"guild_id": GUILD, "role": role})
+                return role
             case ("POST", "guilds", _, "roles"):
                 self.need("roles")
                 if int(body.get("permissions") or 0) & ~self.base():
                     raise Refuse(403, 50013, "Missing Permissions")
-                made = {**self.role(self.new_id(), body["name"], body.get("permissions") or 0, 1), "mentionable": body.get("mentionable", False)}
+                made = {**self.role(self.new_id(), body["name"], body.get("permissions") or 0, 1), "mentionable": body.get("mentionable", False), **self.color_of(body)}
                 self.roles.append(made)
                 self.tell("GUILD_ROLE_CREATE", {"guild_id": GUILD, "role": made})
                 return made
@@ -231,6 +252,9 @@ class FakeDiscord:
             case ("PATCH",):
                 self.need("channels", channel)
                 self.lengths(channel["type"], body)
+                if body.get("parent_id"):
+                    body["parent_id"] = str(body["parent_id"])
+                    assert self.channels[body["parent_id"]]["type"] == 4, "a channel can only go in a category"
                 for tag in body.get("available_tags") or []:
                     if not tag.get("id"):
                         tag["id"] = self.new_id()
@@ -287,8 +311,14 @@ class FakeDiscord:
                 or not 0 <= (body.get("rate_limit_per_user") or 0) <= 21600:
             raise Refuse(400, 50035, "Invalid Form Body")
 
+    def color_of(self, body):
+        colors = body.get("colors") or {"primary_color": body.get("color") or 0, "secondary_color": None, "tertiary_color": None}
+        return {"colors": colors, "color": colors["primary_color"]}
+
     def make_channel(self, body):
         self.need("channels")
+        if body.get("parent_id"):
+            assert self.channels[str(body["parent_id"])]["type"] == 4, "a channel can only go in a category"
         self.check_overwrites(body.get("permission_overwrites"))
         self.lengths(body["type"], body)
         if body["type"] in (5, 15) and "COMMUNITY" not in self.guild["features"]:

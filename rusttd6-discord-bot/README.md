@@ -18,8 +18,9 @@ Only your Discord account can use it, and only in your server.
 
 To change one of the bot's posts, right-click it (hold it on a phone), then Apps, Edit this post.
 
-It asks before it deletes anything, and `/setup` never changes or deletes what was already there. The one exception: if it
-can't post in your rules channel, it gives itself permission to.
+It asks before it deletes anything, and `/setup` never changes or deletes what was already there. Two
+exceptions: if it can't post in your rules channel, it gives itself permission to, and the separate "tidy up" button moves
+channels you already had into the new sections.
 
 ## Changing it in plain words for free
 

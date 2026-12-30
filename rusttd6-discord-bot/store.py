@@ -31,12 +31,19 @@ def layout():
 
 
 def check_layout(data):
-    keys = [c["key"] for c in data["channels"]]
-    if len(keys) != len(set(keys)):
-        raise ValueError("layout.json uses the same channel key twice")
+    for part in ("channels", "sections", "roles"):
+        keys = [c["key"] for c in data.get(part, [])]
+        if len(keys) != len(set(keys)):
+            raise ValueError(f"layout.json uses the same key twice under {part}")
+    sections = {s["key"] for s in data.get("sections", [])}
+    for r in data.get("roles", []):
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", r.get("color", "#000000")):
+            raise ValueError(f"layout.json: the color of {r['key']} has to look like #2482F0")
     for c in data["channels"]:
         if c["kind"] not in ("text", "announcement", "forum", "voice"):
             raise ValueError(f"layout.json: {c['key']} has an unknown kind")
+        if c.get("section") not in sections | {None}:
+            raise ValueError(f"layout.json: {c['key']} is in a section that isn't listed")
         if not 1 <= len(c["name"]) <= 100:
             raise ValueError(f"layout.json: {c['key']} needs a name of 1 to 100 characters")
         if len(c.get("topic", "")) > (4096 if c["kind"] == "forum" else 1024):
@@ -61,6 +68,12 @@ def write_private(path, text):
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+def section_name(data, section):
+    """The title as it shows in Discord. "section_emojis": false in layout.json drops every emoji."""
+    emoji = section.get("emoji") if data.get("section_emojis") else None
+    return f"{emoji} {section['name']}" if emoji else section["name"]
 
 
 class State(dict):

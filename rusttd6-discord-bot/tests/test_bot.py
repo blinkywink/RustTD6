@@ -63,6 +63,25 @@ async def connected(fake, ready=True):
         await asyncio.gather(task, return_exceptions=True)
 
 
+SECTIONS = ["📌 START HERE", "💬 COMMUNITY", "⚙️ RUSTTD6", "🔊 VOICE"]
+NEW_ONLY = {"📌 START HERE": ["announcements", "releases"], "💬 COMMUNITY": ["find-co-op", "clips"],
+            "⚙️ RUSTTD6": ["mods", "bugs", "suggestions"], "🔊 VOICE": ["Co-op 1", "Co-op 2"]}
+
+
+def inside(fake):
+    """What's in each section, in the order Discord shows it."""
+    order = lambda c: (c["position"], int(c["id"]))  # noqa: E731
+    out = {}
+    for c in sorted((c for c in fake.channels.values() if c["type"] != 4), key=order):
+        parent = fake.channels[c["parent_id"]]["name"] if c["parent_id"] else None
+        out.setdefault(parent, []).append(c["name"])
+    return out
+
+
+def section_order(fake):
+    return [c["name"] for c in sorted((c for c in fake.channels.values() if c["type"] == 4), key=lambda c: (c["position"], int(c["id"])))]
+
+
 def go(test):
     def wrapped(*args, **kwargs):
         asyncio.run(asyncio.wait_for(test(*args, **kwargs), 60))
@@ -81,19 +100,25 @@ async def test_first_setup_shows_the_plan_then_builds_it():
         before = copy.deepcopy(fake.channels)
         plan = await fake.command("setup")
         assert changes(fake) == []  # nothing before the button
-        for word in ("RustTD6", "#announcements", "#releases", "#find-co-op", "#bugs", "#mods", "Moderator", "spam", "No BTD6 game files"):
+        for word in ("RustTD6", "#announcements", "#releases", "#find-co-op", "#bugs", "#mods", "#clips", "#suggestions", "Co-op 1", "📌 START HERE",
+                     "Moderator", "#2482F0", "spam", "No BTD6 game files"):
             assert word in plan, word
         assert "One bug per post" in plan and "which RustTD6 version you're on" in plan  # everything members will read
         assert "**#general** is already there" in plan and "**#rules** is already there" in plan
         said = await fake.press("Do it")
         assert "All set" in said, said
+        assert "Tidy up" in plan
         names = [c["name"] for c in fake.channels.values()]
-        assert sorted(names) == sorted(["Text Channels", "Voice Channels", "general", "General", "rules", "moderator-only",
-                                        "announcements", "releases", "find-co-op", "bugs", "mods"])
+        assert sorted(names) == sorted(["Text Channels", "Voice Channels", "general", "General", "rules", "moderator-only", *SECTIONS,
+                                        "announcements", "releases", "find-co-op", "clips", "bugs", "mods", "suggestions",
+                                        "Co-op 1", "Co-op 2"])
+        assert inside(fake) == {**NEW_ONLY, "Text Channels": ["general"], "Voice Channels": ["General"], None: ["rules", "moderator-only"]}
+        assert fake.by_name("suggestions")["type"] == fake.by_name("clips")["type"] == 0 and fake.by_name("Co-op 1")["type"] == 2
         assert fake.by_name("announcements")["type"] == 5
         assert fake.by_name("bugs")["type"] == fake.by_name("mods")["type"] == 15
-        text = fake.by_name("Text Channels")["id"]
-        assert all(fake.by_name(n)["parent_id"] == text for n in ("find-co-op", "bugs", "mods"))
+        blue, green = (next(r for r in fake.roles if r["name"] == n) for n in ("RustTD6", "Moderator"))
+        assert (blue["color"], blue["permissions"], green["color"]) == (0x2482F0, "0", 0x2ECC71)
+        assert fake.member_roles == {OWNER: [blue["id"]], BOT: [blue["id"]]}
         fixed = next(t for t in fake.by_name("bugs")["available_tags"] if t["name"] == "Fixed")
         assert fixed["moderated"] is True
         # members can read but not post in these, and the bot can post
@@ -116,7 +141,7 @@ async def test_first_setup_shows_the_plan_then_builds_it():
 async def test_second_setup_and_a_restart_change_nothing():
     async with running() as (fake, bot):
         await fake.command("setup")
-        await fake.press("Do it")
+        await fake.press("Do it, and tidy up")
         count = len(changes(fake))
         assert "Nothing to do" in await fake.command("setup")
         await bot.close()
@@ -226,20 +251,21 @@ async def test_layout_edits_become_a_plan(tmp_path_factory=None):
         await fake.command("setup")
         await fake.press("Do it")
         real, new = store.layout, store.layout()
-        new["channels"][4]["name"] = "looking-for-group"
-        new["channels"][5]["tags"].append({"name": "Sound"})
-        new["channels"].append({"key": "clips", "name": "clips", "kind": "text", "topic": "Your best moments."})
-        new["rules_text"] += "\nHave fun."
+        at = {c["key"]: c for c in new["channels"]}
+        at["find-co-op"]["name"] = "looking-for-group"
+        at["bugs"]["tags"].append({"name": "Sound"})
+        new["channels"].append({"key": "memes", "name": "memes", "kind": "text", "section": "community", "topic": "Funny stuff."})
+        new["rules_text"] += "\nFunny stuff goes in {#memes}. Have fun."
         store.layout = lambda: copy.deepcopy(new)
         try:
             plan = await fake.command("setup")
-            assert "looking-for-group" in plan and "Sound" in plan and "#clips" in plan and "Have fun." in plan
+            assert "looking-for-group" in plan and "Sound" in plan and "#memes" in plan and "Have fun." in plan
             assert "All set" in await fake.press("Do it")
-            assert fake.by_name("clips") and fake.by_name("looking-for-group")
+            assert "memes" in inside(fake)["💬 COMMUNITY"] and fake.by_name("looking-for-group")
             assert len(fake.by_name("bugs")["available_tags"]) == 8
             rules = fake.messages[fake.by_name("rules")["id"]]
-            assert len(rules) == 1 and rules[0]["content"].endswith("Have fun.")
-            assert "Nothing to do" in await fake.command("setup")
+            assert len(rules) == 1 and rules[0]["content"].endswith(f"goes in <#{fake.by_name('memes')['id']}>. Have fun.")
+            assert "Nothing new to add" in await fake.command("setup")
         finally:
             store.layout = real
 
@@ -266,6 +292,72 @@ async def test_channels_by_command():
         assert "Done" in await fake.press("Delete it")
         assert clips["id"] not in fake.channels
         assert "can't be deleted" in await fake.command("channel delete", channel=fake.by_name("rules"))
+
+
+TIDY = {"📌 START HERE": ["rules", "announcements", "releases"], "💬 COMMUNITY": ["general", "find-co-op", "clips"],
+        "⚙️ RUSTTD6": ["mods", "bugs", "suggestions"], "🔊 VOICE": ["Co-op 1", "Co-op 2"],
+        "Voice Channels": ["General"], None: ["moderator-only"]}
+
+
+@go
+async def test_tidy_up_gives_the_whole_layout_and_keeps_messages():
+    for later in (False, True):  # in one go, or as a second /setup
+        async with running(before=lambda f: f.add_message(f.by_name("general", 0)["id"], "hi")) as (fake, bot):
+            before = copy.deepcopy(fake.channels)
+            await fake.command("setup")
+            if later:
+                await fake.press("Do it")
+                assert section_order(fake)[0] == "Text Channels"
+                assert "Nothing new to add" in await fake.command("setup")
+                assert "All set" in await fake.press("Tidy up")
+            else:
+                assert "All set" in await fake.press("Do it, and tidy up")
+            assert inside(fake) == TIDY
+            assert section_order(fake) == [*SECTIONS, "Text Channels", "Voice Channels"]
+            for name in ("general", "rules"):
+                old = next(c for c in before.values() if c["name"] == name and c["type"] == 0)
+                new = fake.channels[old["id"]]
+                assert new["topic"] == old["topic"]
+                assert [o for o in new["permission_overwrites"] if o["id"] != "901"] == old["permission_overwrites"]
+            assert [m["content"] for m in fake.messages[fake.by_name("general", 0)["id"]]] == ["hi"]
+            assert "Nothing to do" in await fake.command("setup")
+            # the empty leftover can go, the ones with channels can't
+            assert "still has channels" in await fake.command("channel delete", channel=fake.by_name("Voice Channels"))
+            assert "empty section" in await fake.command("channel delete", channel=fake.by_name("Text Channels"))
+            await fake.press("Delete it")
+            assert "Text Channels" not in section_order(fake)
+
+
+@go
+async def test_section_emojis_can_be_dropped():
+    async with running() as (fake, bot):
+        await fake.command("setup")
+        await fake.press("Do it, and tidy up")
+        real, new = store.layout, {**store.layout(), "section_emojis": False}
+        store.layout = lambda: copy.deepcopy(new)
+        try:
+            assert "Rename the section" in await fake.command("setup")
+            await fake.press("Do it")
+            assert section_order(fake)[:4] == ["START HERE", "COMMUNITY", "RUSTTD6", "VOICE"]
+            assert "Nothing to do" in await fake.command("setup")
+        finally:
+            store.layout = real
+
+
+@go
+async def test_a_deleted_section_stays_deleted():
+    async with running() as (fake, bot):
+        await fake.command("setup")
+        await fake.press("Do it")
+        voice = fake.by_name("🔊 VOICE")
+        for c in list(fake.channels.values()):
+            if c["parent_id"] == voice["id"]:
+                await fake.command("channel delete", channel=c)
+                await fake.press("Delete it")
+        await fake.command("channel delete", channel=voice)
+        await fake.press("Delete it")
+        said = await fake.command("setup")
+        assert "was deleted, so I'm leaving it out" in said and "Add " not in said
 
 
 @go
@@ -309,7 +401,7 @@ async def test_posting_and_editing():
         await fake.command("rules")
         await fake.submit("be nice")
         assert fake.messages[fake.by_name("rules")["id"]][0]["content"] == "be nice"
-        assert "Nothing to do" in await fake.command("setup")  # doesn't put the old rules back
+        assert "Nothing new to add" in await fake.command("setup")  # doesn't put the old rules back
 
 
 RELEASES = [{"tag_name": t, "name": n, "draft": False, "prerelease": False, "published_at": d} for t, n, d in (

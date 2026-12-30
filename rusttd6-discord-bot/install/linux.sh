@@ -30,15 +30,22 @@ install -d -m 700 -o "$USER_NAME" -g "$USER_NAME" "$DATA"
 
 if [ "$SRC" != "$APP" ]; then
     mkdir -p "$APP"
-    # Keep edits to these two when updating. The new versions land beside them.
-    for keep in layout.json config.json; do
-        if [ -f "$APP/$keep" ] && ! cmp -s "$SRC/$keep" "$APP/$keep"; then
-            cp "$SRC/$keep" "$APP/$keep.new"
-            echo "Kept your $keep. The version from this download is $APP/$keep.new"
-        else
-            cp "$SRC/$keep" "$APP/$keep"
-        fi
-    done
+    # Updating: config.json always stays. layout.json only stays if somebody edited it, which shows because it's no
+    # longer the one that the last install put there (or, for the very first version, no longer the one it came with).
+    FIRST_LAYOUT=ea7e59e04de54bb88a47b4ecc8ea7063b8a23ff1fcaedafdf6cf032c3a5d04cf
+    [ -f "$APP/config.json" ] || cp "$SRC/config.json" "$APP/config.json"
+    if [ ! -f "$APP/layout.json" ] || cmp -s "$SRC/layout.json" "$APP/layout.json"; then
+        cp "$SRC/layout.json" "$APP/layout.json"
+    elif cmp -s "$APP/layout.json" "$APP/.layout-as-installed.json" ||
+        [ "$(sha256sum < "$APP/layout.json" | cut -d' ' -f1)" = "$FIRST_LAYOUT" ]; then
+        cp "$APP/layout.json" "$APP/layout.json.old"
+        cp "$SRC/layout.json" "$APP/layout.json"
+        echo "Put in the new layout.json. The one from before is $APP/layout.json.old"
+    else
+        cp "$SRC/layout.json" "$APP/layout.json.new"
+        echo "NOT IN USE YET: somebody edited layout.json, so I kept it. The new one is $APP/layout.json.new"
+    fi
+    cp "$SRC/layout.json" "$APP/.layout-as-installed.json"
     cp -R "$SRC/features" "$SRC/install" "$SRC/tests" "$APP/"
     cp "$SRC"/*.py "$SRC"/*.txt "$SRC"/*.md "$APP/"
 fi

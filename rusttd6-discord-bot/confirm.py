@@ -59,17 +59,25 @@ async def run_all(interaction, actions, finished="Done."):
 
 
 class Ask(discord.ui.View):
-    """Two buttons that only the owner can press. `recheck` can rebuild the plan right before it runs."""
+    """Buttons that only the owner can press.
 
-    def __init__(self, owner_id, actions, finished="Done.", recheck=None, on_start=None, on_done=None):
+    `optional` actions only run with the "tidy up" button. `recheck(tidy)` gives the plan's texts as they'd be now, so
+    a plan that no longer fits the server doesn't run.
+    """
+
+    def __init__(self, owner_id, actions, finished="Done.", optional=(), recheck=None, on_start=None):
         super().__init__(timeout=600)
-        self.owner_id, self.actions, self.finished = owner_id, actions, finished
-        self.recheck, self.on_start, self.on_done = recheck, on_start, on_done
-        self.message, self.used = None, False
+        self.owner_id, self.actions, self.finished, self.optional = owner_id, actions, finished, list(optional)
+        self.recheck, self.on_start, self.message, self.used = recheck, on_start, None, False
         if any(a.deletes for a in actions):
             self.go.label, self.go.style = "Delete it", discord.ButtonStyle.danger
             if len(actions) > 1:
                 self.go.label = "Do it, deletes included"
+        if not self.optional:
+            self.remove_item(self.tidy)
+        elif not actions:
+            self.remove_item(self.go)
+            self.tidy.label = "Tidy up"
 
     async def interaction_check(self, interaction):
         if interaction.user.id == self.owner_id:
@@ -86,19 +94,24 @@ class Ask(discord.ui.View):
         if note:
             await say(interaction, note)
 
-    @discord.ui.button(label="Do it", style=discord.ButtonStyle.success)
-    async def go(self, interaction, _button):
+    async def start(self, interaction, tidy):
         if self.used:  # a double press must not run it twice
             return await interaction.response.defer()
         await self.close(interaction, None)
-        if self.recheck:
-            again = await self.recheck()
-            if [a.text for a in again] != [a.text for a in self.actions]:
-                return await say(interaction, "The server changed since I showed you that, so I didn't do anything. Run the command again.")
+        actions = self.actions + (self.optional if tidy else [])
+        if self.recheck and await self.recheck(tidy) != [a.text for a in actions]:
+            return await say(interaction, "The server changed since I showed you that, so I didn't do anything. Run the command again.")
         if self.on_start:
             self.on_start()
-        if await run_all(interaction, self.actions, self.finished) and self.on_done:
-            self.on_done()
+        await run_all(interaction, actions, self.finished)
+
+    @discord.ui.button(label="Do it", style=discord.ButtonStyle.success)
+    async def go(self, interaction, _button):
+        await self.start(interaction, False)
+
+    @discord.ui.button(label="Do it, and tidy up", style=discord.ButtonStyle.primary)
+    async def tidy(self, interaction, _button):
+        await self.start(interaction, True)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, _button):

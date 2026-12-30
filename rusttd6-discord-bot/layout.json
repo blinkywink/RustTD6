@@ -1,28 +1,70 @@
 {
+  "section_emojis": true,
+  "sections": [
+    {"key": "start-here", "emoji": "📌", "name": "START HERE"},
+    {"key": "community", "emoji": "💬", "name": "COMMUNITY"},
+    {"key": "rusttd6", "emoji": "⚙️", "name": "RUSTTD6"},
+    {"key": "voice", "emoji": "🔊", "name": "VOICE"}
+  ],
   "roles": [
-    {
-      "key": "moderator",
-      "name": "Moderator",
-      "permissions": ["manage_messages", "manage_threads", "moderate_members"]
-    }
+    {"key": "team", "name": "RustTD6", "color": "#2482F0", "give_to": ["owner", "bot"]},
+    {"key": "moderator", "name": "Moderator", "color": "#2ECC71", "permissions": ["manage_messages", "manage_threads", "moderate_members"]}
   ],
   "channels": [
-    {"key": "rules", "name": "rules", "kind": "text", "only_owner_posts": true, "topic": "Read this first."},
-    {"key": "announcements", "name": "announcements", "kind": "announcement", "only_owner_posts": true, "topic": "RustTD6 news."},
-    {"key": "releases", "name": "releases", "kind": "text", "only_owner_posts": true, "topic": "New RustTD6 versions show up here on their own."},
-    {"key": "general", "name": "general", "kind": "text", "topic": "Talk about RustTD6."},
-    {"key": "find-co-op", "name": "find-co-op", "kind": "text", "next_to": "general", "topic": "Looking for people to play with? Say what you want to play and which RustTD6 version you're on."},
+    {"key": "rules", "name": "rules", "kind": "text", "section": "start-here", "only_owner_posts": true, "topic": "Read this first."},
     {
-      "key": "bugs", "name": "bugs", "kind": "forum", "next_to": "general",
-      "topic": "One bug per post. Tell us:\n- your RustTD6 version\n- Windows, Mac or Linux\n- what you did and what happened\n\nA screenshot or clip helps a lot. If setup broke, add setup.log from your RustTD6 folder. Don't attach any BTD6 game files.",
-      "tags": [{"name": "Windows"}, {"name": "Mac"}, {"name": "Linux"}, {"name": "Crash"}, {"name": "Co-op"}, {"name": "Mods"}, {"name": "Fixed", "mods_only": true}]
+      "key": "announcements",
+      "name": "announcements",
+      "kind": "announcement",
+      "section": "start-here",
+      "only_owner_posts": true,
+      "topic": "RustTD6 news."
     },
     {
-      "key": "mods", "name": "mods", "kind": "forum", "next_to": "general",
+      "key": "releases",
+      "name": "releases",
+      "kind": "text",
+      "section": "start-here",
+      "only_owner_posts": true,
+      "topic": "New RustTD6 versions show up here on their own."
+    },
+    {"key": "general", "name": "general", "kind": "text", "section": "community", "topic": "Talk about RustTD6."},
+    {
+      "key": "find-co-op",
+      "name": "find-co-op",
+      "kind": "text",
+      "section": "community",
+      "topic": "Looking for people to play with? Say what you want to play and which RustTD6 version you're on."
+    },
+    {"key": "clips", "name": "clips", "kind": "text", "section": "community", "topic": "Post your best RustTD6 moments."},
+    {
+      "key": "mods",
+      "name": "mods",
+      "kind": "forum",
+      "section": "rusttd6",
       "topic": "One post per mod. Say what it does, which RustTD6 version it's for and how to install it.\n\nOnly share stuff you made or are allowed to share. No BTD6 game files.",
       "tags": [{"name": "Tower"}, {"name": "Bloon"}, {"name": "Mode"}, {"name": "UI"}, {"name": "Model"}, {"name": "WIP"}]
-    }
+    },
+    {
+      "key": "bugs",
+      "name": "bugs",
+      "kind": "forum",
+      "section": "rusttd6",
+      "topic": "One bug per post. Tell us:\n- your RustTD6 version\n- Windows, Mac or Linux\n- what you did and what happened\n\nA screenshot or clip helps a lot. If setup broke, add setup.log from your RustTD6 folder. Don't attach any BTD6 game files.",
+      "tags": [
+        {"name": "Windows"},
+        {"name": "Mac"},
+        {"name": "Linux"},
+        {"name": "Crash"},
+        {"name": "Co-op"},
+        {"name": "Mods"},
+        {"name": "Fixed", "mods_only": true}
+      ]
+    },
+    {"key": "suggestions", "name": "suggestions", "kind": "text", "section": "rusttd6", "topic": "Got an idea for RustTD6? Drop it here."},
+    {"key": "co-op-1", "name": "Co-op 1", "kind": "voice", "section": "voice"},
+    {"key": "co-op-2", "name": "Co-op 2", "kind": "voice", "section": "voice"}
   ],
-  "rules_text": "**Rules**\n1. Be nice. No harassment, slurs or hate.\n2. No spam, ads or random server invites.\n3. No BTD6 game files. Don't post or ask for art, audio, maps or data from the game, or pirated copies. RustTD6 reads all that from your own copy.\n4. No NSFW.\n5. Bugs go in {#bugs}, mods go in {#mods}, and if you want people to play with, try {#find-co-op}.\n6. Only download mods from people you trust, and don't post anything that messes with someone's game or PC.\n\nRustTD6 is a free fan project. It's not made by or connected to Ninja Kiwi.",
+  "rules_text": "**Rules**\n1. Be nice. No harassment, slurs or hate.\n2. No spam, ads or random server invites.\n3. No BTD6 game files. Don't post or ask for art, audio, maps or data from the game, or pirated copies. RustTD6 reads all that from your own copy.\n4. No NSFW.\n5. Bugs go in {#bugs}, mods go in {#mods}, ideas go in {#suggestions}, and if you want people to play with, try {#find-co-op}.\n6. Only download mods from people you trust, and don't post anything that messes with someone's game or PC.\n\nRustTD6 is a free fan project. It's not made by or connected to Ninja Kiwi.",
   "automod": {"spam": true, "mention_limit": 6}
 }

@@ -12,8 +12,9 @@ A small discord.py bot for one server. Read README.md first for what it does.
 - No BTD6 game files anywhere, and no Ninja Kiwi art or logos.
 
 ## Where things are
-- `layout.json`: the channels, role, rules text and AutoMod settings. Read fresh on each `/setup`, no restart needed.
-  Each channel has a `key` that must never change, since the bot remembers channels by it. Change `name` to rename one.
+- `layout.json`: the sections, channels, roles, colors, rules text and AutoMod settings. Read fresh on each `/setup`, no
+  restart needed. `"section_emojis": false` drops the emojis from the section titles. Each channel, section and role has a `key` that must never change, since the bot remembers channels by it. Change `name` to rename a
+  channel or section.
   Taking an entry out does not delete the channel.
 - `config.json`: IDs, the GitHub repo, which release tags count as a game version, and the AI model. Restart after a change.
 - `ops.py`: every change the bot can make, as an `Action` with a description and a `run`. New powers go here, so slash
