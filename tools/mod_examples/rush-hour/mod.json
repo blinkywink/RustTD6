@@ -1,0 +1,36 @@
+{
+  "api_version": 2,
+  "id": "rush-hour",
+  "name": "Rush Hour",
+  "version": "1.0",
+  "description": "Every bloon comes as a crowd, closer together and a little faster. Choose the size of the crowds, their speed and your lives in the mod's settings.",
+  "author": "RustTD6 examples",
+  "settings": {
+    "crowd_size": {
+      "min": 2, "max": 12, "step": 1, "default": 5,
+      "label": "Crowd size", "section": "Traffic",
+      "description": "How many bloons come in place of one."
+    },
+    "blimp_crowd": {
+      "min": 1, "max": 4, "step": 1, "default": 2,
+      "label": "Blimp crowd size", "section": "Traffic",
+      "description": "The same for blimps. Never more than the crowd size."
+    },
+    "lives": {
+      "min": 50, "max": 1000, "step": 50, "default": 300,
+      "label": "Lives", "section": "You",
+      "description": "The lives you start every mode with."
+    }
+  },
+  "content": [
+    {
+      "op": "crowd",
+      "count": { "$setting": "crowd_size" },
+      "moab_count": { "$setting": "blimp_crowd" },
+      "gap": 0.05,
+      "moab_gap": 0.6,
+      "speed": 1.1
+    },
+    { "op": "all_modes", "patch": { "lives": { "$setting": "lives" } } }
+  ]
+}
