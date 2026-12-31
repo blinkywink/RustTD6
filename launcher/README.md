@@ -1,77 +1,70 @@
-# Setup
+# Launcher
 
-The launcher is also the installer. Releases ship it twice: `rrbtd6-launcher.exe` (what installs
-update) and `RustTD6Setup.exe` (what players download). Run from anywhere that isn't an install, it
-copies itself to `%LOCALAPPDATA%\RustTD6` (or a folder the player picks if that one can't be used),
-adds desktop and Start menu shortcuts and carries on from there. It finds BTD6 itself (Steam on any
-drive, Epic, default folders; "Find BTD6 myself" if not), so neither MelonLoader nor a running BTD6
-is needed: extraction reads the game's own files (`tools/il2cpp/type_dump.py`).
+One program that installs RustTD6, keeps it up to date and starts the game. Players download it as
+`RustTD6Setup.exe` on Windows, `RustTD6-macOS.dmg` on a Mac and `RustTD6-linux.tar.gz` on Linux. The same
+program is also released as `rrbtd6-launcher`, which installed copies use to update themselves.
 
-It's a window program (`ui.rs`): a small setup window shows the stage, a bar, the time left and
-tips while it installs, updates or extracts, and an up-to-date install starts the game with no
-window. Everything is also written to `setup.log` in the install folder (and the console, when
-started from one).
+## Setup
 
-When something fails it fixes what it can first: a retry (finished extraction stages are kept), then
-a retry after a repair (fresh tools and Python packages). Downloads retry three times. Extraction
-counts as stuck after 3 minutes without output or 30 minutes without its progress line changing, and
-is stopped and retried. If it still can't finish, the window says what happened in plain words
-(no BTD6, disk space, memory, network, antivirus, an unsupported BTD6 build) with Try again, Open setup
-log and, when BTD6 wasn't found, Find BTD6 myself. Closing the window mid-setup asks first; finished
-stages are kept for next time. An update that needs new game data asks "Update now" or "Play now,
-update later". An update waits until the game is closed. `--unattended` (tests) turns off the window, retries and questions.
+When it runs from outside an install, it copies itself to the install folder, adds shortcuts and carries on
+from there. The player can pick another folder.
 
-What happens in each case (no space, asleep, BTD6 updating, antivirus...): `docs/dev/SETUP_CASES.md`.
+| System | Default install folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\RustTD6` |
+| macOS | `~/Library/Application Support/RustTD6` |
+| Linux | `~/.local/share/RustTD6` |
 
-`--btd6 "<folder>"` names the BTD6 folder without the folder chooser. `--uninstall` removes RustTD6 on every
-system, offering a backup first (Linux: "Uninstall RustTD6" on the app's menu; a Mac:
-`open -a RustTD6 --args --uninstall`).
+It then finds BTD6 (Steam on any drive, or Epic) or asks the player for the folder, and extracts the game
+data. BTD6 doesn't have to be running, and MelonLoader isn't needed. A Mac needs the Windows files of BTD6:
+setup shows how to download them in Steam's console with `download_depot 960090 960091`, and deletes them
+when it has read them.
 
-# Launcher updates
+A small window shows the progress, and everything is written to `setup.log` in the install folder. Finished
+extraction steps are kept, so an interrupted setup continues where it stopped. If something fails, the
+launcher retries, then repairs its tools and Python packages and retries again. If that doesn't help, the
+window says what went wrong and what to do. [SETUP_CASES.md](../docs/dev/SETUP_CASES.md) lists each case.
 
-The launcher downloads a complete release into `update/payload`, validates the
-required game and extraction entry points, and then replaces the installed tools,
-game, optional launcher and version file. It records the previous files before
-moving them; `version.json` moves last. Download or unpack failures leave the
-installed build in place.
+## Updates
 
-A journal restores interrupted swaps at the next start, including before
-`--offline` startup. A complete commit marker keeps the new release and allows
-leftover backups to be removed. Windows may retain the previous running launcher
-image until it exits; the next start finishes that cleanup. Failed recovery keeps
-the journal and prevents starting a mixed installation until recovery succeeds.
-This covers process interruption and filesystem errors, not guaranteed recovery
-from disk failure or power loss.
+The launcher checks GitHub for a new release at every start. It downloads the whole release into
+`update/payload`, checks it, and only then swaps the files, so a failed download leaves the installed version
+as it was. If the swap itself is interrupted, the next start restores or finishes it. Settings, saves,
+extracted data and Python are not part of the swap.
 
-One OS file lock covers update and extraction. Crashes release the lock, so a
-stale lock filename does not block future launches. Settings, extracted assets,
-Python and `rrbtd6.json` are outside the release replacement set.
+When a release needs new game data, the player can update right away or play the current version first. If
+the update check fails, for example without internet, the installed version still starts.
 
-HTTP connections are reused, with a 10-second connection timeout and 60-second
-read/write timeouts. Existing installs can still start when an update check fails,
-provided no installation recovery is pending. `--offline` skips the GitHub update
-check; missing Python dependencies or missing/outdated data still require setup.
+A file lock keeps two launchers from updating or extracting at the same time.
 
-Run `cargo test --profile game -p rrbtd6-launcher`. Tests cover every interrupted
-swap boundary, a first install, incomplete downloads, commit-marker interruption,
-Windows file locks, retried rollback, exclusive launcher ownership and replacement
-of an actual running executable image. They use temporary directories and make no
-network calls. The ignored subprocess fixture is invoked by the running-image test.
+## Network
 
-First-time Python setup retries a partially unpacked runtime and bootstraps pip
-even if Python was unpacked before an interruption. Source-only dependencies
-build with explicitly installed setuptools/wheel: pip's temporary build isolation
-cannot work with the embedded runtime's `._pth` import rules. The requirements
-stamp is written only after all dependencies install successfully.
+The launcher contacts GitHub for RustTD6's own files, and python.org and PyPI for Python and its packages. If the
+player chooses to send a crash report, it goes to the service in [`web/rooms`](../web/rooms/README.md). The
+launcher never contacts Ninja Kiwi. The game itself uses Ninja Kiwi's public servers for community maps, mods
+and challenges, and only when the player browses or plays them.
 
-Local verification (2026-10-26): started with embedded Python 3.13.1 unpacked but
-no pip, ran the launcher with `--offline`, installed the full shipped requirements
-and imported UnityPy/Pillow/NumPy. The extraction test stub deliberately exited
-73 to prevent game launch; this was a bootstrap test, not a full extraction test.
-A second start reused the dependencies without downloads. The embedded runtime
-also exported a real map and terrain from the local game successfully.
+## Options
 
-`python -I tools/tests/test_launcher_bootstrap.py <built-launcher.exe>` runs the
-embedded-runtime recovery/reuse check with a synthetic game fixture. It needs
-Windows and downloads Python/PyPI packages. The release workflow runs it after
-building; no proprietary game files, user account or game service are used.
+| Option | What it does |
+|---|---|
+| `--btd6 "<folder>"` | Uses this BTD6 folder instead of looking for one |
+| `--offline` | Skips the update check |
+| `--unattended` | No window, retries or questions, for tests |
+| `--uninstall` | Removes RustTD6, and offers a backup first |
+
+On Linux, "Uninstall RustTD6" is also in the app's menu. On a Mac, run
+`open -a RustTD6 --args --uninstall`.
+
+## Tests
+
+```sh
+cargo test --profile game -p rrbtd6-launcher
+```
+
+These use temporary folders and no network. On Windows, the release workflow also checks that an interrupted
+Python setup recovers, which downloads Python and its packages but uses no game files:
+
+```sh
+python -I tools/tests/test_launcher_bootstrap.py path/to/rrbtd6-launcher.exe
+```

@@ -1,7 +1,8 @@
 # Tools
 
-Everything that isn't the game itself. Run Python with `python -I` (isolated mode). These tools only
-read the game install and write under `local_extracted/`, which is never committed.
+Extraction, build scripts, the Python mod SDK and the tools used to compare RustTD6 with BTD6. They only read
+the BTD6 install and write to `local_extracted/`, which is never committed. Run Python scripts with
+`python -I` (isolated mode).
 
 ## Building and shipping
 
@@ -10,24 +11,24 @@ read the game install and write under `local_extracted/`, which is never committ
 | `build_exe.sh` | Builds the one playable Windows build, `BTD6.exe` |
 | `build_local_assets.sh` | Extracts the game data (runs `extract_all.py`) |
 | `build_macos.sh`, `build_linux.sh`, `build_ios.sh` | Personal builds for other systems (`ios_cc.py` is the iOS linker wrapper) |
-| `package_appimage.sh` | Packs the Linux launcher and game into `RustTD6-x86_64.AppImage` and checks it starts (release workflow) |
+| `package_appimage.sh` | Packs the Linux launcher and game into `RustTD6-x86_64.AppImage` |
 | `package_tools.py`, `package_desktop.sh` | What the launcher downloads |
 | `publish.sh`, `public_exclude.txt` | Publishes to the public repository, leaving out listed paths |
 | `site_social_card.sh` | Regenerates the site's link preview image |
-| `checkpoint.sh` | Commits only the paths given (+ HANDOFF.md) after a verified step; publish separately |
-| `check.sh` | Unit tests with one line per test file (`--rust` adds cargo tests) |
-| `sweep.py` | Crash and robustness sweep of the built game before a release: every screen, map, mode, tower path, Paragon, hero, Power, settings toggle, save / continue, co-op lobby and mod, through the autotest hooks in a sandboxed data folder (about 70 minutes) |
+| `checkpoint.sh` | Commits only the given paths and HANDOFF.md |
+| `check.sh` | Runs the unit tests (`--rust` adds the cargo tests) |
+| `sweep.py` | Opens every screen, map, mode, tower, setting and mod in the built game to look for crashes before a release (about 70 minutes) |
 | `claude_api_launch.ps1` | Runs one Claude Code job on the Max plan's API credits (masked key popup) |
 
 ## Setup pipeline
 
 | Path | What it does |
 |---|---|
-| [`extract_all.py`](extract_all.py) | The setup driver: every step, in order, with resuming and progress |
+| [`extract_all.py`](extract_all.py) | Runs every extraction step in order, and can resume |
 | `extraction_progress.py` | The progress window's stages and timings |
 | [`assets/`](assets/README.md) | The exporters and inspection helpers |
 | [`EXTRACTION.md`](EXTRACTION.md) | How the pipeline and asset formats work |
-| `requirements.txt`, `bundle_lock.py`, `unitypy_lowmem.py` | Pinned packages and memory-bounded bundle loading |
+| `requirements.txt`, `bundle_lock.py`, `unitypy_lowmem.py` | Pinned Python packages, and loading asset bundles without running out of memory |
 
 ## Mods
 

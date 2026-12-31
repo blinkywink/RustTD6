@@ -1,42 +1,32 @@
 # Room code service (Cloudflare Worker)
 
-A Cloudflare Worker (`src/worker.js`) with a D1 database, at its own free address
-(`https://rusttd6-rooms.<your account>.workers.dev`). The website stays on GitHub Pages.
+A small server for co-op room codes and crash reports: a Cloudflare Worker (`src/worker.js`) with a D1
+database. The website isn't part of it and stays on GitHub Pages.
 
-- **Short room codes.** A host's game lists its room's invite here and gets an 8-character code,
-  shown in the lobby as `K7QP-M3XD`. Friends type the code, and their game looks up the invite.
-- **Join links** (`https://rusttd6.com/join?K7QPM3XD`) are on the GitHub Pages site
-  (`website/public/join.html`): the page shows nothing but opens RustTD6 (`rrbtd6://join/K7QPM3XD`)
-  into the room. Shared in Discord and the like, it embeds as "Join my game on RustTD6!". The
-  lobby's Copy Link button copies this link.
+- **Room codes.** The host's game stores its room's invite here and gets an 8-character code, shown in the
+  lobby as `K7QP-M3XD`. A friend's game looks up the invite by that code.
+- **Join links.** `https://rusttd6.com/join?K7QPM3XD` opens RustTD6 in the room. The page is
+  `website/public/join.html`, and the lobby's Copy Link button copies the link.
 
-Until the Worker is set up and its address is in `SERVICE` in `coop/src/codes.rs`, rooms show the
-long invite, and pasting it still works.
+The game finds the Worker by the address in `SERVICE` in `coop/src/codes.rs`. If the service can't be
+reached, rooms show the full invite, which can be pasted instead of a code.
 
 ## Security
 
-- **The invite stays the real key to a room.** A code only stands in for it while the room is
-  waiting for players.
-- **Codes don't last.**
-  - The host's game deletes its code when the match starts or the room closes.
-  - Any code is gone after 6 hours.
-- **Guessing doesn't work.**
-  - Codes are 8 characters from 32 letters (40 bits).
-  - Each address gets 20 lookups and 10 new rooms a minute.
-  - Without its rate limit settings the Worker refuses everything rather than run unlimited.
-- **Deleting needs the host's secret.**
-  - The host gets a random secret with its code; the database keeps only its hash.
-  - A wrong secret gets the same answer as a right one.
-- **Only the game can use the API.**
-  - No cookies, no CORS headers (other websites can't use the API), and no logging of invites.
-- **The join page** only reads a code made of the 32 letters before opening the game with it.
+- The invite is the real key to a room. A code only stands in for it while the room is waiting for players.
+- A code is deleted when the match starts or the room closes, and after 6 hours at most.
+- A code is 8 characters from a set of 32 (40 bits), and each address gets 20 lookups and 10 new rooms a
+  minute. Without its rate limit settings the Worker refuses every request.
+- Deleting a code needs the random secret that the host got with it. The database only keeps a hash of the
+  secret, and a wrong secret gets the same answer as a right one.
+- There are no cookies or CORS headers, so other websites can't use the API, and invites aren't logged.
+- The join page only accepts a code made of those 32 characters.
 
-## What you do on Cloudflare (one time)
+## Setting it up on Cloudflare
 
-Nothing about the website or the domain changes: rusttd6.com stays on GitHub. You need a free
-Cloudflare account and Node.js. Run these in a terminal in this folder (`web/rooms`):
+You need a free Cloudflare account and Node.js. Run these in this folder (`web/rooms`):
 
-1. **Log in.** A browser opens; allow it.
+1. **Log in.** This opens a browser.
    ```
    npx wrangler login
    ```

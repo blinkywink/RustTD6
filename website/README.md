@@ -1,94 +1,70 @@
 # rusttd6.com
 
-Static home page (`public/index.html`, `public/styles.css`) and a separate mod API docs site
-(`public/docs/`, its own `docs.css`), with self-hosted Luckiest Guy (headings), Inter (text) and Comic Neue (the wordmark, where Comic Sans
-isn't installed).
-Little JavaScript, none of it needed. The Download buttons (Windows, and Mac and Linux under it) link straight to the latest release's
-files; `site.js` also opens the install steps for that system in a `<dialog>`. `site.js` marks the header link for the section being read,
-and copies the mod example; and `docs/nav.js` keeps the docs sidebar's scroll between pages (the CSP allows same-origin
-scripts only). Menus are CSS-only `<details>`. No
-analytics, and no game art apart from the hero's silhouettes (also cut up as decorations), the cursor's shape (see Images), and
-the Pleeeease Monkey emote on the room link's preview image (`public/join.png`, made by `build_join_card.py`; the owner's call).
+The source of [rusttd6.com](https://rusttd6.com). It's static HTML in `public/`, with one stylesheet for the
+site (`styles.css`), another for the docs (`docs/docs.css`) and a few small scripts. The pages work without
+JavaScript, and there are no analytics.
 
-The docs pages are generated from `build_docs.py` and committed as plain HTML; after editing a
-page there, run `python website/build_docs.py`. `/mods/` redirects to `/docs/`; the example
-downloads stay under `public/mods/`. The fonts are WOFF2 cut down to the characters the site uses;
-the full TTFs are in `fonts-src/` and `python website/build_fonts.py` rebuilds them. Font licenses: `public/fonts/LuckiestGuy-LICENSE.txt` (Apache 2.0),
-`public/fonts/Inter-OFL.txt` and `public/fonts/ComicNeue-OFL.txt` (SIL OFL).
-`public/fonts/InterVariable.woff2` is Inter with every weight (Latin letters only), taken as is from the `@fontsource-variable/inter` package (SIL OFL, same license file).
-The home page's about text uses it for a true semi-bold, because `fonts-src/Inter.ttf` holds the regular weight only.
+Most pages are generated and committed as plain HTML, so edit the source below and run its script. An edit
+made straight to a generated page is lost the next time the script runs.
 
-## Other pages
+| Page | Edit | Then run |
+|---|---|---|
+| Home | `public/index.html` | the builders for the pages that share its header and footer: news, progress, co-op and mods |
+| Home, pictures and video | `build_showcase.py` | `python website/build_showcase.py` |
+| Home, progress card, and `/progress/` | `progress.json` (see below) | `python website/build_progress.py` |
+| `/whats-new/` | `news.json` | `python website/build_news.py` |
+| `/coop/` | `build_coop.py` | `python website/build_coop.py` |
+| `/mod-gallery/` | the [mod catalogue](https://github.com/blinkywink/rusttd6-mods) | `python website/build_mods.py --refresh` |
+| `/docs/` | `build_docs.py`, `doc_snippets.py`, and `mods/FIELDS.md` for the field reference | `python website/build_docs.py`, twice if `mods/mod.schema.json` changed |
 
-`/progress/` and `/whats-new/` are the home page's head, header and footer around their own content
-(`site_shell.py`), so the menu is edited once, in `public/index.html`, and both builders run again.
-`python website/build_news.py` writes What's new from `news.json` (what is on the way, then each release, newest first);
-add a release there when one is published.
-
-`/mod-gallery/` (Mods) is a browser of the mods in the online catalogue,
-[rusttd6-mods](https://github.com/blinkywink/rusttd6-mods), the list the game's Mods screen installs from. That
-repository is its only source: the mod list, each mod's details, pictures and download all come from its `index.json`,
-so a mod added there appears on the site without a change here. A tile is a wide thumbnail, a name and one line, and
-opens that mod's details and its download. `python website/build_mods.py` builds it from `mods_catalog.json` (a copy of
-that `index.json`) and the checked copies of the pictures in `public/mod-gallery/shots/` and `icons/`. A mod's
-thumbnail is its first gallery picture, best drawn 16:9 at 1920 x 1080; a mod without a gallery gets a drawn card with
-its name. `--refresh` fetches the catalogue and its pictures again; the website workflow does that on every deploy and
-once a day.
-
-## The front page's pictures
-
-The picture carousel, the comparison with BTD6, the video and the speed chart on the home page are written by
-`python website/build_showcase.py` between the page's `showcase:start`/`end` markers; its header names the
-files under `public/showcase/`. The owner's rule (2026-12-23): whole screenshots and clips of the running
-game, ours or BTD6, may be public to promote RustTD6; files taken out of the game (sprites, models, fonts,
-sounds, data) may not, not even cropped out of a capture. No account names or other personal things in a
-picture, and lives and cash as in a normal game. `showcase.js` runs the carousel, the enlarged view, the
-comparison slider and plays the video once it is in view; the page works without it. The speed chart's numbers
-are in `perf_sample.json`; while it says `"sample": true` the chart is left off the page (`tools/publish.sh`
-refuses a page that shows it).
-
-## Progress section
-
-The home page's Progress (the "Still to match" list, the whole-game estimates, and every tower and hero behind "Show every tower and hero") comes from `progress.json`: one block per section (Towers, Heroes, Maps, Monkey Knowledge,
-Paragons & combos, Powers), each row recorded scenarios that match the real game / recorded, plus
-other areas as rough estimates out of 10. `python website/count_progress.py` fills the sections from
-the recording folders (counts only) and `website/regression_last.txt` (the `== set: m/n match`
-lines of the last `tools/rec/compare.sh` run); then `python website/build_progress.py` rewrites the
-part of `public/index.html` between the `progress:start` and `progress:end` markers. The home page gets the summary card and a link;
-the full lists go to `public/progress/index.html`, which the same command writes.
-
-The Progress page also shows each section's share of matching runs over time, from
-`progress_history.json`: `python website/progress_history.py` (run after `count_progress.py`; publish.sh
-does) adds the day's counts, and `--from-git` rebuilds it from every committed `progress.json` (needs the
-full git history). Each section links to its recording sets on `public/progress/sets/index.html`
-(set names and counts from `regression_last.txt`, grouped as `count_progress.py` groups them), and
-`public/progress.js` adds the sort buttons above each list.
-
-## Images
-
-`public/social.png` is the link preview, from `social-card.html`; `sh tools/site_social_card.sh` regenerates it.
-The hero's background, `public/hero/` (sky, drifting clouds and the island as separate layers), is
-the client's main-menu island in flat blue silhouettes; `build_hero_silhouette.py` renders it (its
-header has the command). The clouds beside the sections and the footer's island,
-`public/decor/`, are single shapes cut from the same captures by `build_decor.py` (the island's
-hills are drawn there, with those palms on them).
-The cursor, `public/cursor/hand*.png`, is BTD6's `HandCursor` and `HandCursorDown` (from
-`local_extracted/ui/`) traced as a smooth white hand with a navy outline by `build_cursor.py`
-(its header has the command).
-
-## Hosting
-
-GitHub Pages serves the site at `rusttd6.com`: every push to `main` that touches `website/` runs
-`.github/workflows/website.yml`, which builds with `python website/build_pages.py _site` and deploys
-it. The build copies `public` as-is and adds the security policy (CSP and referrer policy) to every
-page as `<meta>` tags, since Pages can't send custom headers. Pages serves `public/404.html` for
-missing pages. The custom domain is set under the repository's Settings → Pages (`public/CNAME`
-records it); `www` redirects to it.
+`site_shell.py` puts the home page's header and footer around the other pages, so the menu is only edited in
+`public/index.html`.
 
 ## Preview
 
-From the repository root:
+From the root of the repository, then open `http://127.0.0.1:4173`:
 
-```powershell
+```sh
 python -m http.server 4173 --bind 127.0.0.1 --directory website/public
 ```
+
+`tools/tests/test_site_*.py` check the links, the pictures and that the generated pages are up to date.
+
+## Hosting
+
+GitHub Pages serves the site. Every push to `main` that changes `website/` runs
+`.github/workflows/website.yml`, which builds the site with `build_pages.py` and publishes it. The build copies
+`public/` and adds the security policy to every page as `<meta>` tags. The same workflow refreshes the mod
+gallery from the catalogue on every deploy and once a day.
+
+## Progress
+
+`count_progress.py` fills `progress.json` from the recording folders and from the last
+`tools/rec/compare.sh` run, saved in `regression_last.txt`. `progress_history.py` then adds the day's counts to
+`progress_history.json` for the chart over time (`--from-git` rebuilds it from the full git history). The "whole
+game" numbers in `progress.json` are rough estimates out of 10, written by hand.
+
+## Pictures
+
+Whole screenshots and clips of the running game, RustTD6 or BTD6, may be on the site. Files taken out of the
+game may not: no sprites, models, fonts, sounds or data, and nothing cropped out of a screenshot. Pictures
+shouldn't show account names or anything else personal. The exceptions are the drawn silhouettes and cursor
+below, and the Pleeeease Monkey emote on the co-op link preview.
+
+| Files in `public/` | Made by |
+|---|---|
+| `showcase/` | screenshots and a clip, placed by `build_showcase.py` |
+| `hero/`, `decor/` | `build_hero_silhouette.py` and `build_decor.py`, silhouettes drawn from the main menu island |
+| `cursor/` | `build_cursor.py`, traced from BTD6's hand cursor |
+| `join.png` | `build_join_card.py`, the preview of a co-op link |
+| `social.png` | `sh tools/site_social_card.sh`, from `social-card.html` |
+| `mod-gallery/icons/`, `mod-gallery/shots/` | copied from the mod catalogue by `build_mods.py` |
+
+The speed chart uses `perf_sample.json`. It stays off the page while that file says `"sample": true`.
+
+## Fonts
+
+Luckiest Guy (headings), Inter (text) and Comic Neue (the wordmark, where Comic Sans is missing) are hosted on
+the site. The full fonts are in `fonts-src/`, and `python website/build_fonts.py` cuts them down to the
+characters the site uses. `InterVariable.woff2` comes unchanged from the `@fontsource-variable/inter` package.
+Their licenses are in `public/fonts/`: Apache 2.0 for Luckiest Guy, SIL OFL for Inter and Comic Neue.
