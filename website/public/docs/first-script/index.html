@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Your first script | RustTD6 Mod Docs</title>
-<meta name="description" content="Step by step: a mod that pays a growing bonus after every round.">
+<meta name="description" content="Make a mod that pays a growing bonus after every round.">
 <link rel="canonical" href="https://rusttd6.com/docs/first-script/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Your first script | RustTD6 Mod Docs">
-<meta property="og:description" content="Step by step: a mod that pays a growing bonus after every round.">
+<meta property="og:description" content="Make a mod that pays a growing bonus after every round.">
 <meta property="og:url" content="https://rusttd6.com/docs/first-script/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,9 +63,8 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Getting started</p>
     <h1>Your first script</h1>
-    <p class="summary">Step by step: a mod that pays a growing bonus after every round.</p>
-    <p class="lead">Content edits change the game's data. Scripts add behaviour that runs during a match. This
-tutorial builds a small script mod from an empty folder.</p>
+    <p class="summary">Make a mod that pays a growing bonus after every round.</p>
+    <p class="lead">Scripts are code that runs during a match. This tutorial makes a small script mod from an empty folder.</p>
 
 <h2 id="folder">1. Make the folder</h2>
 <p data-doc-lang="rhai">Create <code>mods/round-bonus/</code> next to your game, with two files in it.</p>
@@ -79,7 +78,7 @@ mod.script(<span class="tok-s">&quot;bonus&quot;</span>, file=<span class="tok-s
 <div class="code-wrap" data-doc-lang="wasm"><pre class="code" data-lang="python" data-doc-lang="wasm"><code>mod = Mod(<span class="tok-s">&quot;round-bonus&quot;</span>, <span class="tok-s">&quot;Round Bonus&quot;</span>, description=<span class="tok-s">&quot;Extra cash every round.&quot;</span>, api_version=<span class="tok-n">2</span>)
 mod.wasm_script(<span class="tok-s">&quot;bonus&quot;</span>,
     file=<span class="tok-s">&quot;target/wasm32-unknown-unknown/release/round_bonus.wasm&quot;</span>)</code></pre></div>
-<p>The mod has no content edits, just one script. <code>file</code> is read from the same folder when you build.</p>
+<p>This mod is only a script. <code>file</code> is read from the same folder when you build.</p>
 
 <div data-doc-lang="wasm">
 <h2 id="cargo">Write Cargo.toml</h2>
@@ -141,8 +140,7 @@ strip = <span class="tok-k">true</span>
   <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
   <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
   return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
-  the typed builders in <code>cmd</code> (<code>cmd::cash(50.0).send()</code>), which write it, by number, into the module's own
-  command buffer: no JSON, and no host call.</li>
+  the typed builders in <code>cmd</code> (<code>cmd::cash(50.0).send()</code>), which add it to a list that the game reads when the hook returns.</li>
 </ul>
 
 <h2 id="build">4. Build and play</h2>

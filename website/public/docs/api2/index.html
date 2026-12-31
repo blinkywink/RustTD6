@@ -64,13 +64,12 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
     <p class="crumb">Getting started</p>
     <h1>About Mod API versions</h1>
     <p class="summary">What API 1 and API 2 each cover, how to pick one with api_version, and what API 2 adds: scripts that act on single bloons, towers and projectiles.</p>
-    <p class="lead">API 1 scripts mostly react to the match. API 2 lets a script follow individual entities: remember
-something about this bloon, wake up later for that tower, hear about each hit, or put a status on a target and let
-the game run it.</p>
+    <p class="lead">API 1 scripts react to the match as a whole. With API 2, a script can also work with a single bloon, tower or
+projectile: store data on it, set a timer for it, react to each hit, or give it a status such as poison.</p>
 
 <h2 id="adds">What it adds</h2>
 <ul class="checks">
-  <li><a href="/docs/entity-api/">References, data and timers</a>: read and change one entity, keep your own data on it, wake up for it later, and search for others</li>
+  <li><a href="/docs/entity-api/">References, data and timers</a>: read and change one entity, store your own data on it, set timers for it and search for others</li>
   <li><a href="/docs/events/">Events</a>: hits, leaks, spawns and ends, and who dealt the damage</li>
   <li><a href="/docs/statuses/">Statuses</a>: poison, slows and auras that the game counts down for you</li>
   <li><a href="/docs/visuals/">Visuals</a>: tints, icons, bars, effects and floating text</li>
@@ -78,16 +77,15 @@ the game run it.</p>
   <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
   <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
   <li><a href="/docs/shaders/">Shaders</a>: GLSL fragment hooks for sprites, particles, the map, the post pass and models, with data textures and uniforms your script fills</li>
-  <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's machine every frame, for a camera, screen text and shader data that must not wait for co-op</li>
+  <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's computer every frame, for a camera, screen text and shader data</li>
   <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
 </ul>
 <p>All of it except the presentation layer and shader data is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.
 Those two belong to a Wasm script's presentation module (Rust, or Rhai source).</p>
 
 <h2 id="versions">API 1 and API 2</h2>
-<p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
-there is one reference, and it marks which version each feature needs. Rhai mods that don't use anything new can
-stay on 1; Rust (Wasm) scripts need 2.</p>
+<p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, and these docs mark which version each feature needs. Rhai mods can stay on 1 if
+they don't use anything new. Rust (Wasm) scripts need 2.</p>
 
 <h2 id="on">Turn it on</h2>
 <div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;my-mod&quot;</span>, <span class="tok-s">&quot;My Mod&quot;</span>, api_version=<span class="tok-n">2</span>)</code></pre></div>
@@ -129,9 +127,9 @@ mod.wasm_script(<span class="tok-s">&quot;poison&quot;</span>,
         status::apply(entity::event_ref(), <span class="tok-s">&quot;poison&quot;</span>, <span class="tok-n">1</span>, <span class="tok-n">0.0</span>, events::tower());
     }
 }</code></pre></div>
-<p>That is the whole mod. Each hit from a tower adds a stack, up to 5. The game counts the three seconds down, deals
-1 damage per stack every half second, credits the pops to the tower, and tints the bloon and draws a bar. Your
-script only runs when something is hit.</p>
+<p>Each hit from a tower adds a stack of poison, up to 5. The game does the rest: it deals 1 damage per stack every half
+second for three seconds, credits the pops to the tower, tints the bloon and draws a bar. Your script only runs when
+something is hit.</p>
 <div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="shell" data-doc-lang="rhai"><code>python tools/modsdk.py build mods/poison-hits/mod.py</code></pre></div>
 <p data-doc-lang="wasm">Build the module and the manifest as in <a href="/docs/wasm/#build">WebAssembly mods</a>, with the crate named <code>poison-hits</code>.</p>
 

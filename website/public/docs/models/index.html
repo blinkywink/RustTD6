@@ -68,7 +68,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 <div class="code-wrap"><pre class="code" data-lang="shell"><code>python tools/mod_model.py template mods/throwbot
 python tools/modsdk.py build mods/throwbot/mod.py</code></pre></div>
 <p>Enable Throwbot and start a new game: a blue animated robot with a gold custom projectile and a release socket.
-Everything in it is original art; no game art is included.</p>
+All of its art is original.</p>
 
 <h2 id="use">Use a model</h2>
 <div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;my-mod&quot;</span>, <span class="tok-s">&quot;My mod&quot;</span>)
@@ -101,10 +101,8 @@ Secondary weapons keep their original sockets.</p>
 </ul>
 
 <div class="callout warn"><strong>Limit</strong><p>At most 60,000 split vertices, 600 frames per clip and 128 MiB of uncompressed poses per model. Lower-poly models and fewer samples load faster.</p></div>
-<p>Blender and Python never run during gameplay; meshes and poses go through the native renderer. Models don't add
-simulation behaviour: the cloned tower and weapon supply targeting and projectile rules. Custom models travel with
-co-op rooms: players who choose Download get the host's <code>assets/</code> files, checked against their hashes. To
-share a mod's art, name its folder after its ID.</p>
+<p>A model only changes how a tower looks. Its targeting and attacks still come from the tower and weapon you cloned. In co-op,
+players who choose Download also get the host's models. To share a mod with its art, name its folder after its ID.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/menus/"><span>Previous</span>Menus</a><a class="next" href="/docs/scripts/"><span>Next</span>Event scripts</a></nav>
   </main>

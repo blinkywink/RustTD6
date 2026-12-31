@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Event scripts | RustTD6 Mod Docs</title>
-<meta name="description" content="Real running code: Rhai callbacks that react to the match and return commands.">
+<meta name="description" content="Functions that run during a match, react to what happens and return commands.">
 <link rel="canonical" href="https://rusttd6.com/docs/scripts/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Event scripts | RustTD6 Mod Docs">
-<meta property="og:description" content="Real running code: Rhai callbacks that react to the match and return commands.">
+<meta property="og:description" content="Functions that run during a match, react to what happens and return commands.">
 <meta property="og:url" content="https://rusttd6.com/docs/scripts/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,7 +63,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Event scripts</h1>
-    <p class="summary">Real running code: Rhai callbacks that react to the match and return commands.</p>
+    <p class="summary">Functions that run during a match, react to what happens and return commands.</p>
     <div data-doc-lang="rhai">
 <p>Rhai is a small embedded language with functions, loops, conditions, arrays and maps. Embed a script from your
 build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
@@ -184,8 +184,8 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 <span class="tok-k">fn</span> on_map_pick(ctx) { [#{op: <span class="tok-s">&quot;popup&quot;</span>, title: <span class="tok-s">&quot;Picked&quot;</span>, body: ctx.event.tag}] }</code></pre></div>
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
-<p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
-writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
+<p>To see what a script is doing, use <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust. It prints
+a line and doesn't affect the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
 
 <h2 id="math">Math</h2>

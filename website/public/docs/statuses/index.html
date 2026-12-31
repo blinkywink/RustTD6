@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Statuses | RustTD6 Mod Docs</title>
-<meta name="description" content="Poison, slows and auras you declare once and the game counts down for you.">
+<meta name="description" content="Poison, slows and auras that the game times for you.">
 <link rel="canonical" href="https://rusttd6.com/docs/statuses/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Statuses | RustTD6 Mod Docs">
-<meta property="og:description" content="Poison, slows and auras you declare once and the game counts down for you.">
+<meta property="og:description" content="Poison, slows and auras that the game times for you.">
 <meta property="og:url" content="https://rusttd6.com/docs/statuses/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,9 +63,9 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Statuses</h1>
-    <p class="summary">Poison, slows and auras you declare once and the game counts down for you.</p>
-    <p>A status goes on bloons or towers. You declare it in your build script; a script only puts it on. The game handles
-duration, stacks, tick damage and stat changes without running your code.</p>
+    <p class="summary">Poison, slows and auras that the game times for you.</p>
+    <p>A status goes on bloons or towers. You declare it in your build script, and your script applies it. The game then handles its duration, stacks, damage and
+stat changes.</p>
 
 <h2 id="declare">Declare it</h2>
 <div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;my-mod&quot;</span>, <span class="tok-s">&quot;My Mod&quot;</span>, api_version=<span class="tok-n">2</span>)

@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Mod Docs | RustTD6</title>
-<meta name="description" content="RustTD6&#x27;s own mod format: plain files, built on your computer, loaded by the native client.">
+<meta name="description" content="How RustTD6 mods work, what they can change and where to start.">
 <link rel="canonical" href="https://rusttd6.com/docs/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Mod Docs | RustTD6">
-<meta property="og:description" content="RustTD6&#x27;s own mod format: plain files, built on your computer, loaded by the native client.">
+<meta property="og:description" content="How RustTD6 mods work, what they can change and where to start.">
 <meta property="og:url" content="https://rusttd6.com/docs/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,60 +63,59 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Getting started</p>
     <h1>Overview</h1>
-    <p class="summary">RustTD6's own mod format: plain files, built on your computer, loaded by the native client.</p>
-    <p class="lead">Mods are authored in files, not an in-game editor. You describe what you want in a Python
-script (or any language that writes JSON), build it once into a <code>mod.json</code> manifest, and RustTD6
-compiles that into its native simulation. Optional event scripts, written in Rhai or Rust, add real running code and
-custom in-match UI.</p>
+    <p class="summary">How RustTD6 mods work, what they can change and where to start.</p>
+    <p class="lead">A RustTD6 mod is a folder with a <code>mod.json</code> file. You usually write a short Python script, and the SDK
+builds <code>mod.json</code> from it. A mod can also have scripts, written in Rhai or Rust, that run during a match and
+add new mechanics or UI.</p>
 
 <div class="cards">
   <a class="card" href="/docs/quick-start/"><strong>Quick start</strong><span>Your first tower, bloon and mode in five minutes.</span></a>
   <a class="card" href="/docs/first-script/"><strong>Your first script</strong><span>A step-by-step mod that pays a bonus every round.</span></a>
-  <a class="card" href="/docs/content/"><strong>Content operations</strong><span>Clone, patch, copy and rearrange the game's data.</span></a>
-  <a class="card" href="/docs/scripts/"><strong>Event scripts</strong><span>Rhai callbacks that react to rounds, pops and towers.</span></a>
-  <a class="card" href="/docs/ui/"><strong>Custom UI</strong><span>Native panels, buttons and popups owned by your script.</span></a>
+  <a class="card" href="/docs/content/"><strong>Content operations</strong><span>Every way a mod can change the game's data.</span></a>
+  <a class="card" href="/docs/scripts/"><strong>Event scripts</strong><span>Code that reacts to rounds, pops and towers.</span></a>
+  <a class="card" href="/docs/ui/"><strong>Custom UI</strong><span>Panels, buttons and popups made by your script.</span></a>
   <a class="card" href="/docs/entities/"><strong>Entities &amp; hooks</strong><span>Inspect and edit live towers, bloons and projectiles.</span></a>
   <a class="card" href="/docs/models/"><strong>Custom models</strong><span>Import OBJ meshes or bake rigged Blender animation.</span></a>
   <a class="card" href="/docs/cheat-sheet/"><strong>Cheat sheet</strong><span>Every call, hook and command on one page.</span></a>
 </div>
 
-<h2 id="steps">Start simple, go further when you need to</h2>
+<h2 id="steps">Where to start</h2>
 <ol class="flow">
   <li><strong>Change the game's data.</strong> New towers, bloons and modes with a few lines of Python: <a href="/docs/quick-start/">Quick start</a>.</li>
-  <li><strong>Add a script.</strong> React to rounds and pops, give cash, build panels: <a href="/docs/first-script/">Your first script</a>.</li>
-  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">API 2</a> adds per-bloon data, timers, queries, hit events and statuses like poison.</li>
-  <li><strong>Write the script in Rust.</strong> <a href="/docs/wasm/">WebAssembly scripts</a> do the same job as Rhai in a compiled language.</li>
+  <li><strong>Add a script.</strong> React to rounds and pops, give cash or add a panel: <a href="/docs/first-script/">Your first script</a>.</li>
+  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">API 2</a> lets a script follow single bloons, towers and projectiles, and add statuses like poison.</li>
+  <li><strong>Write the script in Rust.</strong> <a href="/docs/wasm/">WebAssembly scripts</a> do the same things as Rhai scripts and run faster.</li>
 </ol>
-<p>Each step is optional. Most mods never need the last two.</p>
+<p>Most mods only need the first two.</p>
 
 <h2 id="how">How a mod runs</h2>
 <ol class="flow">
-  <li><strong>Author.</strong> Write <code>mods/&lt;id&gt;/mod.py</code> using the SDK (<code>tools/modsdk.py</code>).</li>
+  <li><strong>Write.</strong> Create <code>mods/&lt;id&gt;/mod.py</code> using the SDK (<code>tools/modsdk.py</code>).</li>
   <li><strong>Build.</strong> <code>python tools/modsdk.py build mods/&lt;id&gt;/mod.py</code> writes <code>mod.json</code>. Your script runs only when you build it.</li>
-  <li><strong>Load.</strong> In the client, open Mods, press Reload Mods and enable it. The manifest is validated and compiled into native data.</li>
-  <li><strong>Play.</strong> Start a new local game. Edit, rebuild and reload as often as you like, with no client restart.</li>
+  <li><strong>Load.</strong> In the game, open Mods, press Reload Mods and turn the mod on. The game checks <code>mod.json</code> and loads it.</li>
+  <li><strong>Play.</strong> Start a new local game. You can edit, rebuild and reload without restarting RustTD6.</li>
 </ol>
 
 <h2 id="what">What you can change</h2>
 <ul class="checks">
   <li>New towers cloned from existing ones, with their own stats, projectiles, upgrades, shop position and models</li>
   <li>New bloons, edits to rounds and round groups, and new or changed modes</li>
-  <li>Any existing native field through JSON Pointer paths (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
-  <li>Text and visibility of existing menu nodes</li>
-  <li>Event scripts: cash, lives, spawning, popups, custom UI, entity queries and behaviour interceptors</li>
-  <li>With <a href="/docs/api2/">API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
+  <li>Any existing field in the game's data, by its JSON Pointer path (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
+  <li>The text and visibility of existing menu items</li>
+  <li>Cash, lives, spawns, popups, custom UI and what towers and bloons do, with event scripts</li>
+  <li>With <a href="/docs/api2/">API 2</a>: your own data and timers on a bloon or tower, hit and leak events, statuses, tints, icons and bars</li>
   <li>With API 2: <a href="/docs/camera/">cameras</a>, <a href="/docs/input/">keys and mouse</a>, <a href="/docs/shaders/">shaders</a> and a <a href="/docs/presentation/">presentation layer</a> that runs on each player's machine every frame</li>
 </ul>
 
-<div class="callout note"><strong>Note</strong><p>This is not a MelonLoader compatibility layer: BTD6 MelonLoader mods do not run in RustTD6, and no DLLs are injected. Never bundle or redistribute extracted BTD6 content in a mod.</p></div>
+<div class="callout note"><strong>Note</strong><p>BTD6 MelonLoader mods don't work in RustTD6. Never include files extracted from BTD6 in a mod.</p></div>
 
 <h2 id="scope">Where mods apply</h2>
-<p>Content mods apply to every local game. Official events bypass local content mods.
-In private co-op rooms the host's room mod set replaces each player's local selection.</p>
+<p>Mods apply to every local game except official events. In a co-op room, everyone plays with the mods that the host
+picked for the room.</p>
 
     <nav class="pager" aria-label="Previous and next"><span></span><a class="next" href="/docs/quick-start/"><span>Next</span>Quick start</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#steps">Start simple, go further when you need to</a></li><li><a href="#how">How a mod runs</a></li><li><a href="#what">What you can change</a></li><li><a href="#scope">Where mods apply</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#steps">Where to start</a></li><li><a href="#how">How a mod runs</a></li><li><a href="#what">What you can change</a></li><li><a href="#scope">Where mods apply</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

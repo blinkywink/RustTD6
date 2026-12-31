@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Presentation in Rhai | RustTD6 Mod Docs</title>
-<meta name="description" content="A presentation module written as Rhai source instead of Wasm: its functions, what differs, and its limits.">
+<meta name="description" content="How to write a presentation module in Rhai, and its limits.">
 <link rel="canonical" href="https://rusttd6.com/docs/presentation-rhai/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Presentation in Rhai | RustTD6 Mod Docs">
-<meta property="og:description" content="A presentation module written as Rhai source instead of Wasm: its functions, what differs, and its limits.">
+<meta property="og:description" content="How to write a presentation module in Rhai, and its limits.">
 <meta property="og:url" content="https://rusttd6.com/docs/presentation-rhai/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,7 +63,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Presentation in Rhai</h1>
-    <p class="summary">A presentation module written as Rhai source instead of Wasm: its functions, what differs, and its limits.</p>
+    <p class="summary">How to write a presentation module in Rhai, and its limits.</p>
     <p class="lead">The Rhai form of a <a href="/docs/presentation/">presentation module</a>, for small things without a second Rust build.</p>
 
 <h2 id="rhai">Rhai instead of Wasm</h2>
@@ -87,8 +87,7 @@ in it. <code>this</code> keeps its state between frames.</p>
 0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
 <code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
 read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
-There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
-a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
+There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, but still fast enough for small jobs: 33 calls took about 9 microseconds. The budget is <strong>5,000 operations a frame</strong>
 (reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/presentation/"><span>Previous</span>Presentation layer</a><a class="next" href="/docs/presentation-effects/"><span>Next</span>Presentation: effects and messages</a></nav>
