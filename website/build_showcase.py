@@ -26,7 +26,7 @@ SHOTS = [
 ]
 # (file name, what the two pictures show)
 COMPARISON = ("battle", "A busy round")
-# (file name, what it shows): its own spot in "Much faster", with the frame rate overlay on.
+# (file name, what it shows): its own spot in "Performance", with the frame rate overlay on.
 CLIP = ("clip-late-round", "A very late round with the frame rate on the screen.")
 
 
@@ -131,15 +131,15 @@ def home():
         *carousel(),
         "",
         '  <section id="same" class="block">',
-        "    <h2>Pixel Perfect</h2>",
-        '    <p class="intro">RustTD6 aims to look and play just like the original. Drag to compare.</p>',
+        "    <h2>Compared with BTD6</h2>",
+        '    <p class="intro">RustTD6 aims to look and play the same as BTD6. Drag the slider to compare the two.</p>',
         comparison(*COMPARISON),
-        '    <p class="after"><a href="#progress">See how closely it matches the real game today</a></p>',
+        '    <p class="after"><a href="#progress">See how close each part is</a></p>',
         "  </section>",
         "",
         '  <section id="faster" class="block">',
-        "    <h2>Much faster</h2>",
-        '    <p class="intro">RustTD6 runs on a new engine, written in Rust.</p>',
+        "    <h2>Performance</h2>",
+        '    <p class="intro">The new engine is built to keep the frame rate high in late rounds. This clip shows a late round with the performance stats turned on.</p>',
         *clip(),
         # The chart waits for measured numbers: the site shows no invented ones.
         *([chart()] if not json.loads(read(HERE, "perf_sample.json"))["sample"] else []),

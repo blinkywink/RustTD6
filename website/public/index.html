@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
-<meta name="description" content="RustTD6: Bloons TD 6, built to go further. The game you love, rebuilt in Rust for an optimized experience. Free, open source and fan-made. Needs your own copy of BTD6.">
+<meta name="description" content="RustTD6 is a free, fan-made version of Bloons TD 6 on a new engine written in Rust, with co-op, mods and everything unlocked. Needs your own copy of BTD6.">
 <title>RustTD6</title>
 <link rel="canonical" href="https://rusttd6.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="RustTD6: Built to Go Further">
-<meta property="og:description" content="The game you love, rebuilt for an optimized experience. A free, fan-made Rust client for BTD6: co-op, mods and everything unlocked. Bring your own copy of the game.">
+<meta property="og:description" content="A free, fan-made version of Bloons TD 6 on a new engine written in Rust, with co-op, mods and everything unlocked. Needs your own copy of BTD6.">
 <meta property="og:url" content="https://rusttd6.com/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -52,7 +52,7 @@
   <section id="download" class="hero">
     <div class="hero-media" aria-hidden="true"><div class="hero-clouds"></div><div class="hero-scene"></div></div>
     <h1>Built to Go Further.</h1>
-    <p class="lede">The game you love, rebuilt for an optimized experience.</p>
+    <p class="lede">Bloons TD 6 on a new engine written in Rust, with co-op, mods and everything unlocked.</p>
     <div class="cta">
       <a class="download" data-os="windows" href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6Setup.exe">
         <span class="download-text">Download<small>for Windows</small></span>
@@ -63,7 +63,7 @@
       <a class="os-link" data-os="mac" href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-macOS.dmg">Download for Mac<small>Apple Silicon</small></a>
       <a class="os-link" data-os="linux" href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-linux.tar.gz">Download for Linux<small>64-bit</small></a>
     </div>
-    <p class="fine">Free, and needs your own copy of BTD6.</p>
+    <p class="fine">RustTD6 is free. You need your own copy of BTD6.</p>
 
     <!-- The install steps, shown by site.js when a download button is pressed (the download starts either way). -->
     <dialog class="install" id="install" aria-labelledby="install-title">
@@ -74,7 +74,7 @@
         <ol>
           <li>Open <strong>RustTD6Setup.exe</strong> from your Downloads folder.</li>
           <li>If "Windows protected your PC" shows, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
-          <li>Setup finds your BTD6 (Steam or Epic), installs RustTD6 and sets everything up.</li>
+          <li>Setup finds your copy of BTD6 on Steam or Epic, then installs RustTD6.</li>
         </ol>
       </div>
       <div class="install-os" data-os="mac" hidden>
@@ -82,27 +82,27 @@
         <ol>
           <li>Open <strong>RustTD6-macOS.dmg</strong> and drag RustTD6 into Applications.</li>
           <li>The first time, right-click RustTD6 and choose <strong>Open</strong>.</li>
-          <li>If it needs BTD6's Windows files, it opens Steam's console and copies this command for you to paste there:
+          <li>If the Windows files of BTD6 aren't there, it opens Steam's console. Paste this command there:
             <span class="copy-line"><code>download_depot 960090 960091</code><button class="copy" type="button" hidden>Copy</button></span></li>
         </ol>
       </div>
       <div class="install-os" data-os="linux" hidden>
         <h3>Install on Linux</h3>
         <ol>
-          <li>Install BTD6 in Steam. It installs through Proton, which is the version RustTD6 reads.</li>
+          <li>Install BTD6 through Steam.</li>
           <li>Unpack <strong>RustTD6-linux.tar.gz</strong>.</li>
           <li>Run <strong>RustTD6</strong>.</li>
         </ol>
       </div>
-      <p class="install-note">You need your own copy of BTD6, and about 15 GB free while the first setup runs. Stuck? The <a href="/#faq">FAQ</a> and <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a> can help.</p>
+      <p class="install-note">You need your own copy of BTD6 and 16 GB of free space during setup, which takes between 10 minutes and an hour. If you get stuck, check the <a href="/#faq">FAQ</a> or ask on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>.</p>
     </dialog>
   </section>
 
   <section id="about" class="block">
-    <h2>So, what is RustTD6?</h2>
+    <h2>What is RustTD6?</h2>
     <div class="about-text">
-      <p>RustTD6 is Bloons TD 6, rebuilt from scratch on its own engine, written in Rust. It uses the art and sounds from your own copy of BTD6.</p>
-      <p>It's free, open source and made by fans, and it isn't finished yet.</p>
+      <p>RustTD6 is a fan-made version of Bloons TD 6 that runs on its own engine, written from scratch in Rust. It reads the art, sounds and game data from your own copy of BTD6 and aims to play the same as the original.</p>
+      <p>It's free and open source. It's still in development, so some things don't match BTD6 yet.</p>
     </div>
   </section>
 
@@ -130,8 +130,8 @@
   </section>
 
   <section id="same" class="block">
-    <h2>Pixel Perfect</h2>
-    <p class="intro">RustTD6 aims to look and play just like the original. Drag to compare.</p>
+    <h2>Compared with BTD6</h2>
+    <p class="intro">RustTD6 aims to look and play the same as BTD6. Drag the slider to compare the two.</p>
     <figure class="compare">
       <div class="compare-box">
         <div class="compare-btd6"><img src="/showcase/compare-battle-btd6.webp" width="1280" height="720" loading="lazy" alt="A busy round in Bloons TD 6"><span>Bloons TD 6</span></div>
@@ -139,22 +139,22 @@
         <input type="range" min="0" max="100" value="50" aria-label="A busy round: how much of each picture shows" hidden>
       </div>
     </figure>
-    <p class="after"><a href="#progress">See how closely it matches the real game today</a></p>
+    <p class="after"><a href="#progress">See how close each part is</a></p>
   </section>
 
   <section id="faster" class="block">
-    <h2>Much faster</h2>
-    <p class="intro">RustTD6 runs on a new engine, written in Rust.</p>
+    <h2>Performance</h2>
+    <p class="intro">The new engine is built to keep the frame rate high in late rounds. This clip shows a late round with the performance stats turned on.</p>
     <figure class="clip"><video muted loop playsinline controls preload="none" poster="/showcase/clip-late-round-poster.webp" width="1280" height="720" aria-label="A very late round with the frame rate on the screen."><source src="/showcase/clip-late-round.mp4" type="video/mp4"></video></figure>
   </section>
   <script src="/showcase.js" defer></script>
   <!-- showcase:end -->
 
   <section id="mods" class="block">
-    <h2>Yours to change</h2>
+    <h2>Mods</h2>
     <div class="mods">
       <div class="mods-text">
-        <p>Change almost anything with a few lines of Python: towers, bloons, rounds, modes, the shop, models and even your own UI. Add scripts in Rhai or Rust when you want new mechanics.</p>
+        <p>Mods can change or add towers, bloons, rounds, game modes, 3D models and the UI. Simple mods are a short Python file like this one, and scripts in Rhai or Rust can add new mechanics.</p>
         <div class="mods-links">
           <a class="pill-link" href="/docs/">Read the Mod API docs <span aria-hidden="true">→</span></a>
           <a class="pill-link" href="/mod-gallery/">See the mods <span aria-hidden="true">→</span></a>
@@ -174,20 +174,20 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
   </section>
 
   <section id="more" class="block">
-    <h2>Also in the box</h2>
+    <h2>Other features</h2>
     <ul class="cards">
-      <li><strong>Co-op</strong> Play with friends in <a href="/coop/">private co-op</a>, over an encrypted peer-to-peer room. The host can share their mods with everyone.</li>
-      <li><strong>Graphics</strong> Uncapped frame rate, VSync, texture resolution and custom aspect ratios.</li>
-      <li><strong>Everything unlocked</strong> Every tower, upgrade and hero is available from the start. Monkey XP still counts up, so you can see which towers you use most.</li>
+      <li><strong>Co-op</strong> Up to four players can play together in a <a href="/coop/">private room</a>. The host can share their mods with everyone in it.</li>
+      <li><strong>Graphics settings</strong> You can change the render scale, sharpening, anti-aliasing and VSync, and set the frame rate limit or turn it off.</li>
+      <li><strong>Everything unlocked</strong> Every tower, upgrade and hero is available from the start, and you don't need an account.</li>
     </ul>
   </section>
 
   <!-- progress:start -->
   <section id="progress" class="block">
     <h2>Progress</h2>
-    <p class="intro">Runs recorded in the real game are replayed in RustTD6 and compared frame by frame.</p>
+    <p class="intro">RustTD6 is tested by recording matches in BTD6, playing the same matches in RustTD6 and comparing them frame by frame.</p>
     <div class="psummary">
-      <div class="psummary-top"><span class="ppct">93%</span><p><strong>19280 of 20785</strong> recorded runs match<span>0 of 27 towers exact · updated 23 December 2026</span></p></div>
+      <div class="psummary-top"><span class="ppct">93%</span><p><strong>19280 of 20785</strong> recordings match<span>0 of 27 towers match in every recording · updated 23 December 2026</span></p></div>
       <span class="pbar"><i style="--p:93%"></i></span>
     </div>
     <p class="more-link"><a class="pill-link" href="/progress/">See every tower, hero and map <span aria-hidden="true">→</span></a></p>
@@ -200,41 +200,41 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
       <div class="faq-col">
         <details name="faq">
           <summary>Do I need to own BTD6?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Yes. RustTD6 doesn't include the game: it reads the art and sounds from your own copy. RustTD6 itself is free.</p>
+          <p>Yes. RustTD6 is free, but it doesn't include any of BTD6's files. It reads the art, sounds and game data from your own copy.</p>
         </details>
         <details name="faq">
           <summary>Will it run on my PC?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Windows 10 or 11 (64-bit), a Mac with Apple Silicon, or 64-bit Linux, with your own BTD6 from Steam (or Epic on Windows), 8 GB of RAM, OpenGL 3.1 graphics, and about 7 GB of disk space (15 GB free while the first setup runs).</p>
+          <p>You need 64-bit Windows 10 or 11, a Mac with Apple Silicon or 64-bit Linux, with 8 GB of RAM and a graphics card that supports OpenGL 3.1. Setup needs 16 GB of free disk space, and about 4 GB stays in use afterwards. BTD6 has to be installed from Steam, or from Epic on Windows.</p>
         </details>
         <details name="faq">
           <summary>Is it finished?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Not yet. Most recorded tower and hero runs already match the real game frame by frame, but no tower matches in every run yet, and bosses, some game modes, co-op and parts of the visuals are still in progress. See <a href="#progress">Progress</a> for where things stand.</p>
+          <p>No. Most recorded tower and hero tests already match BTD6, but no tower matches in all of them yet. Bosses, co-op, some game modes and some of the visuals are still being worked on. The <a href="/progress/">Progress</a> page shows how close each part is.</p>
         </details>
         <details name="faq">
           <summary>Why are some modes missing?<span class="plus" aria-hidden="true"></span></summary>
-          <p>The store and online modes like Races, Boss Rush, Contested Territory and Odyssey have been removed, along with the Legends DLC, to prevent cheating and piracy.</p>
+          <p>The store, the Legends DLC and online modes such as Races, Boss Rush, Contested Territory and Odyssey were left out to prevent cheating and piracy.</p>
         </details>
       </div>
       <div class="faq-col">
         <details name="faq">
           <summary>Does it change my BTD6 save or account?<span class="plus" aria-hidden="true"></span></summary>
-          <p>No. RustTD6 only reads your BTD6 files and keeps its own progress. It only contacts GitHub, python.org and PyPI, never Ninja Kiwi, and it never changes BTD6, your save or your account.</p>
+          <p>No. RustTD6 only reads your BTD6 files and keeps its own separate progress. It never logs in to your Ninja Kiwi account or changes your BTD6 install or save.</p>
         </details>
         <details name="faq">
           <summary>Why can't I join my friend in co-op?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Co-op needs everyone on the same RustTD6 version, the same BTD6 version and the same kind of system (Windows, Mac or Linux). The Co-op screen says which one differs. Close RustTD6 and open it again to update it, and keep BTD6 updated in Steam. If it says your game data differs, both of you close RustTD6 and open it again, and ask on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a> if it keeps happening. If it can't reach the host, check that their room is still open: the code changes each time they create one.</p>
+          <p>Everyone needs the same version of RustTD6, the same version of BTD6 and the same operating system, and the Co-op screen tells you which one is different. Restarting RustTD6 updates it. If it says your game data is different, restart RustTD6 on both computers. If the host can't be reached, ask them for a new code, because it changes every time they create a room. If it still doesn't work, ask on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>.</p>
         </details>
         <details name="faq">
           <summary>Can I play it on a Mac or Linux?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Yes. RustTD6 reads BTD6's Windows files, which Steam can download on any system. <strong>Mac (Apple Silicon):</strong> download <a href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-macOS.dmg">RustTD6 for macOS</a>, open it, drag RustTD6 into Applications and open it (the first time, right-click it and choose Open). If it needs the Windows files it shows how to get them through Steam, and deletes them again when it's done. <strong>Linux:</strong> Steam already installs BTD6 through Proton, so download <a href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-linux.tar.gz">RustTD6 for Linux</a>, unpack it and run RustTD6.</p>
+          <p>Yes, on Macs with Apple Silicon and on 64-bit Linux. On a Mac, download <a href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-macOS.dmg">RustTD6 for macOS</a> and drag it into Applications. Setup needs the Windows files of BTD6 and shows you how to get them through Steam. On Linux, install BTD6 through Steam, then unpack and run <a href="https://github.com/blinkywink/rrbtd6/releases/latest/download/RustTD6-linux.tar.gz">RustTD6 for Linux</a>.</p>
         </details>
         <details name="faq">
           <summary>Windows or my antivirus warned me. Is it safe?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Warnings are normal for new free programs that aren't code-signed yet, which is a paid certificate. RustTD6 is open source: anyone can read exactly what it does on <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>, and every release is built automatically from that code. On "Windows protected your PC", choose More info, then Run anyway. If your antivirus removes it, restore it and allow the RustTD6 folder.</p>
+          <p>Windows warns about programs that don't have a paid signing certificate, and RustTD6 doesn't have one yet. The code is open source on <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>, and every release is built automatically from it. If you see "Windows protected your PC", choose More info, then Run anyway. If your antivirus removes RustTD6, restore it and allow its folder.</p>
         </details>
         <details name="faq">
           <summary>Where can I get help or report a bug?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Ask on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>, or open an issue on <a href="https://github.com/blinkywink/rrbtd6/issues">GitHub</a>. Say what happened and what you expected, with a screenshot if it helps.</p>
+          <p>Ask on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a> or open an issue on <a href="https://github.com/blinkywink/rrbtd6/issues">GitHub</a>. Describe what happened and what you expected, and add a screenshot if you can.</p>
         </details>
       </div>
     </div>
@@ -247,7 +247,7 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
   <div class="foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="26" alt="RustTD6"></a>
-      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+      <p>A free, open source and fan-made version of Bloons TD 6.</p>
     </div>
     <nav aria-label="Links">
       <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>

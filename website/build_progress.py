@@ -64,10 +64,10 @@ def history_block(days, titles):
     if len(days) < 2:
         return []
     first, last = datetime.date.fromisoformat(days[0]["date"]), datetime.date.fromisoformat(days[-1]["date"])
-    lines = ['      <h3 class="sub" id="history">Over time <span>(share of recorded runs that match, '
+    lines = ['      <h3 class="sub" id="history">Over time <span>(share of recordings that match, '
              f'{day_text(days[0]["date"])} to {day_text(days[-1]["date"])})</span></h3>',
              '      <ul class="prows phist">']
-    series = [("All recorded runs", [(d["date"], d["totals"]) for d in days])]
+    series = [("All recordings", [(d["date"], d["totals"]) for d in days])]
     series += [(t, [(d["date"], d["sections"][t]) for d in days if t in d["sections"]]) for t in titles]
     for name, values in series:
         points = [(datetime.date.fromisoformat(day), m / r) for day, (m, r) in values if r]
@@ -111,9 +111,9 @@ def recording_sets(regression_text):
 
 def sets_page(sets, updated):
     out = ['  <section id="recording-sets" class="block">', "    <h1>Recording sets</h1>",
-           '    <p class="intro">The recordings behind each row of the <a href="/progress/">Progress</a> page, by set: '
-           f"how many runs in each set matched the real game frame by frame in the last full replay (counted {day_text(updated)}). "
-           "A tower's or hero's row on the Progress page also counts its runs in other sets, so its numbers differ.</p>",
+           '    <p class="intro">The recordings behind the <a href="/progress/">Progress</a> page, and how many in each set '
+           f"matched BTD6 frame by frame when they were last tested ({day_text(updated)}). The numbers for a tower or hero "
+           "are different on the Progress page, because it also counts recordings from other sets.</p>",
            '    <div class="progress-all">']
     for title, rows in sets.items():
         d, t = sum(r[2] for r in rows), sum(r[3] for r in rows)
@@ -143,10 +143,10 @@ def build(data, full, days=(), sets=None):
     out.append("    <h1>Progress</h1>" if full else "    <h2>Progress</h2>")
     day = datetime.date.fromisoformat(data["updated"])
     pct = f"{100 * done / total:.0f}%"
-    out.append('    <p class="intro">Runs recorded in the real game are replayed in RustTD6 and compared frame by frame.</p>')
+    out.append('    <p class="intro">RustTD6 is tested by recording matches in BTD6, playing the same matches in RustTD6 and comparing them frame by frame.</p>')
     out.append('    <div class="psummary">')
-    out.append(f'      <div class="psummary-top"><span class="ppct">{pct}</span><p><strong>{done} of {total}</strong> recorded runs match'
-               f'<span>{finished} of {len(towers)} towers exact · updated {day.day} {day:%B %Y}</span></p></div>')
+    out.append(f'      <div class="psummary-top"><span class="ppct">{pct}</span><p><strong>{done} of {total}</strong> recordings match'
+               f'<span>{finished} of {len(towers)} towers match in every recording · updated {day.day} {day:%B %Y}</span></p></div>')
     out.append(f'      <span class="pbar"><i style="--p:{pct}"></i></span>')
     left = [(title, name, rd, rt) for title, rows in sections for name, rd, rt in rows if rt and rd < rt]
     if not full:
@@ -210,10 +210,9 @@ def main():
         f.write(page)
     print("wrote", PAGE)
     site_shell.write("/progress/", "Progress | RustTD6",
-                     "How closely RustTD6 matches the real Bloons TD 6 today: every tower, hero, map and mode, "
-                     "from runs recorded in the real game and replayed frame by frame.", build(data, True, days, sets))
+                     "How close RustTD6 is to Bloons TD 6 for every tower, hero, map and mode.", build(data, True, days, sets))
     site_shell.write("/progress/sets/", "Recording sets | RustTD6",
-                     "The recordings behind RustTD6's Progress page, by set, with how many match the real game.",
+                     "The recordings behind the RustTD6 Progress page, and how many in each set match BTD6.",
                      sets_page(sets, data["updated"]))
 
 
