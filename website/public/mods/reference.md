@@ -25,17 +25,20 @@ not individual local enabled lists.
 
 ## Manifest
 
-`mods/<folder>/mod.json` is strict JSON. `api_version: 1` or `2` (2 adds field names and the entity calls of "Mod API 2" below), unique lowercase `id` (1-64 ASCII
+`mods/<folder>/mod.json` is strict JSON. `api_version: 1`, `2` or `3` (2 adds field names and the entity calls of "Mod API 2" below; 3 adds the `raise` edit), unique lowercase `id` (1-64 ASCII
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
-Text metadata has no control characters. Limit: 4 MiB per `mod.json`, 100,000 content edits per mod, and under 10 MiB (10,485,760
+Text metadata has no control characters. Limit: 8 MiB per `mod.json`, 100,000 content edits per mod, and under 10 MiB (10,485,760
 bytes) for a mod in all: the manifest plus its `assets/` files (models, sounds, Wasm modules, status
 icons) and the icon and gallery pictures it names (sources and build output aren't counted). The
 game, `modsdk.py`, the online catalogue and co-op rooms all refuse a mod at or over that:
 "A mod is at most 10 MiB in all: manifest plus resources".
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
+
+`knowledge` is written by the importer of BTD6 Mod Editor mods, not by hand: the content that plays instead of `content` in a
+match with exactly the Monkey Knowledge it was imported with.
 
 ## Utility switches (removed)
 
@@ -135,6 +138,9 @@ the pair so players can choose which one to disable.
   edits written after it reach it by its digits (a 5-5-0 includes the middle path's tier 3-5
   upgrades). Not for heroes. Three paths and five tiers stay the limit.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
+- `raise`: (`api_version: 3`) `{op,tower,field,to,has?}` lifts a limit in every state of one tower. `field` becomes at
+  least `to` in every object that has `has` (`field` itself when left out), however deep; a higher value stays.
+  Example: `{"op":"raise","tower":"MonkeyVillage","field":"stacks","to":100}` lets Village buffs add up.
   The SDK uses this for reusable projectile templates, e.g.
   `bomb = mod.projectile("bomb", base_tower="BombShooter", damage=10)` and
   `tower.projectile(bomb, pierce=30)`. No runtime script or registry lookup is needed.
@@ -273,6 +279,61 @@ rules simply don't offer them. Upgrade prices and paragons are unchanged.
 path reach tier 5 at once (up to 5-5-5), with a Max Tiers setting. To install it, copy that folder
 into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
 
+## Squads, crowds and big worlds
+
+Four operations for large battles. They work together or alone; each does nothing to a game without it.
+
+- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
+  heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
+  at 4 looks like the same map with everything on it a quarter as big. `lanes` (odd, to 9) splits each track
+  into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
+  road. The player zooms with the mouse wheel over the map and drags it with the right or middle button. Moving map
+  parts and events (removables, gates) are left out of a larger world.
+  `strays` (0 to 50, with lanes): about that many bloons of a hundred leave the road for a stretch and cut a bend.
+  Blimps, bosses and rocks never leave the road or weave, and no lane ever runs against it.
+  `weave` (0 to 40): each lane wanders that far to either side as it goes, so the lanes cross and look like a crowd.
+  `boss_screens` (0 or 1, default 1): 0 leaves out a boss's map-covering effects (drawing only).
+  A crowd's `push` `{platoons,size,from,ahead,bosses?}` sends rounds as an army's pushes: each group splits into up to
+  `platoons` of `size` or more, from round `from` on the strongest bloon known up to `ahead` rounds later leads them, and
+  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's). It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
+- `crowd`: `{op,count,gap?,moab_gap?,speed?,health?,cash?,endless?,push?}` turns each bloon a round sends into `count` (to 50). Together they pay
+  what the one paid; lives are `count` times as many, so a leaked crowd costs the same share. A group is made
+  longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class). Bosses stay single.
+- `squad`: `{op,id,base,set?,radius,share,price?,roster,upgrades,crosspath?}` adds a shop tower that is a whole group
+  of the game's towers: bought, aimed, upgraded and sold as one. Every member is a real tower that aims, fires,
+  buffs and uses its abilities as if it had been placed; its pops are the squad's. Each `roster` entry is
+  `{tower,count,tiers,count_by,tiers_by,reach?}`: six counts and six tier states (`"302"`), taken by the squad's
+  own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
+  player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
+  A squad has at most 200 members. `top`: per cent on its members' fourth and fifth tiers. `sight`: how far every
+  member that attacks sees at the least, so those in the middle see past the others.
+- `shop_only`: `{op,towers,heroes?,hero_share?,hero_price?,singles?}` leaves only these towers (and the hero) in the shop. With
+  `singles` the game's own towers stay below them at that per cent of their prices.
+  `hero_share` and `hero_price` make the hero and its levels cost as a squad's member does (below).
+
+A squad has no price of its own: it costs what its members cost, base price and every upgrade, added up from
+the player's own game data, divided by `share`, times `price` per cent (100 if left out). An upgrade costs what
+it changes. With `share` and `count` the same, a squad costs as much against a crowd as one tower does against one
+bloon, and does better: every shot has more bloons behind the first. `scale`, `count`, `share` and `price` may each
+be a setting of the mod's.
+
+```python
+guard = mod.squad("guard", "DartMonkey", title="Guard", description="Twelve darts and a leader.", share=20, radius=22,
+    roster=[mod.member("DartMonkey", [0, 1], "205", count_by=2),           # path 3: the leader joins
+            mod.member("DartMonkey", [12, 20, 40], ["000", "002", "022"])],  # path 1: how many, path 2: their tiers
+    upgrades=([("More", "Twenty of them.", "Sharp Shots"), ("Many more", "Forty.", "Razor Sharp Shots")],
+              [("Keen eyes", "They see camo.", "Enhanced Eyesight"), ("Quick", "They throw faster.", "Quick Shots")],
+              [("A leader", "A Crossbow Master.", "Crossbow Master")]),
+    crosspath=(3, 1, 2))
+mod.shop_only([guard])
+mod.crowd(20, gap=0.03)
+mod.world(4, lanes=5, gap=11)
+```
+
+[`tools/mod_examples/army-war`](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_examples/army-war/mod.py) is the full example: six mixed squads
+in place of the shop, crowds of twenty and maps four times larger. Its built `mod.json` is beside it: copy the
+folder into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
+
 ## Python authoring helpers
 
 The SDK runner supplies `Mod` to the author script; leave your instance named `mod`.
@@ -358,8 +419,8 @@ too: the mod's `assets/` files (models, status icons) and its icon and gallery p
 listed by hash and fetched from the host in chunks (up to 128 files / 32 MiB of art per room,
 across all its mods; each mod is under 10 MiB in all). Python
 build scripts and native code are never sent or run. Initial compiled state is checked by the
-normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods /
-24 KiB of source manifest text (40 KiB encoded). Identical base client/build/data are required.
+normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods, 8 MiB per
+`mod.json` and 32 MiB of them in all (Rhai source included). Identical base client/build/data are required.
 
 ## Updater
 

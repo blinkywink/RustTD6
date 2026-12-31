@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Co-op | RustTD6 Mod Docs</title>
-<meta name="description" content="Sharing a mod set in a private room.">
+<meta name="description" content="How mods work in a private co-op room.">
 <link rel="canonical" href="https://rusttd6.com/docs/coop/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Co-op | RustTD6 Mod Docs">
-<meta property="og:description" content="Sharing a mod set in a private room.">
+<meta property="og:description" content="How mods work in a private co-op room.">
 <meta property="og:url" content="https://rusttd6.com/docs/coop/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,19 +63,17 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Playing</p>
     <h1>Co-op</h1>
-    <p class="summary">Sharing a mod set in a private room.</p>
+    <p class="summary">How mods work in a private co-op room.</p>
     <p>In Co-op, choose <strong>Create Match (Mods)</strong>, tick the mods for the match and press <strong>Continue</strong>, then pick the map. Players who join see the list and choose <strong>Download</strong> to play with them (a copy is kept in their mods folder, disabled) or <strong>Leave</strong>.</p>
 <ul>
-  <li>The host sends hash-checked manifests over the encrypted peer-to-peer connection, even to players who don't have those mods installed.</li>
+  <li>The host sends the mods straight to the other players, so they don't need to have them installed.</li>
   <li>Event scripts (Rhai and Wasm), models and icons travel too, and both API versions are accepted. Python build scripts and native code are never sent or run.</li>
-  <li>A downloaded copy goes in the player's mods folder, left disabled.</li>
   <li>If every mod in the set is on the reviewed list built into the client (<code>mods/trusted.json</code>, exact versions only), players get it without being asked.</li>
-  <li>The set is fixed when the room opens; there's no mods menu in the lobby.</li>
-  <li>The normal load barrier checks the compiled starting state.</li>
-  <li>All players need the same client build and base game data.</li>
+  <li>The mods can't be changed after the room opens.</li>
+  <li>All players need the same version of RustTD6 and the same game data.</li>
 </ul>
 <div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Mods per room</td><td>16</td></tr><tr><td>Manifest text, all mods together (Rhai source included)</td><td>24 KiB (40 KiB encoded)</td></tr><tr><td>Files in <code>assets/</code> (art, icons, Wasm modules) and pictures, all mods together</td><td>128 files, 32 MiB</td></tr><tr><td>One mod, manifest plus all its files</td><td>under 10 MiB</td></tr></tbody></table></div>
-<p>Official-server interoperability isn't implemented. Use a private RustTD6 room.</p>
+<p>Mods only work in private RustTD6 rooms. RustTD6 can't join BTD6's own co-op games.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/shader-data/"><span>Previous</span>Shader data</a><a class="next" href="/docs/sharing/"><span>Next</span>Sharing a mod</a></nav>
   </main>

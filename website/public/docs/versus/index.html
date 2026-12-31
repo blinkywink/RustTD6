@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Players &amp; versus | RustTD6 Mod Docs</title>
-<meta name="description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, holding back abilities and rounds, each player&#x27;s own panel, and ending the match.">
+<meta name="description" content="How scripts work with several players: who did what, each player&#x27;s cash, lanes, panels and ending the match.">
 <link rel="canonical" href="https://rusttd6.com/docs/versus/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Players &amp; versus | RustTD6 Mod Docs">
-<meta property="og:description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, holding back abilities and rounds, each player&#x27;s own panel, and ending the match.">
+<meta property="og:description" content="How scripts work with several players: who did what, each player&#x27;s cash, lanes, panels and ending the match.">
 <meta property="og:url" content="https://rusttd6.com/docs/versus/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,10 +63,9 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Players & versus</h1>
-    <p class="summary">Who did what in co-op, each player's cash, sending bloons down a lane, holding back abilities and rounds, each player's own panel, and ending the match.</p>
-    <p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
-a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
-a script never knows which player is the local one. A player is a co-op slot, 0 to 3; in single player always 0.</p>
+    <p class="summary">How scripts work with several players: who did what, each player's cash, lanes, panels and ending the match.</p>
+    <p>These calls are for mods where co-op players play against each other, for example with each player defending a lane of the
+same map. Every player's copy of your script sees the same values, so a script can't tell which player is the local one. A player is a co-op slot, 0 to 3; in single player always 0.</p>
 
 <h2 id="who">Who did it</h2>
 <p><code>ctx.player</code> (every hook; Rust <code>ctx::player()</code>) is the player whose action is running: placing,

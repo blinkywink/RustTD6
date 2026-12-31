@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Sharing a mod | RustTD6 Mod Docs</title>
-<meta name="description" content="Pack a mod so someone else can install it, and what never to include.">
+<meta name="description" content="How to pack a mod so someone else can install it.">
 <link rel="canonical" href="https://rusttd6.com/docs/sharing/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Sharing a mod | RustTD6 Mod Docs">
-<meta property="og:description" content="Pack a mod so someone else can install it, and what never to include.">
+<meta property="og:description" content="How to pack a mod so someone else can install it.">
 <meta property="og:url" content="https://rusttd6.com/docs/sharing/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,7 +63,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Playing</p>
     <h1>Sharing a mod</h1>
-    <p class="summary">Pack a mod so someone else can install it, and what never to include.</p>
+    <p class="summary">How to pack a mod so someone else can install it.</p>
     <h2 id="send">What to send</h2>
 <p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, sounds, Wasm modules, icon and gallery). The online catalogue, the Mods menu and co-op rooms all refuse a mod of 10 MiB or more.</p>
 <div class="table"><table><thead><tr><th>File</th><th>Needed?</th></tr></thead><tbody><tr><td><code>mod.json</code></td><td>Yes. The built manifest is the mod; Rhai scripts are embedded in it.</td></tr><tr><td><code>icon.png</code></td><td>Optional artwork for the Mods menu</td></tr><tr><td><code>assets/</code></td><td>If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/wasm/'>Wasm scripts</a> or <a href='/docs/visuals/#icons'>icons</a></td></tr><tr><td><code>mod.py</code>, <code>.rhai</code> files, Rust source</td><td>Optional. Include them if you want others to edit and rebuild it.</td></tr></tbody></table></div>
@@ -81,10 +81,9 @@ rebuild, and send the new folder. Players replace the old folder and press Reloa
 installs as a separate mod.</p>
 
 <h2 id="coop">Playing it together</h2>
-<p>To play a mod with friends, the host doesn't need to send files by hand: a private co-op room shares its mods,
-scripts and art with everyone who joins. See <a href="/docs/coop/">Co-op</a>.</p>
+<p>You don't need to send files to play a mod with friends. A private co-op room sends its mods to everyone who joins. See <a href="/docs/coop/">Co-op</a>.</p>
 
-<div class="callout warn"><strong>Limit</strong><p>Never include files extracted from BTD6 (textures, models, sounds or data from your install), and never include DLLs. Mods are original work plus edits to the player's own copy of the game.</p></div>
+<div class="callout warn"><strong>Limit</strong><p>Never include files extracted from BTD6 (textures, models, sounds or data from your install), and never include DLLs. A mod should only contain your own work.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/coop/"><span>Previous</span>Co-op</a><a class="next" href="/docs/cheat-sheet/"><span>Next</span>Cheat sheet</a></nav>
   </main>

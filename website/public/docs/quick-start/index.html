@@ -67,15 +67,14 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
     <h2 id="needs">You need</h2>
 <ul>
   <li>An installed copy of RustTD6. The SDK ships with it at <code>tools/modsdk.py</code>.</li>
-  <li>Python 3.10 or newer (only for building; nothing runs in Python during play).</li>
+  <li>Python 3.10 or newer, to build mods. The game itself doesn't run Python.</li>
 </ul>
 
 <h2 id="systems">On Windows, macOS and Linux</h2>
-<p>RustTD6 installs into a folder of its own. The SDK is in its <code>tools</code> folder and your mods go in its
-<code>mods</code> folder; <strong>Open Mods Folder</strong> on the Mods screen opens it. Setup also puts a Python
-there, so you don't have to install one.</p>
+<p>The SDK is in the <code>tools</code> folder of your RustTD6 install, and your mods go in its <code>mods</code> folder.
+<strong>Open Mods Folder</strong> on the Mods screen opens it. Setup also installs a copy of Python there, so you don't need your own.</p>
 <div class="table"><table><thead><tr><th>System</th><th>Installation folder</th><th>Its Python</th></tr></thead><tbody><tr><td>Windows</td><td><code>%LOCALAPPDATA%\RustTD6</code> (or the folder you picked in setup)</td><td><code>python\python.exe</code></td></tr><tr><td>macOS</td><td><code>~/Library/Application Support/RustTD6</code></td><td><code>python/bin/python3</code></td></tr><tr><td>Linux</td><td><code>~/.local/share/RustTD6</code></td><td><code>python/bin/python3</code></td></tr></tbody></table></div>
-<p>Your own Python works too: <code>py</code> or <code>python</code> on Windows, <code>python3</code> on macOS and Linux.</p>
+<p>You can also use your own Python: <code>py</code> or <code>python</code> on Windows, <code>python3</code> on macOS and Linux.</p>
 
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
@@ -111,7 +110,7 @@ python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py</code></pre></di
 <ol>
   <li>Turn on <strong>Settings → Advanced → UI → Show Mods Button</strong>.</li>
   <li>Open <strong>Mods</strong> and press <strong>Reload Mods</strong>.</li>
-  <li>Flip the switch beside <em>Quick Start</em>. Selecting its row only previews its properties and settings.</li>
+  <li>Turn on the switch beside <em>Quick Start</em>. Selecting its row only shows its details and settings.</li>
 </ol>
 
 <h2 id="play">4. Play</h2>
@@ -121,7 +120,7 @@ custom-mode selector with <em>training</em>.</p>
 <h2 id="iterate">Edit, rebuild, reload</h2>
 <p>Change the script, build again, then press Reload Mods. Changes apply to the next new or restarted game.
 A match already in progress keeps the definitions it started with.</p>
-<div class="callout tip"><strong>Tip</strong><p>Hiding the Mods button doesn't disable enabled mods. Enabling and selecting are separate: the switch controls whether a mod is active.</p></div>
+<div class="callout tip"><strong>Tip</strong><p>Hiding the Mods button doesn't turn mods off. Only the switch beside a mod does.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/"><span>Previous</span>Overview</a><a class="next" href="/docs/first-script/"><span>Next</span>Your first script</a></nav>
   </main>

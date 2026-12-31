@@ -30,9 +30,9 @@ def text(line):
 
 def build(data):
     out = ['  <section id="whats-new" class="block">', "    <h1>What's new</h1>",
-           '    <p class="intro">What has changed in RustTD6, newest first. RustTD6 updates itself: close it and open it again to get the latest version.</p>']
+           '    <p class="intro">Changes in each version of RustTD6, newest first. Restart RustTD6 to get the latest version.</p>']
     if data.get("next"):
-        out.append('    <h2 class="sub">On the way <span>(in the code, not in a download yet)</span></h2>')
+        out.append('    <h2 class="sub">Coming next <span>(not in a release yet)</span></h2>')
         out.append('    <ul class="news">')
         for title, body in data["next"]:
             out.append(f"      <li><strong>{html.escape(title)}</strong><p>{text(body)}</p></li>")
@@ -52,7 +52,7 @@ def build(data):
 def main():
     data = json.load(open(os.path.join(HERE, "news.json"), encoding="utf-8"))
     site_shell.write("/whats-new/", "What's new | RustTD6",
-                     "What has changed in RustTD6: each release, and what is on the way.", build(data))
+                     "Changes in each version of RustTD6, and what is coming next.", build(data))
 
 
 if __name__ == "__main__":

@@ -208,8 +208,8 @@ def sheet(mod):
         out.append('        <p class="modtags">' + "".join(f"<span>{e(t)}</span>" for t in mod["tags"]) + "</p>")
     out.append(f'        <p class="modget"><a class="modbutton" href="{e(mod["download"], quote=True)}" rel="noopener">Download</a> '
                f'<a href="{CATALOG_REPO}/tree/main/mods/{ident}" target="_blank" rel="noopener">Files on GitHub</a></p>')
-    out.append('        <p class="modhow">Easiest in the game: open <strong>Mods</strong>, pick it and press <strong>Install</strong>. '
-               'With the zip: unpack it into your mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>')
+    out.append('        <p class="modhow">The easiest way to install it is in the game. Open <strong>Mods</strong>, pick it and press <strong>Install</strong>. '
+               'To install the zip yourself, unpack it into the mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>')
     out += ["      </div>", "    </article>"]
     return "\n".join(out)
 
@@ -218,8 +218,8 @@ def build(data):
     mods = catalogue(data)
     count = "1 mod" if len(mods) == 1 else f"{len(mods)} mods"
     out = ['  <section id="mod-gallery" class="block">', "    <h1>Mods</h1>",
-           f'    <p class="intro">{count} so far, the same list the game\'s Mods screen shows. Pick one to see what it does and get it. '
-           'Want to make your own? Start with the <a href="/docs/">Mod API docs</a>.</p>',
+           f'    <p class="intro">{count} so far. You can also browse and install them inside the game. '
+           'The <a href="/docs/">Mod API docs</a> show how to make your own.</p>',
            '    <ul class="modgrid">'] + [tile(m) for m in mods] + ["    </ul>",
            f'    <p class="more-link"><a class="pill-link" href="{CATALOG_REPO}" target="_blank" rel="noopener">'
            'Add your mod to the catalogue <span aria-hidden="true">→</span></a></p>']
@@ -288,7 +288,7 @@ def main():
     data = json.load(open(SNAPSHOT, encoding="utf-8"))
     tidy(data)
     site_shell.write("/mod-gallery/", "Mods | RustTD6",
-                     "Browse the RustTD6 mods: what each one does and how to get it.",
+                     "Mods for RustTD6, what each one does and how to install it.",
                      build(data))
 
 

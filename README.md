@@ -5,134 +5,63 @@
 <h1 align="center"><img src="website/public/wordmark.png" alt="RustTD6" width="360"></h1>
 
 <p align="center">
-  <strong>Bloons TD 6 on a new engine, written from scratch in Rust.</strong><br>
-  Free and fan-made. Bring your own copy of the game.
+  <strong>An open source rewrite of Bloons TD 6 in Rust.</strong>
 </p>
 
 <p align="center">
   <a href="https://rusttd6.com">Website</a> ·
-  <a href="https://github.com/blinkywink/rrbtd6/releases/latest">Download</a> ·
+  <a href="https://github.com/blinkywink/RustTD6/releases/latest">Download</a> ·
   <a href="https://rusttd6.com/docs/">Mod API</a> ·
-  <a href="docs/README.md">Documentation</a>
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="https://discord.gg/GBah4crmpC">Discord</a>
 </p>
 
-> **This repository contains code only.** It ships no Ninja Kiwi art, audio, maps or game data.
+RustTD6 is a fan-made version of Bloons TD 6 that runs on its own engine, written from scratch in
+Rust. It aims to play the same as the original, and adds private co-op rooms, a mod API and more
+graphics settings. You need your own copy of BTD6, because setup reads the art, sounds and game data
+from it.
+
+The game is still in development and some things don't match BTD6 yet. The
+[progress page](https://rusttd6.com/progress/) shows how close each tower, hero and map is.
+
+> **This repository contains code only.** It includes no Ninja Kiwi art, audio, maps or game data.
 > Everything the game needs is extracted on your own PC from your own legitimately owned copy of
 > Bloons TD 6, and nothing extracted from the game is ever committed or redistributed.
 > RustTD6 is an unofficial project, not affiliated with or endorsed by Ninja Kiwi.
 
-## What it is
+## Features
 
-RustTD6 aims to play identically to the original, apart from the changes listed in
-[docs/DEVIATIONS.md](docs/DEVIATIONS.md). Mechanics are read from the original game's own logic,
-then recorded in BTD6 and compared frame by frame.
+- Every tower, upgrade and hero is unlocked from the start, and you don't need an account.
+- Co-op for up to four players in private, encrypted rooms. The host can share their mods with everyone.
+- Mods can add towers, bloons, game modes, 3D models and in-match UI. The
+  [Mod API docs](https://rusttd6.com/docs/) show how to make one.
+- Graphics settings for render scale, sharpening, anti-aliasing, VSync and the frame rate limit.
 
-- **Everything unlocked:** every tower, upgrade and hero from the start, with no account needed.
-- **Co-op:** private, encrypted peer-to-peer rooms. A host can share their mods with the room.
-- **Mods:** new towers, bloons, modes, UI and custom models. See the [Mod API docs](https://rusttd6.com/docs/).
-- **Your settings:** render scale, sharpening, anti-aliasing, VSync, an FPS limit and a tidier HUD.
-- **Your data stays yours:** it never changes BTD6, your save or your account.
+Everything that differs from BTD6 on purpose is listed in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
-The project is early. Towers are matched one at a time; [docs/dev/TOWERS.md](docs/dev/TOWERS.md)
-has the checklist.
+## Install
 
-## Installing (players)
+Download RustTD6 from the [latest release](https://github.com/blinkywink/RustTD6/releases/latest).
+Setup finds your copy of BTD6 and reads the files it needs. The first time takes between 10 minutes and
+an hour and needs 16 GB of free space, and about 4 GB stays in use afterwards.
 
-You need your own copy of Bloons TD 6. Everything else comes from the
-[latest release](https://github.com/blinkywink/rrbtd6/releases/latest):
+- **Windows:** run `RustTD6Setup.exe`. If Windows shows a warning, choose More info, then Run anyway.
+  BTD6 can be installed from Steam or Epic.
+- **macOS (Apple Silicon):** open `RustTD6-macOS.dmg` and drag RustTD6 into Applications. The first
+  time, right-click it and choose Open. RustTD6 reads the Windows files of BTD6, and setup shows how to
+  get them through Steam if they aren't there.
+- **Linux:** install BTD6 through Steam, unpack `RustTD6-linux.tar.gz` and run `RustTD6`.
 
-- **Windows:** download `RustTD6Setup.exe` and run it. If Windows warns you, choose More info, then Run anyway.
-  It installs itself into `%LOCALAPPDATA%\RustTD6`, finds BTD6 (Steam or Epic), reads the art and data from your
-  copy (the first time takes 10 to 30 minutes) and offers desktop and Start menu shortcuts.
-- **macOS (Apple Silicon):** RustTD6 reads BTD6's Windows files, which Steam downloads on a Mac too. Open
-  `RustTD6-macOS.dmg`, drag RustTD6 into Applications and open it (the first time: right-click it, choose Open, then
-  Open; or allow it under System Settings > Privacy & Security). If it can't find the Windows files it shows how to
-  get them: in Steam's console (`steam://open/console`) type `download_depot 960090 960091`. Once setup has read
-  them it deletes them again. It installs into `~/Library/Application Support/RustTD6`.
-- **Linux:** Steam installs BTD6 through Proton, which is the Windows version RustTD6 reads. Unpack
-  `RustTD6-linux.tar.gz` and run `RustTD6`. It installs into `~/.local/share/RustTD6` and offers desktop and app-menu
-  shortcuts.
+RustTD6 updates itself when you start it. It never changes BTD6, your save or your Ninja Kiwi account.
+If setup fails, the window says what went wrong, and you can get help on
+[Discord](https://discord.gg/GBah4crmpC) or [open an issue](https://github.com/blinkywink/RustTD6/issues).
 
-From then on, start RustTD6 from its shortcut (or the app). Each start updates RustTD6 and re-reads your
-BTD6 files after a BTD6 update. BTD6 doesn't need to be running, and MelonLoader isn't needed. If something goes
-wrong, setup retries and repairs itself first. If it still can't finish, it says what to do, and `setup.log` in the
-install folder has the details.
+## Building
 
-The installer and launcher contact GitHub, python.org and PyPI, and RustTD6's own server only for a crash report you
-choose to send. They never contact Ninja Kiwi. In the game, community maps, mods and challenges are downloaded from
-Ninja Kiwi's public servers when you browse them.
-
-## How it works
-
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="The installer sets things up, extraction reads your BTD6 install into local data, and the Rust game loads that data." width="820">
-</p>
-
-| Folder | What's in it |
-|---|---|
-| [`renderer/`](renderer/README.md) | The playable game: simulation, graphics, menus and audio (macroquad) |
-| [`engine/`](engine/README.md) | An earlier headless simulation core, used by the benchmarks and compatibility tests, not the game |
-| [`coop/`](coop/README.md) | Peer-to-peer co-op |
-| [`launcher/`](launcher/README.md) | The setup program and launcher (Windows, macOS, Linux) |
-| [`tools/`](tools/README.md) | Asset extraction from a local BTD6 install, build scripts and research helpers |
-| [`mods/`](mods/README.md) | The mod API reference and an example mod |
-| [`website/`](website/README.md) | The static [rusttd6.com](https://rusttd6.com) site and mod docs |
-| [`research/`](research/) | Notes on the original game's formats and behaviour |
-| [`benchmarks/`](benchmarks/README.md), `tests/`, `specs/` | Performance runs, conformance tests and compatibility notes |
-| `vendor/` | Third-party code carried with local changes |
-
-## Building (developers)
-
-You need [Rust](https://rustup.rs), Python 3 and Bloons TD 6 on Windows.
-
-1. Install Bloons TD 6 (MelonLoader isn't needed).
-2. Extract the game data from your install:
-
-   ```sh
-   BTD6_DIR="<BTD6 folder>" sh tools/build_local_assets.sh
-   ```
-
-3. Build, then run `BTD6.exe`:
-
-   ```sh
-   sh tools/build_exe.sh
-   ```
-
-Run the tests with `sh tools/check.sh --rust` (the Python tests, plus `cargo test` for the game).
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-
-### macOS (development builds)
-
-Players use the release's `RustTD6-macOS.dmg`. To build one yourself with a game data folder inside it
-(`local_extracted`, from the app's install folder or a Windows install), with the Xcode command line tools and
-[Rust](https://rustup.rs) installed, from this checkout:
-
-```sh
-sh tools/build_macos.sh path/to/local_extracted
-```
-
-This builds `RustTD6.app` here (git-ignored) with the game's data inside it (about 3 GB);
-add `--link` to link to the data folder instead. A crash leaves a report in
-`logs/crash-<number>.txt` beside the data folder.
-
-### Linux (development builds)
-
-Players use the release's `RustTD6-linux.tar.gz`. To build from source, put a `local_extracted` folder (from an
-install's folder or a Windows install) into this checkout, install Rust and the X11 /
-OpenGL / ALSA development packages (listed in the script), then run `sh tools/build_linux.sh`
-and start `./RustTD6-linux`.
-
-### iPhone and iPad (personal builds, sideloaded)
-
-Built on Windows with [Zig](https://ziglang.org) as the linker and an iPhoneOS SDK folder:
-
-```sh
-rustup target add aarch64-apple-ios
-sh tools/build_ios.sh path/to/iPhoneOS.sdk
-```
-
-This makes an unsigned `RustTD6.ipa` (git-ignored, about 3 GB) for a sideloading tool to sign and
-install. Taps act as mouse clicks. Mods and custom music go in the app's folder in the Files app.
+[docs/BUILDING.md](docs/BUILDING.md) explains how to build RustTD6 on Windows, macOS, Linux and iOS. The
+game is in `renderer/`, co-op in `coop/`, the installer in `launcher/` and the extraction tools in
+`tools/`. The [documentation](docs/README.md) covers the rest of the repository, and
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules for pull requests.
 
 ## License
 

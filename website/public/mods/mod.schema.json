@@ -11,7 +11,7 @@
   ],
   "properties": {
     "api_version": {
-      "enum": [1, 2]
+      "enum": [1, 2, 3]
     },
     "id": {
       "type": "string",
@@ -453,6 +453,41 @@
                 "type": [
                   "boolean",
                   "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "field",
+              "to"
+            ],
+            "description": "Raises a limit in every state of a tower: a field to at least a number, wherever it is found. A higher one stays. Needs api_version 3.",
+            "properties": {
+              "op": {
+                "const": "raise"
+              },
+              "tower": {
+                "type": "string",
+                "description": "The tower whose states change."
+              },
+              "field": {
+                "type": "string",
+                "description": "The field to raise (max_stacks)."
+              },
+              "has": {
+                "type": "string",
+                "description": "Raise it in every object that has this field, also where `field` itself is missing; `field` when not given."
+              },
+              "to": {
+                "description": "At least this.",
+                "anyOf": [
+                  {"type": "number", "minimum": 0, "maximum": 1000000000},
+                  {"type": "object", "additionalProperties": false, "required": ["setting"], "properties": {"setting": {"type": "string"}}}
                 ]
               }
             }
@@ -1446,9 +1481,297 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "scale"
+            ],
+            "properties": {
+              "op": {
+                "const": "world"
+              },
+              "scale": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 5 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "lanes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 40
+              },
+              "weave": { "type": "number", "minimum": 0, "maximum": 40 },
+              "boss_screens": { "description": "0: bosses' effects that cover the whole map aren't drawn.", "type": "integer", "minimum": 0, "maximum": 1 },
+              "strays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "count"
+            ],
+            "properties": {
+              "op": {
+                "const": "crowd"
+              },
+              "moab_count": { "anyOf": [ { "type": "number", "minimum": 1, "maximum": 50 }, { "$ref": "#/$defs/settingRef" } ] },
+              "count": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 50 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "endless": { "type": "boolean" },
+              "push": { "type": "object", "description": "Rounds as pushes of an army: see mods/README.md." },
+              "health": {
+                "anyOf": [
+                  { "type": "number", "minimum": 10, "maximum": 5000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "cash": {
+                "anyOf": [
+                  { "type": "number", "minimum": 10, "maximum": 5000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "speed": { "type": "number", "minimum": 0.25, "maximum": 5 },
+              "boss_size": { "type": "number", "minimum": 0.5, "maximum": 4 },
+              "moab_gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "towers"
+            ],
+            "properties": {
+              "op": {
+                "const": "shop_only"
+              },
+              "towers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "heroes": {
+                "type": "boolean"
+              },
+              "singles": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "hero_share": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "hero_price": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base",
+              "radius",
+              "share",
+              "roster",
+              "upgrades"
+            ],
+            "properties": {
+              "op": {
+                "const": "squad"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "set": {
+                "enum": [
+                  1,
+                  2,
+                  4,
+                  8
+                ]
+              },
+              "top": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 5000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "sight": { "type": "number", "minimum": 0, "maximum": 200 },
+              "radius": {
+                "type": "number",
+                "minimum": 6,
+                "maximum": 80
+              },
+              "share": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "price": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "roster": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "tower",
+                    "count",
+                    "tiers"
+                  ],
+                  "properties": {
+                    "tower": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "array",
+                      "minItems": 6,
+                      "maxItems": 6,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 200
+                      }
+                    },
+                    "count_by": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "tiers": {
+                      "type": "array",
+                      "minItems": 6,
+                      "maxItems": 6,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-5]{3}$"
+                      }
+                    },
+                    "tiers_by": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "reach": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    }
+                  }
+                }
+              },
+              "upgrades": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "crosspath": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 4,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                }
+              }
+            }
           }
         ]
       }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "content"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The set of Monkey Knowledge items this is for (game data \"mk_key\")."
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "description": "A content edit, or [first, count]: that run of the mod's own `content`.",
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op"]
+              }
+            ]
+          }
+        }
+      },
+      "description": "Written by the importer of BTD6 Mod Editor mods, not by hand: what plays instead of `content` in a match with exactly that Monkey Knowledge."
     },
     "utility": {
       "type": "object",

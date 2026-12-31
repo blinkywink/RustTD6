@@ -1,12 +1,12 @@
-# Deviations: where RustTD6 differs from BTD6 on purpose
+# Differences from BTD6
 
-This is the list of the owner's decisions. Everything not listed here should match BTD6 exactly.
+RustTD6 is meant to match BTD6 exactly, apart from the differences listed here, which are all decisions by the
+project's owner. Unfinished parts are at the end.
 
-**The rule: never remove something listed here to "match BTD6". If RustTD6 has something BTD6
-doesn't and it isn't listed, keep it and ask.**
-
-A new extra gets a line here and a check in `tools/tests/test_custom_features.py`. Technical
-details are in [dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the linked docs.
+**For contributors:** never remove something listed here to "match BTD6". If RustTD6 has something BTD6 doesn't
+and it isn't listed, keep it and ask. A new difference gets a line here and a check in
+`tools/tests/test_custom_features.py`. Technical details are in
+[dev/DEVIATIONS_DETAILS.md](dev/DEVIATIONS_DETAILS.md) and the linked docs.
 
 ## Store and purchases
 
@@ -232,7 +232,7 @@ Mods are data and scripts; no injected DLLs.
   Windows, macOS and Linux ([launcher](../launcher/README.md)).
 - **Updates** are checked on launch. When new game data is needed: "Update now" or "Play now,
   update later". The game still starts offline.
-- **Safety nets (ours):** local crash reports (nothing is sent), a plain message when graphics
+- **Safety nets (ours):** crash reports that stay on your computer unless you choose to send one, a plain message when graphics
   can't start, backup and recovery of the settings file, an uninstall entry on Windows.
 - **Join links** open the running game instead of a second copy.
 

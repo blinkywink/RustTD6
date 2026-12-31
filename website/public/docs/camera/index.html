@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Camera | RustTD6 Mod Docs</title>
-<meta name="description" content="Your own world camera: anywhere, any direction, a mouse look and a pointer lock.">
+<meta name="description" content="Replace the game&#x27;s camera, turn it with the mouse and lock the pointer.">
 <link rel="canonical" href="https://rusttd6.com/docs/camera/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Camera | RustTD6 Mod Docs">
-<meta property="og:description" content="Your own world camera: anywhere, any direction, a mouse look and a pointer lock.">
+<meta property="og:description" content="Replace the game&#x27;s camera, turn it with the mouse and lock the pointer.">
 <meta property="og:url" content="https://rusttd6.com/docs/camera/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,11 +63,10 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Camera</h1>
-    <p class="summary">Your own world camera: anywhere, any direction, a mouse look and a pointer lock.</p>
-    <p>A script can replace the game's camera with its own: a perspective view from any point, in any direction, smoothly
-moved each step or snapped. In look mode the game turns the view with the mouse every frame and hands the result back to
-your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is never part of
-the game state, so each co-op player can have their own. Two things set it:</p>
+    <p class="summary">Replace the game's camera, turn it with the mouse and lock the pointer.</p>
+    <p>A script can replace the game's camera with its own perspective view from any point and in any direction. In look mode the
+mouse turns the view, and a pointer lock hides the mouse for first-person controls. Each co-op player can have their own
+camera. You can set it in two places:</p>
 <ul>
   <li><strong>The presentation module</strong> (<a href="/docs/presentation/">presentation module</a>, with a Rhai or Wasm sim): <code>frame::camera</code>, <code>eye</code>,
   <code>camera_reset</code> and <code>pointer_lock</code> set <em>this machine's</em> camera every rendered frame. No lockstep, no blend, no

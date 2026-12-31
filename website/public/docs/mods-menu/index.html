@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>The Mods menu | RustTD6 Mod Docs</title>
-<meta name="description" content="Finding, enabling and previewing installed mods, and mod artwork.">
+<meta name="description" content="Finding, installing and turning on mods, and adding an icon to your own.">
 <link rel="canonical" href="https://rusttd6.com/docs/mods-menu/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="The Mods menu | RustTD6 Mod Docs">
-<meta property="og:description" content="Finding, enabling and previewing installed mods, and mod artwork.">
+<meta property="og:description" content="Finding, installing and turning on mods, and adding an icon to your own.">
 <meta property="og:url" content="https://rusttd6.com/docs/mods-menu/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,33 +63,31 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Getting started</p>
     <h1>The Mods menu</h1>
-    <p class="summary">Finding, enabling and previewing installed mods, and mod artwork.</p>
+    <p class="summary">Finding, installing and turning on mods, and adding an icon to your own.</p>
     <h2 id="list">Installed mods</h2>
 <p>The Mods screen lists every folder in <code>mods/</code> that has a valid <code>mod.json</code>, up to 256 folders.
-<strong>Open Mods Folder</strong> opens the installation directory. Enabled IDs are saved in local settings
-under <code>mods</code>; missing or invalid enabled IDs are reported rather than silently removed.</p>
+<strong>Open Mods Folder</strong> opens that folder. If a mod that was on is missing or broken, the game tells you.</p>
 
 <h2 id="search">Search and filters</h2>
-<p>The search box matches names, IDs and descriptions as you type. <em>All</em>, <em>Enabled</em> and
-<em>Disabled</em> filters combine with the search. The gold outline marks the mod whose details you're
-viewing; its switch controls whether it's enabled. Filtering never changes activation.</p>
+<p>The search box matches names, IDs and descriptions as you type. You can also show only the mods that are on or off with the <em>All</em>, <em>Enabled</em> and <em>Disabled</em> filters.
+The gold outline marks the mod you're looking at, and its switch turns it on or off.</p>
 
 <h2 id="catalogue">The online catalogue</h2>
-<p>The Mods screen also lists the mods in the <a href="https://github.com/blinkywink/rusttd6-mods">RustTD6 catalogue</a>: each one's
-icon, author and version, and whether it's installed, out of date or not installed, with its gallery and description on its page.</p>
+<p>The Mods screen also lists the mods in the <a href="https://github.com/blinkywink/rusttd6-mods">RustTD6 catalogue</a>,
+with each mod's icon, author and version and whether it's installed or out of date. A mod's page has a description and pictures.</p>
 <ul>
-  <li><strong>Install</strong> or <strong>Update</strong> downloads the mod's zip and refuses it unless its size and SHA-256 match the catalogue.</li>
+  <li><strong>Install</strong> or <strong>Update</strong> downloads the mod's zip and checks its size and SHA-256 against the catalogue.</li>
   <li>Only files under the mod's own folder are unpacked, under 10 MiB in all, and its <code>mod.json</code> must be valid and carry the listed ID and version.</li>
-  <li>The new copy replaces the installed one in one step. Your settings for the mod are kept.</li>
-  <li>An installed mod starts disabled until you turn it on.</li>
+  <li>The new copy replaces the installed one, and your settings for the mod are kept.</li>
+  <li>A mod you install is off until you turn it on.</li>
   <li>If the catalogue can't be reached, your installed mods work as always.</li>
 </ul>
 <p>The site's <a href="/mod-gallery/">Mods page</a> lists the same catalogue. To list your own mod there, see the catalogue repository's README.</p>
 
 <h2 id="controls">Switches and settings</h2>
-<p>A mod's page shows the controls its author declared: number
-boxes with + and - for <a href="/docs/manifest/#settings">settings</a>. Click a number to type one: Enter saves, Escape cancels. A value
-outside the range, or off the step, is refused and the saved one stays. Your choices are kept when the mod is disabled.</p>
+<p>If a mod has <a href="/docs/manifest/#settings">settings</a>, its page shows a number box with + and - for each one. Click the
+number to type a new one, then press Enter to save it or Escape to cancel. A value outside the allowed range or step isn't
+saved. Your settings are kept when the mod is off.</p>
 
 <h2 id="icon">Mod artwork</h2>
 <p>Put an optional <code>icon.png</code> beside your <code>mod.json</code>:</p>

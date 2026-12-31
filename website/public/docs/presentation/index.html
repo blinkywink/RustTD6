@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Presentation layer | RustTD6 Mod Docs</title>
-<meta name="description" content="A second module per script, Rust (Wasm) or Rhai, that runs on each player&#x27;s machine every frame, for what must not lag co-op.">
+<meta name="description" content="A second module, in Rust (Wasm) or Rhai, that runs on each player&#x27;s computer every frame.">
 <link rel="canonical" href="https://rusttd6.com/docs/presentation/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Presentation layer | RustTD6 Mod Docs">
-<meta property="og:description" content="A second module per script, Rust (Wasm) or Rhai, that runs on each player&#x27;s machine every frame, for what must not lag co-op.">
+<meta property="og:description" content="A second module, in Rust (Wasm) or Rhai, that runs on each player&#x27;s computer every frame.">
 <meta property="og:url" content="https://rusttd6.com/docs/presentation/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,12 +63,12 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Presentation layer</h1>
-    <p class="summary">A second module per script, Rust (Wasm) or Rhai, that runs on each player's machine every frame, for what must not lag co-op.</p>
-    <p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm, or <strong>Rhai source</strong>, that runs on each
-player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
-players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
-game: it is not in the checksum, a rejoin snapshot or a save.</p>
-<div class="callout note"><strong>Note</strong><p>API 2 only. The script it belongs to (its <em>sim</em> module) may be Rhai or Rust + Wasm, and the presentation module itself may be Rust or <a href="#rhai">Rhai source</a>: any pairing works, and a Rhai presentation module needs no second Rust build.</p></div>
+    <p class="summary">A second module, in Rust (Wasm) or Rhai, that runs on each player's computer every frame.</p>
+    <p class="lead">A script can have a separate <strong>presentation module</strong>, written in Rust or Rhai, that runs on each player's own
+computer every frame. In co-op, normal scripts run in step with the other players, which adds a delay. The presentation module
+doesn't wait, so use it for things only that player sees, such as a first-person camera, screen text or shader data. It can't
+change the game, and it isn't part of the co-op checksum, a rejoin or a save.</p>
+<div class="callout note"><strong>Note</strong><p>API 2 only. The script it belongs to (its <em>sim</em> module) can be written in Rhai or Rust, and so can the <a href="#rhai">presentation module</a>, in any combination.</p></div>
 <p data-doc-lang="rhai">For a Rhai script: a <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>, attached with
 <code>mod.script(name, file=…, present="present.rhai")</code> (<a href="/docs/presentation-rhai/">Presentation in Rhai</a> has the example and every call). The script
 hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>, and it answers with <code>send(blob)</code>, which arrives in the script's
@@ -112,12 +112,11 @@ mod.wasm_script(<span class="tok-s">&quot;walk&quot;</span>,
 Its functions and limits are on <a href="/docs/presentation-rhai/">Presentation in Rhai</a>.</p>
 
 <h2 id="api">What it can use</h2>
-<p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
-Everything else is the presentation module's.</p>
+<p>Anything that is part of the co-op checksum or a rejoin, or that the sim reads back, belongs in the sim module. Everything
+else can go in the presentation module.</p>
 <p>The module talks to the game through a <strong>block in its own memory</strong> (<code>rtd6_present()</code>, exported by the SDK).
 Before <code>on_frame</code> the host writes the frame, the keys, the published buffer and the sim's messages there; after it the host
-takes what the module wrote there. So nearly everything below is a few loads and stores, with <strong>no host call</strong>: a call costs the
-time of 40 to 260 instructions. Only reading the game is still a call.</p>
+takes what the module wrote there. So most of the calls below don't need a host call and cost very little. Only reading the game is a host call.</p>
 <div class="table"><table><thead><tr><th>Calls</th><th>What</th><th>Cost in the module</th></tr></thead><tbody><tr><td><code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code></td><td>This frame, this machine's clock, live keys and look</td><td>A load each</td></tr><tr><td><code>frame::published_bytes()</code>, <code>published(&amp;mut buf)</code></td><td>The sim's last <code>publish</code>; copied in only when it changes</td><td>A load, in place</td></tr><tr><td><code>frame::messages()</code>, <code>recv(&amp;mut buf)</code></td><td>The sim's <code>to_present</code> messages since the last frame</td><td>A load each, in place</td></tr><tr><td><code>frame::send(bytes)</code>, <code>send_with(n, |buf| ...)</code></td><td>Messages for the sim (below)</td><td>Reserve, write in place, commit: about a dozen instructions</td></tr><tr><td><code>frame::overlay_text(x, y, text, rgb, size)</code></td><td>Screen text this frame (64 a frame)</td><td>A record in the command array</td></tr><tr><td><code>frame::show</code>, <code>hide</code>, <code>float_text</code></td><td><a href="/docs/visuals/">Looks</a> and floating text on entities; fire and forget</td><td>A record</td></tr><tr><td><code>frame::spawn_effect</code>, <code>prop</code>, <code>remove_prop</code></td><td>A <a href="#effects">native particle effect and 3D props</a> on this machine only (the cosmetic twins of the sim's commands of the same names)</td><td>A record</td></tr><tr><td><code>frame::camera</code>, <code>eye</code></td><td>This machine's <a href="/docs/camera/">camera</a>, the last call wins; while it is set it replaces the sim module's for this player</td><td>Its stores</td></tr><tr><td><code>frame::camera_reset</code>, <code>pointer_lock</code></td><td>End the camera, grab the pointer</td><td>A record</td></tr><tr><td><code>shader::Data::texel / flush</code>, <code>shader::uniform</code></td><td>The mod's <a href="/docs/shader-data/#data">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame</td><td>A store a texel, the range in about ten stores</td></tr><tr><td><code>frame::field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code></td><td>Reads of the game as this machine has it between steps (the sim's calls of those names, read only)</td><td>A host call (10 to 30 ns): one <code>query_rows</code> beats many <code>entity_get</code>s, and the sim's <code>publish</code> beats both</td></tr></tbody></table></div>
 <p>The buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes, 16 KiB of commands a frame
 (<code>FULL</code> past that). The host checks every pointer, length and count in the block each frame; a block that lies about itself
@@ -136,9 +135,9 @@ damage and spawns stay the sim module's.</p>
 
 <h2 id="shaders">Shader data has one writer</h2>
 <p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
-calls: a texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag. The manifest's
+calls: a texture written from a sim hook would arrive late in co-op. The manifest's
 <code>shaders</code>, the shader hooks and a look's <code>slot</code> work as before; a Rhai mod can declare and read a texture in its
-GLSL but cannot fill it. Because only one module writes a texture, there is no ownership to hand over.</p>
+GLSL but cannot fill it.</p>
 
 <h2 id="example">Example</h2>
 <p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must

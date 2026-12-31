@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Shaders | RustTD6 Mod Docs</title>
-<meta name="description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<meta name="description" content="Change how the game world is drawn with a small GLSL function.">
 <link rel="canonical" href="https://rusttd6.com/docs/shaders/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Shaders | RustTD6 Mod Docs">
-<meta property="og:description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<meta property="og:description" content="Change how the game world is drawn with a small GLSL function.">
 <meta property="og:url" content="https://rusttd6.com/docs/shaders/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -63,10 +63,10 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Shaders</h1>
-    <p class="summary">Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.</p>
+    <p class="summary">Change how the game world is drawn with a small GLSL function.</p>
     <p>A shader mod gives the game a GLSL function. The game keeps its own shader programs and calls your function
 where they produce a pixel's colour: <code>stock</code> is what the game would draw, and you return what to draw instead.
-Shaders are presentation only. They never change the game, its co-op checksum, saves or replays, and they need no script.</p>
+Shaders only change how the world looks. They don't affect the UI, the match, co-op or saves, and they don't need a script.</p>
 
 <h2 id="manifest">The manifest</h2>
 <div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;sprite-tint&quot;</span>, <span class="tok-s">&quot;Sprite Tint&quot;</span>, api_version=<span class="tok-n">2</span>)
@@ -87,7 +87,7 @@ mod.shader_hook(<span class="tok-s">&quot;sprites&quot;</span>, <span class="tok
 <p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
 
 <h2 id="targets">Targets</h2>
-<p>A target is a <em>role</em> in the game's 3D world pass, such as bloons, towers, the map or the whole frame. Each has its own
+<p>A target is one kind of thing the game draws, such as bloons, towers, the map or the whole frame. Each has its own
 function to write and its own inputs: <a href="/docs/shader-targets/">Shader targets</a> lists them all, with a sample for each.</p>
 
 <h2 id="rules">GLSL rules</h2>
@@ -105,11 +105,10 @@ function to write and its own inputs: <a href="/docs/shader-targets/">Shader tar
   <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
 </ul>
 
-<h2 id="switches">On with the mod; the player can turn them off</h2>
+<h2 id="switches">Turning shaders off</h2>
 <p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
-page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
-That switch is the only control. In co-op each player decides for themselves;
-one who turned them off sees the game's own shaders.</p>
+page in the Mods screen has a <strong>Use its shaders</strong> switch: the choice is kept when the mod updates. In co-op each player decides for themselves, and a player who turned them off sees
+the game's own shaders.</p>
 
 <h2 id="errors">When a shader fails</h2>
 <p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
@@ -124,7 +123,7 @@ and the other gets a message. Other co-op players may see something different (t
 <p>Scripts pass numbers to the shaders through small data textures and uniforms the manifest declares, and every shader can read
 the game tick. Both are on <a href="/docs/shader-data/">Shader data</a>, with the Status Glow example.</p>
 
-<h2 id="slow">Too slow: the stall dialog</h2>
+<h2 id="slow">If a shader is too slow</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
 <strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
 names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
@@ -140,7 +139,7 @@ warmer effects, and a vignette on the world view.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/presentation-effects/"><span>Previous</span>Presentation: effects and messages</a><a class="next" href="/docs/shader-targets/"><span>Next</span>Shader targets</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#data">Script data and the clock</a></li><li><a href="#slow">Too slow: the stall dialog</a></li><li><a href="#example">Example</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">Turning shaders off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#data">Script data and the clock</a></li><li><a href="#slow">If a shader is too slow</a></li><li><a href="#example">Example</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

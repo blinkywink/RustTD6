@@ -158,7 +158,7 @@ dart.crosspath(high=<span class="tok-n">2</span>, states={<span class="tok-s">&q
 <code>tower.crosspath.high</code> (0–3) and <code>tower.crosspath.above</code> (0–5). They override the tower's definition for that
 tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
 make the rule stricter.</p>
-<div class="callout warn"><strong>Limit</strong><p>Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.</p></div>
+<div class="callout warn"><strong>Limit</strong><p>A tower has at most three paths, and a hero can't get levels past its last one.</p></div>
 
 <h2 id="upgrade-rules">Upgrade rules for every tower</h2>
 <p><code>crosspath</code> above changes one tower of your own. The <code>upgrade_rules</code> operation changes which upgrade
@@ -187,8 +187,7 @@ states it does have:</p>
   for BTD6: the path ranked first in <code>path_priority</code> keeps its own state, and the other's numbers are added on top.</li>
   <li><code>merge</code> tunes how fields combine and <code>fixes</code> changes the new states afterwards; both are optional. The
   <a href="https://github.com/blinkywink/rrbtd6/blob/main/mods/README.md#upgrade-rules-and-crosspaths">format reference</a> lists every field.</li>
-  <li>A generated state reuses an existing state's model; it gets no new art. States the game can't read after merging are
-  left out, so the rules simply don't offer them. Upgrade prices and paragons are unchanged.</li>
+  <li>A generated state reuses an existing state's model; it gets no new art. If merging gives a state the game can't read, that upgrade combination isn't offered. Upgrade prices and paragons are unchanged.</li>
 </ul>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/ultimate-crosspathing">Ultimate Crosspathing</a> in the repository is the full example: every
 path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
