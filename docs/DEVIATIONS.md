@@ -1,7 +1,7 @@
 # Differences from BTD6
 
 RustTD6 is meant to match BTD6 exactly, apart from the differences listed here, which are all decisions by the
-project's owner. Unfinished parts are at the end.
+project's owner. Known gaps are at the end.
 
 **For contributors:** never remove something listed here to "match BTD6". If RustTD6 has something BTD6 doesn't
 and it isn't listed, keep it and ask. A new difference gets a line here and a check in
@@ -228,7 +228,7 @@ Mods are data and scripts; no injected DLLs.
 
 ## Setup, updates, saves
 
-- **Setup** reads your own BTD6 install and builds the game data. No game files are shipped.
+- **Setup** reads your own BTD6 install and builds the game data. No art or sounds are shipped.
   Windows, macOS and Linux ([launcher](../launcher/README.md)).
 - **Updates** are checked on launch. When new game data is needed: "Update now" or "Play now,
   update later". The game still starts offline.
@@ -251,7 +251,7 @@ matching them first, and each gets a line here. Small quirks stay.
 
 ## Known gaps, not decisions
 
-Not finished, checked in the code on 2026-12-23:
+Checked in the code on 2026-12-23:
 
 - Official BTD6 co-op games can't be joined.
 - Named Monkeys don't count pops per bloon type, abilities used, sacrifices or boss damage.

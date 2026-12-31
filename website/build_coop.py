@@ -21,8 +21,8 @@ SECTIONS = [
     ("Before you start", [
         ("What everyone needs",
          'Every player needs <a href="/#download">RustTD6</a> and their own copy of BTD6. Everyone also has to be on the '
-         "same RustTD6 version, the same BTD6 version and the same operating system. RustTD6 updates itself when "
-         "you open it."),
+         "same RustTD6 version and the same BTD6 version. RustTD6 updates itself when you open it. Windows, Mac "
+         "and Linux players can play together."),
         ("Connection",
          "You don't need to forward ports or change your router's settings. The connection is encrypted."),
     ]),
@@ -32,17 +32,17 @@ SECTIONS = [
                                            "Ready again after a change."),
         ("3. Invite your friends", "Copy the room's link and send it to them. They can also type in the room code, "
                                    "which looks like K7QP-M3XD."),
-        ("4. Start", "Press Start when everyone is ready."),
+        ("4. Start", "Press Ready. The match starts by itself when everyone is ready."),
     ]),
     ("Join a game", [
         ("1. Open the link", "The link your friend sent opens RustTD6 in their room. If it doesn't, open Co-op, choose "
                              "to join a match and type the code."),
-        ("2. Get ready", "If the room uses mods, RustTD6 asks you to download them first. Then press Ready."),
+        ("2. Get ready", "If the room uses mods, you have to download them first. Then press Ready."),
         ("", "A code stops working when the match starts, when the room closes or after 6 hours. Ask the host for a "
              "new one if yours has expired."),
     ]),
     ("Mods in co-op", [
-        ("", "The host can add mods to the room, and everyone else downloads them when they join. Downloaded mods "
+        ("", "The host can add mods with the Mods button in the lobby, and everyone else downloads them when they join. Downloaded mods "
              'stay off in your own games. The <a href="/docs/coop/">Mod API docs</a> explain how to make a mod '
              "that works in co-op."),
     ]),

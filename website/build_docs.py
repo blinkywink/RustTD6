@@ -227,17 +227,6 @@ pub extern "C" fn on_tick() {
     }
 }
 '''
-LEAK_RS = '''
-use rtd6_mod::{decide, events};
-
-const MAX_LIVES: f64 = 10.0;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn before_leak() {
-    let lives = events::lives();
-    if lives > MAX_LIVES { decide::lives(MAX_LIVES); }
-}
-'''
 PROJ_PY = '''
 mod = Mod("my-mod", "My Mod", api_version=2)
 mod.spawn_template("spikes", "RoadSpikes", pierce=5)
@@ -364,7 +353,7 @@ add new mechanics or UI.</p>
   <a class="card" href="/docs/ui/"><strong>Custom UI</strong><span>Panels, buttons and popups made by your script.</span></a>
   <a class="card" href="/docs/entities/"><strong>Entities &amp; hooks</strong><span>Inspect and edit live towers, bloons and projectiles.</span></a>
   <a class="card" href="/docs/models/"><strong>Custom models</strong><span>Import OBJ meshes or bake rigged Blender animation.</span></a>
-  <a class="card" href="/docs/cheat-sheet/"><strong>Cheat sheet</strong><span>Every call, hook and command on one page.</span></a>
+  <a class="card" href="/docs/cheat-sheet/"><strong>Cheat sheet</strong><span>The main calls, hooks and commands on one page.</span></a>
 </div>
 
 <h2 id="steps">Where to start</h2>
@@ -380,14 +369,15 @@ add new mechanics or UI.</p>
 <ol class="flow">
   <li><strong>Write.</strong> Create <code>mods/&lt;id&gt;/mod.py</code> using the SDK (<code>tools/modsdk.py</code>).</li>
   <li><strong>Build.</strong> <code>python tools/modsdk.py build mods/&lt;id&gt;/mod.py</code> writes <code>mod.json</code>. Your script runs only when you build it.</li>
-  <li><strong>Load.</strong> In the game, open Mods, press Reload Mods and turn the mod on. The game checks <code>mod.json</code> and loads it.</li>
-  <li><strong>Play.</strong> Start a new local game. You can edit, rebuild and reload without restarting RustTD6.</li>
+  <li><strong>Load.</strong> In the game, open the Mod Manager, press Reload Mods and enable the mod. The game checks <code>mod.json</code> and loads it.</li>
+  <li><strong>Play.</strong> Start a new game. You can edit, rebuild and reload without restarting RustTD6.</li>
 </ol>
 
 <h2 id="what">What you can change</h2>
 <ul class="checks">
   <li>New towers cloned from existing ones, with their own stats, projectiles, upgrades, shop position and models</li>
   <li>New bloons, edits to rounds and round groups, and new or changed modes</li>
+  <li>New maps, larger maps, groups of towers sold as one, and rounds of whole crowds</li>
   <li>Any existing field in the game's data, by its JSON Pointer path (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
   <li>The text and visibility of existing menu items</li>
   <li>Cash, lives, spawns, popups, custom UI and what towers and bloons do, with event scripts</li>
@@ -398,8 +388,9 @@ add new mechanics or UI.</p>
 {note("BTD6 MelonLoader mods don't work in RustTD6. Never include files extracted from BTD6 in a mod.")}
 
 <h2 id="scope">Where mods apply</h2>
-<p>Mods apply to every local game except official events. In a co-op room, everyone plays with the mods that the host
-picked for the room.</p>
+<p>The mods you enable apply to every game you play alone. A Custom Match uses the mods you pick for it instead, and a community
+challenge that brings its own mods uses only those. In a co-op room, everyone plays with the mods that the host picked for the
+room.</p>
 """)
 
 page("quick-start", "Getting started", "Quick start",
@@ -413,7 +404,7 @@ page("quick-start", "Getting started", "Quick start",
 
 <h2 id="systems">On Windows, macOS and Linux</h2>
 <p>The SDK is in the <code>tools</code> folder of your RustTD6 install, and your mods go in its <code>mods</code> folder.
-<strong>Open Mods Folder</strong> on the Mods screen opens it. Setup also installs a copy of Python there, so you don't need your own.</p>
+<strong>Open Mods Folder</strong> in the Mod Manager opens the <code>mods</code> folder. Setup also installs a copy of Python there, so you don't need your own.</p>
 {table(["System", "Installation folder", "Its Python"], [
     ["Windows", "<code>%LOCALAPPDATA%\\RustTD6</code> (or the folder you picked in setup)", "<code>python\\python.exe</code>"],
     ["macOS", "<code>~/Library/Application Support/RustTD6</code>", "<code>python/bin/python3</code>"],
@@ -453,19 +444,19 @@ python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py""", "shell")}
 
 <h2 id="enable">3. Enable it</h2>
 <ol>
-  <li>Turn on <strong>Settings → Advanced → UI → Show Mods Button</strong>.</li>
-  <li>Open <strong>Mods</strong> and press <strong>Reload Mods</strong>.</li>
-  <li>Turn on the switch beside <em>Quick Start</em>. Selecting its row only shows its details and settings.</li>
+  <li>Open the <strong>Mod Manager</strong> from the map select screen. For a Mods button on the main menu too, turn on <strong>Settings → Advanced Options → Mods → Show Mods Button</strong>.</li>
+  <li>Press <strong>Reload Mods</strong>.</li>
+  <li>Press <strong>Enable</strong> on the <em>Quick Start</em> row. The gear on the row opens its details and settings.</li>
 </ol>
 
 <h2 id="play">4. Play</h2>
-<p>Start a new local game. Your tower is in the shop, your bloon is in Sandbox, and the mode screen has a
-custom-mode selector with <em>training</em>.</p>
+<p>Start a new game. Your tower is in the shop, your bloon is in Sandbox, and the mode screen has a button for your
+mode, <em>quickstart-training</em>. The arrows beside it switch between custom modes.</p>
 
 <h2 id="iterate">Edit, rebuild, reload</h2>
 <p>Change the script, build again, then press Reload Mods. Changes apply to the next new or restarted game.
 A match already in progress keeps the definitions it started with.</p>
-{note("Hiding the Mods button doesn't turn mods off. Only the switch beside a mod does.", "tip")}
+{note("Hiding the Mods button doesn't turn mods off. Only its Enable button or the All Mods switch does.", "tip")}
 """)
 
 page("first-script", "Getting started", "Your first script",
@@ -521,7 +512,7 @@ cargo build --release --target wasm32-unknown-unknown
 cd ../../..
 python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py \\
     --out mods/round-bonus/mod.json""", "shell", "wasm")}
-<p>Open <strong>Mods</strong>, press <strong>Reload Mods</strong>, switch on <em>Round Bonus</em> and start a new
+<p>Open the <strong>Mod Manager</strong>, press <strong>Reload Mods</strong>, enable <em>Round Bonus</em> and start a new
 game. The popup appears, and your cash jumps after each round: 50, then 75, then 100.</p>
 
 <h2 id="next">Take it further</h2>
@@ -537,7 +528,7 @@ game. The popup appears, and your cash jumps after each round: 50, then 75, then
 """)
 
 page("api2", "Getting started", "About Mod API versions",
-     "What API 1 and API 2 each cover, how to pick one with api_version, and what API 2 adds: scripts that act on single bloons, towers and projectiles.",
+     "What each Mod API version covers, how to pick one with api_version, and what API 2 adds: scripts that act on single bloons, towers and projectiles.",
      f"""
 <p class="lead">API 1 scripts react to the match as a whole. With API 2, a script can also work with a single bloon, tower or
 projectile: store data on it, set a timer for it, react to each hit, or give it a status such as poison.</p>
@@ -555,12 +546,14 @@ projectile: store data on it, set a timer for it, react to each hit, or give it 
   <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's computer every frame, for a camera, screen text and shader data</li>
   <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
 </ul>
-<p>All of it except the presentation layer and shader data is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.
-Those two belong to a Wasm script's presentation module (Rust, or Rhai source).</p>
+<p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing. The presentation layer and
+shader data are written in a script's presentation module, a second file in Rust or Rhai.</p>
 
-<h2 id="versions">API 1 and API 2</h2>
+<h2 id="versions">API versions</h2>
 <p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, and these docs mark which version each feature needs. Rhai mods can stay on 1 if
 they don't use anything new. Rust (Wasm) scripts need 2.</p>
+<p>API 3 adds one content operation, <a href="/docs/content/#more"><code>raise</code></a>. Co-op rooms take API 1 and 2, so a mod with
+API 3 only works in single player.</p>
 
 <h2 id="on">Turn it on</h2>
 {code('mod = Mod("my-mod", "My Mod", api_version=2)', "python")}
@@ -638,8 +631,8 @@ and copies the module beside it, under <code>assets\\scripts</code>. If your gam
 <ol>
   <li>To see the script's <code>log</code> lines in the game, set this in the PowerShell window you start the game from:
   <code>$env:RRBTD6_MOD_LOG = "screen"</code></li>
-  <li>Start RustTD6. Turn on <strong>Settings → Advanced → UI → Show Mods Button</strong> if you haven't.</li>
-  <li>Open <strong>Mods</strong>, press <strong>Reload Mods</strong> and flip the switch beside <em>First Wasm</em>.</li>
+  <li>Start RustTD6 and open the <strong>Mod Manager</strong> from the map select screen.</li>
+  <li>Press <strong>Reload Mods</strong>, then <strong>Enable</strong> on the <em>First Wasm</em> row.</li>
   <li>Start a new game and finish a round. Your cash goes up by the bonus, and a line such as
   <code>Mod log first-wasm:bonus: round 1: paid 60</code> shows.</li>
 </ol>
@@ -665,7 +658,7 @@ The game doesn't need a restart. A match already under way keeps the module it s
 <div class="cards">
   <a class="card" href="/docs/wasm/"><strong>WebAssembly mods</strong><span>Everything a module can read and answer, and its limits.</span></a>
   <a class="card" href="/docs/entity-api/"><strong>Entity API</strong><span>Bloons, towers and projectiles by reference.</span></a>
-  <a class="card" href="/docs/examples/"><strong>Example mods</strong><span>Twenty finished mods to read and rebuild.</span></a>
+  <a class="card" href="/docs/examples/"><strong>Example mods</strong><span>More than twenty finished mods to read and rebuild.</span></a>
   <a class="card" href="/docs/recipes/"><strong>Recipes</strong><span>Short answers to common wants.</span></a>
 </div>
 """)
@@ -732,7 +725,7 @@ anything else is a file the lines are added to.</p>
 {code("""# PowerShell
 $env:RRBTD6_MOD_LOG = "screen"        # or a file: "mod_log.txt"
 # sh
-RRBTD6_MOD_LOG=mod_log.txt ./btd6-game""", "shell")}
+RRBTD6_MOD_LOG=mod_log.txt ./rrbtd6""", "shell")}
 <p>A line is cut at 200 characters and put on one line; a text over 1 KiB is refused (<code>log</code> in the SDK cuts
 it for you). The game keeps at most 60 lines a second and then says how many it dropped. Each byte costs 1 fuel, so remove logs from hooks that run often before you share the mod.</p>
 
@@ -862,32 +855,37 @@ fn before_damage(ctx) {
 """)
 
 page("mods-menu", "Getting started", "The Mods menu",
-     "Finding, installing and turning on mods, and adding an icon to your own.",
+     "Adding, enabling and updating mods in the game, and giving your own an icon.",
      """
-<h2 id="list">Installed mods</h2>
-<p>The Mods screen lists every folder in <code>mods/</code> that has a valid <code>mod.json</code>, up to 256 folders.
-<strong>Open Mods Folder</strong> opens that folder. If a mod that was on is missing or broken, the game tells you.</p>
-
-<h2 id="search">Search and filters</h2>
-<p>The search box matches names, IDs and descriptions as you type. You can also show only the mods that are on or off with the <em>All</em>, <em>Enabled</em> and <em>Disabled</em> filters.
-The gold outline marks the mod you're looking at, and its switch turns it on or off.</p>
+<h2 id="list">The Mod Manager</h2>
+<p>The <strong>Mod Manager</strong> button is on the map select screen. <strong>Settings → Advanced Options → Mods → Show Mods Button</strong> adds a Mods button to the main menu that
+opens the same list: every mod in your <code>mods/</code> folder, up to 256 folders, with the mods made in BTD6's Mod Editor first.</p>
+<ul>
+  <li><strong>Enable</strong> turns a mod on, and the button then reads <strong>Enabled</strong>. <strong>All Mods</strong> turns every mod off without losing your choices.</li>
+  <li>The up and down buttons change the order that mods load in.</li>
+  <li>The gear opens a mod's details, pictures and settings. For a mod from the catalogue it also has <strong>Remove</strong>.</li>
+  <li><strong>Open Mods Folder</strong> opens the folder, and <strong>Reload Mods</strong> reads it again.</li>
+  <li>If a mod can't be loaded, its gear says why. If one that is enabled is missing or broken, no mods are applied and a message names it.</li>
+</ul>
 
 <h2 id="catalogue">The online catalogue</h2>
-<p>The Mods screen also lists the mods in the <a href="https://github.com/blinkywink/rusttd6-mods">RustTD6 catalogue</a>,
-with each mod's icon, author and version and whether it's installed or out of date. A mod's page has a description and pictures.</p>
+<p>The <a href="https://github.com/blinkywink/rusttd6-mods">RustTD6 catalogue</a> is in the game too. Open Browse + Play on the
+Play Social screen and choose the <strong>RustTD6 Mods</strong> tab. The search box matches names, IDs, authors, descriptions and tags, and a
+mod's page has its description, version and pictures.</p>
 <ul>
-  <li><strong>Install</strong> or <strong>Update</strong> downloads the mod's zip and checks its size and SHA-256 against the catalogue.</li>
+  <li><strong>Add</strong> or <strong>Update</strong> downloads the mod's zip and checks its size and SHA-256 against the catalogue.</li>
   <li>Only files under the mod's own folder are unpacked, under 10 MiB in all, and its <code>mod.json</code> must be valid and carry the listed ID and version.</li>
   <li>The new copy replaces the installed one, and your settings for the mod are kept.</li>
-  <li>A mod you install is off until you turn it on.</li>
+  <li>A mod you add is off until you enable it.</li>
+  <li>Mods from the catalogue update by themselves. <strong>Settings → Advanced Options → Mods → Auto-update Mods</strong> turns that off.</li>
   <li>If the catalogue can't be reached, your installed mods work as always.</li>
 </ul>
 <p>The site's <a href="/mod-gallery/">Mods page</a> lists the same catalogue. To list your own mod there, see the catalogue repository's README.</p>
 
-<h2 id="controls">Switches and settings</h2>
-<p>If a mod has <a href="/docs/manifest/#settings">settings</a>, its page shows a number box with + and - for each one. Click the
+<h2 id="controls">Settings</h2>
+<p>If a mod has <a href="/docs/manifest/#settings">settings</a>, its gear in the Mod Manager shows a number box with + and - for each one. Click the
 number to type a new one, then press Enter to save it or Escape to cancel. A value outside the allowed range or step isn't
-saved. Your settings are kept when the mod is off.</p>
+saved. <strong>Reset to Defaults</strong> puts them all back. Your settings are kept when the mod is off.</p>
 
 <h2 id="icon">Mod artwork</h2>
 <p>Put an optional <code>icon.png</code> beside your <code>mod.json</code>:</p>
@@ -916,14 +914,14 @@ page("manifest", "Content API", "The manifest",
 
 <h2 id="fields">Fields</h2>
 {versioned(["Field", "Required", "Rules"], [
-    ["<code>api_version</code>", "yes", "<code>1</code>, or <code>2</code> for <a href='/docs/api2/'>API 2</a>"],
+    ["<code>api_version</code>", "yes", "<code>1</code>, <code>2</code> for <a href='/docs/api2/'>API 2</a>, or <code>3</code> for the <code>raise</code> operation (single player only)"],
     ["<code>id</code>", "yes", "Unique, lowercase, 1–64 ASCII letters, digits or <code>._-</code>, starting alphanumeric. Keep it stable between releases."],
     ["<code>name</code>", "yes", "Nonempty, at most 80 UTF-8 bytes"],
     ["<code>version</code>", "yes", "At most 32 bytes"],
     ["<code>description</code>", "no", "At most 1024 bytes"],
     ["<code>content</code>", "no", "List of content operations (see <a href='/docs/content/'>Content operations</a>)"],
     ["<code>author</code>, <code>icon</code>, <code>gallery</code>", "no", "Shown on the mod's page: the author (64 bytes), an icon PNG and up to 8 gallery screenshots (<a href='/docs/mods-menu/'>The Mods menu</a>)"],
-    ["<code>accent</code>", "no", "Colours the mod page's title and headings: one of <code>blue</code>, <code>green</code>, <code>red</code>, <code>orange</code>, <code>yellow</code>, <code>purple</code>, <code>pink</code>, <code>teal</code>"],
+    ["<code>accent</code>", "no", "Colours the mod's name and the headings of its settings: one of <code>blue</code>, <code>green</code>, <code>red</code>, <code>orange</code>, <code>yellow</code>, <code>purple</code>, <code>pink</code>, <code>teal</code>"],
     ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
     ["<code>shaders</code>", "no", "API 2 only: <a href='/docs/shaders/'>GLSL fragment hooks</a> (<code>targets</code>, <code>about</code>) and the data textures and uniforms they read (<code>data</code>, <code>uniforms</code>); hooks are at most 16 KiB each and 64 KiB in all. The SDK writes it: <code>shader_hook</code>, <code>shader_data</code>, <code>shader_uniform</code>"],
     ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
@@ -947,8 +945,8 @@ page("manifest", "Content API", "The manifest",
 <h2 id="validation">Validation</h2>
 <p>Unknown operations, duplicate IDs, missing or misspelled fields, bloon child cycles and conflicting writes are
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
-and reports its error in the client log.</p>
-{note("A manifest is limited to 4 MiB and 100,000 content edits.", "warn")}
+and a message in the game says which mod and edit is wrong.</p>
+{note("A manifest is limited to 8 MiB, 100,000 content edits and 16 scripts. The whole mod, with its files, must be under 10 MiB.", "warn")}
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },
@@ -956,11 +954,12 @@ and reports its error in the client log.</p>
 <p>Values are whole numbers (cash 0–1e12, lives 1–1e9); two enabled mods setting the same value conflict.</p>
 
 <h2 id="settings">Optional: settings of your own</h2>
-<p>A mod can offer number settings of its own on the Mods screen and use them in its content. Each has a name (1–32 of
+<p>A mod can offer number settings of its own in the Mod Manager and use them in its content. Each has a name (1–32 of
 <code>a-z</code>, <code>0-9</code> and <code>_</code>, starting with a letter), a <code>label</code> and a <code>default</code>.
 Content refers to one with <code>{{"$setting": "name"}}</code> wherever a number goes in <code>set</code> and <code>patch</code>
 values and in the numbers of <a href="/docs/heroes/#upgrade-rules"><code>upgrade_rules</code></a> and
-<a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>:</p>
+<a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>. The main numbers of <code>raise</code>, <code>squad</code>,
+<code>shop_only</code>, <code>crowd</code> and <code>world</code> take one too:</p>
 {code('''"settings": { "max_tiers": { "min": 7, "max": 15, "step": 1, "default": 15, "label": "Max Tiers" } },
 "content": [ { "op": "upgrade_rules", "max_paths": 3, "max_total": { "$setting": "max_tiers" } } ]''', "json")}
 <p>In a Python build file, <a href="/docs/python-sdk/#settings"><code>mod.setting(...)</code></a> writes the entry and returns
@@ -976,8 +975,8 @@ underline mistakes before the game sees them. In VS Code, add this to <code>.vsc
     {{ "fileMatch": ["**/mods/*/mod.json"], "url": "https://rusttd6.com/mods/mod.schema.json" }}
   ]
 }}""", "json")}
-<p>Don't put a <code>"$schema"</code> line in <code>mod.json</code> itself: the game refuses keys it doesn't know. The game's own check when
-the mod loads is still the one that counts; the schema catches most mistakes earlier, not all of them.</p>
+<p>Don't put a <code>"$schema"</code> line in <code>mod.json</code> itself: the game refuses keys it doesn't know. The schema catches
+most mistakes, but the game's own check when the mod loads decides.</p>
 
 <p><a href="{GH}/blob/main/mods/mod.schema.json">JSON schema on GitHub</a> · <a href="{GH}/blob/main/mods/README.md">Format reference on GitHub</a></p>
 """)
@@ -990,7 +989,7 @@ page("content", "Content API", "Content operations",
 <h2 id="tower"><code>tower</code></h2>
 {code('''{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey",
  "patch": {"cost": 100}}''', "json")}
-<p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
+<p>Clones a tower or hero: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
 base fields such as cost, range or icon. No game assets are copied or distributed. A cloned hero joins the hero list, not the
 shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
 
@@ -1020,6 +1019,9 @@ shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
     ["<code>rounds</code>, <code>round_sets</code>", "Round groups and round sets"],
     ["<code>freeplay</code>", "Freeplay round groups"],
     ["<code>heroes</code>, <code>power_towers</code>, <code>power_projectiles</code>", "Hero and power-tower definitions, and power projectiles"],
+    ["<code>round_set_income</code>", "What rounds pay, per round set"],
+    ["<code>power_rules</code>, <code>boss_rules</code>, <code>minion_rules</code>", "Rules for Powers, bosses and boss minions"],
+    ["<code>mk_sim</code>, <code>geraldo</code>", "Monkey Knowledge and Geraldo's shop"],
 ])}
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
 
@@ -1071,7 +1073,7 @@ is the prefab filename without <code>.json</code>; paths are relative to the nod
 {code('''{"op": "text", "entries": {"Sharper Darts Description": "Darts fly farther and hit harder."}}''', "json")}
 <p>Adds or overrides localization text keys that the game's menus and HUD look up (names, and
 <code>&lt;Name&gt; Description</code> for upgrade descriptions). Later entries replace earlier ones for the same key. At most
-512 entries; a key is up to 128 characters, a value up to 1024, neither with control characters. The SDK writes it with
+512 entries; a key is up to 128 bytes, a value up to 1024, neither with control characters. The SDK writes it with
 <code>mod.text({{...}})</code>, and <a href="/docs/upgrades/"><code>tower.upgrade(description=...)</code></a> adds the
 description key for you.</p>
 
@@ -1083,7 +1085,8 @@ description key for you.</p>
 <code>DefaultRoundSet</code>, and not one that already exists). <code>base</code> is <code>DefaultRoundSet</code>, the
 plain <code>rounds</code> list, or another round set. The copy is independent: <code>set</code> edits at
 <code>/round_sets/&lt;id&gt;/...</code> change only it. A mode picks a set by name with its <code>round_set</code> field,
-and a challenge by its round sets. There is no SDK helper yet: append the op by hand with
+and a challenge by its round sets. <code>name</code> (what the player reads) and <code>income</code> (the income set to use) are
+optional. In a Python build script, add it with
 <code>mod.manifest["content"].append(dict(op="round_set", id=..., base=...))</code>. At most 256 round sets in all.</p>
 
 <h2 id="map"><code>map</code></h2>
@@ -1103,8 +1106,7 @@ and a challenge by its round sets. There is no SDK helper yet: append the op by 
 ])}
 <p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
 mod loads, and a map that fails is refused with the reason. In the Python SDK, <code>mod.map(id, name, difficulty, model, data)</code> writes it (the op's ID is <code>&lt;mod id&gt;-&lt;id&gt;</code>; <code>model</code> is the folder name under <code>assets/</code>). The native quick caches
-(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
-game map files in the mod API, and the baked model that draws the map is yours to make (see
+(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. You write the map by hand and make the baked model that draws it (see
 <a href="/docs/models/">Custom models</a>).</p>
 <p>A worked map: <a href="{GH}/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> ships <strong>Twin Lanes</strong>, two
 mirrored tracks (ids 1 and 2, both active, bloons entering at the left) with an unplaceable strip between them.
@@ -1113,14 +1115,27 @@ mirrored tracks (ids 1 and 2, both active, bloons entering at the left) with an 
 <code>preview.png</code> that is both its texture and the terrain picture); <code>mod.py</code> adds it with <code>mod.map(...)</code>.
 Notes from building it: leave out a full-arena land polygon (the game puts its own base land under every map, and the first area over a
 point decides, so a land polygon listed first would win over your unplaceable areas); the tracks' polygons keep towers off the lanes.
-Play it by enabling the mod and opening a private co-op room on <em>Twin Lanes</em>.</p>
+Play it by adding the mod to a private co-op room and picking <em>Twin Lanes</em>.</p>
+
+<h2 id="more">More operations</h2>
+<p>The <a href="{GH}/blob/main/mods/README.md">format reference</a> has every field of these.</p>
+{table(["Operation", "Does"], [
+    ["<code>shop</code>", "Moves, hides or recategorises a tower in the <a href='/docs/shop/'>shop</a>"],
+    ["<code>tower_model</code>", "Gives a tower a <a href='/docs/models/'>custom model</a>"],
+    ["<code>script</code>", "Adds an <a href='/docs/scripts/'>event script</a>"],
+    ["<code>raise</code>", "Raises a field to at least a number in every state of one tower. API 3, single player only"],
+    ["<code>squad</code>", "Adds a shop tower that is a whole group of the game's towers"],
+    ["<code>shop_only</code>", "Leaves only the towers you name in the shop"],
+    ["<code>crowd</code>", "Turns each bloon that a round sends into many"],
+    ["<code>world</code>", "Makes every map 1 to 5 times larger, with side-by-side lanes if you want them"],
+])}
 """)
 
 page("python-sdk", "Content API", "Python SDK",
      "The authoring helpers modsdk.py gives your build script.",
      f"""
-<p>The SDK runner supplies <code>Mod</code> to your script; keep your instance named <code>mod</code>. Every helper just
-emits content operations, so anything here can also be written as raw JSON.</p>
+<p>The SDK runner supplies <code>Mod</code> to your script; keep your instance named <code>mod</code>. Every helper
+writes part of <code>mod.json</code>, so anything here can also be written as raw JSON.</p>
 
 {versioned(["Helper", "Does"], [
     ["<code>Mod(id, name, version=\"1.0.0\", description=\"\", api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>API 2</a>"],
@@ -1146,14 +1161,19 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
-    ["<code>mod.setting(name, label, default=, min=, max=, step=1, description=None, section=None)</code>", "A <a href='#settings'>number setting</a> of your own on the Mods screen; returns the reference to use where content takes a number"],
+    ["<code>mod.setting(name, label, default=, min=, max=, step=1, description=None, section=None)</code>", "A <a href='#settings'>number setting</a> of your own in the Mod Manager; returns the reference to use where content takes a number"],
     ["<code>mod.upgrade_rules(max_paths=, above_tier=, max_above=, max_total=, power_pro=, towers=)</code>", "<a href='/docs/heroes/#upgrade-rules'>Which upgrade combinations</a> every non-hero tower may buy"],
     ["<code>mod.generate_tiers(towers=, max_total=, path_priority=, …)</code>", "Builds the <a href='/docs/heroes/#generate-tiers'>crosspath states</a> the game lacks"],
+    ["<code>mod.squad(name, base, roster, …)</code>, <code>mod.member(tower, count, tiers, …)</code>", "A shop tower that is a group of the game's towers"],
+    ["<code>mod.shop_only(towers, …)</code>", "Leaves only these towers in the shop"],
+    ["<code>mod.crowd(count, …)</code>", "Turns each bloon that a round sends into this many"],
+    ["<code>mod.world(scale, …)</code>", "Makes maps 1 to 5 times larger"],
+    ["<code>mod.require_mod(id)</code>, <code>mod.load_after(id)</code>, <code>mod.conflict_with(id)</code>", "<a href='/docs/manifest/#order'>Rules about other mods</a>"],
     ["<code>mod.map(id, name, difficulty, model, data)</code>", "A playable <a href='/docs/content/#map'>map</a> (ID <code>&lt;mod id&gt;-&lt;id&gt;</code>); <code>model</code> is a baked folder under <code>assets/</code> with a <code>preview.png</code>"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
     ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
-    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "<code>present=</code> adds a <a href='/docs/presentation-rhai/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
+    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "Adds a <a href='/docs/scripts/'>Rhai script</a> from a file of at most 32 KiB. <code>present=</code> adds a <a href='/docs/presentation-rhai/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
     ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
     ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shader-data/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
@@ -1174,7 +1194,7 @@ dart.projectile(tier="100", damage=4)
 dart.weapon(rate=0.5)''', "python")}
 
 <h2 id="settings">Settings, upgrade rules and generated tiers</h2>
-<p><code>mod.setting</code> adds a number the player picks on the Mods screen and returns a reference to it. Pass that
+<p><code>mod.setting</code> adds a number the player picks in the Mod Manager and returns a reference to it. Pass that
 reference wherever content takes a number: a <code>mod.set</code> value, or a limit of <code>mod.upgrade_rules</code> and
 <code>mod.generate_tiers</code>. This is a small three-path crosspathing mod with a player-set cap:</p>
 {code('''mod = Mod("open-paths", "Open Paths", description="Upgrade all three paths.")
@@ -1190,7 +1210,7 @@ mod.upgrade_rules(max_paths=3, max_above=3, max_total=cap,
 mod.generate_tiers(max_total=cap)''', "python")}
 <p>The SDK checks names, ranges and that <code>default</code> sits on a <code>step</code> from <code>min</code>, so a mistake
 stops the build with a message. A mod sets <code>upgrade_rules</code> once and has at most 16 settings of its own. The fields
-are explained on <a href="/docs/manifest/#settings">Manifest &amp; folders</a> and
+are explained on <a href="/docs/manifest/#settings">The manifest</a> and
 <a href="/docs/heroes/#upgrade-rules">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="templates">Projectile templates</h2>
@@ -1271,7 +1291,7 @@ quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")  # ne
   state. On a hero <code>tier</code> is the level.</li>
   <li>A change touches only the states that already have the ability; nested objects are merged. A new ability (or one made with
   <code>copy_from</code>, a JSON pointer to any ability) goes into every state that lacks it, so it can also be copied from another tower.</li>
-  <li>Fields are the game's ability fields; an unknown one fails the build. <code>custom_tag</code> makes the ability scripted:
+  <li>Fields are the game's ability fields; the game refuses a mod with an unknown one. <code>custom_tag</code> makes the ability scripted:
   using it calls your script's <code>on_ability</code>, with <code>ctx.event.tower</code>, <code>ability</code> (its name), <code>tag</code> and <code>player</code>.</li>
   <li>Towers other than heroes take the same edit, with <code>path</code> and <code>tier</code> naming the upgrade that grants it.</li>
 </ul>
@@ -1325,7 +1345,7 @@ dart.crosspath(high=2, states={"550": "500"})        # the same, but 5-5-0 copie
 <p>A placed tower can carry its own rule through three writable fields, <code>tower.crosspath.paths</code> (1–3),
 <code>tower.crosspath.high</code> (0–3) and <code>tower.crosspath.above</code> (0–5). They override the tower's definition for that
 tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
-make the rule stricter.</p>
+make the rule stricter. While an enabled mod uses <code>upgrade_rules</code> (below), every non-hero tower follows those rules and these are ignored.</p>
 {note("A tower has at most three paths, and a hero can't get levels past its last one.", "warn")}
 
 <h2 id="upgrade-rules">Upgrade rules for every tower</h2>
@@ -1364,8 +1384,8 @@ states it does have:</p>
 </ul>
 <p><a href="{GH}/tree/main/mods/ultimate-crosspathing">Ultimate Crosspathing</a> in the repository is the full example: every
 path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
-copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
-{note("Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.")}
+copy that folder into your mods folder (Open Mods Folder in the Mod Manager), press Reload Mods and enable it.</p>
+<p>In Python, <a href="/docs/python-sdk/#settings"><code>mod.upgrade_rules(...)</code> and <code>mod.generate_tiers(...)</code></a> write both operations.</p>
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -1386,8 +1406,8 @@ New bloons appear in the Sandbox bloon list.</p>
 {code('''mod.mode("training", base="Medium", cash=2000, lives=300)
 mod.all_modes(lives=500)
 mod.set("/modes/Medium/cash", 1500)''', "python")}
-<p>New modes appear in the custom-mode selector below the ordinary modes. These changes work in ordinary local
-games, not just Sandbox; official events keep their own rules.</p>
+<p>New modes appear in the custom-mode selector below the ordinary modes. These changes work in normal games
+and in co-op, not just Sandbox.</p>
 """)
 
 page("shop", "Content API", "Shop layout",
@@ -1398,7 +1418,7 @@ robot = mod.tower("robot", base="DartMonkey", cost=300)
 robot.shop(before="DartMonkey")
 mod.existing_tower("BananaFarm").shop(visible=False)''', "python")}
 <ul>
-  <li>Give exactly <strong>one</strong> of <code>before</code>, <code>after</code> or zero-based <code>index</code>.</li>
+  <li>Give at most <strong>one</strong> of <code>before</code>, <code>after</code> or zero-based <code>index</code>. With none, the tower keeps its place.</li>
   <li>Categories are <code>primary</code>, <code>military</code>, <code>magic</code> and <code>support</code>.</li>
   <li><code>visible=False</code> hides an entry.</li>
   <li>Both native shop layouts change. Existing mode restrictions still apply.</li>
@@ -1413,11 +1433,11 @@ mod.menu("MainMenuUI", "<node path>", visible=False)''', "python")}
 <ul>
   <li><code>page</code> matches an exported prefab filename, such as <code>MainMenuUI</code>.</li>
   <li><code>path</code> matches the node hierarchy in your local <code>ui/prefabs</code> export.</li>
-  <li>Set <code>text</code> or <code>visible</code>; use them separately.</li>
+  <li>Set <code>text</code>, <code>visible</code> or both.</li>
   <li>The edit applies when that scene loads. Values the game updates dynamically may overwrite it.</li>
 </ul>
 <p>For interactive in-match panels, use <a href="/docs/ui/">custom UI</a> from an event script instead.
-Arbitrary new frontend screens aren't implemented yet.</p>
+A mod can't add new menu screens.</p>
 """)
 
 # ---------------------------------------------------------------- Assets
@@ -1482,7 +1502,7 @@ and it sends yours back as <code>on_message</code> events. A Wasm script can hav
 [[/]]
 [[wasm]]
 <p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
-<code>mod.wasm_script</code>. It has the same hooks, commands and limits as a Rhai script; see
+<code>mod.wasm_script</code>. It has the same hooks and commands as a Rhai script, with its own limits; see
 <a href="/docs/wasm/">WebAssembly mods</a> for the tools.</p>
 {code('''mod.wasm_script(
     "mechanics",
@@ -1518,7 +1538,7 @@ field by number with <code>num</code> and <code>event_text</code>, and sends com
     ["<code>on_tower_placed</code>", "After a placement; <code>ctx.event</code> is the tower snapshot"],
     ["<code>on_tower_sold</code>", "After a sale; <code>ctx.event</code> is the pre-removal snapshot"],
     ["<code>on_towers_changed</code>", "When the tower list changes"],
-    ["<code>on_pop</code>", "Once per simulation step, aggregating that step's pops"],
+    ["<code>on_pop</code>", "Once after each simulation step in which anything popped"],
     ["<code>on_tick</code>", "Every <code>tick_interval</code> simulation steps (60 per simulated second)"],
     ["<code>on_query</code>", "When an <a href='/docs/entities/'>inspect</a> request is answered"],
     ["<code>on_hit</code>, <code>before_leak</code>", "On <a href='/docs/events/'>each hit, and before a leak</a>"],
@@ -1527,15 +1547,18 @@ field by number with <code>num</code> and <code>event_text</code>, and sends com
     ["<code>on_timer</code>", "When a <a href='/docs/entity-api/#data'>timer</a> is due"],
     ["<code>on_status_tick</code>, <code>on_status_end</code>", "<a href='/docs/statuses/#events'>Statuses</a>"],
     ["<code>on_key</code>, <code>on_mouse</code>", "A player's <a href='/docs/input/'>key and mouse events</a>, at the next step"],
-    ["<code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>", "After an upgrade (also each hero level from xp, and your <code>upgrade_tower</code>s), a target-point change, and an <a href='/docs/heroes/#abilities'>ability</a> use"],
+    ["<code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>", "After an upgrade (also each hero level from xp, and your <code>upgrade_tower</code>s), a target-point change, and the use of an <a href='/docs/heroes/#abilities'>ability</a> that has a <code>custom_tag</code>"],
     ["<code>on_map_pick</code>", "A player answered a <a href='#more-commands'><code>pick_map</code></a>: <code>ctx.event</code> is <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>"],
     ["<code>on_match_start</code>", "Once, before the first step (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
     ["<code>on_player_left</code>", "After a co-op player has left (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
     ["<code>on_message</code>", "A message sent by a player's <a href='/docs/presentation/'>presentation module</a> (<code>frame::send</code>), in order, at the same step for every player; untrusted bytes, so check them"],
-    ["<code>before_fire</code>, <code>before_place</code>, <code>before_upgrade</code>, <code>before_sell</code>, <code>before_ability</code>, <code>before_round_start</code>, <code>before_player_left</code>", "<a href='/docs/entities/'>Interceptors</a> that can cancel or change what is about to happen (the last three: <a href='/docs/versus/'>Players &amp; versus</a>)"],
+    ["<code>before_damage</code>, <code>before_fire</code>, <code>before_place</code>, <code>before_upgrade</code>, <code>before_sell</code>", "<a href='/docs/entities/#intercept'>Interceptors</a> that can cancel or change what is about to happen"],
+    ["<code>before_ability</code>, <code>before_round_start</code>, <code>before_player_left</code>", "The same for abilities, round starts and players leaving (<a href='/docs/versus/'>Players &amp; versus</a>)"],
 ], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status', 'on_key', 'on_match_start', 'on_player_left', 'on_message', 'before_ability'))}
 
-<p>Hooks from <code>on_timer</code> down need API 2: an API 1 script keeps a function of that name uncalled. No callbacks run while paused, except explicit UI actions.</p>
+<p>These need API 2: <code>on_hit</code>, <code>before_leak</code>, the bloon, projectile and status hooks, <code>on_timer</code>, <code>on_key</code>,
+<code>on_mouse</code>, <code>on_match_start</code>, <code>on_player_left</code>, <code>on_message</code>, <code>before_ability</code>, <code>before_round_start</code> and
+<code>before_player_left</code>. An API 1 script keeps a function with one of those names uncalled. No callbacks run while paused, except explicit UI actions.</p>
 
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
 <p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
@@ -1547,7 +1570,7 @@ field by number with <code>num</code> and <code>event_text</code>, and sends com
     ["<code>lives</code>", "Current lives"],
     ["<code>round</code>", "Completed rounds"],
     ["<code>tick</code>", "Simulation step"],
-    ["<code>popped</code>", "Pops (in <code>on_pop</code>, this step's)"],
+    ["<code>popped</code>", "Bloons popped so far this match"],
     ["<code>tower_count</code>, <code>bloon_count</code>", "Live counts"],
     ["<code>sandbox</code>", "Whether this is a Sandbox match"],
     ["<code>event</code>", "Hook-specific data, when present"],
@@ -1593,8 +1616,8 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 #{op: "pick_map", tag: "place_portal", prompt: "Click on a track"}
 // the answer, later:
 fn on_map_pick(ctx) { [#{op: "popup", title: "Picked", body: ctx.event.tag}] }''', "rhai")}
-<p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
-that script for the match.</p>
+<p>Commands in one callback are validated together before any apply. An invalid batch, or a call that goes over its limit,
+disables that script for the match.</p>
 <p>To see what a script is doing, use <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust. It prints
 a line and doesn't affect the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
@@ -1674,18 +1697,18 @@ UI renderer.</p>
 ])}
 
 {table(["Limit", "Value"], [
-    ["Active widgets", "64"],
+    ["Active widgets, all mods together", "64"],
     ["Nodes per widget", "128"],
     ["Tree depth", "12 levels"],
     ["Action bindings", "32"],
 ])}
-{note("Runtime UI targets in-match overlays. To change existing frontend pages, use <a href='/docs/menus/'>menu edits</a>; arbitrary new frontend screens are still pending.")}
+{note("Script UI shows during a match. To change the menus, use <a href='/docs/menus/'>menu edits</a>; a mod can't add new menu screens.")}
 """)
 
 page("entities", "Scripting", "Entities & hooks",
      "Inspect live towers, bloons and projectiles, edit them by ID, and intercept native behaviour.",
      f"""
-<p>These work with <code>api_version</code> 1 and 2.</p>
+<p>These work in every <code>api_version</code>.</p>
 <p data-doc-api="2"><a href="/docs/entity-api/">API 2</a> adds a more direct way: read and change one entity by reference, keep your
 own data on it, and get query results at once.</p>
 
@@ -1710,8 +1733,8 @@ fn on_query(ctx) {
 
 <h2 id="snapshots">Snapshot fields</h2>
 {table(["Kind", "Fields"], [
-    ["Tower", "<code>id</code>, <code>tower</code> (definition ID), <code>position</code>, <code>tiers</code>, <code>pops</code>, <code>damage</code>, <code>target</code>, <code>point</code>"],
-    ["Bloon", "<code>id</code>, <code>layer</code>, <code>bloon</code> (definition ID), <code>hp</code>, <code>position</code>, <code>distance</code>, <code>path</code>"],
+    ["Tower", "<code>id</code>, <code>tower</code> (definition ID), <code>position</code>, <code>tiers</code>, <code>pops</code>, <code>damage</code>, <code>target</code>, <code>point</code>, <code>range</code>, <code>player</code>"],
+    ["Bloon", "<code>id</code>, <code>layer</code>, <code>bloon</code> (definition ID), <code>hp</code>, <code>position</code>, <code>distance</code>, <code>path</code>, <code>radius</code>, <code>speed</code>, <code>is_moab</code>, <code>tags</code>, <code>mod_tags</code>, <code>off_track</code>"],
     ["Projectile", "<code>id</code>, <code>owner</code> (tower ID or 0), <code>position</code>, <code>velocity</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code>"],
 ])}
 <p>Positions are native world coordinates. Projectile velocity is world units per step; <code>remaining</code> is seconds.
@@ -1728,7 +1751,7 @@ A missing entity, a bad argument or a path the map lacks gives <code>()</code> i
     ["<code>query_bloons_near(x, y, radius, limit)</code>", "(<code>Query</code>, below)", "Up to <code>limit</code> (at most 256) bloon snapshots within <code>radius</code>"],
     ["<code>query_bloons(offset, limit)</code>, <code>query_towers(offset, limit)</code>", "(<code>Query</code>)", "A page of snapshots at once, at most 256 (the order of the match's list, as in <code>inspect</code>)"],
     ["<code>query_tower(id)</code>", "(<code>Query</code>)", "One tower's snapshot, or <code>()</code> if it is gone"],
-    ["<code>has_mod_tag(bloon_id, tag)</code>", "(no Rust helper; <code>bloon_has_tag</code> tests the game's own tags, not these)", "Whether the bloon (by its <code>id</code>, any layer) carries a timed tag your mod added with <code>tag_add</code> that has not run out"],
+    ["<code>has_mod_tag(bloon_id, tag)</code>", "(<code>bloon_has_tag(tag)</code> for the bloon of the hit, or a <code>Query</code> with <code>tag</code>)", "Whether the bloon (by its <code>id</code>, any layer) carries a timed tag that a mod added with <code>tag_add</code> and that has not run out"],
     ["<code>ability(tower, index)</code>", "<code>helpers::ability(tower: f64, index: u32) -&gt; Option&lt;Ability&gt;</code>", "<code>#{cooldown_left, cooldown, ready, uses}</code>: seconds left, the full cooldown, whether it can be used now, and its uses this round"],
     ["<code>hero_level_xp(tower, level)</code>", "<code>helpers::hero_level_xp(tower: f64, level: u8) -&gt; Option&lt;f64&gt;</code>", "The xp that hero needs for that level; nothing for a level it lacks"],
     ["<code>next_upgrade(tower, path)</code>", "<code>helpers::next_upgrade(tower: f64, path: u32) -&gt; Option&lt;f64&gt;</code>", "What the tower's next upgrade on <code>path</code> (0 to 2) costs now; nothing if it has none or the crosspath rule forbids it"],
@@ -1745,7 +1768,7 @@ A missing entity, a bad argument or a path the map lacks gives <code>()</code> i
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}''', "rhai")}
 {code(PATCH_RS, "rust")}
 <ul>
-  <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary and doesn't credit a tower.</li>
+  <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary. Add <code>tower: id</code> to give that tower the pops.</li>
   <li><code>layer</code> is optional but recommended: a first child can reuse its parent's object ID with a new layer ID.</li>
   <li>Tower targets: First, Last, Close, Strong or Point, when that tower allows them. <code>point: [x, y]</code> moves a point target.</li>
   <li>Missing entities and mismatched layers are ignored. IDs are per match.</li>
@@ -1767,7 +1790,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
 {code(INTERCEPT_RS, "rust")}
 {table(["Interceptor", "Event", "Can return"], [
     ["<code>before_damage</code>", "<code>bloon</code> snapshot, <code>damage</code>", "<code>damage</code> (rounded to native integer), <code>cancel</code>"],
-    ["<code>before_fire</code>", "<code>owner</code>, <code>position</code>, <code>direction</code> (radians), <code>count</code>, <code>damage</code>, <code>speed</code>, <code>pierce</code>, <code>tiers</code>", "any of those, or <code>cancel</code>"],
+    ["<code>before_fire</code>", "<code>owner</code>, <code>position</code>, <code>direction</code> (radians), <code>count</code>, <code>damage</code>, <code>speed</code>, <code>pierce</code>, <code>tiers</code>", "<code>damage</code>, <code>count</code> (1 to 256), <code>speed</code>, <code>pierce</code>, <code>direction</code> or <code>cancel</code>; with API 2 also <code>skip</code> and <code>target</code>"],
     ["<code>before_place</code>", "<code>tower</code>, <code>position</code>, <code>cost</code>", "<code>cancel</code>"],
     ["<code>before_sell</code>", "tower snapshot", "<code>cancel</code>"],
     ["<code>before_upgrade</code>", "<code>tower</code>, <code>paragon</code>, <code>path</code>/<code>cost</code> or <code>extra</code>", "<code>cancel</code>"],
@@ -1783,7 +1806,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
 
 <h2 id="listen">Turn hooks on and off</h2>
 {code('''fn on_toggle(ctx) {
-    this.enabled = !this.enabled;
+    this.enabled = this.enabled == false;   // not set at first: the hook starts on
     [#{op: "listen", event: "before_fire", enabled: this.enabled}]
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
@@ -1820,18 +1843,18 @@ simulation boundary: right after <code>on_tick</code>, or at the start of the ne
 <h2 id="fields">Fields</h2>
 {table(["Kind", "Read only", "Can also be set"], [
     ["Bloon (<code>bloon.</code>)", "<code>id</code>, <code>layer</code>, <code>fortified</code>, <code>regrow</code>, <code>is_moab</code>, <code>ref</code>, <code>properties</code> (the bits native immunity checks, as a query's <code>has</code>), <code>lead</code>, <code>black</code>, <code>white</code>, <code>zebra</code>, <code>purple</code>, <code>frozen</code> (0 or 1)", "<code>hp</code>, <code>x</code>, <code>y</code>, <code>distance</code>, <code>path</code>, <code>hold</code> (0 or 1), <code>camo</code> (only to 0, removing camo from its children too)"],
-    ["Tower (<code>tower.</code>)", "<code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code>", "<code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code>"],
+    ["Tower (<code>tower.</code>)", "<code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code>, <code>player</code>, <code>abilities</code>, <code>hero.xp</code>, <code>hero.next_xp</code>, <code>hero.max_level</code>, <code>hero.xp_scale</code>", "<code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code>, <code>hero.xp_rate</code>, <code>crosspath.paths</code>, <code>crosspath.high</code>, <code>crosspath.above</code>"],
     ["Projectile (<code>projectile.</code>)", "<code>id</code>, <code>owner</code>, <code>x</code>, <code>y</code>", "<code>velocity.x</code>, <code>velocity.y</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code> (seconds)"],
 ])}
 <p data-doc-lang="wasm">In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
 
 <h2 id="data">Data and timers</h2>
 <ul>
-  <li><strong>Data:</strong> up to 512 bytes per entity per mod. Writing nothing removes it.</li>
-  <li><strong>Timers:</strong> up to 8 names (32 bytes each) per entity per mod, 1–10,000,000 simulation steps ahead (60 per second). <code>0</code> cancels; setting a name again moves it.</li>
+  <li><strong>Data:</strong> up to 512 bytes per entity per script. Writing nothing removes it.</li>
+  <li><strong>Timers:</strong> up to 8 names (32 bytes each) per entity per script, 1–10,000,000 simulation steps ahead (60 per second). <code>0</code> cancels; setting a name again moves it.</li>
   <li>A due timer runs <code>on_timer(ctx)</code> at the start of a step, with <code>ctx.event</code> holding <code>ref</code>, <code>kind</code>, <code>id</code> and <code>name</code>. It fires once.</li>
   <li>A bloon's children copy its data and timers. A tower keeps them through upgrades. Projectiles made by a projectile copy them.</li>
-  <li>Your mod only sees its own data and timers.</li>
+  <li>Each script only sees its own data and timers, not those of another script in the same mod.</li>
 </ul>
 {code(TIMER_RHAI, "rhai")}
 {code(TIMER_RS, "rust")}
@@ -1864,7 +1887,7 @@ projectiles are ordered by ID.</p>
   <li><code>damage</code> takes 0–1,000,000,000 and goes through the normal damage path (children, cash, hooks). <code>credit</code> is a tower reference (or 0) that gets the pops; <code>before_damage</code> sees the tag as <code>ctx.event.tag</code>.</li>
   <li>At most 4096 queued calls per step, shared by all mods; the rest are dropped, the same way for every co-op player.</li>
   <li>Searching costs budget: each lookup or query candidate is 10 fuel in Wasm, and one operation per 16 in Rhai. See <a href="/docs/scripts/#limits">script limits</a>.</li>
-  <li>A Rust <code>Query</code> is built in a 192-byte buffer; if long names overflow it, <code>run</code> returns <code>None</code>.</li>
+  <li>A Rust <code>Query</code> is built in a 256-byte buffer; if long names overflow it, <code>run</code> returns <code>None</code>.</li>
 </ul>
 """)
 
@@ -1880,7 +1903,7 @@ page("events", "Scripting", "Events & damage",
     ["<code>on_bloon_spawn</code>", "A bloon was made, children included", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>"],
     ["<code>on_bloon_layer</code>", "The same bloon dropped a layer or regrew", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>from_layer</code>, <code>bloon</code>, <code>from_bloon</code>"],
     ["<code>on_bloon_gone</code>", "Popped, leaked or removed", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>, <code>reason</code>, <code>source</code> (popped only)"],
-    ["<code>on_projectile_spawn</code>", "A projectile was made", "<code>ref</code>, <code>id</code>, <code>x</code>, <code>y</code>, <code>source</code> (if known)"],
+    ["<code>on_projectile_spawn</code>", "A projectile was made", "<code>ref</code>, <code>id</code>, and if it is still there at the end of the step <code>x</code>, <code>y</code>, <code>source</code>"],
     ["<code>on_projectile_end</code>", "A projectile left the game", "<code>ref</code>, <code>id</code>, <code>reason</code>: <code>pierce</code>, <code>expired</code> or <code>removed</code>"],
 ])}
 <p>Also: <code>on_timer</code> (<a href="/docs/entity-api/#data">timers</a>), and <code>on_status_tick</code> and
@@ -1895,7 +1918,7 @@ page("events", "Scripting", "Events & damage",
 </ul>
 {code(LEAK_RHAI, "rhai")}
 {code(LEAK_RS, "rust")}
-<p data-doc-lang="wasm">This is the <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a> example.</p>
+<p data-doc-lang="wasm">This is the <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a> example, without its points and panel.</p>
 <p><code>on_hit</code> and <code>before_leak</code> run where they happen, in the middle of a step. The spawn, layer,
 gone and end events run together at the end of the step. If a step's script budget is nearly spent, events are
 skipped, not saved for later.</p>
@@ -2002,8 +2025,8 @@ page("visuals", "Scripting", "Visuals",
 <h2 id="script">From a script</h2>
 <p data-doc-lang="wasm"><strong>Wasm:</strong> prefer the <a href="/docs/presentation/">presentation module</a>:
 <code>frame::show</code>, <code>hide</code> and <code>float_text</code> run on this machine each frame, with no lockstep delay (and a shader's
-<code>slot</code> stays in step with the data the same module writes). The sim calls below still work. <strong>Rhai</strong> sim scripts, and a status's
-<code>visual</code> above, stay as they are: they have no presentation module.</p>
+<code>slot</code> stays in step with the data the same module writes). The sim calls below work too. A status's
+<code>visual</code> above needs neither: the game draws it.</p>
 <p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (Its <a href="/docs/presentation/">presentation module</a> can do it instead,
 with no lockstep delay.)</p>
 {table(["Rhai", "Rust (<code>visual::</code>)"], cols=("rhai", "wasm"), rows=[
@@ -2026,7 +2049,7 @@ with no lockstep delay.)</p>
     ["<code>#{op: \"remove_prop\", id}</code> (Rust <code>cmd::remove_prop(id)</code>)", "<code>id</code>", "Removes it"],
 ])}
 <p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone and are part of the
-game's state (the props are in the checksum and a rejoin snapshot). For something only this player should see, use the presentation
+game's state (a player who rejoins gets the same props). For something only this player should see, use the presentation
 module's <a href="/docs/presentation-effects/#effects">counterparts</a>; for a look on an entity, <code>show</code> above.</p>
 
 <h2 id="projectiles">Projectiles</h2>
@@ -2244,7 +2267,7 @@ fn send(ctx) {   // only the panel's player can press it: ctx.player is that pla
 }
 fn before_leak(ctx) { this.loser = ctx.event.path; #{cancel: true} }   // a leak on your lane (track = slot) loses
 fn on_tick(ctx) {
-    if this.loser != () && !this.ended { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
+    if this.loser != () && this.ended != true { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
     []
 }
 fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }
@@ -2344,7 +2367,7 @@ timers) it's split evenly among the players.</p>
 <p><code>#{{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}}</code> puts them on track 1 (see
 <code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
 alternating over the map's spawn tracks; for the same waves on every lane, change the rounds (an empty round set, or hold
-them with <code>before_round_start</code> as the example below does) and spawn each wave on each lane's track.</p>
+them with <code>before_round_start</code> as <a href="/docs/versus-examples/#versus-lanes">Versus Lanes</a> does) and spawn each wave on each lane's track.</p>
 <p><code>#{{op: "place_tower", tower: "DartMonkey", pos: [x, y], player: 1}}</code> buys a tower for that player, as they
 would: from their cash (refused if they can't pay, or can't build there), and it's theirs. Refund it with
 <code>cash</code> to make it free. A mod's own placement doesn't go through <code>before_place</code> or
@@ -2370,14 +2393,14 @@ again (targeting that doesn't use the list) or past 32 costs the cooldown like <
 <p>A widget (<code>ui</code>), <code>popup</code> or <code>pick_map</code> with <code>player: 1</code> shows only to that player.
 The list of widgets is still the same for everyone (the script is shared); only what each player sees differs. Only
 that player can press its buttons, so <code>ctx.player</code> in its handler is always them, and only they can answer the
-pick. A modal widget blocks only its player. Without <code>player</code>, everyone sees it, as before.
+pick. A modal widget blocks only its player. Without <code>player</code>, everyone sees it.
 <code>#{{op: "cancel_pick", player: 1}}</code> cancels just that player's pick.</p>
 
 <h2 id="end">Ending the match</h2>
 <p><code>#{{op: "end_match", winners: [1]}}</code> ends the match: those players see their Victory screen, every other player
 their Defeat screen. Or <code>winner: 1</code>, or <code>losers: [0]</code> (everyone else wins); with none of them everyone
-loses. Single player: <code>winners: [0]</code> is a win. Only the first one counts. The game stops (no Continue, Freeplay
-or Restart), and a match a mod ended records no result on the player's profile and pays no Monkey Money. Rust:
+loses. Single player: <code>winners: [0]</code> is a win. Only the first one counts. The game stops, with no Continue or
+Freeplay (alone, the Defeat screen can still restart), and a match a mod ended records no result on the player's profile and pays no Monkey Money. Rust:
 <code>players::end_match(mask)</code> (winners as bits). Hit hooks (<code>before_leak</code>) can't send commands: note the loss
 there and end the match from <code>on_tick</code> or <code>on_bloon_gone</code>.</p>
 <p>When a player leaves, <code>on_player_left</code> is the place to hand the others the win. That covers a host quitting
@@ -2402,7 +2425,7 @@ page("versus-examples", "Scripting", "Versus examples",
 <h2 id="versus-lanes">A whole mod: Versus Lanes</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> is a finished two-player match built from
 everything on this page (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>, the same rules in both). Each player defends one
-lane and attacks the other, on the mod's own map, Twin Lanes. Round buttons are off: the mod runs the match itself.</p>
+lane and attacks the other, on the mod's own map, Twin Lanes, or on Party Parade. Round buttons are off: the mod runs the match itself.</p>
 <ul>
   <li><strong>Lives.</strong> 100 each, the mod's own (<code>before_leak</code> cancels the shared ones). The first player to run out
   loses; if both run out in the same second, the one with more lives left wins. A player who leaves hands the other the win.</li>
@@ -2410,18 +2433,17 @@ lane and attacks the other, on the mod's own map, Twin Lanes. Round buttons are 
   regrow, then Ceramic and MOAB waves that keep growing and turn fortified.</li>
   <li><strong>Income.</strong> Every 6 seconds each player is paid their income, which starts at $60.</li>
   <li><strong>Sends.</strong> A button sends bloons down the other lane for a price and raises the sender's income for the rest of
-  the match. The other player's panel says what is coming.</li>
+  the match. Eight sends show at a time: from wave 5 on, each new one replaces the oldest.</li>
   <li><strong>No-leak bonus.</strong> A wave stopped without losing a life pays $20 plus $10 per wave gone, at most $300, when the
   next wave starts.</li>
-  <li><strong>Buying lives.</strong> Ten lives for $400, then $600, $800 and so on.</li>
   <li><strong>Sides.</strong> A tower can only go on its owner's side (<code>before_place</code>) and only fires at its owner's lane
   (<code>before_fire</code> with <code>skip</code>).</li>
-  <li><strong>The panel.</strong> Each player has their own: lives for both players, income, bloons sent and lives leaked, the next
-  wave and its countdown, the send buttons, and a line for what just happened. It stays up with the result when the match ends.</li>
+  <li><strong>On screen.</strong> A scoreboard at the top shows both players' lives and the next wave with its countdown. Your own
+  income and a line for what just happened are below your cash, and the bloon button beside Go opens the sends.</li>
 </ul>
 {table(["Send", "Price", "Income", "Unlocks"], [
     ["8 Red", "$25", "+$1", "from the start"],
-    ["6 Blue", "$40", "+$2", "from the start"],
+    ["10 Blue", "$40", "+$2", "from the start"],
     ["6 Green", "$60", "+$3", "after wave 1"],
     ["6 Yellow", "$100", "+$5", "after wave 2"],
     ["6 Pink", "$150", "+$7", "after wave 3"],
@@ -2433,12 +2455,11 @@ lane and attacks the other, on the mod's own map, Twin Lanes. Round buttons are 
     ["1 MOAB", "$1500", "none", "after wave 11"],
     ["1 Fortified MOAB", "$2800", "none", "after wave 14"],
 ])}
-<p>To play it, build the example, enable Versus Lanes on the Mods screen, open a private co-op room, pick
-<strong>Twin Lanes</strong> in the map list (under Beginner) and start with a second player. The example's
+<p>To play it, build and install the example, open a private co-op room, press <strong>Mods</strong> in the lobby and add Versus Lanes,
+then pick <strong>Twin Lanes</strong> in the map list (under Beginner) and start with a second player. The example's
 <a href="{GH}/blob/main/tools/mod_examples/versus-lanes/README.md">README</a> has the build and install steps.</p>
 <p>Twin Lanes is a <a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two
 mirrored tracks, a neutral unplaceable strip between them) and its baked ground model from a script.</p>
-{note("The prices and waves are first guesses and the match is checked by automated tests only: nobody has played a full match with them yet.")}
 """)
 
 page("camera", "Scripting", "Camera",
@@ -2495,14 +2516,14 @@ in step in co-op:</p>
 ])}
 <p>The look arrives like key events: with the player's next input batch (single player: each frame; co-op: at most 10 a
 second), applied before that batch's events. <code>on_tick</code>'s event has the looks once any player has sent one
-(before that it is empty, as without a camera).</p>
+(before that <code>ctx.event</code> is <code>()</code> in Rhai, so check for it first).</p>
 
 <h2 id="lock">Pointer lock</h2>
 <p><code>#{{op: "pointer_lock", on: true}}</code> (<code>camera::pointer_lock(true, None)</code>) grabs and hides the mouse
 during the match: moves then carry the raw movement (<code>dx</code>, <code>dy</code>) and clicks land at the centre of the
 map view (placing a tower, selecting, picking). It is let go whenever a menu, popup, text field or modal UI opens, or the
-window loses focus, and taken again after. <strong>Escape always lets it go</strong>, until your script sends
-<code>pointer_lock</code> on again (for example on a click). <code>player</code> picks one co-op player, as for the camera.</p>
+window loses focus, and taken again after. <strong>Escape always lets it go</strong>. To take it back,
+send <code>on: false</code> first and then <code>on: true</code> (for example on a click). <code>player</code> picks one co-op player, as for the camera.</p>
 <p>Platforms: macOS hides the cursor and detaches it from the mouse; Windows keeps it inside the window and reads raw
 input; Linux (X11) grabs the pointer with raw motion; Wayland locks it where the compositor offers pointer constraints and
 relative motion (without them there is no movement while locked).</p>
@@ -2533,7 +2554,7 @@ page("presentation", "Scripting", "Presentation layer",
 computer every frame. In co-op, normal scripts run in step with the other players, which adds a delay. The presentation module
 doesn't wait, so use it for things only that player sees, such as a first-person camera, screen text or shader data. It can't
 change the game, and it isn't part of the co-op checksum, a rejoin or a save.</p>
-{note("API 2 only. The script it belongs to (its <em>sim</em> module) can be written in Rhai or Rust, and so can the <a href=\"#rhai\">presentation module</a>, in any combination.", "note")}
+{note("Needs API 2 or 3. The script it belongs to (its <em>sim</em> module) can be written in Rhai or Rust, and so can the <a href=\"#rhai\">presentation module</a>, in any combination.", "note")}
 <p data-doc-lang="rhai">For a Rhai script: a <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>, attached with
 <code>mod.script(name, file=…, present="present.rhai")</code> (<a href="/docs/presentation-rhai/">Presentation in Rhai</a> has the example and every call). The script
 hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>, and it answers with <code>send(blob)</code>, which arrives in the script's
@@ -2575,8 +2596,8 @@ takes what the module wrote there. So most of the calls below don't need a host 
 ])}
 <p>The buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes, 16 KiB of commands a frame
 (<code>FULL</code> past that). The host checks every pointer, length and count in the block each frame; a block that lies about itself
-(a length past its buffer, an unknown command) stops the module like a trap. <code>shader_id</code> is the one other import, for setup
-(<code>Data::flush(name)</code> calls it once).</p>
+(a length past its buffer, an unknown command) stops the module like a trap. The other two imports are <code>shader_id</code>, for setup
+(<code>Data::flush(name)</code> calls it once), and <code>log</code> (<code>frame::log(line)</code>, a debug line for you).</p>
 <p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
 decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
 damage and spawns stay the sim module's.</p>
@@ -2589,25 +2610,25 @@ damage and spawns stay the sim module's.</p>
 {table(["What", "Limit"], [
     ["Module file / memory", "Wasm: 1 MiB / 8 MiB. Rhai source: 32 KiB"],
     ["Work a frame", "Wasm: 200,000 fuel. Rhai: 5,000 operations. Loading a Wasm module (data segments and a start function): 1,000,000 fuel. Past it, only that module stops"],
-    ["Screen text (<code>overlay_text</code>)", "64 a frame (<code>FULL</code> past that); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped"],
+    ["Screen text (<code>overlay_text</code>)", "64 a frame (past that a Rhai call returns 3, and in Rust the extra ones are skipped); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped"],
     ["Floating text (<code>float_text</code>)", "At most 48 characters, no control characters, not empty; longer text is dropped"],
-    ["Effects and props (<code>spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>)", "32 effects and 64 prop calls a frame (<code>FULL</code> past that); sim and presentation props together at most 256; refused like the sim's (see <a href=\"#effects\">above</a>)"],
-    ["Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)", "16 a frame together; past that <code>FULL</code>. The eye stays within the <a href=\"/docs/camera/\">camera's</a> box"],
+    ["Effects and props (<code>spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>)", "32 effects and 64 prop calls a frame (past that as for screen text); sim and presentation props together at most 256; a bad one is skipped (see <a href=\"#effects\">above</a>)"],
+    ["Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)", "16 a frame together, past that as for screen text. The eye stays within the <a href=\"/docs/camera/\">camera's</a> box"],
     ["Messages to the sim (<code>send</code>)", "256 bytes each, 16 a batch; <code>frame::dropped()</code> (Rust) is how many of the last frame's did not fit"],
-    ["Messages from the sim (<code>to_present</code>)", "A module's inbox holds 64 unread ones; the oldest are dropped"],
+    ["Messages from the sim (<code>to_present</code>)", "A module's inbox holds 64 unread ones; the oldest are dropped. In Rust, read them in the frame they arrive: unread ones aren't kept"],
     ["Shader writes", "64 KiB of texels a frame; more are skipped (a Rhai call returns 2)"],
 ])}
 
 <h2 id="shaders">Shader data has one writer</h2>
-<p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
-calls: a texture written from a sim hook would arrive late in co-op. The manifest's
-<code>shaders</code>, the shader hooks and a look's <code>slot</code> work as before; a Rhai mod can declare and read a texture in its
-GLSL but cannot fill it.</p>
+<p>Data textures and uniforms are written by the presentation module only. The sim module, in Rust or Rhai, has no
+<code>shader_*</code> calls: a texture written from a sim hook would arrive late in co-op. A Rhai presentation module has them too
+(<a href="/docs/presentation-rhai/">Presentation in Rhai</a>). The manifest's <code>shaders</code>, the shader hooks and a look's <code>slot</code> work with
+both.</p>
 
 <h2 id="example">Example</h2>
 <p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
 agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
-the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+the position, so the camera never snaps.</p>
 <p><code>tools/mod_examples/first-person/</code> (and its twin <code>first-person-rhai</code>, whose presentation module is Rhai): a
 Minecraft-style first person. The sim module owns the game state: the blocks (props), road spikes under ground
 blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
@@ -2615,7 +2636,7 @@ blocks, cash and each player's camera settings. The presentation module predicts
 is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. It also uses <code>prop</code> for the players' bodies (the other
 players' where the sim has them, and yours only in the game's own camera: the eye walks ahead of the sim, so a body the sim drew would fill the view when you walk
 backward) and a white frame on
-the block in sight (<code>prop</code> again; the Rhai twin has no frame, its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
+the block in sight (<code>prop</code> again; the Rhai twin has no frame and doesn't say what the crosshair is on, because its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
 placed, a crate break where one is mined, on the sim's <code>to_present</code> message that every machine gets), both for this machine only.
 Clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.</p>
 """)
@@ -2640,7 +2661,7 @@ in it. <code>this</code> keeps its state between frames.</p>
     ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
     ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
 ])}
-<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
+<p>Each call returns 0 when done, 2 when refused and 3 when full. <code>show</code>, <code>hide</code> and <code>float_text</code> return 1 when the entity is gone. <code>frame(field)</code> takes the field's number:
 0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
 <code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
 read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
@@ -2666,7 +2687,7 @@ goes, a frame on the block the crosshair is on): they play or draw on this machi
 <p>A presentation module's props are its own: <code>sel</code> here and <code>sel</code> in the sim module are two props and never collide. They are removed when the module
 stops (it is unloaded, or it trapped). The sim's props and these share one cap of <strong>256</strong>; a new prop past it is dropped (an existing one can still be moved).
 A frame takes at most 64 prop calls and 32 effects (a Rhai call past that returns 3, <code>FULL</code>); a call that breaks a rule (an asset that is not a mod model,
-a bad id, a non-finite number, a scale out of range, an empty effect name) is refused with 2 and skipped, as the sim's would be refused. Only
+a bad id, a non-finite number, a scale out of range, an empty effect name) is skipped (Rhai returns 2). In the sim, the same mistake switches the script off. Only
 the effect's ground position is used: an effect at a height is not available.</p>
 
 <h2 id="messages">Messages between the two modules</h2>
@@ -2676,6 +2697,7 @@ the effect's ground position is used: an effect at a height is not available.</p
     ["Sim to presentation", "<code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
     ["Sim to presentation", "<code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
 ])}
+<p>Call <code>publish</code> and <code>to_present</code> from <code>on_tick</code> or another event, not from <code>on_hit</code> or a <code>before_</code> hook, where they do nothing.</p>
 {code(PRESENT_SIM_RS, "rust")}
 """)
 
@@ -2712,25 +2734,25 @@ function to write and its own inputs: <a href="/docs/shader-targets/">Shader tar
 <code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
 <ul>
   <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
-  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work, but not a <code>#define</code> inside an <code>#if</code>; macros are expanded before the check)</li>
   <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
   <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
   <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
   <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
-  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  <li><code>for</code> loops whose start, end and step aren't constants, as in <code>for (int i = 0; i &lt; 8; i++)</code>: at most 64 iterations,
   256 for loops inside loops, the index not changed inside</li>
   <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
 </ul>
 
 <h2 id="switches">Turning shaders off</h2>
-<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
-page in the Mods screen has a <strong>Use its shaders</strong> switch: the choice is kept when the mod updates. In co-op each player decides for themselves, and a player who turned them off sees
+<p>A mod's shaders draw while the mod is on. The gear beside a mod in the Mod Manager opens its page, which has a
+<strong>Use its shaders</strong> switch: the choice is kept when the mod updates. In co-op each player decides for themselves, and a player who turned them off sees
 the game's own shaders.</p>
 
 <h2 id="errors">When a shader fails</h2>
 <p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
-carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
-list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
+carries on. A message at the top of the screen names the mod and the target when the match starts. The reason is in the log and on
+the mod's page (its gear in the Mod Manager) under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
 {code(SHADER_ERRORS, "")}
 <p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
 and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
@@ -2770,7 +2792,7 @@ of the draw (the table below). One mod per target: the first enabled mod in load
     ["<a href='#t-models'><code>models</code></a>", "Towers, heroes, MOAB-class bloons", "None: opaque, alpha is ignored", "Tested and written", "none"],
     ["<a href='#t-post'><code>post</code></a>", "The finished world view, once per frame", "None: opaque, alpha is ignored", "None (a flat copy to the screen)", "none"],
 ])}
-{note("Never changed by any target: the HUD, all text, every menu and the Mods screen, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.", "warn")}
+{note("Never changed by any target: the HUD, all text, every menu and the Mod Manager, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.", "warn")}
 
 <h3 id="inputs">Inputs</h3>
 <p>Every hook is <code>vec4 rtd6_fragment(vec4 stock)</code>: <code>stock</code> is the colour the game would draw at that pixel,
@@ -2790,8 +2812,7 @@ and you return what to draw instead. A hook may also use:</p>
 <a href="/docs/shader-data/#clock">Shader data</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
 the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
 own <a href="/docs/shader-data/#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
-<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
-<code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
+<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
 
 <h3 id="t-sprites"><code>sprites</code>: bloons, projectiles, pops, beams</h3>
 <ul>
@@ -2913,17 +2934,17 @@ and a Rhai presentation module fills the data with <code>shader_texel</code> and
 page("coop", "Playing", "Co-op",
      "How mods work in a private co-op room.",
      f"""
-<p>In Co-op, choose <strong>Create Match (Mods)</strong>, tick the mods for the match and press <strong>Continue</strong>, then pick the map. Players who join see the list and choose <strong>Download</strong> to play with them (a copy is kept in their mods folder, disabled) or <strong>Leave</strong>.</p>
+<p>In Co-op, create a match and press <strong>Mods</strong> in the lobby to add the mods for the match. Players who join see the list and choose <strong>Download</strong> to play with them (a copy is kept in their mods folder, disabled) or <strong>Leave</strong>.</p>
 <ul>
   <li>The host sends the mods straight to the other players, so they don't need to have them installed.</li>
-  <li>Event scripts (Rhai and Wasm), models and icons travel too, and both API versions are accepted. Python build scripts and native code are never sent or run.</li>
+  <li>Event scripts (Rhai and Wasm), models and icons travel too. Rooms take mods with <code>api_version</code> 1 or 2; one with 3 only works in single player. Python build scripts and native code are never sent or run.</li>
   <li>If every mod in the set is on the reviewed list built into the client (<code>mods/trusted.json</code>, exact versions only), players get it without being asked.</li>
-  <li>The mods can't be changed after the room opens.</li>
-  <li>All players need the same version of RustTD6 and the same game data.</li>
+  <li>The host can change the mods until the match starts. Everyone then has to press Ready again.</li>
+  <li>All players need the same version of RustTD6 and the same game data. Windows, Mac and Linux players can play together.</li>
 </ul>
 {table(["Limit", "Value"], [
     ["Mods per room", "16"],
-    ["Manifest text, all mods together (Rhai source included)", "24 KiB (40 KiB encoded)"],
+    ["One mod's <code>mod.json</code> / all of them together (Rhai source included)", "8 MiB / 32 MiB"],
     ["Files in <code>assets/</code> (art, icons, Wasm modules) and pictures, all mods together", "128 files, 32 MiB"],
     ["One mod, manifest plus all its files", "under 10 MiB"],
 ])}
@@ -2934,20 +2955,21 @@ page("sharing", "Playing", "Sharing a mod",
      "How to pack a mod so someone else can install it.",
      f"""
 <h2 id="send">What to send</h2>
-<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, sounds, Wasm modules, icon and gallery). The online catalogue, the Mods menu and co-op rooms all refuse a mod of 10 MiB or more.</p>
+<p>Zip your mod's folder. A data mod, or one with a plain Rhai script, only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, Wasm modules, icon and gallery). The online catalogue, the Mod Manager and co-op rooms all refuse a mod of 10 MiB or more.</p>
 {table(["File", "Needed?"], [
     ["<code>mod.json</code>", "Yes. The built manifest is the mod; Rhai scripts are embedded in it."],
-    ["<code>icon.png</code>", "Optional artwork for the Mods menu"],
-    ["<code>assets/</code>", "If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/wasm/'>Wasm scripts</a> or <a href='/docs/visuals/#icons'>icons</a>"],
+    ["<code>icon.png</code>", "Optional icon for the Mod Manager"],
+    ["<code>assets/</code>", "If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/content/#map'>a map</a>, <a href='/docs/wasm/'>Wasm scripts</a>, a presentation module, <a href='/docs/shaders/'>shaders</a> or <a href='/docs/visuals/#icons'>icons</a>"],
     ["<code>mod.py</code>, <code>.rhai</code> files, Rust source", "Optional. Include them if you want others to edit and rebuild it."],
 ])}
 
 <h2 id="install">Installing someone else's mod</h2>
 <ol class="flow">
-  <li>In RustTD6, open <strong>Mods</strong> and press <strong>Open Mods Folder</strong>.</li>
+  <li>In RustTD6, open the <strong>Mod Manager</strong> from the map select screen and press <strong>Open Mods Folder</strong>.</li>
   <li>Unzip the mod so its folder, with <code>mod.json</code> inside, sits in <code>mods/</code>.</li>
-  <li>Press <strong>Reload Mods</strong>, switch it on and start a new game.</li>
+  <li>Press <strong>Reload Mods</strong>, then <strong>Enable</strong> on the mod, and start a new game.</li>
 </ol>
+<p>Mods in the RustTD6 catalogue can be added inside the game instead. See <a href="/docs/mods-menu/#catalogue">The Mods menu</a>.</p>
 
 <h2 id="versions">Updates</h2>
 <p>Raise the version when you change a mod, for example <code>Mod("round-bonus", "Round Bonus", version="1.1.0")</code>,
@@ -2963,7 +2985,7 @@ installs as a separate mod.</p>
 # ---------------------------------------------------------------- Reference
 
 page("cheat-sheet", "Reference", "Cheat sheet",
-     "Every SDK call, script hook and command on one page.",
+     "The main SDK calls, script hooks and commands on one page.",
      f"""
 <h2 id="mod">Mod</h2>
 {versioned(["Call", "Does"], [
@@ -3043,14 +3065,14 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
 {table(["Call", "Does", "Page"], [
     ["<code>#{op: &quot;camera&quot;, eye: [x, height, y], yaw:, pitch:, fov:, blend_ticks:, player:, mode:}</code>, <code>#{op: &quot;camera_reset&quot;}</code>; Rust: <code>Camera::new(eye)….send()</code>, <code>camera::reset</code>, <code>camera::pointer_lock(on, player)</code>", "A world camera from a sim script, in lockstep", "<a href='/docs/camera/'>Camera</a>"],
     ["<code>on_key</code>, <code>on_mouse</code>, <code>mod.input(claim_keys=, claim_mouse=, mouse_move=)</code>", "Keys and mouse, stamped with the player", "<a href='/docs/input/'>Keys &amp; mouse</a>"],
-    ["<code>on_frame(dt)</code>, <code>mod.wasm_script(..., present=)</code>; Rust <code>frame::…</code>, Rhai <code>frame(field)</code>, <code>overlay_text</code>, <code>camera</code>, <code>pointer_lock</code>; <code>frame::send</code> and the sim's <code>on_message</code>", "The per-machine presentation module and its messages to the sim", "<a href='/docs/presentation/'>Presentation layer</a>"],
+    ["<code>on_frame(dt)</code>, <code>mod.script(..., present=)</code> or <code>mod.wasm_script(..., present=)</code>; Rust <code>frame::…</code>, Rhai <code>frame(field)</code>, <code>overlay_text</code>, <code>camera</code>, <code>pointer_lock</code>; <code>frame::send</code> and the sim's <code>on_message</code>", "The per-machine presentation module and its messages to the sim", "<a href='/docs/presentation/'>Presentation layer</a>"],
     ["<code>rtd6_fragment(vec4 stock)</code>; Rust <code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code>; Rhai <code>shader_texel</code>, <code>shader_texels</code>, <code>shader_uniform</code>", "GLSL hooks, and filling their data from the presentation module", "<a href='/docs/shaders/'>Shaders</a>"],
 ])}
-<p>All of these need API 2; the presentation module and shader data need a Wasm script.</p>
+<p>All of these need API 2. Rhai and Rust scripts can both have a presentation module.</p>
 
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
-# then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
+# then in the game: Mod Manager -> Reload Mods -> Enable -> new game''', "shell")}
 {code('''# a Rust script first, in its crate
 cargo build --release --target wasm32-unknown-unknown''', "shell", "wasm")}
 """)
@@ -3436,12 +3458,12 @@ page("examples", "Reference", "Examples & downloads",
 <p>A manifest-only mod in the repository, <a href="{GH}/tree/main/mods/ultimate-crosspathing">mods/ultimate-crosspathing</a>:
 every path can reach tier 5 at once, up to 5-5-5, with a Max Tiers setting. It shows
 <a href="/docs/heroes/#upgrade-rules"><code>upgrade_rules</code></a>, <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>
-and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder into your Mods folder, press Reload Mods and switch it on.</p>
+and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder into your mods folder, press Reload Mods in the Mod Manager and enable it.</p>
 
 <h2 id="api2">Rust and API 2 examples</h2>
 <p>These are in the repository. They need the <a href="/docs/wasm/#needs">Rust setup</a>.</p>
 {table(["Example", "Shows", "API"], [
-    [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "1"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/round-panel'>round-panel</a>", "A HUD overlay: a panel of pop counts with a button each player can use to hide their own copy", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/ricochet'>ricochet</a>", "Projectiles turn to another bloon after a hit: queries, data, setting velocity", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", f"Pops bank points that leaks spend; leaks are capped and pay out; a presentation module shows the points (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/leak-insurance-rhai'>leak-insurance-rhai</a>: Rhai sim and presentation)", "2"],
@@ -3454,9 +3476,10 @@ and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", f"Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/status-glow-rhai'>status-glow-rhai</a>: Rhai sim and presentation, up to 24 glowing bloons)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock, a no-leak bonus and lives to buy (with a Rhai twin; <a href='/docs/versus-examples/#versus-lanes'>the rules</a>)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock and a no-leak bonus (with a Rhai twin; <a href='/docs/versus-examples/#versus-lanes'>the rules</a>)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", f"A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/army-war'>army-war</a>", "Squads instead of single towers, crowds of bloons and larger maps", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
 {code("""cargo build --release --target wasm32-unknown-unknown \\
@@ -3467,16 +3490,16 @@ python tools/modsdk.py build tools/mod_examples/ricochet/mod.py \\
 <h2 id="sdk">SDK</h2>
 <p>The Python SDK ships with the client at <code>tools/modsdk.py</code>. If your copy lacks a helper described here, use the
 <a href="/mods/modsdk.py" download>updated SDK</a>.</p>
-<p>After building any example: Mods → Reload Mods → enable it → start a new local match.</p>
+<p>After building any example, open the Mod Manager, press Reload Mods, enable it and start a new game.</p>
 """)
 
-page("limits", "Reference", "Limits & roadmap",
-     "Every limit, and what isn't implemented yet.",
+page("limits", "Reference", "Limits",
+     "The limits on a mod, and what mods can't do.",
      f"""
 <h2 id="limits">Limits</h2>
 {versioned(["What", "Limit"], [
-    ["A mod in all: manifest plus resources (art, models, sounds, Wasm modules, icon, gallery)", "under 10 MiB (10,485,760 bytes)"],
-    ["Manifest size (inside that)", "4 MiB"],
+    ["A mod in all: manifest plus resources (art, models, Wasm modules, icon, gallery)", "under 10 MiB (10,485,760 bytes)"],
+    ["Manifest size (inside that)", "8 MiB"],
     ["Content edits per mod", "100,000"],
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
@@ -3488,14 +3511,15 @@ page("limits", "Reference", "Limits & roadmap",
     ["Commands per callback", "512"],
     ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
     ["@wasm Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],
-    ["API 2 data / timers per entity per mod", "512 bytes / 8"],
+    ["API 2 data / timers per entity per script", "512 bytes / 8"],
     ["API 2 query results / queued changes per step", "256 / 4096"],
     ["Statuses per mod / per entity per mod", "32 / 16 (up to 1000 stacks)"],
     ["Status icons", "32 per mod; 256 × 256 px, 256 KiB each"],
     ["Persistent script state", "64 KiB"],
     ["API 2 input events per player per send (co-op: at most 10 sends a second)", "16 key + 16 button events (more are dropped and counted), 1 move, 1 wheel"],
     ["API 2 claimed keys per mod", "16"],
-    ["UI widgets / nodes / depth / bindings", "64 / 128 / 12 / 32"],
+    ["UI widgets (all mods together) / nodes / depth / bindings", "64 / 128 / 12 / 32"],
+    ["Props on the map, all mods together", "256"],
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
@@ -3509,22 +3533,18 @@ page("limits", "Reference", "Limits & roadmap",
     ["API 2 presentation camera calls a frame", "16"],
     ["API 2 presentation messages to the sim / inbox from the sim", "256 bytes each, 16 a batch / 64 unread, the oldest dropped"],
     ["API 2 presentation shader writes", "64 KiB of texels a frame"],
-    ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB of art across all its mods, each mod still under 10 MiB in all"],
+    ["Co-op room", "16 mods with <code>api_version</code> 1 or 2; <code>mod.json</code> files of 32 MiB together; 128 files, 32 MiB of art across all its mods; each mod under 10 MiB in all"],
 ], ('API 2', 'Statuses per', 'Status icons', '@wasm'))}
 <p>The <a href="/docs/presentation/#limits">Presentation layer</a> page explains its numbers.</p>
 
-<h2 id="not-yet">Not implemented yet</h2>
+<h2 id="not-yet">What mods can't do</h2>
 <ul>
   <li>More than three upgrade paths, tiers above 9, and hero levels past a hero's last (new crosspath combinations copy or merge the game's existing states: <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>)</li>
-  <li>Arbitrary new frontend screens (in-match overlays and menu edits work)</li>
-  <li>A map importer or editor. The <a href="/docs/content/#map"><code>map</code> operation</a> registers a playable map from a hand-written definition and a baked model (<code>mod.map(...)</code> in the SDK), but it has not been verified end to end</li>
+  <li>New menu screens (in-match overlays and menu edits work)</li>
+  <li>Importing a map file. The <a href="/docs/content/#map"><code>map</code> operation</a> adds a playable map from a hand-written definition and a baked model (<code>mod.map(...)</code> in the SDK)</li>
   <li>Arbitrary new native behaviour types and unrestricted engine writes</li>
   <li>New profile counters</li>
 </ul>
-
-<h2 id="direction">Direction</h2>
-<p>The plan is to support more upgrade paths, new behaviour and art for each upgrade, custom maps with scripted parts and more
-custom UI, and to share all of it in co-op.</p>
 """)
 
 
@@ -3553,7 +3573,8 @@ page("units", "Reference", "Units & coordinates",
     ["OBJ import", "+Y", "+Z", "Feet at the origin"],
     ["Blender export", "+Z", "−Y", "Feet at the origin"],
 ])}
-<p><code>--muzzle X HEIGHT FORWARD</code> is in the model's own units; <code>--release</code> is seconds into the Attack clip.</p>
+<p><code>--muzzle X HEIGHT FORWARD</code> is in the model's own units; <code>--release</code> is seconds into the Attack clip.
+In the Blender exporter, <code>--release</code> is a frame number and the muzzle is an Empty named Muzzle.</p>
 
 <h2 id="ids">IDs</h2>
 <ul>
@@ -3570,32 +3591,34 @@ page("troubleshooting", "Reference", "Troubleshooting",
 <ul>
   <li>Its folder must be inside <code>mods/</code> next to the game, with a <code>mod.json</code> (build it with the SDK first).</li>
   <li>Press <strong>Reload Mods</strong> after adding or rebuilding.</li>
-  <li>Check the manifest rules: lowercase ID, required fields, 4 MiB and 100,000 content edits at most.</li>
+  <li>Check the manifest rules: lowercase ID, required fields, 8 MiB and 100,000 content edits at most.</li>
 </ul>
 
 <h2 id="no-button">There's no Mods button</h2>
-<p>Turn on <strong>Settings → Advanced → UI → Show Mods Button</strong>. Hiding the button doesn't disable enabled mods.</p>
+<p>Open the <strong>Mod Manager</strong> from the map select screen. <strong>Settings → Advanced Options → Mods → Show Mods Button</strong> adds a Mods button to the main
+menu too. It's off at first, and hiding it doesn't turn your mods off.</p>
 
 <h2 id="no-change">My changes don't appear</h2>
 <ul>
   <li>Changes apply to the next new or restarted game. A match in progress keeps its definitions.</li>
-  <li>Make sure the mod's switch is on; selecting a row only previews it.</li>
-  <li>Official events ignore local content mods.</li>
+  <li>Make sure the mod says <strong>Enabled</strong> and that <strong>All Mods</strong> is on.</li>
+  <li>A Custom Match and a co-op room use only the mods picked for them.</li>
 </ul>
 
 <h2 id="errors">It fails to load</h2>
-<p>If a mod's content is invalid, none of it is applied and the error is written to the log. Common causes:</p>
+<p>If one enabled mod is invalid, none of your mods are applied, and a message at the top of the screen says which mod and why.
+Common causes:</p>
 <ul>
   <li>A misspelled or missing field in a patch (patches never add new fields).</li>
   <li>Two operations writing the same exact <code>set</code> path, or two mods setting the same Sandbox value.</li>
   <li>A bloon's children referring to something missing, or forming a cycle.</li>
-  <li>A content root other than <code>towers</code>, <code>tower_tiers</code>, <code>bloons</code>, <code>modes</code>, <code>start</code>, <code>rounds</code>, <code>round_sets</code> or <code>freeplay</code>.</li>
+  <li>A <code>set</code> path that starts with something other than <a href="/docs/content/#set">one of the roots</a>.</li>
 </ul>
 
 <h2 id="script-stopped">My script stopped working mid-match</h2>
 <p>A script disables itself for the rest of the match when it errors, goes over its operation budget, returns an invalid
 command batch, returns a bad interceptor decision, or listens for a callback that doesn't exist. Its widgets are removed
-too. Fix it, rebuild, reload and start a new match.</p>
+too, and a message says which script stopped, in which hook and why. Fix it, rebuild, reload and start a new match.</p>
 
 <h2 id="api2">API 2 or Wasm problems</h2>
 <ul>
@@ -3603,21 +3626,25 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong>A Rhai script stops at the first event:</strong> event callbacks must end with a list such as <code>[]</code>. Only <code>on_hit</code>, <code>before_leak</code> (nothing, or a map) and the <code>before_*</code> interceptors differ.</li>
   <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
   <li><strong>A script runs but you can't tell what it does:</strong> print a line with <code>print(...)</code> in Rhai or <code>log(...)</code> in Rust, and start the game with <code>RRBTD6_MOD_LOG=screen</code> to see the lines as toasts (<a href="/docs/wasm/#debugging">Debugging</a>).</li>
-  <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
-  <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
+  <li><strong>A Wasm mod doesn't load:</strong> build the mod again after <code>cargo build</code>, because <code>mod.json</code> holds the module's checksum. The module can be at most 1 MiB with 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
+  <li><strong>A mod with icons or shaders doesn't load:</strong> its folder must be named after the mod ID. Check that every listed PNG exists and is within the size limits.</li>
   <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
 </ul>
 
 <h2 id="presentation">A presentation module doesn't work</h2>
 <ul>
-  <li><strong>"Mod script &lt;id&gt;: presentation module not loaded: …" in the client log:</strong> the module was refused when the match loaded, and the rest of the message says why. Causes: the file is over 1 MiB (Rhai source: 32 KiB); it imports something outside the <code>rtd6_present</code> list (the message names the import: sim calls are not allowed in it); it lacks <code>on_frame</code> or the <code>rtd6_present</code> block (build it with the Rust SDK); a start function used over 1,000,000 fuel; or Rhai source has no <code>on_frame(dt)</code> or isn't UTF-8. Fix it, rebuild and reload.</li>
+  <li><strong>"Mod script &lt;id&gt;: presentation module not loaded: …" in the log:</strong> the module was refused when the match loaded, and the rest of the message says why. Causes: the file is over 1 MiB (Rhai source: 32 KiB); it imports something outside the <code>rtd6_present</code> list (the message names the import: sim calls are not allowed in it); it lacks <code>on_frame</code> or the <code>rtd6_present</code> block (build it with the Rust SDK); a start function used over 1,000,000 fuel; or Rhai source has no <code>on_frame(dt)</code> or isn't UTF-8. Fix it, rebuild and reload.</li>
   <li><strong>"Presentation frame budget exceeded":</strong> a Rhai presentation module ran over 5,000 operations in one frame. A Wasm one that runs out of its 200,000 fuel, or traps, is stopped the same way. The log says "Mod script &lt;id&gt; presentation module disabled" with the error; only that module stops for the match (its camera ends), and the game goes on. Do less a frame: read with one <code>query_rows</code> instead of many <code>entity_get</code>s, or let the sim module <code>publish</code> what it needs.</li>
 </ul>
 
 <h2 id="coop">A co-op room rejects my mod</h2>
-<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with custom
+<p>A room takes up to 16 mods, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with
+<code>api_version</code> 3 only works in single player. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
 <code>assets/</code>.</p>
+
+<h2 id="log">Where the log is</h2>
+<p><code>logs/game.log</code> in the RustTD6 folder, with the one before it in <code>logs/game.prev.log</code>.</p>
 
 <h2 id="settings">A setting won't save</h2>
 <p>Values outside the setting's bounds, or not on its step, are rejected without changing the saved value.</p>
@@ -3637,14 +3664,14 @@ page("faq", "Reference", "Modder FAQ",
 <a href="/docs/wasm/">Rust compiled to WebAssembly</a>.</p>
 
 <h2 id="restart">Do I need to restart the game after changing a mod?</h2>
-<p>No. Rebuild, press Reload Mods, and start a new match.</p>
+<p>No. Rebuild, press Reload Mods in the Mod Manager, and start a new match.</p>
 
 <h2 id="assets">Can I include art or sounds from BTD6?</h2>
 <p>No. Never include files extracted from BTD6. You can reuse the game's art by cloning a tower or bloon, because each player
 has it in their own install, or you can add your own models.</p>
 
-<h2 id="events">Do mods affect official events?</h2>
-<p>No. Mods are off in official events.</p>
+<h2 id="events">Do mods work in boss events?</h2>
+<p>Yes. Boss events you play alone use the mods you have enabled, but a match with mods doesn't set a record.</p>
 
 <h2 id="coop">Can friends use my mod?</h2>
 <p>Yes. The host's room sends its mods to every player: data, event scripts and custom models. Joiners are asked
@@ -3654,7 +3681,7 @@ whether to download them; a copy goes in their mods folder, left disabled.</p>
 <p>No. Scripts can't access files, the network or other programs, and they have strict limits on time and memory.</p>
 
 <h2 id="paths">Can I add a fourth upgrade path?</h2>
-<p>Not yet. The engine only supports three paths. See <a href="/docs/limits/#not-yet">what isn't implemented yet</a>.</p>
+<p>No, towers have three paths. A mod can add <a href="/docs/upgrades/">tiers 6 to 9</a> and <a href="/docs/heroes/">new crosspaths</a>.</p>
 """)
 
 

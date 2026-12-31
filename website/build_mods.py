@@ -7,12 +7,12 @@ does and how to get it.
     python website/build_mods.py --catalog ../rusttd6-mods/index.json   # or copy them from a checkout
 
 The page has one source: the mod catalogue, https://github.com/blinkywink/rusttd6-mods, the list the
-game's Mods screen installs from. The mod list, each mod's details, its pictures and its download all
+game's Content Browser installs from. The mod list, each mod's details, its pictures and its download all
 come from that repository's index.json; nothing on the page is written by hand. A mod added there
 shows up here without touching this repository: website/mods_catalog.json is only a copy of that
 index.json, --refresh fetches it again, and the website workflow does so on every deploy and daily.
 
-Pictures are the mod's own, the ones the game's Mods screen shows: its gallery (up to 8 PNGs, each at
+Pictures are the mod's own, the ones the game's Content Browser shows: its gallery (up to 8 PNGs, each at
 most 2048 x 2048 and 4 MiB) and its icon. A mod's thumbnail is its first gallery picture, so a 16:9 one
 drawn at 1920 x 1080 is what fills a tile; the sheet shows the whole gallery. A mod without a gallery
 gets a drawn 16:9 card with its name. The pictures are checked against the size and SHA-256 the index
@@ -208,8 +208,8 @@ def sheet(mod):
         out.append('        <p class="modtags">' + "".join(f"<span>{e(t)}</span>" for t in mod["tags"]) + "</p>")
     out.append(f'        <p class="modget"><a class="modbutton" href="{e(mod["download"], quote=True)}" rel="noopener">Download</a> '
                f'<a href="{CATALOG_REPO}/tree/main/mods/{ident}" target="_blank" rel="noopener">Files on GitHub</a></p>')
-    out.append('        <p class="modhow">The easiest way to install it is in the game. Open <strong>Mods</strong>, pick it and press <strong>Install</strong>. '
-               'To install the zip yourself, unpack it into the mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>')
+    out.append('        <p class="modhow">The easiest way to install it is in the game. Open Browse + Play on the Play Social screen, choose the <strong>RustTD6 Mods</strong> tab and press <strong>Add</strong>. '
+               'To install the zip yourself, unpack it into the mods folder (<strong>Mod Manager</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>')
     out += ["      </div>", "    </article>"]
     return "\n".join(out)
 
@@ -218,7 +218,7 @@ def build(data):
     mods = catalogue(data)
     count = "1 mod" if len(mods) == 1 else f"{len(mods)} mods"
     out = ['  <section id="mod-gallery" class="block">', "    <h1>Mods</h1>",
-           f'    <p class="intro">{count} so far. You can also browse and install them inside the game. '
+           f'    <p class="intro">{count} so far. You can also browse and add them inside the game. '
            'The <a href="/docs/">Mod API docs</a> show how to make your own.</p>',
            '    <ul class="modgrid">'] + [tile(m) for m in mods] + ["    </ul>",
            f'    <p class="more-link"><a class="pill-link" href="{CATALOG_REPO}" target="_blank" rel="noopener">'

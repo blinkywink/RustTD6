@@ -21,10 +21,9 @@ rooms, invites, connections and the order of each match's inputs. The game's sid
   takes over.
 - **Cash** is kept per player. Pop and round income is shared, and tower income goes to the owner.
 
-Everyone in a room needs the same RustTD6 release, the same BTD6 version, the same operating system and the
-same game data. All of this is hashed when a player joins (`src/identity.rs`), and a refused player is told
-what differs. The operating system is part of it because the simulation's floating point hasn't been shown
-to match across systems.
+Everyone in a room needs the same RustTD6 release, the same BTD6 version and the same game data. All of this
+is hashed when a player joins (`src/identity.rs`), and a refused player is told what differs. Windows, macOS
+and Linux players can play together.
 
 Players send each other their display name, profile and pictures, the room's settings and mods, their
 inputs and checksums, and the match's state when someone rejoins. No Ninja Kiwi account is used.
