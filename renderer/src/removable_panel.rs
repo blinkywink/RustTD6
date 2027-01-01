@@ -3,7 +3,7 @@
 //! Confirm (GreenBtn / TickWhite), with a full-UIRect tint (its Background) behind it.
 //!
 //! VERIFIED-DECOMP RemovablePanel.OnSelectionChanged @0x180e57c70: the selected MapInteractable's
-//! position goes through InGame.GetUIFromWorld into panelRect (PanelAnim)'s position, then
+//! position (GetDisplayPosition: the obstacle's own, not the tap's) goes through InGame.GetUIFromWorld into panelRect (PanelAnim)'s position, then
 //! ShowPanel(true). The rest from the recordings obstacle_ui_{open,buy,poor,cancel} (Cracked):
 //! the tint is on from the first frame after the tap (alpha 0.498 of its Image colour, the whole
 //! UIRect: HUD and tapped rock included) and off on the frame after Confirm / Cancel; the panel's
@@ -20,8 +20,8 @@ const CANCEL: &str = "PanelAnim/Panel/Buttons/Cancel";
 const EXTRA: &str = "PanelAnim/Panel/TextLayoutGroup/ExtraInfo";
 const TEXT: &str = "PanelAnim/Panel/TextLayoutGroup/Text";
 
-/// What the panel shows: the cost, whether the cash covers it, and the screen point (px) of the
-/// selected removeable.
+/// What the panel shows: the cost, whether the cash covers it, and where it opens (canvas units, up
+/// from the bottom left).
 #[derive(Clone, Copy, PartialEq)]
 pub struct Shown {
     pub cost: i32,
@@ -44,7 +44,7 @@ pub struct RemovablePanel {
     clock: f64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
     Confirm,
     Cancel,
@@ -126,9 +126,8 @@ impl RemovablePanel {
         let node = self.node.as_mut()?;
         node.set_active("Background", self.open.is_some());
         // panelRect = PanelAnim, at the removeable's UI point (anchors at the UIRect's centre).
-        let canvas = vec2(shown.at.x / ctx.scale, ctx.canvas_h - shown.at.y / ctx.scale);
         if let Some(p) = node.find_mut("PanelAnim") {
-            p.rt.pos = canvas - (full.min + full.size * 0.5);
+            p.rt.pos = shown.at - (full.min + full.size * 0.5);
         }
         let done = crate::frontend::apply_animation(node, &self.runtime, "RemovableAnim", clip, Some((now - start) as f32));
         if clip == "Close" && done {

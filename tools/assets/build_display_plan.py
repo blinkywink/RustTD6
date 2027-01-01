@@ -48,6 +48,9 @@ if not TOWERS:
 guids = json.load(open("local_extracted/catalog_guids.json"))
 CATALOG_PREFABS = "local_extracted/catalog_prefabs.json"
 catalog_prefabs = json.load(open(CATALOG_PREFABS)) if os.path.exists(CATALOG_PREFABS) else {}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from catalog_bin import AssetPaths  # noqa: E402
+exact = AssetPaths()
 by_base = collections.defaultdict(list)
 for p, b in paths.items():
     by_base[os.path.basename(p)].append((p, b))
@@ -56,6 +59,11 @@ vals = {int(k): v for k, v in json.load(open("local_extracted/decoded/values.jso
 for line in open("local_extracted/decoded/named/objects.jsonl", encoding="utf-8"):
     r = json.loads(line)
     objs[r["i"]] = r
+
+
+def found(guid, name):
+    """The prefabs a display GUID can mean: the catalog's own paths for it, else every one of that name."""
+    return exact.only(guid, by_base.get(name, []), lambda c: c[0])
 
 
 def deref(v):
@@ -100,7 +108,7 @@ PROJECTILE_BY_GUID = {
     "bec5a0304f1197143a998b22cc60f3e8": "Assets/Monkeys/BombShooter/Graphics/Projectiles/MoabAssassin.prefab",
     "e5edd901992846e409326a506d272633": "Assets/Monkeys/BombShooter/Graphics/Projectiles/MoabEliminator.prefab",
     "d15d481d5956b28449b8c87a578d8f07": "Assets/Monkeys/BombShooter/Graphics/Projectiles/Frag.prefab",
-    "1d69785d9cd205b43b7457ae7276e52d": "Assets/Monkeys/BombShooter/Graphics/Projectiles/ClusterBombSmall.prefab",
+    "1d69785d9cd205b43b7457ae7276e52d": "Assets/Monkeys/BombShooter/Graphics/Projectiles/ClusterBomb.prefab",
     "4f037aa86b2789a448901265ade0bff4": "Assets/Monkeys/Projectile/Shrapnel.prefab",
     "7367b996679da4f4a900902bf8d2a76f": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/ArcaneShot.prefab",
     "2a3f218e6e1d23344bd4478294864ebb": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/IntenseMagic.prefab",
@@ -108,7 +116,7 @@ PROJECTILE_BY_GUID = {
     "5f1f09b0c6b6a3447b9e70e14d68869a": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/IntenseMagicBlast.prefab",
     "125ac5d653097974b9707f641258f71b": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/Fireball.prefab",
     "01dfdf7fe33be28409a9c2e1db9bbec0": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/DragonsBreath.prefab",
-    "e79b286d1972c1d4aa342ebc9b7e135b": "Assets/Monkeys/WizardMonkey/Graphics/Projectiles/Shimmer.prefab",
+    "e79b286d1972c1d4aa342ebc9b7e135b": "Assets/Monkeys/WizardMonkey/Graphics/Effects/ShimmerAreaEffect.prefab",
     "7c001a7fcad3c6d48b14aacba03a98bc": "Assets/Monkeys/SuperMonkey/Graphics/Projectiles/LaserBlast.prefab",
     "904432f1c20b4b145998e26a6e56cbb1": "Assets/Monkeys/SuperMonkey/Graphics/Projectiles/LaserBlastSingle.prefab",
     "2f62958cc36daf74d88833447725e357": "Assets/Monkeys/SuperMonkey/Graphics/Projectiles/PlasmaBlast.prefab",
@@ -130,7 +138,7 @@ PROJECTILE_BY_GUID = {
     "bc94dd64030ba3b42a74e1197bddc901": "Assets/Monkeys/NinjaMonkey/Graphics/Projectiles/MasterStickyBomb.prefab",
     "e67d0eb1f64b594439d3e95ac5194cad": "Assets/Monkeys/GlueGunner/Graphics/Projectiles/GlueYellow.prefab",
     "97f2427a81f436547b0a59f37fb689da": "Assets/Monkeys/GlueGunner/Graphics/Projectiles/GlueGreen.prefab",
-    "cd1d520bc58a70c4eba5464b0076dfb9": "Assets/Monkeys/GlueGunner/Graphics/Projectiles/GluePink.prefab",
+    "cd1d520bc58a70c4eba5464b0076dfb9": "Assets/Monkeys/GlueGunner/Graphics/Projectiles/GluePinkDouble.prefab",
     "c73fd08146403e14fbcebd3cbf600b88": "Assets/Monkeys/IceMonkey/Graphics/Projectiles/FreezeBomb.prefab",
     "ac08d93cfcd9d144189a14d22329c953": "Assets/Monkeys/IceMonkey/Graphics/Projectiles/ImpaleIcicle.prefab",
     "842be402795e7334cbc77d33b6746bff": "Assets/Monkeys/BoomerangMonkey/Graphics/Projectiles/Boomerang.prefab",
@@ -192,7 +200,7 @@ PROJECTILE_BY_GUID = {
     "fb9bb5edadd74aa42bbe0ef2d5eb8b60": "Assets/Monkeys/Alchemist/Graphics/Effects/PurpleAcidPuddle.prefab",
     # Desperado's shotgun pellets (x-x-3+; the 4-tier crosspath variant uses the same art here).
     "f84944ef749de5f4c819cd67537d804c": "Assets/Monkeys/Desperado/Graphics/Effects/ShotgunProjectile.prefab",
-    "16b6c4224d027c0458d937e69cdc8b6f": "Assets/Monkeys/Desperado/Graphics/Effects/ShotgunProjectile.prefab",
+    "16b6c4224d027c0458d937e69cdc8b6f": "Assets/Monkeys/DartlingGunner/Graphics/Projectiles/Buckshot.prefab",
 }
 
 
@@ -270,7 +278,7 @@ for tower in TOWERS:
         # Prefer the tower's own graphics over same-named shop-shelf or effect prefabs.
         # catalog_prefabs.json only for GUIDs catalog_guids.json misses (Heli pads).
         d = r["f"]["display"]
-        cand = sorted(by_base.get(guids.get(d) or (catalog_prefabs.get(d) if d not in guids else None), []),
+        cand = sorted(found(d, guids.get(d) or (catalog_prefabs.get(d) if d not in guids else None)),
                       key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
         if paragon:
             # What its attacks add on it (the Navarch's six deck guns), unless the degrees change the attack display:
@@ -283,7 +291,7 @@ for tower in TOWERS:
                         continue
                     g = x["f"].get("display")
                     nm = guids.get(g) or catalog_prefabs.get(g)
-                    c2 = sorted(by_base.get(nm, []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
+                    c2 = sorted(found(g, nm), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
                     if nm and nm != "EmptyPrefab.prefab" and c2:
                         attack.append({"prefab": c2[0][0], "bundle": c2[0][1], "attack": ai, "offset": [0.0, 0.0, 0.0],
                                        "scale": x["f"].get("scale", 1.0)})
@@ -307,7 +315,7 @@ for tower in TOWERS:
                     nm = guids.get(g) or catalog_prefabs.get(g)
                     if not nm or nm == "EmptyPrefab.prefab":
                         continue
-                    c2 = sorted(by_base.get(nm, []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
+                    c2 = sorted(found(g, nm), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
                     if not c2:
                         continue
                     off = deref(x["f"].get("positionOffset")) or {}
@@ -331,7 +339,7 @@ for tower in TOWERS:
                             nm = guids.get(g) or catalog_prefabs.get(g)
                             if not nm or nm == "EmptyPrefab.prefab":
                                 continue
-                            c2 = sorted(by_base.get(nm, []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
+                            c2 = sorted(found(g, nm), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Effects/" in c[0], c[0]))
                             if not c2:
                                 continue
                             off = deref(x["f"].get("positionOffset")) or {}
@@ -345,9 +353,25 @@ for tower in TOWERS:
             for b in items(r["f"]["behaviors"]):
                 to = deref(b["f"].get("newDisplayPath")) if b and b["type"] == "AdoraSunGodTransformationModel" else None
                 g = to and to["f"].get("assetPath")
-                c2 = sorted(by_base.get(guids.get(g) or catalog_prefabs.get(g), []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if g else []
+                c2 = sorted(found(g, guids.get(g) or catalog_prefabs.get(g)), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if g else []
                 if c2:
                     plan["towers"]["god"] = {"prefab": c2[0][0], "bundle": c2[0][1]}
+                # newDisplayDarkPath: gone dark with a Vengeful True Sun God.
+                to = deref(b["f"].get("newDisplayDarkPath")) if to else None
+                g = to and to["f"].get("assetPath")
+                c2 = sorted(by_base.get(guids.get(g) or catalog_prefabs.get(g), []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if g else []
+                if c2:
+                    plan["towers"]["god_dark"] = {"prefab": c2[0][0], "bundle": c2[0][1]}
+            # The Vengeful True Sun God (GameData.darkTempleAssetChanges: export_dark_temple.py).
+            if tower == "SuperMonkey" and key == "500" and os.path.exists("local_extracted/data/dark_temple.json"):
+                name = lambda g: guids.get(g) or catalog_prefabs.get(g)
+                swap = {name(a): name(d) for a, d in json.load(open("local_extracted/data/dark_temple.json"))["prefabs"]}
+
+                def dark(e):
+                    c2 = sorted(by_base.get(swap.get(e["prefab"].rsplit("/", 1)[1]), []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0]))
+                    return {**e, "prefab": c2[0][0], "bundle": c2[0][1]} if c2 else e
+                e = plan["towers"][key]
+                plan["towers"]["555"] = {**dark(e), "attack_displays": [dark(x) for x in e.get("attack_displays") or []]}
         else:
             missing.append(key)
         for b in items(r["f"]["behaviors"]):
@@ -386,7 +410,7 @@ for tower in TOWERS:
                         # off for the keys it has.
                         if g not in PROJECTILE_BY_GUID and g not in guids and g in catalog_prefabs:
                             # The catalog's own GUID -> prefab name (catalog_audio.py ... prefab).
-                            cand = sorted(by_base.get(catalog_prefabs[g], []),
+                            cand = sorted(found(g, catalog_prefabs[g]),
                                           key=lambda c: (f"/Monkeys/{tower}/" not in c[0], "/Generated/" in c[0], "/projectiles/" not in c[0].lower(), c[0]))
                             # (Of two with one name, the one in Projectiles: Laser Cannon, Hot Shot and Flash Bomb are towers too,
                             # and those towers' shots were drawn as the whole tower; picture vis_look_t3_13_150.)
@@ -396,6 +420,11 @@ for tower in TOWERS:
                             unknown.add(g)
                         elif g not in plan["projectiles"]:
                             prefab = PROJECTILE_BY_GUID[g]
+                            # The catalog's own prefab over the table's guess, which was wrong for four (one glue blob for
+                            # GluePinkDouble's two). An id of something else (the Alchemist's dip: an animation file) keeps the table's.
+                            sure = [p for p in exact.of.get(g, ()) if p.endswith(".prefab")]
+                            if prefab and sure and prefab not in sure:
+                                prefab = sure[0]
                             plan["projectiles"][g] = {
                                 "name": os.path.splitext(os.path.basename(prefab))[0] if prefab else None,
                                 "prefab": prefab, "mapping": "inferred-by-tier-family"}
@@ -412,7 +441,7 @@ for tower in TOWERS:
         for proj in shots:
             for g in (projectiles(proj) if proj else []):
                 nm = guids.get(g) or catalog_prefabs.get(g)
-                cand = sorted(by_base.get(nm, []), key=lambda c: ("/Monkeys/Geraldo/" not in c[0], c[0])) if nm else []
+                cand = sorted(found(g, nm), key=lambda c: ("/Monkeys/Geraldo/" not in c[0], c[0])) if nm else []
                 if cand and g not in plan["projectiles"]:
                     plan["projectiles"][g] = {"name": os.path.splitext(os.path.basename(cand[0][0]))[0],
                                               "prefab": cand[0][0], "mapping": "geraldo-item"}
@@ -431,21 +460,21 @@ for tower in TOWERS:
                 GAME_TIERS.setdefault(_pt.get("name"), _pt.get("tiers"))
             del _gj
         tt = GAME_TIERS.get(tower)
-        found = set()
+        shown = set()
 
         def walk_disp(o):
             if isinstance(o, dict):
                 for k, v in o.items():
                     if k in ("display", "beam", "proj_display") and isinstance(v, str) and len(v) == 32 and all(ch in "0123456789abcdef" for ch in v):
-                        found.add(v)
+                        shown.add(v)
                     walk_disp(v)
             elif isinstance(o, list):
                 for v in o:
                     walk_disp(v)
         walk_disp(tt)
-        for g in sorted(found - set(plan["projectiles"])):
+        for g in sorted(shown - set(plan["projectiles"])):
             nm = guids.get(g) or catalog_prefabs.get(g)
-            cand = sorted(by_base.get(nm, []), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if nm else []
+            cand = sorted(found(g, nm), key=lambda c: (f"/Monkeys/{tower}/" not in c[0], c[0])) if nm else []
             if cand:
                 plan["projectiles"][g] = {"name": os.path.splitext(os.path.basename(cand[0][0]))[0],
                                           "prefab": cand[0][0], "mapping": "game-json-nested"}

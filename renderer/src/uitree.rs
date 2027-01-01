@@ -88,6 +88,8 @@ pub struct Txt {
     pub enabled: bool,
     /// m_enableVertexGradient: top-left, top-right, bottom-left, bottom-right.
     pub gradient: Option<[Color; 4]>,
+    /// Not the game's words (a letter of the mailbox): never looked up in its texts.
+    pub as_is: bool,
 }
 
 #[derive(Clone,Debug,PartialEq)]
@@ -139,7 +141,7 @@ impl Txt {
     /// The text as displayed (TMP case styles applied).
     pub fn shown(&self) -> std::borrow::Cow<'_, str> {
         // In the active language when it is a game text that arrived resolved (lang::display).
-        let text = crate::lang::display(&self.text);
+        let text = if self.as_is { self.text.as_str().into() } else { crate::lang::display(&self.text) };
         match self.case {
             16 => text.to_uppercase().into(),
             8 => text.to_lowercase().into(),
@@ -493,6 +495,7 @@ impl Node {
                         spacing: f(&c["m_characterSpacing"], 0.0) + if c["m_fontStyle"].as_i64().unwrap_or(0) & 1 != 0 { 7.0 } else { 0.0 },
                         wrap: c["m_TextWrappingMode"].as_i64().map(|m| m != 0).unwrap_or_else(|| b(&c["m_enableWordWrapping"])),
                         enabled,
+                        as_is: false,
                     })
                 }
                 t @ ("HorizontalLayoutGroup" | "VerticalLayoutGroup") if enabled => {
@@ -755,6 +758,17 @@ impl Node {
         path.match_indices('/').filter_map(|(i, _)| self.active_node(&path[..i])).find(|n| n.is_card()).map(|n| n.unclipped_screen)
     }
 
+    /// Whether a button that shows (greyed or not) lies at `p`, as it was last laid out: a click there is the interface's, not the map's.
+    pub fn press_at(&self, p: Vec2) -> bool {
+        self.active && self.alpha > 0.0 && (self.takes_a_press() && self.screen.contains(p) || self.children.iter().any(|c| c.press_at(p)))
+    }
+    /// Every button that shows, with its place (autotests).
+    pub fn presses(&self, path: &str, out: &mut Vec<(String, Rect)>) {
+        if !self.active || self.alpha <= 0.0 { return; }
+        let path = if path.is_empty() { self.name.clone() } else { format!("{path}/{}", self.name) };
+        if self.takes_a_press() && self.screen.w > 0.0 { out.push((path.clone(), self.screen)); }
+        for c in &self.children { c.presses(&path, out); }
+    }
     fn takes_a_press(&self) -> bool {
         self.button || self.selectable.as_ref().map_or(self.toggle, |s| s.interactable) || self.is_song()
     }
@@ -777,13 +791,27 @@ impl Node {
         // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
         // (A map's picture is a button in the Challenge Editor alone, where the game's files say so.)
         if real || crate::controller::takes_clicks(&self.name) && self.name != "MapMask" {
+            // (A page's dark backdrop, which closes it: what it lies over can't be pressed, and B leads back.)
+            let (r, w, h) = (self.unclipped_screen, screen_width(), screen_height());
+            if ["Bg", "BG", "Background", "Lightbox"].contains(&&*self.name) && r.w >= 0.95 * w && r.h >= 0.95 * h {
+                crate::controller::curtain();
+                return None;
+            }
             let at = self.active_node("Handle Slide Area/Handle").unwrap_or(self);
             crate::controller::drawn(at.screen, at.unclipped_screen, clip, &self.name);
         }
         self.is_card().then(|| crate::controller::on_card(self.unclipped_screen))
     }
 
-    /// Pressed this frame inside the node's rect; the node's click sound (ui_sound.rs) plays.
+    /// Pressed this frame, also in a list: a slider takes the press itself.
+    pub fn grabbed(&self, path: &str) -> bool {
+        let list = LIST_CLICK.take();
+        let on = self.clicked(path);
+        LIST_CLICK.set(list);
+        on
+    }
+
+    /// Pressed this frame inside the node's rect (in a list: `list_clicks`); the node's click sound (ui_sound.rs) plays.
     pub fn clicked(&self, path: &str) -> bool {
         let (mx, my) = mouse_position();
         self.rect(path);
@@ -795,15 +823,28 @@ impl Node {
         if !INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) && synth_click_matches(path) && self.active_node(path).is_some() {
             return true;
         }
-        if INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) || !is_mouse_button_pressed(MouseButton::Left) {
-            return false;
-        }
-        let Some(n) = self.active_node(path).filter(|n| n.screen.contains(vec2(mx, my))) else { return false };
+        let at = match LIST_CLICK.get() {
+            None if is_mouse_button_pressed(MouseButton::Left) => (vec2(mx, my), vec2(mx, my)),
+            Some(Some(click)) => click,
+            _ => return false,
+        };
+        if INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) { return false; }
+        let Some(n) = self.active_node(path).filter(|n| n.screen.contains(at.0) && n.screen.contains(at.1)) else { return false };
         if let Some(click) = &n.click {
             crate::ui_sound::clicked(click, path);
         }
         true
     }
+}
+
+thread_local! {
+    static LIST_CLICK: std::cell::Cell<Option<Option<(Vec2, Vec2)>>> = const { std::cell::Cell::new(None) };
+}
+
+/// While set, `Node::clicked` is about what lies in a list: a press that became no drag of the list counts once it is let go
+/// (Unity: a Button in a ScrollRect), so only the click given, where it began and ended. `None`: as ever, when pressed.
+pub fn list_clicks(click: Option<Option<crate::list_scroll::Click>>) {
+    LIST_CLICK.set(click.map(|c| c.map(|c| (c.start, c.end))));
 }
 
 /// Autotest only (RRBTD6_AUTOTEST_CLICKS=frame:Name,...): this frame, `Node::clicked` on an active
@@ -889,7 +930,17 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
+thread_local! {
+    static CLIPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the last clip set is still on (between two drawings it never should be: the driver reports it).
+pub(crate) fn clip_left_on() -> bool {
+    CLIPPED.with(|c| c.get())
+}
+
 pub(crate) fn set_scissor(r: Option<Rect>) {
+    CLIPPED.with(|c| c.set(r.is_some()));
     let gl = unsafe { get_internal_gl() };
     let d = screen_dpi_scale();
     gl.quad_gl.scissor(r.map(|r| ((r.x * d) as i32, (r.y * d) as i32, (r.w * d).ceil() as i32, (r.h * d).ceil() as i32)));
@@ -1237,8 +1288,19 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // text for off-screen catalog cards (hundreds of Trophy Store / Achievement entries).
     let graphic_visible = n.screen.w > 0.0 && n.screen.h > 0.0 && alpha > 0.001;
     if n.takes_a_press() && alpha > 0.05 && !input_blocked() { crate::dead_buttons::drawn(&n.name, n.screen, ctx.clip); }
+    // (Pressing everything on a screen, a developer's test: walk.rs.)
+    let _walk = if crate::walk::on() {
+        crate::walk::node(&n.name, bounds, ctx.clip, alpha, n.takes_a_press() || crate::controller::takes_clicks(&n.name) && n.name != "MapMask", input_blocked())
+    } else { None };
+    if _walk.is_some() && graphic_visible && n.selectable.as_ref().is_some_and(|s| !s.interactable) { crate::walk::dimmed(); }
+    // (The Powers screen's two popups: their Bg, no button, keeps every press from what lies behind.)
+    if n.name == "ProUpgradesPopup" || n.name == "PowersInfoPopup" {
+        crate::controller::curtain();
+        crate::walk::curtain();
+    }
     let _card = if crate::controller::watching() && !input_blocked() && alpha > 0.05 { n.tell_controller(ctx.clip) } else { None };
     if let Some(img) = n.img.as_ref().filter(|i| i.enabled && graphic_visible && i.color.a*i.tint.a>0.0) {
+        if crate::walk::on() { crate::walk::shows((img.key(), img.gray, (img.fill_amount * 50.0) as i32), n.screen, multiply_color(img.color, img.tint)); }
         draw_image(img, screen, n.rt.pivot, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);
     }
     if let Some(txt) = n.txt.as_ref().filter(|t| t.enabled && !t.text.is_empty() && graphic_visible && t.color.a*t.tint.a>0.0) {
@@ -1250,10 +1312,23 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
             screen.h - (txt.margin[1] + txt.margin[3]) * k,
         );
         let (bw, bh) = (box_.w / k, box_.h / k);
-        let layout=txt.layout(ctx.fonts,bw,bh);
+        let own=|f:&mut dyn FnMut()|if txt.as_is{crate::lang::as_written(f)}else{f()};
+        let mut laid=None;
+        own(&mut||laid=Some(txt.layout(ctx.fonts,bw,bh)));
+        let layout=laid.unwrap();
+        if crate::text_check::on() {
+            let d=ctx.fonts.fit_size(&txt.font,&layout.text,layout.size,txt.spacing);
+            crate::text_check::drawn(&n.name,&layout.text,txt.wrap,[d.x,d.y],[bw,bh]);
+        }
         let mut c = multiply_color(txt.color,txt.tint);
         c.a *= alpha;
-        ctx.fonts.draw(&txt.font, &TextBox {
+        if crate::walk::on() {
+            crate::walk::shows(&layout.text, n.screen, c);
+            let size = ctx.fonts.line_size(&txt.font, &layout.text, layout.size, txt.spacing) * k;
+            let left = box_.x + (box_.w - size.x) * match txt.h { 1 | 8 | 16 => 0.0, 4 => 1.0, _ => 0.5 };
+            if spin.is_none() { crate::walk::text(&layout.text, Rect::new(left, box_.y, size.x, size.y), box_); }
+        }
+        own(&mut||ctx.fonts.draw(&txt.font, &TextBox {
             text:&layout.text,
             rect: box_,
             size: layout.size * k,
@@ -1264,7 +1339,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
             bold: txt.bold,
             spacing: txt.spacing,
             gradient: txt.gradient,
-        });
+        }));
     }
     for c in n.children.iter_mut().filter(|c| c.active) {
         for axis in 0..2 {

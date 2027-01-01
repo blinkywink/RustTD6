@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-23",
+  "updated": "2027-01-01",
   "areas": [
     [
       "Bloons & MOABs",
@@ -49,138 +49,138 @@
       [
         [
           "Dart Monkey",
-          791,
-          802
+          1007,
+          1012
         ],
         [
           "Boomerang Monkey",
-          466,
-          467
+          583,
+          584
         ],
         [
           "Bomb Shooter",
-          561,
-          565
+          686,
+          687
         ],
         [
           "Tack Shooter",
-          557,
-          559
+          691,
+          691
         ],
         [
           "Ice Monkey",
-          432,
-          438
+          513,
+          513
         ],
         [
           "Glue Gunner",
-          422,
-          423
+          527,
+          527
         ],
         [
           "Desperado",
-          424,
-          437
+          504,
+          505
         ],
         [
           "Sniper Monkey",
-          495,
-          512
+          643,
+          643
         ],
         [
           "Monkey Sub",
-          467,
-          479
+          685,
+          685
         ],
         [
           "Monkey Buccaneer",
-          414,
-          424
+          548,
+          548
         ],
         [
           "Monkey Ace",
-          441,
-          468
+          563,
+          564
         ],
         [
           "Heli Pilot",
-          418,
-          445
+          569,
+          569
         ],
         [
           "Mortar Monkey",
-          504,
-          507
+          761,
+          762
         ],
         [
           "Dartling Gunner",
-          404,
-          412
+          539,
+          540
         ],
         [
           "Wizard Monkey",
-          561,
-          568
+          704,
+          707
         ],
         [
           "Super Monkey",
-          501,
-          542
+          661,
+          662
         ],
         [
           "Ninja Monkey",
-          565,
-          570
+          741,
+          741
         ],
         [
           "Alchemist",
-          489,
-          491
+          602,
+          602
         ],
         [
           "Druid",
-          483,
-          533
+          514,
+          519
         ],
         [
           "Mermonkey",
-          416,
-          424
+          425,
+          428
         ],
         [
           "Banana Farm",
-          514,
-          541
+          570,
+          571
         ],
         [
           "Spike Factory",
-          406,
-          444
+          521,
+          521
         ],
         [
           "Monkey Village",
-          475,
-          499
+          613,
+          613
         ],
         [
           "Engineer Monkey",
-          448,
-          457
+          603,
+          606
         ],
         [
           "Beast Handler",
-          412,
-          417
+          486,
+          486
         ],
         [
           "Skywarden",
-          377,
-          397
+          398,
+          399
         ],
         [
           "Bloonscrapper",
-          408,
-          422
+          538,
+          538
         ]
       ]
     ],
@@ -189,93 +189,93 @@
       [
         [
           "Quincy",
-          95,
-          99
+          116,
+          116
         ],
         [
           "Gwendolin",
-          71,
-          73
-        ],
-        [
-          "Striker Jones",
-          78,
-          78
-        ],
-        [
-          "Obyn Greenfoot",
-          78,
-          79
-        ],
-        [
-          "Rosalia",
-          100,
-          103
-        ],
-        [
-          "Captain Churchill",
           80,
           80
         ],
         [
+          "Striker Jones",
+          85,
+          85
+        ],
+        [
+          "Obyn Greenfoot",
+          88,
+          88
+        ],
+        [
+          "Rosalia",
+          119,
+          122
+        ],
+        [
+          "Captain Churchill",
+          91,
+          91
+        ],
+        [
           "Benjamin",
-          92,
-          93
+          111,
+          111
         ],
         [
           "Pat Fusty",
-          75,
-          78
+          85,
+          85
         ],
         [
           "Ezili",
-          91,
-          93
+          111,
+          111
         ],
         [
           "Adora",
-          121,
-          124
+          160,
+          160
         ],
         [
           "Etienne",
-          93,
-          101
+          104,
+          105
         ],
         [
           "Sauda",
-          90,
-          93
+          109,
+          109
         ],
         [
           "Admiral Brickell",
-          83,
-          84
+          101,
+          101
         ],
         [
           "Psi",
-          96,
-          100
+          115,
+          115
         ],
         [
           "Geraldo",
-          114,
-          114
+          142,
+          142
         ],
         [
           "Corvus",
-          106,
-          108
+          110,
+          111
         ],
         [
           "Silas",
-          93,
-          96
+          105,
+          105
         ],
         [
           "DanDMonke",
-          62,
-          78
+          87,
+          87
         ]
       ]
     ],
@@ -284,7 +284,7 @@
       [
         [
           "BADs",
-          111,
+          112,
           113
         ],
         [
@@ -309,12 +309,12 @@
         ],
         [
           "Buffed towers vs purple (round 62)",
-          258,
+          257,
           258
         ],
         [
           "Every tier vs regrow (round 17)",
-          386,
+          387,
           387
         ],
         [
@@ -324,22 +324,22 @@
         ],
         [
           "Every tier vs white (round 22)",
-          386,
+          387,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          386,
+          387,
           387
         ],
         [
           "Every tier vs camo (round 33)",
-          386,
+          387,
           387
         ],
         [
           "Every tier vs rainbow (round 42)",
-          285,
+          288,
           288
         ],
         [
@@ -349,42 +349,42 @@
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          285,
+          288,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          280,
+          288,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          277,
+          288,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          270,
+          288,
           288
         ],
         [
           "Tier 5 crosspaths vs regrow (round 17)",
-          158,
+          162,
           162
         ],
         [
           "Tier 5 crosspaths vs black (round 20)",
-          158,
+          162,
           162
         ],
         [
           "Tier 5 crosspaths vs white (round 22)",
-          160,
+          162,
           162
         ],
         [
           "Tier 5 crosspaths vs lead (round 28)",
-          156,
+          162,
           162
         ],
         [
@@ -394,7 +394,7 @@
         ],
         [
           "Tier 5 crosspaths vs rainbow (round 42)",
-          161,
+          162,
           162
         ],
         [
@@ -404,22 +404,22 @@
         ],
         [
           "Tier 5 crosspaths vs fortified ceramic (round 46)",
-          157,
+          162,
           162
         ],
         [
           "Tier 5 crosspaths vs BFB (round 60)",
-          150,
+          160,
           162
         ],
         [
           "Tier 5 crosspaths vs purple (round 62)",
-          149,
+          162,
           162
         ],
         [
           "Tier 5 crosspaths vs DDT (round 93)",
-          141,
+          161,
           162
         ]
       ]
@@ -429,7 +429,7 @@
       [
         [
           "Ability timing (early, mid-MOAB, round start, twin, sold while active)",
-          469,
+          471,
           473
         ],
         [
@@ -439,7 +439,7 @@
         ],
         [
           "Random teams of 8 to 14 towers",
-          150,
+          593,
           603
         ],
         [
@@ -454,7 +454,7 @@
       [
         [
           "Buff stacking",
-          63,
+          64,
           64
         ],
         [
@@ -464,7 +464,7 @@
         ],
         [
           "Stacks, buffs, sells and placement edge cases",
-          166,
+          206,
           213
         ],
         [
@@ -484,7 +484,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          569,
+          591,
           594
         ]
       ]
@@ -494,8 +494,8 @@
       [
         [
           "Custom maps",
-          0,
-          7
+          6,
+          6
         ],
         [
           "Line of sight on every map",
@@ -505,11 +505,11 @@
         [
           "Heroes on other maps",
           207,
-          209
+          207
         ],
         [
           "Map features",
-          7,
+          8,
           8
         ],
         [
@@ -524,7 +524,7 @@
         ],
         [
           "Towers on other maps",
-          94,
+          96,
           96
         ],
         [
@@ -539,7 +539,7 @@
         ],
         [
           "Other checks",
-          119,
+          121,
           121
         ]
       ]
@@ -549,32 +549,32 @@
       [
         [
           "Every map, rounds 1 to 140",
-          1,
+          82,
           82
         ],
         [
           "Full game on every map: abr",
-          4,
+          5,
           5
         ],
         [
           "Full game on every map: chimps",
-          21,
+          81,
           82
         ],
         [
           "Full game on every map: hard",
-          69,
+          82,
           82
         ],
         [
           "Long runs with 10 mixed towers",
-          6,
+          12,
           12
         ],
         [
           "Long mixed games",
-          0,
+          2,
           3
         ]
       ]
@@ -584,12 +584,12 @@
       [
         [
           "Real-cash games",
-          13,
+          15,
           15
         ],
         [
           "Lives and leaks",
-          397,
+          400,
           400
         ],
         [
@@ -599,13 +599,13 @@
         ],
         [
           "Every tier 5 in five modes",
-          402,
+          405,
           405
         ],
         [
           "58.0 changes",
-          1073,
-          1180
+          1170,
+          1174
         ]
       ]
     ],
@@ -619,8 +619,8 @@
         ],
         [
           "Knowledge with tower combos",
-          15,
-          19
+          18,
+          18
         ],
         [
           "Knowledge with heroes",
@@ -629,23 +629,23 @@
         ],
         [
           "Knowledge on other maps",
-          107,
+          108,
           108
         ],
         [
           "Knowledge subsets",
-          91,
+          92,
           92
         ],
         [
           "Knowledge with tier 4 towers",
-          71,
-          74
+          72,
+          72
         ],
         [
           "Knowledge with tier 5 towers",
           73,
-          75
+          73
         ],
         [
           "Knowledge on vs off: heroes",
@@ -669,7 +669,7 @@
         ],
         [
           "Knowledge on vs off: primary",
-          173,
+          174,
           174
         ],
         [
@@ -679,12 +679,12 @@
         ],
         [
           "Knowledge combinations",
-          696,
+          708,
           708
         ],
         [
           "Other checks",
-          99,
+          101,
           101
         ]
       ]
@@ -694,47 +694,47 @@
       [
         [
           "Tower combos",
-          15,
-          20
+          16,
+          19
         ],
         [
           "Random towers & heroes, batch 1",
-          439,
+          496,
           497
         ],
         [
           "Random towers & heroes, batch 2",
-          440,
+          496,
           497
         ],
         [
           "Random towers & heroes, batch 3",
-          447,
+          492,
           493
         ],
         [
           "Random towers & heroes, batch 4",
-          451,
+          494,
           495
         ],
         [
           "Random towers & heroes, batch 5",
-          462,
+          496,
           497
         ],
         [
           "Random towers & heroes, batch 6",
-          455,
+          491,
           493
         ],
         [
           "Random towers & heroes, batch 7",
-          452,
+          495,
           495
         ],
         [
           "Random towers & heroes, batch 8",
-          445,
+          494,
           494
         ],
         [
@@ -760,11 +760,11 @@
         [
           "Newer hero recordings",
           2,
-          4
+          2
         ],
         [
           "Silas freezes",
-          7,
+          13,
           13
         ],
         [
@@ -779,13 +779,13 @@
       [
         [
           "Powers",
-          21,
+          23,
           23
         ],
         [
           "Other checks",
-          21,
-          23
+          23,
+          25
         ]
       ]
     ],
@@ -794,14 +794,14 @@
       [
         [
           "Other checks",
-          799,
-          917
+          5738,
+          5892
         ]
       ]
     ]
   ],
   "totals": [
-    19280,
-    20785
+    25543,
+    25744
   ]
 }

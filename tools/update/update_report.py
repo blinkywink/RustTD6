@@ -167,8 +167,8 @@ def main():
     unaffected = noscn = 0
     for rec in sorted(glob.glob(os.path.join(RECS, "*/*.rec"))):
         st, n = os.path.basename(os.path.dirname(rec)), os.path.basename(rec)[:-4]
-        if st.endswith("_old") or st.startswith("_old"):
-            continue  # (archived superseded recordings)
+        if st.endswith("_old") or st.startswith("_old") or st.startswith("exam"):
+            continue  # (archived superseded recordings; the blind exam's, which nobody reads)
         sc = scenario(n)
         if sc is None:
             noscn += 1

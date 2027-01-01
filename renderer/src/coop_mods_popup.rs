@@ -84,7 +84,11 @@ impl ModsPopup {
                 .and_then(|v| v["name"].as_str().map(str::to_owned)).unwrap_or_else(|| m.id.clone());
             format!("{name} ({})", m.version)
         }).collect();
-        let body = format!("{}\n{}\n\n{}", crate::lang::ours("The host is using these mods:"), names.join("\n"), crate::lang::ours("Download them to play?"));
+        // (official_mods.py lost_note starts an imported mod's description with it.)
+        let partly = mods.iter().any(|m| serde_json::from_str::<serde_json::Value>(&m.manifest)
+            .is_ok_and(|v| v["description"].as_str().is_some_and(|d| d.starts_with("Works only partly in RustTD6."))));
+        let partly = if partly { format!("\n\n{}", crate::lang::ours("Some of them work only partly in RustTD6.")) } else { String::new() };
+        let body = format!("{}\n{}{partly}\n\n{}", crate::lang::ours("The host is using these mods:"), names.join("\n"), crate::lang::ours("Download them to play?"));
         if let Some(n) = self.node.as_mut() {
             n.set_text(&format!("{LAYOUT}/Body"), &body);
         }

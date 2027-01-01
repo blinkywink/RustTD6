@@ -29,16 +29,28 @@ impl Clone for Memo {
     }
 }
 
+/// Which list this is: every write to one gives it a number no other had. (A copy has its list's: the areas are the same.)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Stamp(u64);
+impl Default for Stamp {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Stamp(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 #[derive(Clone, Default, rrbtd6_snap::Snap)]
 pub(crate) struct AreaList {
     list: Vec<Area>,
+    #[snap(skip = "only tells one list from another")]
+    stamp: Stamp,
     #[snap(skip = "answers worked out from the list")]
     memo: Memo,
 }
 
 impl From<Vec<Area>> for AreaList {
     fn from(list: Vec<Area>) -> Self {
-        AreaList { list, memo: Memo::default() }
+        AreaList { list, stamp: Stamp::default(), memo: Memo::default() }
     }
 }
 
@@ -58,6 +70,7 @@ impl std::ops::DerefMut for AreaList {
         if !a.height.is_empty() {
             a.height.clear();
         }
+        self.stamp = Stamp::default();
         &mut self.list
     }
 }
@@ -71,6 +84,10 @@ impl<'a> IntoIterator for &'a AreaList {
 }
 
 impl AreaList {
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.stamp
+    }
+
     pub(crate) fn line(&self, from: [f32; 2], z: f32, to: [f32; 2], work: impl FnOnce() -> bool) -> bool {
         if env_flag!("RRBTD6_NO_AREAMEMO") {
             return work();

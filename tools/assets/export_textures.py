@@ -105,10 +105,10 @@ def export_jobs(game, jobs, index=None):
                            int(os.environ.get("RRBTD6_ART_WORKERS", "12")), len(tasks) // 32))
     encoded = None
     if count > 1:
-        from concurrent.futures import ProcessPoolExecutor
+        from worker_pool import pool as worker_pool
         numbered = list(enumerate(tasks))
         chunks = [[(n, b, p) for n, (_, b, p) in numbered[k::count]] for k in range(count)]
-        with ProcessPoolExecutor(count, initializer=_init, initargs=(aa,)) as pool:
+        with worker_pool(count, initializer=_init, initargs=(aa,)) as pool:
             encoded = {n: (data, size) for part in pool.map(encode_tasks, chunks) for n, data, size in part}
     loaded = OrderedDict()
     n = 0

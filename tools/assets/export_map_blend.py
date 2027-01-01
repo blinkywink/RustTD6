@@ -38,6 +38,18 @@ def blend_of(t):
     return "add" if floats.get("_DstBlend") == 1.0 else "alpha"
 
 
+def fades(af, sh, cabs, own, names):
+    """NinjaKiwi/BTD6/Shadow blends whatever its material says (Blend One OneMinusSrcAlpha): Bloody Puddles' ground under the wrecks,
+    which fades as the bulldozer clears them."""
+    f = _file(af, sh["m_FileID"], cabs, own) if sh["m_PathID"] else None
+    if f is None or sh["m_PathID"] not in f.objects:
+        return None
+    key = (f.name, sh["m_PathID"])
+    if key not in names:
+        names[key] = f.objects[sh["m_PathID"]].read_typetree()["m_ParsedForm"]["m_Name"]
+    return "alpha" if names[key] == "NinjaKiwi/BTD6/Shadow" else None
+
+
 TAGS = {"background": 1000, "geometry": 2000, "alphatest": 2450, "transparent": 3000, "overlay": 4000}
 SHADOW_QUEUE = 1999
 _CABS = {}
@@ -106,7 +118,7 @@ def queues(env, cabs, seen):
 def main():
     keys = sys.argv[2:] or sorted(d[4:] for d in os.listdir(os.path.join(L, "models")) if d.startswith("map_"))
     cabs = json.load(open(os.path.join(L, "cab_index.json"), encoding="utf-8"))
-    seen = {}
+    seen, names = {}, {}
     for key in keys:
         out_dir = os.path.join(L, "models", f"map_{key}")
         bundles = glob.glob(os.path.join(AA, f"map_{key}_*.bundle"))
@@ -117,7 +129,7 @@ def main():
         except Exception as e:
             print(key, "load failed:", type(e).__name__, e, flush=True)
             continue
-        found = {}
+        found, own = {}, {a.name.lower(): a for a in env.assets}
         for o in env.objects:
             if o.type.name != "Material":
                 continue
@@ -125,7 +137,7 @@ def main():
                 t = o.read_typetree()
             except Exception:
                 continue
-            b = blend_of(t)
+            b = blend_of(t) or fades(o.assets_file, t["m_Shader"], cabs, own, names)
             if b:
                 found[t["m_Name"]] = b
         json.dump(found, open(os.path.join(out_dir, "blend.json"), "w"), indent=1, sort_keys=True)

@@ -533,6 +533,24 @@ shown to play as in the game, 1 differs, 40 are unproven. A recording proves its
 All 48 recordings (`btd6mod_*`), build ab0575278 (651e1ad7e): 47 match. `vpu_wizard_engi` differs: which of the Sentries placed in the
 same frame has which number; every bloon and position matches.
 
+**Looks added after this table (game_data 202, particles 44; the table is from before):** TowerModel.ignoreBlockers is the range display
+(below); a tower or bloon whose display is only an effect plays it (`as:effects/<name>`, `mod_assets::body`; main.rs LOOK_FX_TAG); the
+`models/fans` monkeys can be borrowed; CreateProjectileOnExhaustPierceModel.displayLifetime is kept (`cpoep_life`). Two of those looks can't
+be seen, by the game's own rules (read from the decompile, not compared with the real game): GraveGhost as a tower (its root is a sprite, so
+it is turned to the camera and its child stands edge-on) and GodRay01Prefab as a bloon (UnityDisplayNode.set_Scale @0x181880c30 replaces its
+root scale of 123 by 1). Still left out: TextFloatGeneric and DreadRockBloonStandardDS3 as a shot's display.
+
+**Range display (every match, not only mods)**, `renderer/src/range_mesh.rs`: RangeMesh.GetMeshStatically @0x181374f20, CheckLine
+@0x181374ab0, Map.GetBlockerWallsInRange @0x181297f80: the range is cut where a wall hides the ground (red behind it) unless
+TowerModel.ignoreBlockers. Map-wide towers (GlobalRangeMesh.CalculateVisibilityPolygon @0x1813693c0) show the ground they can't see in red.
+Fill: RangeProject (NinjaKiwi/BTD6/Range, queue Geometry-1, ZTest Always), so over ground of any height and under props and towers.
+Rim: RangeProjectOverlay (RangeOutline, queue 4000, ZTest Always, sorting layer Default), so over the towers and under the higher layers:
+sprite bloons, shots, a map's mist. Seen in the real game, rp_range_quarry 2026-12-29. Left: a MOAB-class bloon's opaque mesh covers our
+rim; by the queues the game's rim should lie over it (not seen).
+Areas with doesNotHighlight (Party Parade, #skulltweak, Tricky Tracks) don't count. STAND-IN: switched-off areas are left out. Not drawn: the extra ranges the
+game adds for some towers (BeastHandlerLeash, BeastHandlerPet, DrawSubtowerRangeCircle, LightningRodManager, RosaliaMovement,
+TechAmbushBotSpawner, TechBotTriggerToggle, TranceTotemSpawner, ZephyrSenseToggle; GetAdditionalDisplayMeshes).
+
 Changes left out most often (mods): TowerModel.ignoreBlockers 22, ProjectileModel.display 11, TowerModel.display 8, BloonModel.display 2,
 CreateProjectileOnExhaustPierceModel.displayLifetime 2; every other one in a single mod.
 
@@ -638,3 +656,22 @@ CreateProjectileOnExhaustPierceModel.displayLifetime 2; every other one in a sin
 | ZFVEUCD | Wumpus Tower | 9 | looks only | not compared | 612 | - | TowerModel.ignoreBlockers |
 | ZFVEWGU | gojo dart monkey | 9 | fully | not compared | 406 | - | - |
 | ZFVLYHK | Balloon chipper | 9 | fully | not compared | 345 | - | - |
+
+## Imported mods in the menus and in a room (2026-12-29)
+
+Walked with a mod switched on, by real presses on the Mac: Content Browser list and page, Library, Mod Manager (one mod
+on / off, All Mods, the gear), map select, Monkeys, Heroes, co-op lobby, and pause, options, tower panel, Upgrades in a match.
+
+- The Monkeys menu keeps the game's own towers; a match's Upgrades screen shows the changed ones (mods come in at match load).
+- An added mod's page starts with what the import left out (`partly`, mod_browser.rs); the guest's question says it too.
+- Two mods together were refused when one's rule went through a node a mod made (`mod_...`): `segments_text` compares it by
+  its text now. Putting two big mods together takes 2 minutes of processor time on the Mac; the lobby says it is at work.
+- Mods that can't be used in a room: a popup says why, the room stays open and doesn't start without them. A guest
+  whose copy differs, or who is still downloading, gets the reason too; it used to throw them out with "network error".
+- A guest without the mods: question, Download, Ready, 945 frames of DSN PRIMARY + pigeon td 6, none different.
+- Looks beside the real game (six mods, same places, `real_1229` pictures, 2026-12-29): bodies, abilities, icons and panels match. Fixed
+  from it: the arms and guns a mod's attacks show (`/tower_tiers/<id>/arms`, official_mods.py `arms`), the class colour of a new tower's
+  panel (its own tier's `set`), its place in the shop (right behind its source), its shop picture (its 000 portrait when that isn't the
+  source's: ShownTower.ShopIcon @0x180e11690), the buff counter's outline. BTD6 draws no portrait at all for V1 and Infinite Cash
+  Banana Farm (its fault); ours shows one.
+- Not walked: a save made with mods that are gone ("Mods Missing": unit test only), victory and defeat to the end.

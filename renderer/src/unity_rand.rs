@@ -70,8 +70,12 @@ pub mod key {
     pub const ROT_SPEED: u32 = 0xdec4_aea1;
     pub const SHEET: u32 = 0x1374_0583;
     pub const SHEET_START: u32 = 0x56b3_dbb0;
+    /// The noise's strength (three draws with separate axes), its position, rotation and size amounts.
+    pub const NOISE: u32 = 0x3edc_ba94;
+    pub const NOISE_AMOUNT: u32 = 0xb77c_e39a;
+    pub const NOISE_ROT: u32 = 0xa92b_edcb;
+    pub const NOISE_SIZE: u32 = 0x3868_3aaf;
     /// (Not traced to their modules yet; any fixed number keeps them apart.)
-    pub const NOISE: u32 = 0xa92b_edcb;
     pub const TRAIL: u32 = 0xcab3_921d;
     pub const OTHER: u32 = 0x3089_705f;
 }

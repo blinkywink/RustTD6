@@ -76,6 +76,10 @@ pub const fn key(key: KeyCode) -> Option<Chord> {
     Some(Chord { key, modifier: Modifier::None })
 }
 
+pub const fn shift(key: KeyCode) -> Option<Chord> {
+    Some(Chord { key, modifier: Modifier::Shift })
+}
+
 pub const fn ctrl(key: KeyCode) -> Option<Chord> {
     Some(Chord { key, modifier: Modifier::Ctrl })
 }
@@ -109,8 +113,8 @@ pub const MONKEYS_EXTRA: [Row; 8] = [
     ("special2", "Tower Special 2", key(KeyCode::PageUp)),
 ];
 
-/// Send Next Round (Shift+Space; races, DEVIATIONS.md "Removed from BTD6") and the powers (Shift+1 ...) are left out.
-pub const GAMEPLAY: [Row; 16] = [
+/// HotkeysData.Default 58.2 @0x180decaf0. Send Next Round (Shift+Space; races, DEVIATIONS.md "Removed from BTD6") is left out. "power:<id>": a Power's button in the Powers menu.
+pub const GAMEPLAY: [Row; 30] = [
     ("sell", "Sell", key(KeyCode::Backspace)),
     ("play", "PlayFastForward", key(KeyCode::Space)),
     ("pause", "Pause", key(KeyCode::GraveAccent)),
@@ -126,6 +130,20 @@ pub const GAMEPLAY: [Row; 16] = [
     ("ability10", "Activated Ability 10", key(KeyCode::Key0)),
     ("ability11", "Activated Ability 11", key(KeyCode::Minus)),
     ("ability12", "Activated Ability 12", key(KeyCode::Equal)),
+    ("power:RoadSpikes", "RoadSpikes", shift(KeyCode::Key1)),
+    ("power:MoabMine", "MoabMine", shift(KeyCode::Key2)),
+    ("power:GlueTrap", "GlueTrap", shift(KeyCode::Key3)),
+    ("power:CamoTrap", "CamoTrap", shift(KeyCode::Key4)),
+    ("power:BananaFarmer", "BananaFarmer", shift(KeyCode::Key5)),
+    ("power:TechBot", "TechBot", shift(KeyCode::Key6)),
+    ("power:EnergisingTotem", "EnergisingTotem", shift(KeyCode::Key7)),
+    ("power:Pontoon", "Pontoon", shift(KeyCode::Key8)),
+    ("power:PortableLake", "PortableLake", shift(KeyCode::Key9)),
+    ("power:SuperMonkeyStorm", "SuperMonkeyStorm", shift(KeyCode::Key0)),
+    ("power:MonkeyBoost", "MonkeyBoost", shift(KeyCode::Minus)),
+    ("power:Thrive", "Thrive", shift(KeyCode::Equal)),
+    ("power:DartTime", "DartTime", shift(KeyCode::LeftBracket)),
+    ("power:CashDrop", "CashDrop", shift(KeyCode::RightBracket)),
     ("copy", "Copy", ctrl(KeyCode::C)),
 ];
 
@@ -149,13 +167,39 @@ pub const SANDBOX: [Row; 17] = [
     ("send:Bad", "Send BAD", ctrl(KeyCode::Backslash)),
 ];
 
-pub const GAMEPLAY_ADVANCED: [Row; 6] = [
+/// The Pro Powers (HotkeysData.monkeysAdvanced), unbound.
+pub const MONKEYS_ADVANCED: [Row; 5] = [
+    ("power:BananaFarmerPro", "BananaFarmerPro", None),
+    ("power:SuperMonkeyBeacon", "SuperMonkeyBeacon", None),
+    ("power:MonkeyBoostPro", "MonkeyBoostPro", None),
+    ("power:TechBotPrime", "TechBotPrime", None),
+    ("power:PortableLakePro", "PortableLakePro", None),
+];
+
+/// (HotkeysData.towerShopInventoryKeys last, a loop at the end of Default: Geraldo's shop items and Corvus's spells in their order.)
+pub const GAMEPLAY_ADVANCED: [Row; 22] = [
     ("merge_beast", "Merge Beast", None),
     ("quick_restart", "Quick Restart", None),
     ("selected_ability1", "Selected Tower Ability 1", None),
     ("selected_ability2", "Selected Tower Ability 2", None),
     ("selected_ability3", "Selected Tower Ability 3", None),
     ("centered_path", "Centered Path Position", None),
+    ("inventory1", "TowerShopInventory1", None),
+    ("inventory2", "TowerShopInventory2", None),
+    ("inventory3", "TowerShopInventory3", None),
+    ("inventory4", "TowerShopInventory4", None),
+    ("inventory5", "TowerShopInventory5", None),
+    ("inventory6", "TowerShopInventory6", None),
+    ("inventory7", "TowerShopInventory7", None),
+    ("inventory8", "TowerShopInventory8", None),
+    ("inventory9", "TowerShopInventory9", None),
+    ("inventory10", "TowerShopInventory10", None),
+    ("inventory11", "TowerShopInventory11", None),
+    ("inventory12", "TowerShopInventory12", None),
+    ("inventory13", "TowerShopInventory13", None),
+    ("inventory14", "TowerShopInventory14", None),
+    ("inventory15", "TowerShopInventory15", None),
+    ("inventory16", "TowerShopInventory16", None),
 ];
 
 pub const SANDBOX_ADVANCED: [Row; 6] = [
@@ -185,7 +229,20 @@ pub const KEYS: [(KeyCode, &str); 67] = [
     (KeyCode::Kp1, "Num 1"), (KeyCode::Kp2, "Num 2"), (KeyCode::Kp3, "Num 3"), (KeyCode::Kp4, "Num 4"),
 ];
 
+/// Shift, Alt and Ctrl as keys of their own: what each is as a modifier, and its display / save name.
+const MODIFIER_KEYS: [(KeyCode, Modifier, &str); 6] = [
+    (KeyCode::LeftShift, Modifier::Shift, "LeftShift"), (KeyCode::RightShift, Modifier::Shift, "RightShift"),
+    (KeyCode::LeftAlt, Modifier::Alt, "LeftAlt"), (KeyCode::RightAlt, Modifier::Alt, "RightAlt"),
+    (KeyCode::LeftControl, Modifier::Ctrl, "LeftCtrl"), (KeyCode::RightControl, Modifier::Ctrl, "RightCtrl"),
+];
+
+/// A modifier bound alone: the game keeps it as that modifier with its own key (Shift, "leftShift").
+fn alone(c: Chord) -> bool {
+    MODIFIER_KEYS.iter().any(|(k, m, _)| *k == c.key && *m == c.modifier)
+}
+
 pub fn key_name(k: KeyCode) -> &'static str {
+    if let Some(m) = MODIFIER_KEYS.iter().find(|m| m.0 == k) { return m.2; }
     KEYS.iter().find(|(c, _)| *c == k).map_or("?", |(_, n)| n)
 }
 
@@ -206,7 +263,7 @@ pub fn key_label(k: KeyCode) -> &'static str {
 }
 
 fn key_from(name: &str) -> Option<KeyCode> {
-    KEYS.iter().find(|(_, n)| *n == name).map(|(c, _)| *c)
+    KEYS.iter().find(|(_, n)| *n == name).map(|(c, _)| *c).or_else(|| MODIFIER_KEYS.iter().find(|m| m.2 == name).map(|m| m.0))
 }
 
 /// The Hotkeys screen's text for a binding: HotkeysScreenField.UpdateUi, a chord as
@@ -214,6 +271,7 @@ fn key_from(name: &str) -> Option<KeyCode> {
 pub fn chord_label(c: Chord) -> String {
     match c.modifier {
         Modifier::None => key_label(c.key).to_string(),
+        _ if alone(c) => key_label(c.key).to_string(),
         m => format!("{} + {}", m.name(), key_label(c.key)),
     }
 }
@@ -236,9 +294,17 @@ fn chord_from(name: &str) -> Option<Chord> {
     key_from(name).map(|key| Chord { key, modifier: Modifier::None })
 }
 
+/// A row's text (HotkeysScreenField.Initialise @0x1808a9ff0): its localization key's, a shop item's "Tower Panel Inventory {0}" with its number.
+pub fn label(loc: &HashMap<String, String>, row: &str) -> String {
+    if let Some(n) = row.strip_prefix("TowerShopInventory") {
+        return loc.get("TowerShopInventoryX").map_or("Tower Panel Inventory {0}", String::as_str).replace("{0}", n);
+    }
+    loc.get(row).cloned().unwrap_or_else(|| row.to_owned())
+}
+
 /// Every non-tower row.
 pub fn all_rows() -> impl Iterator<Item = &'static Row> {
-    MONKEYS_EXTRA.iter().chain(GAMEPLAY.iter()).chain(SANDBOX.iter()).chain(GAMEPLAY_ADVANCED.iter()).chain(SANDBOX_ADVANCED.iter())
+    MONKEYS_EXTRA.iter().chain(GAMEPLAY.iter()).chain(SANDBOX.iter()).chain(MONKEYS_ADVANCED.iter()).chain(GAMEPLAY_ADVANCED.iter()).chain(SANDBOX_ADVANCED.iter())
 }
 
 /// Autotest only (RRBTD6_AUTOTEST_KEYS=frame:action,...): this frame the action's key counts as pressed.
@@ -298,36 +364,63 @@ impl Keybinds {
         }).collect())
     }
 
-    /// HotkeyButton._inputAction_performed: the key pressed with exactly the chord's modifier
-    /// held (pressed_modifier).
+    /// HotkeyButton._inputAction_performed (@0x180de9740): the key pressed with exactly the chord's modifier
+    /// held (pressed_modifier); a modifier bound alone needs nothing else.
     pub fn pressed(&self, action: &str) -> bool {
         if SYNTH_KEY.lock().unwrap().as_deref() == Some(action) {
             return true;
         }
-        !self.muted && self.keys.get(action).is_some_and(|c| (action == "pause" || !self.claimed.contains(&c.key)) && macroquad::prelude::is_key_pressed(c.key) && pressed_modifier() == c.modifier) || !self.muted && crate::controller::asked(action)
+        !self.muted && self.keys.get(action).is_some_and(|c| (action == "pause" || !self.claimed.contains(&c.key)) && macroquad::prelude::is_key_pressed(c.key) && (alone(*c) || pressed_modifier() == c.modifier)) || !self.muted && crate::controller::asked(action)
     }
 
-    /// Binds `action` to `key`; another action that had the key gets this action's old key
-    /// (a swap, or unbound if this one had none).
+    /// The key is down, this frame or since before (IsHotkeyDown: a held tower hotkey).
+    pub fn held(&self, action: &str) -> bool {
+        !self.muted && self.keys.get(action).is_some_and(|c| !self.claimed.contains(&c.key) && macroquad::prelude::is_key_down(c.key) && (alone(*c) || pressed_modifier() == c.modifier))
+    }
+
+    /// Binds `action` to `key`; another action that had the key has none then
+    /// (HotkeysScreen.ChangeField @0x1808aad50 empties every other field with it).
     pub fn set(&mut self, action: &str, key: Chord) {
-        let old = self.keys.get(action).copied();
-        if let Some(other) = self.keys.iter().find(|(a, k)| **k == key && a.as_str() != action).map(|(a, _)| a.clone()) {
-            match old {
-                Some(o) => {
-                    self.keys.insert(other, o);
-                }
-                None => {
-                    self.keys.remove(&other);
-                }
-            }
-        }
+        self.keys.retain(|a, k| *k != key || a == action);
         self.keys.insert(action.to_string(), key);
     }
 }
 
-/// The key pressed this frame, if it's one a binding may use, with the modifier held.
+/// The key pressed this frame, if it's one a binding may use: Shift, Alt and Ctrl first, as themselves.
 pub fn any_pressed() -> Option<Chord> {
-    KEYS.iter().map(|(k, _)| *k).find(|k| macroquad::prelude::is_key_pressed(*k)).map(|key| Chord { key, modifier: pressed_modifier() })
+    let down = |k: &KeyCode| macroquad::prelude::is_key_pressed(*k);
+    MODIFIER_KEYS.iter().find(|m| down(&m.0)).map(|m| Chord { key: m.0, modifier: m.1 })
+        .or_else(|| KEYS.iter().map(|(k, _)| *k).find(|k| down(k)).map(|key| Chord { key, modifier: Modifier::None }))
+}
+
+/// A Hotkeys row waiting for its key (HotkeysScreen.OnStartChangingHotkey @0x1808abaf0).
+#[derive(Default)]
+pub struct Waiting {
+    /// Shift, Alt or Ctrl was pressed (it needn't stay down): until when the key that goes with it may follow, and
+    /// whether that is still listened for.
+    first: Option<(Chord, f64, bool)>,
+}
+
+impl Waiting {
+    /// `pressed` this frame at `now`: the binding, once it's known. BindWithModifier @0x1808aa900 waits 2 seconds for the
+    /// second key; without one the modifier itself is bound (HotkeyTimeout @0x1808aafd0). Another modifier isn't taken as
+    /// the second key, and nothing is after it.
+    pub fn step(&mut self, pressed: Option<Chord>, now: f64) -> Option<Chord> {
+        match (&mut self.first, pressed) {
+            (None, Some(c)) if c.modifier != Modifier::None => { self.first = Some((c, now + 2.0, true)); None }
+            (None, c) => c,
+            (Some((c, until, _)), _) if now >= *until => Some(*c),
+            (Some((_, _, listening)), Some(k)) if k.modifier != Modifier::None => { *listening = false; None }
+            (Some((c, _, true)), Some(k)) => Some(Chord { key: k.key, modifier: c.modifier }),
+            _ => None,
+        }
+    }
+    /// The modifier pressed so far: another row clicked binds it at once.
+    pub fn so_far(&self) -> Option<Chord> { self.first.map(|f| f.0) }
+    /// What the row says.
+    pub fn text(&self) -> String {
+        self.first.map_or("<press any key>".into(), |f| format!("{} + <next>", f.0.modifier.name()))
+    }
 }
 
 #[cfg(test)]
@@ -335,8 +428,43 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// HotkeysData.Default: Shift + the number row for the Powers, in its order; none for the Pro ones; no key twice.
+    #[test]
+    fn every_power_has_btd6s_key() {
+        let b = Keybinds::defaults();
+        let shift = |k| Some(Chord { key: k, modifier: Modifier::Shift });
+        for (id, k) in [("RoadSpikes", KeyCode::Key1), ("SuperMonkeyStorm", KeyCode::Key0), ("Thrive", KeyCode::Equal), ("DartTime", KeyCode::LeftBracket), ("CashDrop", KeyCode::RightBracket)] {
+            assert_eq!(b.keys.get(&format!("power:{id}")).copied(), shift(k), "{id}");
+        }
+        assert_eq!(all_rows().filter(|r| r.0.starts_with("power:")).count(), 19);
+        assert!(MONKEYS_ADVANCED.iter().all(|r| !b.keys.contains_key(r.0)));
+        let keys: Vec<_> = b.keys.values().collect();
+        assert!(keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k)));
+    }
+
     fn p(key: KeyCode) -> Chord {
         Chord { key, modifier: Modifier::None }
+    }
+
+    #[test]
+    fn a_modifier_waits_two_seconds_for_its_key_and_is_bound_alone_without_one() {
+        let shift = Chord { key: KeyCode::LeftShift, modifier: Modifier::Shift };
+        let ctrl = Chord { key: KeyCode::RightControl, modifier: Modifier::Ctrl };
+        let mut w = Waiting::default();
+        assert_eq!(w.text(), "<press any key>");
+        assert_eq!(w.step(Some(shift), 10.0), None);
+        assert_eq!((w.text().as_str(), w.so_far()), ("Shift + <next>", Some(shift)));
+        assert_eq!(w.step(Some(p(KeyCode::A)), 11.0), Some(Chord { key: KeyCode::A, modifier: Modifier::Shift }));
+        let mut w = Waiting::default();
+        w.step(Some(shift), 10.0);
+        assert_eq!(w.step(Some(ctrl), 10.5), None);
+        assert_eq!(w.step(Some(p(KeyCode::A)), 11.0), None, "nothing is read after a second modifier");
+        assert_eq!(w.step(None, 11.9), None);
+        assert_eq!(w.step(None, 12.0), Some(shift));
+        assert_eq!(Waiting::default().step(Some(p(KeyCode::A)), 0.0), Some(p(KeyCode::A)));
+        assert_eq!((chord_label(shift).as_str(), chord_from(&chord_name(shift))), ("LeftShift", Some(shift)));
+        assert_eq!(chord_from(&chord_name(ctrl)), Some(ctrl));
+        assert!(alone(shift) && !alone(p(KeyCode::A)));
     }
 
     #[test]
@@ -358,6 +486,9 @@ mod tests {
         // HotkeysData.Default: Ctrl+1 sends a Red Bloon, plain 1 is Activated Ability 1.
         let d = Keybinds::defaults();
         assert_eq!(d.keys.get("ability1"), Some(&p(KeyCode::Key1)));
+        assert_eq!(d.keys.get("power:RoadSpikes"), Some(&Chord { key: KeyCode::Key1, modifier: Modifier::Shift }));
+        assert_eq!(d.keys.get("power:CashDrop"), Some(&Chord { key: KeyCode::RightBracket, modifier: Modifier::Shift }));
+        assert_eq!(d.keys.get("power:TechBotPrime"), None);
         assert_eq!(d.keys.get("copy"), Some(&Chord { key: KeyCode::C, modifier: Modifier::Ctrl }));
         assert_eq!(d.keys.get("send:Bad"), Some(&Chord { key: KeyCode::Backslash, modifier: Modifier::Ctrl }));
     }
@@ -425,12 +556,12 @@ mod tests {
     }
 
     #[test]
-    fn setting_a_key_another_action_has_swaps_them() {
+    fn setting_a_key_another_action_has_takes_it_from_that_one() {
         let mut b = Keybinds::defaults();
         b.set("tower:DartMonkey", p(KeyCode::W));
         assert_eq!(b.keys.get("tower:DartMonkey"), Some(&p(KeyCode::W)));
-        assert_eq!(b.keys.get("tower:BoomerangMonkey"), Some(&p(KeyCode::Q)));
-        // From unbound: the other action loses the key.
+        assert_eq!(b.keys.get("tower:BoomerangMonkey"), None);
+        // From unbound too.
         b.keys.remove("hero");
         b.set("hero", p(KeyCode::W));
         assert_eq!(b.keys.get("hero"), Some(&p(KeyCode::W)));

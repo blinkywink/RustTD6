@@ -3,6 +3,22 @@
  "next": [],
  "releases": [
   {
+   "version": "0.877",
+   "date": "2027-01-01",
+   "notes": [
+    "Added controller support in menus and matches",
+    "Added automatic repair: missing or damaged game files are fixed the next time you start RustTD6. Repair RustTD6 checks the contents of every file",
+    "Added rain, snow and many more map effects",
+    "Added every player's own Trophy Store skins to co-op matches",
+    "Fixed the game freezing in some boss matches",
+    "Fixed saves that didn't load, and towers that came back wrong after Continue",
+    "Fixed co-op players getting kicked when someone loads slowly",
+    "Fixed hundreds of small differences to BTD6 in towers, Paragons, heroes, bosses and Monkey Knowledge",
+    "Improved hero skins, tower animations, attack effects and the home island to look closer to BTD6",
+    "For co-op, everyone needs this version"
+   ]
+  },
+  {
    "version": "0.876",
    "date": "2026-12-20",
    "notes": [

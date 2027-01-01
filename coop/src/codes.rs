@@ -101,6 +101,12 @@ pub struct Fetched{pub status:u16,pub etag:Option<String>,pub body:Vec<u8>}
 /// of a 2xx is read up to `max` bytes. Used by the Mods screen's Community tab (community_mods.rs).
 pub fn https_fetch(url:&str,max:u64,if_none_match:Option<&str>,timeout:Duration)->Result<Fetched,String>{
     if !url.starts_with("https://"){return Err("Only https downloads".into());}
+    fetch_dated(url,max,if_none_match,timeout).map(|(f,_)|f)
+}
+/// The same with the answer's Date header (the mailbox: a player's clock can be wrong). Besides
+/// https it takes http://127.0.0.1, for the tests' file server.
+pub fn fetch_dated(url:&str,max:u64,if_none_match:Option<&str>,timeout:Duration)->Result<(Fetched,Option<String>),String>{
+    if !url.starts_with("https://")&&!url.starts_with("http://127.0.0.1:"){return Err("Only https downloads".into());}
     let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|e.to_string())?;
     rt.block_on(async{
         let roots=rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -114,6 +120,7 @@ pub fn https_fetch(url:&str,max:u64,if_none_match:Option<&str>,timeout:Duration)
         let mut response=request.send().await.map_err(|e|if e.is_timeout(){"timed out".to_owned()}else{"unreachable".to_owned()})?;
         let status=response.status().as_u16();
         let etag=response.headers().get("etag").and_then(|v|v.to_str().ok()).filter(|t|t.len()<=256).map(str::to_owned);
+        let date=response.headers().get("date").and_then(|v|v.to_str().ok()).filter(|t|t.len()<=64).map(str::to_owned);
         let mut body=Vec::new();
         if response.status().is_success(){
             if response.content_length().is_some_and(|n|n>max){return Err("too big".into());}
@@ -122,7 +129,7 @@ pub fn https_fetch(url:&str,max:u64,if_none_match:Option<&str>,timeout:Duration)
                 if body.len() as u64>max{return Err("too big".into());}
             }
         }
-        Ok(Fetched{status,etag,body})
+        Ok((Fetched{status,etag,body},date))
     })
 }
 

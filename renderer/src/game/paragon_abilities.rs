@@ -18,6 +18,8 @@ pub struct State {
     pub sentry_next: u32,
     /// The Tower.Rotation that throw left (display only: its legs').
     pub hull_rot: Option<f32>,
+    /// Looks only: the body's aim as the hull last turned, and by how much; it stands so until the tower aims again.
+    pub body_turn: Option<(f32, f32)>,
     /// Weapon.fractionalPierce of the ability's weapon (P-SENTRYPLACEFRAC).
     pub sentry_frac: f32,
     /// SniperParagonAbilityWeaponBehavior while its shot charges or is about to leave.
@@ -418,9 +420,10 @@ impl State {
         self.overcharge.as_ref().filter(|o| o.left > 1).map(|o| o.mult)
     }
 
-    pub fn overcharge_icon(&self) -> Option<(String, String)> {
+    /// Overcharge.GetBuffs @0x18117d380: availableBuffCount = currentStack (its mutator has no indicator, UpdateMutator @0x18117d8e0).
+    pub fn overcharge_icon(&self) -> Option<(String, String, u32)> {
         let o = self.overcharge.as_ref().filter(|o| o.left > 0)?;
-        Some((o.model.buff_icon.clone()?, o.model.buff_name.clone()))
+        Some((o.model.buff_icon.clone()?, o.model.buff_name.clone(), o.stack.dmax(0) as u32))
     }
 
     /// VERIFIED-DECOMP 58.2 Overcharge.Process (@0x18117d5f0), `now` Simulation.time's frame, `rc` roundTime:
@@ -778,6 +781,7 @@ impl Game {
         for a in &mut tw.aims {
             a.0 += turn;
         }
+        tw.pab.body_turn = Some((tw.aim, turn));
         tw.game_rot = Some(rot);
         tw.angle = (rot - 90.0) * DEG2RAD;
         let (tiers, owner) = (tw.tiers, tw.id);
@@ -1195,7 +1199,7 @@ impl Game {
             (pr.pos, pr.prev, pr.vel) = (p, p, [0.0; 2]);
             // (P-ORPHANROT, undead.)
             pr.orphan = true;
-            pr.orphan_rot = Some(RAD2DEG * crt_atan2(p[0], -p[1]));
+            pr.orphan_rot = Some(super::spot_rot([p[0], p[1]]));
             pr.on_track = Some((k, d));
             pr.track_off = [0.0; 2];
             if let Some(tt) = &pr.spec.track_travel {
@@ -1242,8 +1246,20 @@ impl Game {
         let one = Emission { count: 1, ..ex.emission.clone() };
         for i in 0..count {
             let start = self.projectiles.len();
+            // VERIFIED-DECOMP P-PATHINDEX: each goes through BaseEmit with its own place in the emission (58.2 @0x180f27ea0), which its pooled object
+            // keeps (as P-NECROINDEX). Recording _bosses_vortex/cov_boss_vortex_elite_t5_trial2: the Magus Perfectus' 80 undead BFBs of rt 2080, 0 1 2 3
+            // each, whose objects seed the Sniper Paragon's Shrapnel from rt 2458 on (its targets, 2555). RRBTD6_NO_PATHINDEX.
+            self.emit_first = if env_flag!("RRBTD6_NO_PATHINDEX") { 0 } else { i };
             self.emit(origin, at, 0.0, &one, &ex.projectile, None, tiers, owner);
+            self.emit_first = 0;
             self.put_on_path(start, at, k, d - i as f32 * spacing);
+            // How it lies in its first picture: with useRotation as the expired one did (CreateProjectileOnExpire.Expired 58.2 @0x180fca970), else
+            // Emission.GetDirection's (@0x180f2e790) way from the map's middle to it. Real va_WizardMonkey_paragon 840: of each ZOMG's 8 BFBs 4 and 4.
+            let made = at[1].datan2(at[0]).to_degrees() + 90.0;
+            let lies = ex.src_turn.filter(|_| ex.use_rotation).unwrap_or(if at == [0.0, 0.0] { 0.0 } else { made });
+            for n in start..self.projectiles.len() {
+                self.look_turn(self.projectiles[n].uid, lies);
+            }
             for pr in &mut self.projectiles[start..] {
                 pr.fresh = false;
                 pr.src_born = ex.src_born;
@@ -1288,6 +1304,24 @@ impl Game {
         }
         self.primordial_models(cashless);
         self.zone_wrath(t, on);
+    }
+
+    /// Whether the Primordial Wraths on now took income off tower `t` (MutatorCashGen.Mutate @0x181178890: true when it did).
+    pub(super) fn wrath_cut_cash(&self, t: usize) -> bool {
+        let pab = &self.towers[t].pab;
+        pab.cashless && self.tier_plain(&self.towers[t]).is_some_and(|x| pab.mutated(x).is_some() && no_cash(&mut x.clone()))
+    }
+
+    /// Whether tower `t`'s model went through the Primordial Wrath's income mutator, changed by it or not.
+    pub(super) fn wrath_cashless(&self, t: usize) -> bool {
+        let pab = &self.towers[t].pab;
+        pab.cashless && self.tier_plain(&self.towers[t]).is_some_and(|x| pab.mutated(x).is_some())
+    }
+
+    /// Whether tower `t` (Obyn) has the Druid Paragon's ObynBuffMutator.
+    pub(super) fn obyn_buffed(&self, t: usize) -> bool {
+        let pab = &self.towers[t].pab;
+        pab.obyned && self.tier_plain(&self.towers[t]).is_some_and(|x| pab.mutated(x).is_some())
     }
 
     /// Every tower's model with the mutators the Primordial Wraths on now, and a Druid Paragon's ObynBuff, have on it.
@@ -1484,6 +1518,9 @@ impl Game {
         let (at, rot) = self.towers[t].air.as_ref().map_or((self.towers[t].pos, 0.0), |a| (a.pos, a.pm_rot));
         let Some(st) = self.towers[t].pab.carpet.as_mut() else { return };
         if let Some(&e) = st.model.eject.get(st.planes) {
+            // (VERIFIED-DECOMP 58.2: bomberDropRotation, the plane's as the sequence starts (StartCarpetBombSequence @0x18114f620), for all of them.
+            // Real va_MonkeyAce_paragon: three at one heading while the plane turns.)
+            let rot = st.dropped.first().map_or(rot, |d| d.1);
             let e = eject_at(e, rot);
             st.dropped.push(([at[0] + e[0], at[1] + e[1], e[2]], rot, now));
             st.planes += 1;
@@ -1888,7 +1925,7 @@ impl Game {
         self.emit_z = 2.0;
         self.emit(&origin, q, 0.0, &al.emission, &al.projectile, None, tiers, owner);
         (self.emit_by, self.emit_z) = saved;
-        self.arrive_from(start, q, q);
+        self.arrive_from(start, q, q, 2.0);
         if st.queue.is_empty() {
             st.in_queue = false;
         }
@@ -1896,8 +1933,8 @@ impl Game {
     }
 
     /// The projectiles from index `start` on begin at `from` and ArriveAtTarget at the segment point `to`
-    /// (both 2 up; ArriveAtTarget.SetTarget: timeToTake, else the distance over altSpeed).
-    fn arrive_from(&mut self, start: usize, from: [f32; 2], to: [f32; 2]) {
+    /// (`tz` up; ArriveAtTarget.SetTarget: timeToTake, else the distance over altSpeed).
+    fn arrive_from(&mut self, start: usize, from: [f32; 2], to: [f32; 2], tz: f32) {
         let now = self.sim_elapsed;
         // CreateProjectilesOnTrackOnExhaustFraction.Initialise, as each is made (as a weapon's shots).
         for p in start..self.projectiles.len() {
@@ -1911,14 +1948,14 @@ impl Game {
             pr.point_target = Some(to);
             let Some(ar) = pr.spec.arrive.as_ref() else { continue };
             let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-            let take = if ar.time > 0.0 { ar.time } else if ar.alt_speed > 0.0 { (dx * dx + dy * dy).sqrt() / ar.alt_speed } else { 0.0 };
+            let take = if ar.time > 0.0 { ar.time } else if ar.alt_speed > 0.0 { (dx * dx + dy * dy + (pr.z - tz) * (pr.z - tz)).sqrt() / ar.alt_speed } else { 0.0 };
             let expire = ar.expire;
             let mut k = (take * FPS).floor().dmax(1.0);
             while (k * (1.0f32 / 60.0)) / take < 1.0 {
                 k += 1.0;
             }
             pr.arrive_at = Some((now, from, to));
-            (pr.arrive_z0, pr.arrive_tz, pr.arrive_time) = (pr.z, 2.0, take);
+            (pr.arrive_z0, pr.arrive_tz, pr.arrive_time) = (pr.z, tz, take);
             pr.moving = k + 1.0;
             if expire {
                 pr.frames_left = k;
@@ -1936,18 +1973,35 @@ impl Game {
         if env_flag!("RRBTD6_NO_MINISPIKES") {
             return;
         }
-        let segs = self.segments_shuffled(at, range);
+        // (P-TRACKDRAWSFIRST: drawn already, in the hit that spent the pile.)
+        let segs = if ex.draws.is_empty() { self.segments_shuffled(at, range) } else {
+            let mut segs = self.segments_within(at, range);
+            let n = segs.len();
+            for (i, d) in ex.draws.iter().enumerate().take(n) {
+                segs.swap(i, (i + (d * (n - i) as f64) as usize).dmin(n - 1));
+            }
+            self.predrawn_age = ex.draws.iter().skip(n).copied().collect();
+            segs
+        };
         if segs.is_empty() {
+            self.predrawn_age.clear();
             return;
         }
+        // VERIFIED-DECOMP P-MINISPIKEZ: GetTarget (58.2 @0x180fd0200) is PathSegment.ToVector3, its point's height, and `pos` the pile's own
+        // Target's; BaseEmit (@0x180f2dd80, as P-ARRIVERAISED) starts each at the higher of the two, and SetTarget (@0x180fad7e0) times it
+        // over the 3D distance. Recording cov_bosses/cov_boss_bloonarius_elite_t5 rt 2799 (Ship Capture): from a pile at 21.8 to a point at
+        // 19.31 0.435 of the way in the first frame, to one at 24.26 (from 24.26) 0.496. RRBTD6_NO_MINISPIKEZ.
+        let flat = env_flag!("RRBTD6_NO_MINISPIKEZ");
+        let z0 = if flat { 2.0 } else { self.seg_point_height(at) };
         for i in 0..count as usize {
             let (k, s) = segs[i % segs.len()];
             let to = self.track_segs[k as usize][s];
+            let tz = if flat { 2.0 } else { self.seg_point_height(to) };
             let start = self.projectiles.len();
-            self.emit_z = 2.0;
+            self.emit_z = z0.dmax(tz);
             self.emit(origin, at, 0.0, &ex.emission, &ex.projectile, None, tiers, owner);
             self.emit_z = 0.0;
-            self.arrive_from(start, at, to);
+            self.arrive_from(start, at, to, tz);
             for pr in &mut self.projectiles[start..] {
                 pr.fresh = false;
                 pr.src_born = ex.src_born;
@@ -1955,6 +2009,7 @@ impl Game {
                 pr.hit.extend_from_slice(&ex.inherited);
             }
         }
+        self.predrawn_age.clear();
     }
 }
 
@@ -2379,5 +2434,37 @@ mod tests {
         assert!(suspended(&g));
         g.step();
         assert!(!suspended(&g) && g.towers[t].pab.rebirth.is_none());
+    }
+
+    /// Of a broken ZOMG's eight BFBs four lie as it did and four away from the map's middle in their first picture, all turning from 0 after it.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn rebirth_bfbs_first_heading() {
+        let Some((mut g, t, _)) = magus("Phoenix Rebirth", |a| a.rebirth.is_some()) else { return };
+        g.towers[t].magus_pool = 10_000.0; // (More than 9000: one ZOMG.)
+        assert!(g.ability_on_tower_plain(t, "Phoenix Rebirth"));
+        let mut zomg = 0.0;
+        for _ in 0..1500 {
+            if let Some(p) = g.projectiles.iter().find(|p| p.spec.pid == "ZombieZOMGProjectile") {
+                zomg = g.track_heading(p).unwrap();
+            }
+            g.step();
+            let new: Vec<_> = g.projectiles.iter().filter(|p| p.spec.pid == "ZombieBFBProjectile" && p.age == 0.0).collect();
+            if new.is_empty() {
+                continue;
+            }
+            assert_eq!(new.len(), 8);
+            let near = |a: f32, b: f32| ((a - b).sin().abs() < 0.03) && (a - b).cos() > 0.0;
+            let (mid, uids) = (new[0].pos[1].atan2(new[0].pos[0]), new.iter().map(|p| p.uid).collect::<Vec<_>>());
+            assert_eq!(new.iter().filter(|p| near(g.track_heading(p).unwrap(), zomg)).count(), 4, "as the ZOMG");
+            assert_eq!(new.iter().filter(|p| near(g.track_heading(p).unwrap(), mid)).count(), 4, "from the middle");
+            g.step();
+            let first: Vec<f32> = g.projectiles.iter().filter(|p| uids.contains(&p.uid)).map(|p| g.track_heading(p).unwrap()).collect();
+            // (0.15 of the way from 0 to the path's direction where each is: at a corner they differ. Near the end of the path some are gone already.)
+            let turned = |h: f32| (h + std::f32::consts::FRAC_PI_2 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            assert!(first.iter().all(|h| turned(*h).abs() <= 27.1_f32.to_radians()), "turning from 0: {first:?}");
+            return;
+        }
+        panic!("no BFBs");
     }
 }

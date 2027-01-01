@@ -19,6 +19,7 @@ mod transaction;
 #[path = "../../coop/src/redact.rs"]
 mod redact;
 mod compatibility;
+mod healthy;
 mod crash_notice;
 mod crash_report;
 mod crash_session;
@@ -35,11 +36,11 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const REPO: &str = "blinkywink/rrbtd6";
+const REPO: &str = "blinkywink/RustTD6";
 const PYTHON_VERSION: &str = "3.13.1";
 const APP_VERSION: &str = include_str!("../../VERSION");
 const USER_AGENT: &str = "rrbtd6-launcher";
-const DISCORD: &str = "https://discord.gg/GBah4crmpC";
+const DISCORD: &str = "https://discord.gg/5QGNUVRWfX";
 
 /// This system's file names: the game and the launcher in the install folder, and their names
 /// among a release's files (version.json lists each file's SHA-256 under that name).
@@ -233,6 +234,13 @@ fn app() {
         }
         return;
     }
+    // --check-files: the files' check while the game runs (check_behind).
+    if args.iter().any(|a| a == "--check-files") {
+        if let Ok(install) = std::env::current_dir() {
+            check_behind(&install);
+        }
+        return;
+    }
     match uninstall::mode(&args) {
         uninstall::Mode::Play => {}
         uninstall::Mode::Uninstall { quiet } => std::process::exit(uninstall::uninstall(&dir, quiet)),
@@ -267,6 +275,32 @@ fn app() {
     // Listed in Windows' installed apps first; size is measured after setup/updates finish so
     // transient staging folders aren't counted.
     let _ = uninstall::register_entry(&dir);
+    if repair_asked() {
+        let mut result = repair_program(&dir);
+        // The last way, whatever the check said: all of them made again.
+        if let Ok(text) = &result && !unattended() {
+            say!("{text}");
+            ui::open();
+            let body = format!("{text}\n\nStill seeing problems? RustTD6 can prepare all game files again from your BTD6. It takes as long as the first setup (about 25 minutes on a fast PC). Your saves, settings and mods stay.");
+            if ui::ask("RustTD6", &body, &["Rebuild all files", "Close"]) != 0 {
+                std::process::exit(0);
+            }
+            result = rebuild_program(&dir);
+        }
+        let (heading, text, code) = match result {
+            Ok(text) => ("RustTD6", text, 0),
+            Err(e) => ("RustTD6 couldn't be repaired", e.to_string(), 1),
+        };
+        say!("{text}");
+        stop_children();
+        if unattended() {
+            println!("{text}");
+        } else {
+            ui::open();
+            ui::ask(heading, &text, &["Close"]);
+        }
+        std::process::exit(code);
+    }
     let mut attempt = 0u32;
     loop {
         let outcome = run(&dir);
@@ -520,7 +554,7 @@ impl Problem {
                 body: "Another RustTD6 window is already setting up. Let that one finish, or close it and press Try again." };
         }
         Problem { heading: "Setup couldn't finish", retry: true, pick_folder: false,
-            body: "Something went wrong while setting up RustTD6. Press Try again. It carries on from where it stopped. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC) and attach setup.log." }
+            body: "Something went wrong while setting up RustTD6. Press Try again. It carries on from where it stopped. If it keeps happening, ask for help on Discord (discord.gg/5QGNUVRWfX) and attach setup.log." }
     }
 }
 
@@ -731,6 +765,9 @@ fn ensure_hosted_data(dir: &Path) {
 
 fn run(dir: &Path) -> Result<bool> {
     let _install_lock = transaction::lock(dir)?;
+    if transaction::pending(dir) {
+        note_check(dir, "an update was cut short");
+    }
     if let Err(e) = transaction::recover(dir) {
         // Leftovers of a finished update that something still holds don't stop the game.
         if transaction::pending(dir) {
@@ -742,6 +779,7 @@ fn run(dir: &Path) -> Result<bool> {
     let refresh_assets=std::env::args().any(|a|a=="--refresh-assets");
     let first_run = !setup_complete(dir);
     let mut installed_or_updated = first_run;
+    let mut check_later = false;
     if first_run {
         ui::open();
         ui::stage("Looking for Bloons TD 6");
@@ -769,7 +807,10 @@ fn run(dir: &Path) -> Result<bool> {
         } break; }
     }
     // A working install is playable offline and while a new asset revision is deferred.
-    if !setup_complete(dir) {
+    if !setup_complete(dir) && !first_run && dir.join("local_extracted/.extract_list_key").is_file() {
+        // (Setup had finished every step here: what's missing is damage, not a first setup.)
+        run_setup_again(dir, ui::REPAIR_DAMAGED)?;
+    } else if !setup_complete(dir) {
         ui::open();
         let game = resolve_btd6(dir)?;
         let python = ensure_python(dir)?;
@@ -777,10 +818,12 @@ fn run(dir: &Path) -> Result<bool> {
         drop_depot_download(&game);
     } else {
         ensure_current_shaders(dir);
+        check_later = keep_healthy(dir);
     }
     if online {
         ensure_hosted_data(dir);
     }
+    place_repair_program(dir);
 
     // The first setup ends on a "ready" screen: where to put shortcuts, then Play.
     let fresh: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
@@ -819,6 +862,9 @@ fn run(dir: &Path) -> Result<bool> {
         sync_macos_app_bundles(dir, false);
         let me = std::env::current_exe().ok();
         if let Some(bundled) = macos_game_binary(me.as_deref()) {
+            if check_later {
+                start_check_behind(dir);
+            }
             let mut cmd = Command::new(&bundled);
             cmd.arg("--from-launcher").args(link.iter()).current_dir(dir).stdin(Stdio::null());
             game_output(&mut cmd, dir);
@@ -833,8 +879,11 @@ fn run(dir: &Path) -> Result<bool> {
         make_executable(&game_file);
     }
     // A crash gets the report dialog: the game runs under a supervisor (crash_session.rs).
-    if crash_session::launch_supervised(dir, link.as_deref()) {
+    if crash_session::launch_supervised(dir, link.as_deref(), check_later) {
         return Ok(installed_or_updated);
+    }
+    if check_later {
+        start_check_behind(dir);
     }
     let mut game_process=Command::new(dir.join(GAME));
     game_process.arg("--from-launcher").args(link).current_dir(dir).stdin(Stdio::null());
@@ -847,9 +896,403 @@ fn run(dir: &Path) -> Result<bool> {
 /// (crash_notice.rs); without a log folder, nowhere.
 fn game_output(cmd: &mut Command, dir: &Path) {
     let log = crash_notice::game_log(dir);
+    let _ = fs::write(crash_notice::dir(dir).join(STARTING), "");
     let out = log.as_ref().and_then(|f| f.try_clone().ok());
     cmd.stdout(out.map_or_else(Stdio::null, Stdio::from)).stderr(log.map_or_else(Stdio::null, Stdio::from))
         .env("RRBTD6_LOG_DIR", crash_notice::dir(dir));
+}
+
+/// The install's data checked against setup's record and the release list (healthy.rs).
+fn health(dir: &Path, full: bool) -> Option<healthy::State> {
+    healthy::check(&dir.join("local_extracted"), &dir.join("tools/install_list.json.gz"), full)
+}
+
+/// The contents of the files (healthy.rs): `all` of them, or those changed since setup. True when a
+/// start has too much to read.
+fn contents(dir: &Path, state: &mut healthy::State, all: bool) -> bool {
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+    healthy::contents(&dir.join("local_extracted"), state, all, if all { u64::MAX } else { healthy::AT_START }, threads)
+}
+
+/// The files' check behind the game, in a quiet process of its own (from the supervisor, whose copy of
+/// this program leaves the installed one replaceable).
+pub fn start_check_behind(dir: &Path) {
+    let Ok(me) = std::env::current_exe() else { return };
+    let mut cmd = Command::new(me);
+    cmd.arg("--check-files").current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_0008 | 0x0000_0040); // no console, detached, idle priority
+    }
+    let _ = cmd.spawn();
+}
+
+/// `--check-files`: waits until the game shows its menu, then reads the files at the lowest priority.
+/// What it finds is only noted; the next start looks again and repairs (keep_healthy). Extra files are
+/// left for that check too: nothing is removed under a running game.
+fn check_behind(dir: &Path) {
+    let starting = crash_notice::dir(dir).join(STARTING);
+    std::thread::sleep(Duration::from_secs(5)); // (The game's process first.)
+    for _ in 0..600 {
+        if !starting.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if starting.exists() {
+        return; // (It never got there: the next start checks first.)
+    }
+    std::thread::sleep(Duration::from_secs(10)); // (The menu's own loading.)
+    system::background();
+    look_behind(dir);
+}
+
+fn look_behind(dir: &Path) {
+    let data = dir.join("local_extracted");
+    let Some(mut state) = healthy::check(&data, Path::new(""), false) else { return };
+    healthy::contents(&data, &mut state, false, u64::MAX, 1);
+    // (A file two repairs couldn't make isn't worth a wait at every start.)
+    if state.damaged.first().is_some_and(|name| repair_failures(dir, name) < 2) {
+        note_check(dir, "the check behind the game found missing or damaged files");
+    }
+}
+
+/// Removes the files no fresh install has, naming each in the log.
+fn remove_extras(dir: &Path, state: &healthy::State) -> usize {
+    let gone = healthy::remove_extras(&dir.join("local_extracted"), state);
+    for name in &gone {
+        say!("Removed a file no longer used: {name}");
+    }
+    if state.too_many > 0 {
+        say!("NOTE: {} files no fresh install has: too many to remove.", state.too_many);
+    }
+    gone.len()
+}
+
+/// Runs setup over a finished install: it redoes only the steps whose files are missing or damaged.
+/// The window says why (`reason`) as long as it runs.
+fn run_setup_again(dir: &Path, reason: &'static str) -> Result<()> {
+    ui::repairing(reason);
+    ui::open();
+    let run = || -> Result<()> {
+        let game = resolve_btd6(dir)?;
+        let python = ensure_python(dir)?;
+        extract(dir, &python, &game, compatibility::SUPPORTED_BTD6.trim())?;
+        drop_depot_download(&game);
+        Ok(())
+    };
+    let done = run();
+    ui::repairing("");
+    done
+}
+
+/// In the install folder: why the next start looks at the files before the game opens.
+const CHECK_NOTE: &str = ".check_files";
+/// In logs/: written when the game starts, removed by the game when its menu shows (renderer's
+/// crash_report::menu_reached). Still there at the next start: it never got that far.
+pub const STARTING: &str = "starting";
+/// Without one of these the game can't show anything (renderer: load_game_data, Hud::load, MainMenuUI).
+const NEEDED: [&str; 7] = ["game/game.json", "ui/prefabs/MainMenuUI.json", "ui/prefabs/MainHudLeftAlign.json", "ui/prefabs/MainHudRightAlign.json",
+    "ui/prefabs/RightPanel.json", "ui/prefabs/TowerSelectionMenu.json", "ui/prefabs/TowerPurchaseButton.json"];
+
+pub fn note_check(dir: &Path, why: &str) {
+    let _ = fs::write(dir.join(CHECK_NOTE), why);
+}
+
+/// Why the files must be checked before the game opens. None on an ordinary start: the game opens at
+/// once and the check runs behind it.
+fn check_first(dir: &Path) -> Option<String> {
+    if let Ok(why) = fs::read_to_string(dir.join(CHECK_NOTE)) {
+        return Some(if why.is_empty() { "noted earlier".into() } else { why });
+    }
+    if crash_notice::dir(dir).join(STARTING).exists() {
+        return Some("the last start didn't reach the menu".into());
+    }
+    if crash_notice::unseen(dir).is_some() {
+        return Some("the last run crashed".into());
+    }
+    let there = |name: &str| fs::metadata(dir.join("local_extracted").join(name)).is_ok_and(|m| m.len() > 0);
+    NEEDED.iter().find(|n| !there(n)).map(|n| format!("{n} is missing"))
+}
+
+/// How often repairing `name` failed.
+fn repair_failures(dir: &Path, name: &str) -> usize {
+    fs::read_to_string(dir.join(".repair_failures")).ok()
+        .and_then(|t| t.split_once(' ').filter(|(_, n)| *n == name).and_then(|(c, _)| c.parse().ok()))
+        .unwrap_or(0)
+}
+
+/// Every start: with a reason (check_first) the files are checked before the game opens, those no
+/// fresh install has go quietly and a missing or damaged one is prepared again. A file that two repairs
+/// couldn't make is left, and said once, so no start goes round for ever. True when the files are still
+/// to be checked behind the game (check_behind).
+fn keep_healthy(dir: &Path) -> bool {
+    if uninstall::is_dev_folder(dir) || game_running(dir) {
+        return false;
+    }
+    let Some(why) = check_first(dir) else { return true };
+    say!("Checking the game files first: {why}.");
+    let started = Instant::now();
+    let Some(mut state) = health(dir, false) else {
+        let _ = fs::remove_file(dir.join(CHECK_NOTE)); // (An install without a record: nothing to compare.)
+        return false;
+    };
+    let later = contents(dir, &mut state, false);
+    remove_extras(dir, &state);
+    say!("Checked the game files in {:.2} s.", started.elapsed().as_secs_f64());
+    let failures = dir.join(".repair_failures");
+    let Some(name) = state.damaged.first() else {
+        let _ = fs::remove_file(failures);
+        let _ = fs::remove_file(dir.join(CHECK_NOTE));
+        return later;
+    };
+    let before = repair_failures(dir, name);
+    if before >= 2 {
+        let _ = fs::remove_file(dir.join(CHECK_NOTE));
+        say!("{name} is still missing or damaged; not trying again (Repair RustTD6 does).");
+        return later;
+    }
+    say!("A game file is missing or damaged ({name}): preparing it again.");
+    let done = run_setup_again(dir, ui::REPAIR_DAMAGED);
+    let left = health(dir, false).map(|mut s| { contents(dir, &mut s, false); s.damaged }).unwrap_or_default();
+    if done.is_ok() && left.is_empty() {
+        let _ = fs::remove_file(failures);
+        return false; // (setup noted every file's contents)
+    }
+    let why = done.err().map_or_else(|| format!("{name} couldn't be made."), |e| e.to_string());
+    say!("Couldn't repair it: {why}");
+    note_check(dir, "a repair didn't work");
+    let _ = fs::write(&failures, format!("{} {name}", before + 1));
+    if before == 1 && !unattended() {
+        ui::ask("RustTD6 couldn't repair a file", &format!("{why}\n\nThe game starts as it is. Run \"Repair RustTD6\" in {} after fixing that.", dir.display()), &["OK"]);
+    }
+    later
+}
+
+/// Started as the repair program (by its own name, or with --repair).
+fn repair_asked() -> bool {
+    std::env::args().any(|a| a == "--repair") || std::env::current_exe().ok().and_then(|e| e.file_stem().map(|s| s.to_string_lossy().to_lowercase())).is_some_and(|n| n.starts_with("repair"))
+}
+
+/// The whole check from scratch, on demand: repairs, says what it did, and doesn't start the game.
+fn repair_program(dir: &Path) -> Result<String> {
+    let _install_lock = transaction::lock(dir)?;
+    transaction::recover(dir)?;
+    if uninstall::is_dev_folder(dir) {
+        return Err("This is a development folder, not an installed game.".into());
+    }
+    if game_running(dir) {
+        return Err("Close RustTD6 first, then run Repair RustTD6 again.".into());
+    }
+    if !unattended() && !cfg!(test) {
+        ui::open();
+        ui::stage("Checking the game files");
+    }
+    let mut state = health(dir, true);
+    if let Some(s) = &mut state {
+        contents(dir, s, true);
+    }
+    let mut removed = state.as_ref().map_or(0, |s| remove_extras(dir, s));
+    let damaged = state.as_ref().map_or(0, |s| s.damaged.len());
+    // (Without setup's checksums nothing is known of the contents: setup runs, and writes them.)
+    let data = dir.join("local_extracted");
+    let whole = state.is_some() && damaged == 0 && setup_complete(dir) && healthy::has_sums(&data);
+    // (Those checksums are this computer's own: a file made wrong in the first place has the right one. So setup compares
+    // the contents with the release's.)
+    let compare = dir.join(CONTENT_LIST).is_file();
+    if compare {
+        let _ = fs::remove_file(data.join(COMPARED));
+        fs::write(data.join(COMPARE), "")?;
+    }
+    if whole && !compare {
+        let _ = fs::remove_file(dir.join(".repair_failures"));
+        return Ok(if removed == 0 { "All files are fine.".into() } else { format!("Removed {} no longer used. Everything else is fine.", files(removed)) });
+    }
+    if let Err(e) = run_setup_again(dir, if damaged > 0 { ui::REPAIR_DAMAGED } else if whole { ui::REPAIR_COMPARE } else { ui::REPAIR_CHECK }) {
+        let _ = fs::remove_file(data.join(COMPARE));
+        return Err(if whole && setup_complete(dir) { format!("The files are as setup left them, but they couldn't be compared with your BTD6: {e}").into() } else { e });
+    }
+    let mut after = health(dir, false).ok_or("Setup finished without its list of files. Run Repair RustTD6 again.")?;
+    contents(dir, &mut after, false);
+    removed += remove_extras(dir, &after);
+    if let Some(name) = after.damaged.first() {
+        return Err(format!("{name} couldn't be made. Make room on the disk, pause the virus scanner, and try again. If that doesn't help, install RustTD6 again, or ask for help on Discord ({DISCORD}) with setup.log.").into());
+    }
+    let _ = fs::remove_file(dir.join(".repair_failures"));
+    let (remade, note) = compared(&data);
+    let done = match (damaged + remade, removed) {
+        (0, 0) if whole && note.is_empty() => "All files are fine.".into(),
+        (0, 0) if whole => "No file is missing or damaged.".into(),
+        (0, 0) => "The game files were checked and prepared.".into(),
+        (0, m) => format!("Removed {} no longer used. Everything else is fine.", files(m)),
+        (n, 0) => format!("Repaired {}.", files(n)),
+        (n, m) => format!("Repaired {} and removed {} no longer used.", files(n), files(m)),
+    };
+    Ok(if note.is_empty() { done } else { format!("{done} {note}") })
+}
+
+/// The release's fingerprints of the files' contents, and tools/extract_all.py COMPARE and COMPARED, in local_extracted:
+/// the launcher asks for the comparison, setup says what came of it.
+const CONTENT_LIST: &str = "tools/content_list.json.gz";
+const COMPARE: &str = ".extract_compare";
+const COMPARED: &str = ".extract_compared";
+
+/// How many files the comparison made again, and its line for the player ("" when all is as expected).
+fn compared(data: &Path) -> (usize, String) {
+    let result: serde_json::Value = fs::read(data.join(COMPARED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    (result["remade"].as_u64().unwrap_or(0) as usize, result["note"].as_str().unwrap_or("").to_owned())
+}
+
+/// tools/extract_all.py REBUILD, in local_extracted: setup removes everything it made, and starts from nothing.
+const REBUILD: &str = ".extract_rebuild";
+
+/// Every file made again, because the player asked for it.
+fn rebuild_program(dir: &Path) -> Result<String> {
+    let _install_lock = transaction::lock(dir)?;
+    if uninstall::is_dev_folder(dir) || game_running(dir) {
+        return Err("Close RustTD6 first, then run Repair RustTD6 again.".into());
+    }
+    let note = dir.join("local_extracted").join(REBUILD);
+    fs::write(&note, "")?;
+    if let Err(e) = run_setup_again(dir, ui::REPAIR_ALL) {
+        // (Nothing removed yet: the game is as it was, and a later setup doesn't start over by itself.)
+        if setup_complete(dir) { let _ = fs::remove_file(&note); }
+        return Err(e);
+    }
+    let _ = fs::remove_file(dir.join(".repair_failures"));
+    Ok("All game files were prepared again.".into())
+}
+
+fn files(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
+}
+
+#[cfg(test)]
+#[test]
+fn the_start_check_and_the_repair_program_tidy_an_install() {
+    let (data, list) = healthy::tests::install("start", "b1");
+    let dir = data.parent().unwrap().to_path_buf();
+    fs::create_dir_all(dir.join("tools")).unwrap();
+    fs::copy(&list, dir.join("tools/install_list.json.gz")).unwrap();
+    fs::create_dir_all(data.join("game")).unwrap();
+    // (A finished setup: these two are in the walk too, so the record and list get them.)
+    fs::write(data.join("assets_version.json"), b"{}").unwrap();
+    fs::write(data.join("game/game_mk.json"), b"{}").unwrap();
+    fs::write(data.join("game/game.json"), b"{}").unwrap();
+    let text = fs::read_to_string(data.join(".extract_files.json")).unwrap();
+    let mut record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for name in NEEDED {
+        fs::create_dir_all(data.join(name).parent().unwrap()).unwrap();
+        fs::write(data.join(name), b"{}").unwrap();
+        record[name] = serde_json::json!(["game_data", 2]);
+    }
+    fs::write(data.join(".extract_files.json"), record.to_string()).unwrap();
+    healthy::tests::sum(&data);
+    let stale = data.join("models/old/stale.bin");
+    let put = || {
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, b"x").unwrap();
+    };
+    put();
+    // An ordinary start opens the game at once and changes nothing.
+    assert!(keep_healthy(&dir) && stale.exists());
+    // With a reason it looks first; the reason is then gone.
+    note_check(&dir, "test");
+    assert!(!keep_healthy(&dir) && check_first(&dir).is_none());
+    assert!(!stale.exists() && data.join("game/game_mk.json").exists() && !dir.join(".repair_failures").exists());
+    assert_eq!(repair_program(&dir).unwrap(), "All files are fine.");
+    put();
+    assert_eq!(repair_program(&dir).unwrap(), "Removed 1 file no longer used. Everything else is fine.");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(test)]
+#[test]
+fn the_launcher_and_setup_mean_the_same_notes() {
+    let setup = include_str!("../../tools/extract_all.py");
+    for (name, value) in [("REBUILD", REBUILD), ("COMPARE", COMPARE), ("COMPARED", COMPARED)] {
+        assert!(setup.contains(&format!("\n{name} = \"{value}\"")), "{name}");
+    }
+    let dir = std::env::temp_dir().join(format!("rrbtd6-compared-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(compared(&dir), (0, String::new()));
+    fs::write(dir.join(COMPARED), r#"{"remade": 3, "differ": 1, "note": "1 file differs."}"#).unwrap();
+    assert_eq!(compared(&dir), (3, "1 file differs.".into()));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(test)]
+#[test]
+fn a_start_checks_first_only_with_a_reason_and_the_check_behind_the_game_leaves_one() {
+    let (data, _) = healthy::tests::install("behind", "b1");
+    let dir = data.parent().unwrap().to_path_buf();
+    for name in NEEDED {
+        fs::create_dir_all(data.join(name).parent().unwrap()).unwrap();
+        fs::write(data.join(name), b"{}").unwrap();
+    }
+    healthy::tests::sum(&data);
+    look_behind(&dir);
+    assert_eq!(check_first(&dir), None);
+    // Missing, cut short, changed at the same size: each is found behind the game.
+    let file = data.join("models/m3/mesh.bin");
+    let whole = fs::read(&file).unwrap();
+    for bad in [None, Some(&b"1"[..]), Some(&b"1234X"[..])] {
+        fs::remove_file(&file).unwrap();
+        if let Some(bad) = bad {
+            fs::write(&file, bad).unwrap();
+            fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(5000)).unwrap();
+        }
+        look_behind(&dir);
+        assert!(check_first(&dir).is_some(), "{bad:?}");
+        fs::remove_file(dir.join(CHECK_NOTE)).unwrap();
+        fs::write(&file, &whole).unwrap();
+        look_behind(&dir);
+        assert_eq!(check_first(&dir), None);
+    }
+    // A file two repairs couldn't make: no wait at every start.
+    fs::remove_file(&file).unwrap();
+    fs::write(dir.join(".repair_failures"), "2 models/m3/mesh.bin").unwrap();
+    look_behind(&dir);
+    assert_eq!(check_first(&dir), None);
+    // A start that never reached the menu, a crash nobody saw yet, a file the game can't do without.
+    fs::create_dir_all(dir.join("logs")).unwrap();
+    fs::write(dir.join("logs").join(STARTING), "").unwrap();
+    assert!(check_first(&dir).unwrap().contains("menu"));
+    fs::remove_file(dir.join("logs").join(STARTING)).unwrap();
+    fs::write(dir.join("logs/crash-5.txt"), "x").unwrap();
+    assert!(check_first(&dir).unwrap().contains("crashed"));
+    fs::remove_file(dir.join("logs/crash-5.txt")).unwrap();
+    fs::write(data.join(NEEDED[1]), b"").unwrap();
+    assert!(check_first(&dir).unwrap().contains(NEEDED[1]));
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// The repair program beside the launcher: a copy of it under its own name (Windows), else a
+/// script that starts it with --repair.
+fn place_repair_program(dir: &Path) {
+    if uninstall::is_dev_folder(dir) || !dir.join(LAUNCHER).is_file() {
+        return;
+    }
+    if cfg!(windows) {
+        let (from, to) = (dir.join(LAUNCHER), dir.join(uninstall::REPAIR));
+        let stamp = |p: &Path| fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
+        if stamp(&from) != stamp(&to) {
+            if let Err(e) = fs::copy(&from, &to) {
+                say!("Couldn't place the repair program: {e}");
+            }
+        }
+    } else {
+        let to = dir.join(uninstall::REPAIR);
+        let script = format!("#!/bin/sh\nexec \"$(dirname \"$0\")/{LAUNCHER}\" --repair\n");
+        if fs::read_to_string(&to).ok().as_deref() != Some(script.as_str()) && fs::write(&to, script).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&to, fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
 }
 
 /// Whether extraction finished: assets_version.json is the last thing it writes. game.json alone
@@ -1372,7 +1815,7 @@ fn desktop_folder(home: &Path, user_dirs: Option<&str>) -> Option<PathBuf> {
     let named = user_dirs.and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR=")))
         .map(|v| v.trim().trim_matches('"').trim_end_matches('/'));
     let folder = match named {
-        Some(v) if v == "$HOME" => return None,
+        Some("$HOME") => return None,
         Some(v) => match v.strip_prefix("$HOME/") { Some(under) => home.join(under), None => PathBuf::from(v) },
         None => home.join("Desktop"),
     };
@@ -1534,6 +1977,8 @@ fn check_archive(name: &str, path: &Path) -> Result<()> {
 /// files already finished and the bytes of all of them, so the bar runs once across the step
 /// instead of once per file. None: each download fills the bar by itself.
 static DOWNLOAD_GROUP: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+/// Finished downloads (name, seconds, bytes), for setup's timing log (.extract_profile.jsonl).
+static DOWNLOADS: Mutex<Vec<(String, f64, u64)>> = Mutex::new(Vec::new());
 
 /// Ends the group when the step ends, however it ends.
 struct DownloadGroup;
@@ -1574,7 +2019,7 @@ fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> 
     let part = to.with_extension("part");
     // A leftover from an earlier run may be another release's file: only this call's tries resume.
     let _ = fs::remove_file(&part);
-    let mut last = None;
+    let (mut last, began) = (None, Instant::now());
     for attempt in 0..3u32 {
         if attempt > 0 {
             std::thread::sleep(pause * attempt);
@@ -1582,9 +2027,11 @@ fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> 
         }
         match download_part(agent, url, &part).and_then(|()| Ok(fs::rename(&part, to)?)) {
             Ok(()) => {
+                let size = fs::metadata(to).map(|m| m.len()).unwrap_or(0);
+                DOWNLOADS.lock().unwrap().push((url.rsplit('/').next().unwrap_or(url).to_string(), began.elapsed().as_secs_f64(), size));
                 // This file's bytes are done: the next file of the group starts after them.
                 if let Some((finished, total)) = DOWNLOAD_GROUP.lock().unwrap().as_mut() {
-                    *finished = (*finished + fs::metadata(to).map(|m| m.len()).unwrap_or(0)).min(*total);
+                    *finished = (*finished + size).min(*total);
                 }
                 return Ok(());
             }
@@ -1841,8 +2288,8 @@ fn seed_assets(installed:&Path,payload:&Path)->Result<()>{
     }
     // (The catalogs too: game_data reads them whenever its step version rises; without them it wrote null
     // effect names and the game crashed on start, 0.742.)
-    for name in ["all_container_paths.json","cab_index.json","asset_references_paths.json","game_version.json",".extract_state.json",
-                 "catalog_guids.json","catalog_audio.json","catalog_prefabs.json","catalog_sprites.json","catalog_sprite_paths.json"]{
+    for name in ["all_container_paths.json","cab_index.json","asset_references_paths.json","game_version.json",".extract_state.json",".extract_profile.jsonl",
+                 "catalog_guids.json","catalog_paths.json","catalog_audio.json","catalog_prefabs.json","catalog_sprites.json","catalog_sprite_paths.json"]{
         if old.join(name).is_file(){fs::copy(old.join(name),new.join(name))?;}
     }
     preserve_user_tree(&installed.join("research/dumps"),&payload.join("research/dumps"))?;
@@ -2068,6 +2515,14 @@ fn check_space(dir: &Path, need: u64) -> Result<()> {
 
 /// tools/extract_all.py skips finished steps and invalidates them by game fingerprint/output version.
 fn extract(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()> {
+    // (Cut short, the next start looks at the files first.)
+    note_check(dir, "setup didn't finish");
+    extract_files(dir, python, game, supported)?;
+    let _ = fs::remove_file(dir.join(CHECK_NOTE));
+    Ok(())
+}
+
+fn extract_files(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()> {
     btd6_version_gate(game, supported)?;
     check_space(dir, space_needed(dir))?;
     let _awake = system::keep_awake();
@@ -2076,7 +2531,11 @@ fn extract(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()
     // -X utf8: text as UTF-8 whatever the Windows code page (-I ignores PYTHONUTF8).
     // RRBTD6_LAUNCHER_ASKS: this launcher itself asks to close the game, checks the space and says what failed
     // (tools/old_launcher.py does it for the ones up to 0.876).
+    let downloads = serde_json::to_string(&std::mem::take(&mut *DOWNLOADS.lock().unwrap()))?;
     check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py")).env("RRBTD6_LAUNCHER_ASKS", "1")
+        .env("RRBTD6_DOWNLOADS", downloads)
+        // A part of a newer BTD6 setup can't read is then left out instead of stopping it (go_on_without).
+        .envs(compatibility::installed_btd6(game).filter(|v| compatibility::compare_btd6(v, supported).is_gt()).map(|v| ("RRBTD6_NEWER_BTD6", v)))
         .arg("--game").arg(game).arg("--root").arg(dir).current_dir(dir))
 }
 
@@ -2283,7 +2742,7 @@ mod update_tests{
         for error in [
             "\"python\" stopped (exit status: 1): OSError: [Errno 28] No space left on device",
             "\"python.exe\" stopped (exit code: 1): OSError: [WinError 112] There is not enough space on the disk",
-            "https://github.com/blinkywink/rrbtd6/releases/download/v1/rrbtd6-tools.zip: No space left on device",
+            "https://github.com/blinkywink/RustTD6/releases/download/v1/rrbtd6-tools.zip: No space left on device",
             "Disk quota exceeded",
         ]{
             let p=Problem::of(error);
@@ -2488,6 +2947,33 @@ mod update_tests{
         download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap();
         let requests=server.join().unwrap();
         assert!(!requests[0].contains("range:"),"a leftover .part was continued: {}",requests[0]);
+        assert_eq!(fs::read(&to).unwrap(),b"0123456789");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// GitHub answers a renamed repository's old address, and every release file, with a redirect.
+    #[test]
+    fn a_redirect_is_followed_for_the_release_and_for_a_download_that_is_continued(){
+        let moved=|code:&str,to:&str|format!("HTTP/1.1 {code}\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes();
+        let agent=ureq::agent();
+        let body=r#"{"tag_name":"v0.877"}"#;
+        let (url,server)=serve(vec![
+            moved("301 Moved Permanently","/repositories/1/releases/latest"),
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_bytes(),
+        ]);
+        assert_eq!(read_json(agent.get(&url).call().unwrap()).unwrap()["tag_name"],"v0.877");
+        assert!(server.join().unwrap()[1].starts_with("get /repositories/1/releases/latest "));
+        // The file is on another server; cut off, it is asked for again at the first address and continued.
+        let dir=download_dir("redirect");
+        let to=dir.join("tools.zip");
+        let (storage,stored)=serve(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123".to_vec(),
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\n456789".to_vec(),
+        ]);
+        let (url,github)=serve(vec![moved("302 Found",&storage),moved("302 Found",&storage)]);
+        download_with(&agent,&url,&to,Duration::from_millis(1)).unwrap();
+        assert_eq!(github.join().unwrap().len(),2);
+        assert!(stored.join().unwrap()[1].contains("range: bytes=4-"));
         assert_eq!(fs::read(&to).unwrap(),b"0123456789");
         fs::remove_dir_all(dir).unwrap();
     }
@@ -2951,3 +3437,4 @@ mod update_tests{
         assert_eq!(content_range_start(None),None);
     }
 }
+

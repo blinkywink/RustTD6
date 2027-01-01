@@ -10,6 +10,7 @@ Also local_extracted/display_plans/Powers.json: the displays of the projectiles 
 Proprietary data: local use only.
 """
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path("local_extracted")
@@ -67,8 +68,7 @@ def rules(objs, values, prefabs, audio, seen=None):
         if isinstance(tower, dict) and "f" in tower:
             base = tower["f"].get("baseId")
             model = prefabs.get(tower["f"].get("display"), "").removesuffix(".prefab")
-            placed = {"base": base, "model": model,
-                      "exported": any((ROOT / "models" / kind / model / "meta.json").exists() for kind in ("subtowers", "air", "."))}
+            placed = {"base": base, "model": model}
         # The id the profile and Powers screen use (export_frontend_data.py): a Pro Power's powerId.
         name = f.get("powerId") if power["type"] == "PowerProModel" else (f.get("name") or f.get("_name"))
         powers[name] = {"cost": f.get("cost", 0), "quantity": f.get("quantity", 1),
@@ -97,7 +97,10 @@ def main():
     by_name = {}
     for k in containers:
         if k.endswith(".prefab"):
-            by_name.setdefault(k.rsplit("/", 1)[1].removesuffix(".prefab"), k)
+            by_name.setdefault(k.rsplit("/", 1)[1].removesuffix(".prefab"), []).append(k)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from catalog_bin import AssetPaths
+    exact = AssetPaths(ROOT)
     wanted = set()  # display GUIDs the Powers' projectiles use
     for power in items(game["f"].get("powers")):
         for b in items(power["f"].get("behaviors")):
@@ -115,7 +118,7 @@ def main():
             for guid in guids:
                 name = prefabs.get(guid or "", "").removesuffix(".prefab")
                 if name and name in by_name:
-                    plan[guid] = {"name": name, "prefab": by_name[name], "mapping": "power"}
+                    plan[guid] = {"name": name, "prefab": exact.only(guid, by_name[name])[0], "mapping": "power"}
     # An empty plan from incomplete inputs (catalogs, container paths) would be kept by the
     # checkpoint and leave Cash Drop's crate and the track items unexported: fail instead.
     if wanted and not plan:
@@ -125,8 +128,7 @@ def main():
     __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
     (ROOT / "display_plans/Powers.json").write_text(json.dumps(prefer("Powers", {"towers": {}, "projectiles": plan}), indent=1), encoding="utf-8")
     towers = [p for p in powers.values() if p["tower"]]
-    print(len(powers), "powers;", len(towers), "place a tower,", sum(not t["tower"]["exported"] for t in towers),
-          "of those without a model;", OUT.stat().st_size >> 10, "KB;", len(plan), "projectile displays planned", flush=True)
+    print(len(powers), "powers;", len(towers), "place a tower;", OUT.stat().st_size >> 10, "KB;", len(plan), "projectile displays planned", flush=True)
 
 
 if __name__ == "__main__":

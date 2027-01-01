@@ -21,6 +21,8 @@ def _ours():
             pack = data_pack.ensure_pack(ROOT)
             if pack is not None:
                 _cache["plans"] = {Path(k).stem: json.loads(v) for k, v in data_pack.members(pack, "display_plans/").items()}
+            elif data_pack.expected():
+                (ROOT / data_pack.NO_PLANS).write_text("")  # (its download failed: data_pack.fetch looks when it comes)
         except Exception as e:
             print(f"hosted plans: not used ({e})")
     return _cache["plans"]
@@ -33,6 +35,23 @@ def _index():
         except (OSError, ValueError):
             _cache["index"] = {}
     return _cache["index"]
+
+
+def late(root, plans):
+    """Whether `plans` (a pack that came after the models were made, {name: plan}) would have given this
+    install other ones."""
+    global ROOT
+    ROOT = Path(root)
+    _cache.clear()
+    _cache["plans"] = plans
+    for name in plans:
+        try:
+            text = (ROOT / "display_plans" / f"{name}.json").read_text(encoding="utf-8")
+            if prefer(name, json.loads(text)) != json.loads(text):
+                return True
+        except (OSError, ValueError):
+            continue  # (No such plan here: nothing was made from it.)
+    return False
 
 
 def prefer(name, plan):

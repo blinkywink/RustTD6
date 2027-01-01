@@ -109,6 +109,10 @@ struct Display {
     exact: HashMap<String, String>,
     /// English templates with `{n}` (literal pieces, placeholder numbers) -> the active template.
     templates: Vec<(Vec<String>, Vec<usize>, String)>,
+    /// Our own texts (lang_ours) the same way, before Arabic shaping: English -> the active language's.
+    ours: HashMap<&'static str, &'static str>,
+    ours_templates: Vec<(Vec<String>, Vec<usize>, String)>,
+    rtl: bool,
 }
 
 static TEXT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -153,7 +157,8 @@ fn build_display<'a>(dir: &Path, active: &Language, shown: impl Iterator<Item = 
     let english = parse_table(&std::fs::read_to_string(dir.join("English.xml")).ok()?);
     let target = table_of(dir, active);
     let mut sources = vec![english.clone()];
-    for l in shown {
+    let before: Vec<&Language> = shown.collect();
+    for l in before.iter().copied() {
         if l.table.is_some_and(|t| t != "English") && !std::ptr::eq(l, active) {
             sources.push(table_of(dir, l));
         }
@@ -175,7 +180,52 @@ fn build_display<'a>(dir: &Path, active: &Language, shown: impl Iterator<Item = 
             templates.push((t.0, t.1, to.clone()));
         }
     }
-    Some(Display { exact, templates })
+    // Our own texts are put in the language as a screen is built (`ours`): after a switch the ones already there follow too.
+    for was in before.iter().copied().filter(|l| !std::ptr::eq(*l, active)) {
+        for (en, _) in crate::lang_ours::OURS {
+            let (from, to) = (ours_in(en, was), ours_in(en, active));
+            if from == to { continue; }
+            if let Some(t) = template(&from) { templates.push((t.0, t.1, to.clone())); }
+            exact.entry(from).or_insert(to);
+        }
+    }
+    let mut ours = HashMap::new();
+    let mut ours_templates = Vec::new();
+    if let Some(c) = active.ours {
+        for (from, to) in crate::lang_ours::OURS.iter().map(|(e, t)| (*e, t[c])).filter(|(e, t)| e != t && !t.is_empty()) {
+            ours.insert(from, to);
+            if let Some(t) = template(from) { ours_templates.push((t.0, t.1, to.to_owned())); }
+        }
+        // (The one that says most about itself first: "{0} ({1}) is up to date." before "{0} plays".)
+        ours_templates.sort_by_key(|(pieces, _, _)| std::cmp::Reverse(pieces.iter().map(|p| p.len()).sum::<usize>()));
+    }
+    Some(Display { exact, templates, ours, ours_templates, rtl: active.rtl })
+}
+
+/// `s` as one of our own texts (unshaped): whole, filled in, or, `parts`, put together from several (lines, "a \u{2022} b").
+fn own(d: &Display, s: &str, parts: bool) -> Option<String> {
+    if let Some(t) = d.ours.get(s) { return Some(t.to_string()); }
+    let value = |v: &str| own(d, v, false).or_else(|| d.exact.get(v).cloned()).unwrap_or_else(|| v.to_owned());
+    // (Lines or bulleted parts that are each ours come before a template: its last hole would take the next ones with
+    // it. A part that is a name, as a map's, keeps its own words.)
+    for by in ["\n", " \u{2022} "] {
+        if !parts || !s.contains(by) { continue; }
+        let shown: Vec<Option<String>> = s.split(by).map(|p| own(d, p, true)).collect();
+        if shown.iter().skip(1).all(Option::is_some) {
+            return Some(s.split(by).zip(&shown).map(|(p, t)| t.as_deref().unwrap_or(p)).collect::<Vec<_>>().join(by));
+        }
+    }
+    // (A bulleted line, before a template takes the bullet into a hole.)
+    if parts && !s.contains('\n') {
+        if let Some(t) = s.strip_prefix("\u{2022} ").and_then(|r| own(d, r, false)) { return Some(format!("\u{2022} {t}")); }
+    }
+    if let Some(t) = fill_from(&d.ours_templates, s, &value) { return Some(t); }
+    let split = ["\n", " \u{2022} "].into_iter().find(|p| s.contains(p));
+    if let Some(by) = split.filter(|_| parts) {
+        let shown: Vec<Option<String>> = s.split(by).map(|p| own(d, p, true)).collect();
+        return shown.iter().any(Option::is_some).then(|| s.split(by).zip(&shown).map(|(p, t)| t.as_deref().unwrap_or(p)).collect::<Vec<_>>().join(by));
+    }
+    None
 }
 
 /// "Level {0} of {1}" -> (["Level ", " of ", ""], [0, 1]); None without placeholders or with
@@ -203,7 +253,11 @@ fn template(s: &str) -> Option<(Vec<String>, Vec<usize>)> {
 }
 
 fn fill(d: &Display, s: &str) -> Option<String> {
-    for (pieces, args, to) in &d.templates {
+    fill_from(&d.templates, s, &|v| d.exact.get(v).cloned().unwrap_or_else(|| v.to_string()))
+}
+
+fn fill_from(templates: &[(Vec<String>, Vec<usize>, String)], s: &str, value: &dyn Fn(&str) -> String) -> Option<String> {
+    for (pieces, args, to) in templates {
         let (first, last) = (&pieces[0], &pieces[pieces.len() - 1]);
         if !s.starts_with(first.as_str()) || !s.ends_with(last.as_str()) || s.len() < first.len() + last.len() {
             continue;
@@ -223,8 +277,7 @@ fn fill(d: &Display, s: &str) -> Option<String> {
         if values.iter().any(|v| v.is_empty()) { continue; }
         let mut out = to.clone();
         for (v, n) in values.iter().zip(args) {
-            let shown = d.exact.get(*v).cloned().unwrap_or_else(|| v.to_string());
-            out = out.replace(&format!("{{{n}}}"), &shown);
+            out = out.replace(&format!("{{{n}}}"), &value(v));
         }
         return Some(out);
     }
@@ -239,6 +292,7 @@ thread_local! {
 /// Text with no letters (a typed number: the sandbox panel's Set Round, spacing and count) is never
 /// looked up: another language's "1" would come back as an ordinal ("1st").
 pub fn display(text: &str) -> std::borrow::Cow<'_, str> {
+    if AS_WRITTEN.get() { return text.into(); }
     if text.is_empty() || !text.chars().any(char::is_alphabetic) || (ACTIVE.load(Ordering::Relaxed) == 0 && USED.lock().map_or(true, |u| u.len() <= 1)) {
         return text.into();
     }
@@ -248,11 +302,25 @@ pub fn display(text: &str) -> std::borrow::Cow<'_, str> {
         if m.0 != generation || m.1.len() > 20_000 { *m = (generation, HashMap::new()); }
         if let Some(v) = m.1.get(text) { return v.clone(); }
         let d = DISPLAY.read().ok().and_then(|d| d.clone());
-        let v = d.and_then(|d| d.exact.get(text).cloned().or_else(|| fill(&d, text)));
+        let v = d.and_then(|d| {
+            let ours = || own(&d, text, true).map(|t| if d.rtl { shape_rtl(&t) } else { t });
+            d.exact.get(text).cloned().or_else(ours).or_else(|| fill(&d, text))
+        });
         m.1.insert(text.to_string(), v.clone());
         v
     });
     found.map_or(text.into(), Into::into)
+}
+
+thread_local! {
+    static AS_WRITTEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// `f` with `display` leaving every text as it is: words that aren't the game's (a letter of the mailbox).
+pub fn as_written<T>(f: impl FnOnce() -> T) -> T {
+    let before = AS_WRITTEN.replace(true);
+    let out = f();
+    AS_WRITTEN.set(before);
+    out
 }
 
 /// settings.json "language": the saved Language value.
@@ -523,6 +591,35 @@ mod tests {
         std::fs::write(dir.join("French.xml"), "<T id=\"Play\">Jouer</T>").unwrap();
         let d = build_display(&dir, by_id(14).unwrap(), [by_id(10).unwrap(), by_id(15).unwrap()].into_iter()).unwrap();
         assert_eq!(d.exact["Spielen"], "Jouer");
+        // So are our own texts, filled ones too; back in English they are English again.
+        let ours = |id| ours_in("Visuals", by_id(id).unwrap());
+        assert_eq!((&d.exact["Visuals"], &d.exact[&ours(15)]), (&ours(14), &ours(14)));
+        assert_eq!(fill(&d, &ours_fmt_in("Monkeys Available: {0}", &[&7], by_id(15).unwrap())), Some(ours_fmt_in("Monkeys Available: {0}", &[&7], by_id(14).unwrap())));
+        let d = build_display(&dir, by_id(10).unwrap(), [by_id(10).unwrap(), by_id(15).unwrap()].into_iter()).unwrap();
+        assert_eq!(d.exact[&ours(15)], "Visuals");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Our own texts are recognised where they are drawn: whole, filled in (one in another), and put together.
+    #[test]
+    fn our_own_texts_display_translated() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6_disp_ours_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("English.xml"), "<T id=\"By\">{0} by {1}</T>").unwrap();
+        std::fs::write(dir.join("German.xml"), "<T id=\"By\">{0} von {1}</T>").unwrap();
+        let d = build_display(&dir, by_id(15).unwrap(), [by_id(10).unwrap()].into_iter()).unwrap();
+        let shown = |s: &str| own(&d, s, true);
+        assert_eq!(shown("Loading image...").as_deref(), Some("Bild wird geladen..."));
+        assert_eq!(shown("Removed Fast Darts.").as_deref(), Some("Fast Darts entfernt."));
+        assert_eq!(shown("This page couldn't be loaded (check your internet connection: timed out). Press Refresh to try again.").as_deref(),
+            Some("Diese Seite konnte nicht geladen werden (prüfe deine Internetverbindung: timed out). Drücke „Aktualisieren“, um es erneut zu versuchen."));
+        assert_eq!(shown("Starting cash: $900\nStarting lives: 5").as_deref(), Some("Startgeld: $900\nStartleben: 5"));
+        assert_eq!(shown("My Map \u{2022} 12 plays \u{2022} 3 upvotes").as_deref(), Some("My Map \u{2022} 12 Mal gespielt \u{2022} 3 positive Bewertungen"));
+        assert_eq!(shown("\u{2022} Its package file is damaged. Remove it and add it again.\n\u{2022} ...and 3 more.").as_deref(),
+            Some("\u{2022} Die Paketdatei ist beschädigt. Entferne die Mod und füge sie wieder hinzu.\n\u{2022} ... und 3 weitere."));
+        assert_eq!(shown("A mod by someone, with a text of its own."), None);
+        let ar = build_display(&dir, LANGUAGES.iter().find(|l| l.rtl).unwrap(), [by_id(10).unwrap()].into_iter()).unwrap();
+        assert!(own(&ar, "Adding ABCDEFG...", true).unwrap().contains("ABCDEFG"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -25,6 +25,7 @@ import UnityPy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sprite_resolver import SpriteImages
 import export_checkpoint
+import shot_names
 import static_model_batch
 
 
@@ -32,9 +33,7 @@ GAME = sys.argv[1]
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 ROOT = "local_extracted/models/projectiles"
 _sprite_images = SpriteImages(AA)
-plan = {}
-for f in sorted(glob.glob("local_extracted/display_plans/*.json")):
-    plan.update({g: p for g, p in json.load(open(f))["projectiles"].items() if p["prefab"]})
+plan = shot_names.load()
 index = json.load(open("local_extracted/all_container_paths.json"))
 os.makedirs(ROOT, exist_ok=True)
 envs = {}
@@ -328,14 +327,14 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
     signature = json.dumps([4, index.get(prefab), prefab])
     existing = os.path.isdir(out) and bool(os.listdir(out))
     on_disk = export_checkpoint.complete(out, signature)
-    if ONLY and name not in ONLY:
+    if ONLY and not {name, shot_names.base(name)} & ONLY:
         if existing:
             done[name] = "kept"
         continue
     if not ONLY and on_disk:
         done[name] = "kept"
         continue
-    export_checkpoint.begin(out)
+    export_checkpoint.begin(out, signature)
     if prefab not in index:
         print(name, "MISSING prefab", prefab)
         continue
@@ -402,7 +401,8 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
         raise RuntimeError(name + ": " + done[name])
     export_checkpoint.commit(out, signature)
     print(name, done[name], flush=True)
-json.dump({g: p["name"] for g, p in plan.items() if p["name"] in done}, open(os.path.join(ROOT, "index.json"), "w"), indent=1)
+listed = shot_names.keep(os.path.join(ROOT, "index.json"), {g: p["name"] for g, p in plan.items() if p["name"] in done}, plan, ROOT, [".export_complete"])
+json.dump(listed, open(os.path.join(ROOT, "index.json"), "w"), indent=1)
 
 
 def animated_jobs():
@@ -418,7 +418,7 @@ def animated_jobs():
     for name in sorted(done):
         out = os.path.join(ROOT, name)
         anim = os.path.join(out, "anim")
-        if ONLY and name not in ONLY:
+        if ONLY and not {name, shot_names.base(name)} & ONLY:
             continue
         if any(os.path.exists(os.path.join(out, f)) for f in ("sprite.json", "layers.json")):
             continue

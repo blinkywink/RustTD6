@@ -19,7 +19,7 @@ fn running(room:&Room)->(match_flow::Flow,MatchStart){
     assert!(f.running);(f,start)
 }
 pub(super) fn guest_state(room:Room,slot:u8,running:bool)->GuestState{
-    GuestState{room,slot,key:String::new(),prepared:running,running,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:false,acks:VecDeque::new(),unconfirmed:VecDeque::new(),
+    GuestState{together:Default::default(),room,slot,key:String::new(),prepared:running,running,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:false,acks:VecDeque::new(),unconfirmed:VecDeque::new(),
         start:None,history:Vec::new(),away:Vec::new(),left:[false;MAX_PLAYERS],host:0,host_left:false,
         ticket:Ticket{invite:String::new(),slot,key:String::new(),secret:String::new(),hosts:Vec::new(),direct:Vec::new()},early:Default::default(),public:Default::default(),host_has:0,input_sent:0,restarting:false}
 }
@@ -84,7 +84,7 @@ pub(super) fn every_message()->Vec<Wire>{
         Wire::CheckRejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into()},Wire::RejoinAvailable(true),
         Wire::Hello{version:VERSION,token:"t".into(),identity:"i".into(),name:"Guest".into(),build:build.clone()},
         Wire::Welcome{version:VERSION,slot:1,room:room.clone(),key:"k".into()},Wire::Room(room.clone()),
-        Wire::Rejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into(),next_frame:4,acks:vec![(3,[9;32])],ahead:vec![frame.clone()],frames:None,host:true,build},
+        Wire::Rejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into(),next_frame:4,acks:vec![(3,[9;32])],ahead:vec![frame.clone()],frames:None,host:true,side:3,build},
         Wire::Resume{sequence:4},Wire::Resync{frame:3},Wire::WantState{known:[5;32]},Wire::State{frame:3,size:3,offset:0,data:"AAEC".into()},Wire::Bye,Wire::Away(vec![1,2]),Wire::Frames(pack_frames(&[frame.clone(),Frame{number:4,actions:Vec::new()}]).unwrap()),
         Wire::Settings(Settings::default()),Wire::Ready(true),Wire::Profile(PlayerProfile{hero:"Quincy".into(),level:12,..Default::default()}),
         Wire::PublicProfile{slot:1,data:"{}".into()},Wire::Ping(17),Wire::Pong(17),Wire::Reject("No".into()),

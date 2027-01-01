@@ -575,6 +575,10 @@ impl Fonts {
                 fonts.insert(name.to_string(), f);
             }
         }
+        // The digits of the maps' clocks (map_texts.rs).
+        if let Some(f) = SdfFont::load(&root.join("fonts/clock")).await {
+            fonts.insert("DS-DIGIB SDF".to_string(), f);
+        }
         let mat = load_material(
             ShaderSource::Glsl { vertex: SDF_VS, fragment: SDF_FS },
             MaterialParams {
@@ -892,7 +896,11 @@ pub struct Sprites {
     index: HashMap<String, (PathBuf, [f32; 4], f32)>,
     loaded: HashMap<String, Option<Sprite>>,
     fallbacks:HashMap<String,String>,
+    /// The tower panel's portraits (1024 x 1024 each), the one shown last at the end.
+    portraits: Vec<String>,
 }
+/// Portraits that stay loaded: 4 MB each, and a long game shows a hundred of them.
+const PORTRAITS_KEPT: usize = 16;
 
 // UI PNGs always use the same linear, non-mipmapped sampling. Reuse uploads
 // across screen-local sprite catalogs and aliases. Weak entries preserve the
@@ -1019,11 +1027,11 @@ impl Sprites {
         index
     }
 
-    pub fn new(root:&Path,extra:&[PathBuf])->Self{Self{index:Self::build_index(root,extra),loaded:HashMap::new(),fallbacks:HashMap::new()}}
+    pub fn new(root:&Path,extra:&[PathBuf])->Self{Self{index:Self::build_index(root,extra),loaded:HashMap::new(),fallbacks:HashMap::new(),portraits:Vec::new()}}
     pub async fn load(root:&Path,extra:&[PathBuf])->Self{
         let root=root.to_owned();let extra=extra.to_vec();
         let index=crate::load_work::spawn(move||Self::build_index(&root,&extra)).await;
-        Self{index,loaded:HashMap::new(),fallbacks:HashMap::new()}
+        Self{index,loaded:HashMap::new(),fallbacks:HashMap::new(),portraits:Vec::new()}
     }
 
     /// Mods changed: forget the sprites loaded from the mods folder so they reload.
@@ -1148,6 +1156,17 @@ impl Sprites {
 
     pub fn install_prepared(&mut self, sprites: Vec<(String, Option<Sprite>)>) {
         for (name, sprite) in sprites { self.loaded.entry(name).or_insert(sprite); }
+    }
+
+    /// The portrait `name` is shown, or about to be: of the others the longest unseen goes when there are too many.
+    pub fn portrait_used(&mut self, name: &str) {
+        if self.portraits.last().is_some_and(|p| p == name) { return; }
+        self.portraits.retain(|p| p != name);
+        self.portraits.push(name.to_owned());
+        if self.portraits.len() > PORTRAITS_KEPT {
+            let old = self.portraits.remove(0);
+            self.loaded.remove(&old);
+        }
     }
 
     pub fn get(&mut self, name: &str) -> Option<&Sprite> {

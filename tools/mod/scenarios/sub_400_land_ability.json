@@ -1,0 +1,1 @@
+{"name": "sub_400_land_ability", "map": "Logs", "difficulty": "Hard", "mode": "Standard", "round": 40, "frames": 5400, "seed": 699336078, "cash": 10000000, "quit": true, "ability_auto": true, "towers": [{"id": "MonkeySub-400", "x": -2.8, "y": 3.0, "target": "Submerge"}, {"id": "BombShooter-040", "x": 21.2, "y": 3.0}, {"id": "MonkeyBuccaneer-040", "x": -26.8, "y": 3.0}]}

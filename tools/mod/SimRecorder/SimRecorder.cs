@@ -5,6 +5,9 @@
 // towers, starts the round and, every Simulation.Simulate, writes the state to
 // <game>/UserData/SimRecorder/<name>.rec. Quits the game when done.
 using System;
+using MelonLoader.NativeUtils;
+using Il2CppInterop.Common;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -194,13 +197,14 @@ public class AbilitySpec
 /// kind "select": the player's tap at `point` without buying: InputManager.CursorUp (@0x180db73c0)
 /// takes UnityToSimulation.GetSelection(cursorPositionWorld, 20) and InputManager.SetSelected(it),
 /// which opens the selection menu (a removeable's purchase popup). "# mapselect frame type".
-/// kind "press": the visible Button whose GameObject is named `name` (the `index`-th), its onClick as
+/// kind "press": the visible Button whose GameObject is named `name` (the `index`-th; with a "/": whose path ends so), its onClick as
 /// a click; "# mappress name frame found interactable" (not found: the button list as list_buttons).
 /// kind "panel": the obstacle purchase popup, RemovablePanel (UI_New.InGame.Removables, shown by
 /// OnSelectionChanged @0x180e57c70 for the selected MapInteractable): `name` "confirm" / "cancel"
 /// presses its confirmBtn / cancelBtn (onClick -> OnConfirmClicked @0x180e575f0: the interactable's
 /// purchase with the player's input id, then the selection cleared; OnCancelClicked @0x180e57420).
 /// "# mappanel name frame shown costTxt interactable path".
+/// kind "online_look": couch co-op's HUD as an online match shows it (UiCoopManager.coopPlayer on, couchPlayers off).
 /// kind "list_buttons": every active Button, "# button frame interactable path x y w h" (screen rect).
 public class MapActionSpec
 {
@@ -214,6 +218,11 @@ public class MapActionSpec
     /// GetDistanceFromRegenRemovable (@0x181298cb0 / @0x181298b70) test the linked areas with
     /// AreaModel.IsPointInside, so any point inside the area selects it.
     public List<float> point { get; set; } = new();
+    /// press: screenshots <name>_press_<button>_<ms>.png this many real seconds after the press. A menu the button opens can
+    /// stop the game's frames (a hero's level screen does), so these don't count them.
+    public List<double> shots { get; set; } = new();
+    /// press: the menu the button opened is closed again (MenuManager.CloseCurrentMenu) once its shots are taken.
+    public bool close { get; set; } = false;
 }
 
 public class MergeSpec
@@ -259,8 +268,26 @@ public class SendSpec
     public double amount { get; set; }
 }
 
+/// One pointer step: after simulation frame `frame`, one step per InputManager.Update call. op: move, down, up,
+/// rdown, rup (right button), shop (press tower's shop button), drag (that button's StartDragging), cancel
+/// (CancelClicked), keydown / keyup (the hotkey bound to `key`, e.g. "q"). The point: map x, y, or sx, sy as fractions of the window (0,0 bottom left; over the shop).
+public class PointerStep
+{
+    public int frame { get; set; } = 0;
+    public string op { get; set; } = "move";
+    public string tower { get; set; } = "";
+    public string key { get; set; } = "";
+    public float? x { get; set; }
+    public float? y { get; set; }
+    public float? sx { get; set; }
+    public float? sy { get; set; }
+}
+
 public class Scenario
 {
+    /// The player's pointer played into the game's own input code (PointerPlay); the real mouse is not read.
+    /// One "PTR ..." line per InputManager.Update while the steps run, and 30 after.
+    public List<PointerStep> mouse_steps { get; set; } = new();
     /// 2-4: the game's own couch co-op (one game, no room; Coop below). 0: single player.
     public int coop_players { get; set; } = 0;
     public List<string> coop_heroes { get; set; } = new();
@@ -471,6 +498,15 @@ public class Scenario
     /// decals, pop FX, power asset changes, tower cosmetics). Nothing is unequipped and nothing is written; the
     /// profile lock stays. Default (null): on when the scenario takes shots. '# no_trophy ...' lists what was hidden.
     public bool? no_trophy { get; set; } = null;
+    /// Trophy Store items this match shows (their ids, docs/dev/research/trophy-items.md) in place of the player's enabled ones, owned or
+    /// not: only the id list handed to CosmeticHelper.InternalGatherCosmetics is replaced, in memory. Nothing is bought, claimed or equipped;
+    /// only with the profile lock on. '# trophy ...' says what the game took of them; an id it doesn't know ends as "unknown". Wins over no_trophy.
+    public List<string> trophy { get; set; } = new();
+    /// The same for hero and tower skins: base tower id -> skin id (TowerCosmetics.fullSkin).
+    public Dictionary<string, string> skins { get; set; } = new();
+    /// A pop-up over the board stays open for the pictures (by default a scenario with shots closes it): what the game says when it
+    /// refuses an obstacle's sale (state_*_towers).
+    public bool keep_popups { get; set; } = false;
     /// Log every Targetting.CanHitMoab call (CM lines).
     public bool canhitmoab { get; set; } = false;
     /// "# cg" lines: each BloonModel's collisionGroup array pointer.
@@ -514,9 +550,12 @@ public class Scenario
     /// A menu to open from the main menu instead of playing (MenuManager.OpenMenu(menu, null)),
     /// screenshot (<name>_menu_<ms>.png) at menu_shots seconds after; no game is started.
     public string menu { get; set; } = "";
+    /// The map and difficulty chosen before the menu opens (InGameData.Editable): ModeSelectUI shows no buttons without them.
+    public string menu_map { get; set; } = "";
+    public string menu_difficulty { get; set; } = "";
     public List<double> menu_shots { get; set; } = new() { 1, 2, 4 };
     /// Objects to press one second after the menu opens, by GameObject name (its Button's
-    /// onClick, else its Toggle switched on), in order, half a second apart ("boss:<n>": a boss of the boss screen's list).
+    /// onClick, else its Toggle switched on), in order, half a second apart ("boss:<n>": a boss of the boss screen's list; "scroll:<name>:<y>": a list scrolled).
     public List<string> menu_clicks { get; set; } = new();
     /// Performance run: once `perf_after` frames are recorded (towers placed, upgrades and the
     /// paragon investment done), every patch of this mod comes off (each patched call crosses into
@@ -588,6 +627,18 @@ static class Coop
 {
     internal static bool On => Recorder.Sc != null && Recorder.Sc.coop_players > 1;
     internal static int Players => Recorder.Sc.coop_players;
+    // The game's own errors into our log: an exception in the loading coroutine leaves the loading screen up, "stuck", without a word.
+    internal static bool LogHooked;
+    static UnityEngine.Application.LogCallback logHook;
+    internal static void HookLog()
+    {
+        LogHooked = true;
+        logHook = new Action<string, string, UnityEngine.LogType>((m, st, t) =>
+        {
+            if (t == UnityEngine.LogType.Exception || t == UnityEngine.LogType.Error) MelonLogger.Msg($"game {t}: {m} | {(st ?? "").Replace("\n", " < ")}");
+        });
+        UnityEngine.Application.add_logMessageReceived(logHook);
+    }
     /// The input id that acts for scenario player `p`; in single player the game's own.
     internal static int Input(int p) => On ? p + 1 : InGame.instance.bridge.GetInputId();
     /// GetCash's index for player `p`; -1 (the game's only one) in single player.
@@ -604,8 +655,37 @@ static class Coop
         string.Join(" ", Enumerable.Range(0, Players).Select(p => sim.GetCash(p + 1).ToString("R", CultureInfo.InvariantCulture)));
     static string Hero(int p) => p < Recorder.Sc.coop_heroes.Count ? Recorder.Sc.coop_heroes[p] : "Quincy";
 
+    /// InGame's listeners to the simulation's messages throw for player 2 (their HUD has no lists of its own: CashChanged,
+    /// TowerCreated), inside Simulation.CallCallbacks, so every frame of the simulation broke off there: these are the screen's
+    /// alone, their errors stay with them, each named once in the log.
+    static bool guarded;
+    static readonly HashSet<string> guardTold = new();
+    static Exception GuardFinalizer(Exception __exception, System.Reflection.MethodBase __originalMethod)
+    {
+        if (__exception != null && On)
+        {
+            if (guardTold.Add(__originalMethod.Name)) MelonLogger.Msg($"SimRecorder couch co-op: InGame.{__originalMethod.Name} failed, its display only: {__exception.Message.Split('\n')[0]}");
+            return null;
+        }
+        return __exception;
+    }
+    static void Guard()
+    {
+        if (guarded) return;
+        guarded = true;
+        var h = new HarmonyLib.Harmony("SimRecorder.CoopGuard");
+        var fin = new HarmonyMethod(typeof(Coop).GetMethod(nameof(GuardFinalizer), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic));
+        foreach (var n in new[] { "CashChanged", "TowerCreated", "TowerUpgraded", "TowerDestroyed", "UpdateLeaks", "XpChanged" })
+        {
+            var m = typeof(InGame).GetMethods().Where(x => x.Name == n).ToArray();
+            foreach (var x in m)
+                try { h.Patch(x, finalizer: fin); } catch (Exception e) { MelonLogger.Msg($"SimRecorder couch co-op: no guard on {n}: {e.Message}"); }
+        }
+    }
+
     internal static void Load()
     {
+        Guard();
         var sc = Recorder.Sc;
         var d = InGameData.Editable;
         d.SetupCouchCoop(sc.coop_players);
@@ -633,7 +713,10 @@ static class Coop
     internal static void Header(TextWriter w)
     {
         var sc = Recorder.Sc;
-        w.WriteLine($"# coop {sc.coop_players} division {InGameData.CurrentGame?.coopDivisionType}");
+        // (A boss game says DEFAULT, which is the map's own.)
+        var div = InGameData.CurrentGame?.coopDivisionType.ToString();
+        if (div == null || div == "DEFAULT") div = Il2CppAssets.Scripts.Data.GameData.Instance.mapSet.GetMapDetails(sc.map).coopMapDivisionType.ToString();
+        w.WriteLine($"# coop {sc.coop_players} division {div}");
         w.WriteLine("# coop_heroes " + string.Join(" ", Enumerable.Range(0, Players).Select(Hero)));
         for (int k = 0; k < sc.towers.Count; k++) w.WriteLine($"# coop_owner {k} {sc.towers[k].owner}");
     }
@@ -666,6 +749,25 @@ static class CoopKnowledgePatch
     }
 }
 
+/// The game's couch co-op copies player 1's HUD halves to the other players' contexts (InGame.Initialise
+/// 58.2 @0x180df4ce0, step after the menus) before it has loaded the HUD (step 0xf fills player 1's alone), so
+/// InputManager.Init @0x180dbb060 (hudLeft/hudRight's Button.onClick) throws for player 2 and the match never
+/// starts. The same copy again, once the HUD is there. UI only.
+[HarmonyPatch(typeof(InputManager), "Init")]
+static class CoopHudPatch
+{
+    static void Prefix(InputManager __instance, InGame ig)
+    {
+        if (!Coop.On) return;
+        var c = __instance.playerContext?.context;
+        var one = ig?.PlayerOne?.context;
+        if (c == null || one == null) { MelonLogger.Msg("SimRecorder couch co-op: InputManager.Init without a player context"); return; }
+        MelonLogger.Msg($"SimRecorder couch co-op: player {c.playerIndex} input {c.inputId} hudLeft {c.hudLeft != null} hudRight {c.hudRight != null}; player 1's {one.hudLeft != null} {one.hudRight != null}");
+        if (c.hudLeft == null) c.hudLeft = one.hudLeft;
+        if (c.hudRight == null) c.hudRight = one.hudRight;
+    }
+}
+
 public class Recorder : MelonMod
 {
     static string coopSplit = "";
@@ -689,8 +791,9 @@ public class Recorder : MelonMod
     }
 
     internal static Scenario Sc;
-    internal static bool NoTrophy => Sc != null && (Sc.no_trophy ?? Sc.shots.Count + Sc.event_fire.Count + Sc.event_hit.Count > 0);
+    internal static bool NoTrophy => Sc != null && !ShowTrophy && (Sc.no_trophy ?? Sc.shots.Count + Sc.event_fire.Count + Sc.event_hit.Count > 0);
     internal static string CosmeticNote = "";
+    internal static bool ShowTrophy => Sc != null && Sc.trophy.Count + Sc.skins.Count > 0;
     /// Set at the blocked victory of a `freeplay` scenario: the next frame starts the next round.
     internal static bool FreeplayKick;
     /// Freeplay entered (once per game); frames left to press a VictoryScreen's Freeplay button.
@@ -1065,7 +1168,9 @@ public class Recorder : MelonMod
         }
         else
             Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path));
-        if (Sc.full_textures)
+        // (The size is chosen as things load, so once per launch: for a whole batch as soon as one of its scenes takes pictures. Only the first
+        // scene's own word counted before, and the eight shot_* sets of 2026-12-29 came out with the Half bundles.)
+        if (Sc.full_textures || Sc.shots.Count > 0 || batch && Directory.GetFiles(Path.Combine(dir, "batch"), "*.json").Any(PicturesIn))
         {
             var full = new Il2CppSystem.Nullable<Il2CppAssets.Scripts.Unity.Display.AssetScale>(Il2CppAssets.Scripts.Unity.Display.AssetScale.Full);
             Il2CppAssets.Scripts.Unity.Display.DeviceScaleCheck.deviceScale = full;
@@ -1078,6 +1183,12 @@ public class Recorder : MelonMod
         // saved BTD6 audio settings stay as they are. Not when idle (no scenario.json): normal play.
         AudioListener.volume = 0f;
         LoggerInstance.Msg($"scenario {Sc.name}: {Sc.map} {Sc.difficulty} round {Sc.round}, {Sc.towers.Count} towers, {Sc.frames} frames" + (batch ? " (batch)" : "") + (Speed > 1 ? $" speed {Speed}" : ""));
+    }
+
+    static bool PicturesIn(string file)
+    {
+        try { var s = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(file)); return s.full_textures || s.shots.Count > 0; }
+        catch (Exception) { return false; }
     }
 
     static string NextBatchFile()
@@ -1211,7 +1322,7 @@ public class Recorder : MelonMod
         if (phase == 2 && Sc.visual_seed > 0 && !uiDone.Contains("visual_restart") && Visual.Hold()) return;
         if (phase == 2 && Sc.visual_seed > 0) { if (uiDone.Add("visual_restart")) Stage("visual restart", () => Visual.Restart(HarmonyInstance, Out)); else Visual.Tick(); }
         else Visual.Clock = -1f;
-        if (phase == 2 && Speed > 1 && !Sc.fx && !Sc.perf)
+        if (phase == 2 && Speed > 1 && !Sc.fx && !Sc.perf && Sc.mouse_steps.Count == 0)
         {
             Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier = Speed;
             if (QualitySettings.vSyncCount != 0) QualitySettings.vSyncCount = 0;
@@ -1245,6 +1356,10 @@ public class Recorder : MelonMod
         }
         // A couch co-op game opens with a first-time panel that pauses it (the profile lock keeps the game
         // from remembering it was seen): its button.
+        if (Coop.On && !Coop.LogHooked)
+        {
+            try { Coop.HookLog(); } catch (Exception e) { LoggerInstance.Msg("log hook: " + e.Message); }
+        }
         if (Coop.On && InGame.instance != null && Time.frameCount % 60 == 0)
         {
             var panel = UnityEngine.GameObject.Find("FirstTimePanel(Clone)");
@@ -1304,6 +1419,8 @@ public class Recorder : MelonMod
                     if (Sc.sound_log) SoundLog.Patch(HarmonyInstance);
                     Out.WriteLine("# SimRecorder " + Sc.name + " menu=" + Sc.menu);
                     LoggerInstance.Msg("opening " + Sc.menu);
+                    if (Sc.menu_map != "") InGameData.Editable.selectedMap = Sc.menu_map;
+                    if (Sc.menu_difficulty != "") InGameData.Editable.selectedDifficulty = Sc.menu_difficulty;
                     mm.OpenMenu(Sc.menu, null, false);
                     phase = 30;
                     MelonCoroutines.Start(MenuShots());
@@ -1378,6 +1495,16 @@ public class Recorder : MelonMod
                     try
                     {
                         var bt = SetupBossGame(Sc.map, Sc.difficulty, Sc.mode);
+                        // (With several players: InGameData.SetupCouchCoop, VERIFIED-DECOMP 58.2 @0x180dffe00, only sets couchCoopData.)
+                        if (Sc.coop_players > 1)
+                        {
+                            if (Sc.coop_players > 4 || Sc.mk) { Done("error: coop takes 2-4 players, without knowledge"); return; }
+                            LoggerInstance.Msg($"boss game: {bt} elite {Sc.boss_elite}, {Sc.coop_players} players");
+                            Coop.Load();
+                            phase = 1;
+                            wait = 0;
+                            break;
+                        }
                         var load = typeof(UI).GetMethod("LoadGame");
                         var lps = load.GetParameters();
                         LoggerInstance.Msg("LoadGame(" + string.Join(", ", lps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
@@ -1723,6 +1850,7 @@ public class Recorder : MelonMod
                     catch (Exception e) { LoggerInstance.Msg("mkplaced failed: " + e); }
                 }
                 Out = new StreamWriter(Path.Combine(dir, Sc.name + ".rec"), false, new UTF8Encoding(false));
+                if (Sc.mouse_steps.Count > 0) PointerPlay.Patch(HarmonyInstance);
                 if (Sc.sound_log) SoundLog.Patch(HarmonyInstance);
                 Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}" + (string.IsNullOrEmpty(Sc.custom_map) ? "" : $" custom_map={Sc.custom_map}")
                     + (Sc.btd6_mods == null || Sc.btd6_mods.Count == 0 ? "" : " btd6_mods=" + string.Join(",", Sc.btd6_mods.Select(c => c.Trim()))));
@@ -1771,9 +1899,11 @@ public class Recorder : MelonMod
                 var xs = Simulation.trackDifficultyXpScale;
                 var xsl = new List<string>();
                 for (int k = 0; xs != null && k < xs.Length; k++) xsl.Add(F(xs[k]));
+                if (ShowTrophy) Out.WriteLine("# trophy " + (CosmeticNote == "" ? "(InternalGatherCosmetics not called before the start)" : CosmeticNote));
                 if (NoTrophy) Out.WriteLine("# no_trophy " + (CosmeticNote == "" ? "(GetPlayerCosmetics not called before the start)" : CosmeticNote));
                 try { Out.WriteLine("# seasonal_props " + (InGameData.CurrentGame != null && InGameData.CurrentGame.DisableMapSeasonalProps ? "off" : "on")); } catch (Exception e) { Out.WriteLine("# seasonal_props err " + e.Message); }
                 Out.WriteLine($"# xpscale {string.Join(",", xsl)} map {sim.model.map.mapDifficulty} rating {F(sim.model.selectedDifficultyRating)} endRound {sim.map.spawner.endRound}");
+                Out.WriteLine($"# textures {Il2CppAssets.Scripts.Unity.Display.DeviceScaleCheck.DeviceScale}");
                 // With cgprobe: "# cg bloonId arrayPointer": which BloonModels share one
                 // collisionGroup array (CollisionGroupData.precalculatedOffset is per array).
                 if (Sc.cgprobe)
@@ -2135,7 +2265,7 @@ public class Recorder : MelonMod
         // A scenario with shots: a pop-up the game opens over the board (CHIMPS' mode-info panel at the start,
         // 2026-12-23: it covered ace_paragon_r40_carpet's frame-300 picture) is closed as soon as it shows, as its OK
         // would close it (PopupScreen.HideAllPopups, hints too). UI only; the simulation never waits on it.
-        if (Sc.shots.Count > shotTaken.Count)
+        if (Sc.shots.Count > shotTaken.Count && !Sc.keep_popups)
         {
             try
             {
@@ -2467,6 +2597,21 @@ public class Recorder : MelonMod
         }
         try { Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.CloseCurrentMenu(); } catch (Exception ex) { LoggerInstance.Msg("unpause: " + ex.Message); }
         Out?.WriteLine($"# unpaused {Recorded}");
+    }
+
+    /// MapActionSpec.shots / close, on the real clock.
+    internal static System.Collections.IEnumerator PressShots(MapActionSpec a)
+    {
+        float t0 = Time.realtimeSinceStartup;
+        foreach (var at in a.shots.OrderBy(x => x))
+        {
+            while (Time.realtimeSinceStartup - t0 < at) yield return null;
+            MelonCoroutines.Start(Shot(Path.Combine(dir, $"{Sc.name}_press_{a.name.Replace('/', '-')}_{(int)(at * 1000)}.png")));
+        }
+        float t1 = Time.realtimeSinceStartup;
+        while (Time.realtimeSinceStartup - t1 < 0.5f) yield return null;
+        if (!a.close) yield break;
+        try { Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.CloseCurrentMenu(); } catch (Exception ex) { MelonLogger.Msg("press close: " + ex.Message); }
     }
 
     static System.Collections.IEnumerator Shot(string path, int state = -1)
@@ -3181,6 +3326,15 @@ public class Recorder : MelonMod
                     LoggerInstance.Msg($"menu click {name}: {(pick != null ? "chosen" : "no list")}");
                     continue;
                 }
+                // "scroll:<name>:<y>": that ScrollRect to y (verticalNormalizedPosition, 1 at the top).
+                if (name.StartsWith("scroll:"))
+                {
+                    var a = name.Split(':');
+                    var sr = GameObject.Find(a[1])?.GetComponent<UnityEngine.UI.ScrollRect>();
+                    if (sr != null) sr.verticalNormalizedPosition = float.Parse(a[2], CultureInfo.InvariantCulture);
+                    LoggerInstance.Msg($"menu click {name}: {(sr != null ? "scrolled" : "not found")}");
+                    continue;
+                }
                 var go = GameObject.Find(name);
                 if (go == null)
                     foreach (var tr in UnityEngine.Object.FindObjectsOfType<Transform>())
@@ -3364,6 +3518,7 @@ public class Recorder : MelonMod
                 $"inBetweenRounds {Il2CppAssets.Scripts.Simulation.TimeManager.inBetweenRounds} replayMult {Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier}";
             if (sim != null)
                 s += $" round {sim.GetCurrentRound()} elapsed {sim.time.elapsed} simCalls {SimCalls} matchJustWon {sim.matchJustWon} blockAutoPlay {sim.blockAutoPlay} freeplay {FreeplayEntered}";
+            if (InGame.instance != null) s += $" matchStarted {InGame.instance.matchStarted}";
             LoggerInstance.Msg(s);
             var names = new List<string>();
             foreach (var t in UnityEngine.Object.FindObjectsOfType<RectTransform>())
@@ -3603,13 +3758,58 @@ static class NoBossProfilePatch
 static class NoTrophyCosmeticsPatch
 {
     static int N(Il2CppSystem.Object d) { try { return d == null ? 0 : d.Cast<Il2CppSystem.Collections.ICollection>().Count; } catch (Exception) { return -1; } }
+    /// A scenario's own items (trophy, skins): @0x1813a2d10 looks each id up (TrophyStoreItems.GetStoreItem) and adds its looks; it never asks
+    /// whether the player owns it (GetPlayerCosmetics hands it the enabled ones). A fresh info, so none of the profile's skins shows.
+    static void Prefix(ref Il2CppAssets.Scripts.Models.PlayerCosmeticInfo cosmetics, ref Il2CppSystem.Collections.Generic.IEnumerable<string> enabledStoreItems)
+    {
+        if (!Recorder.ShowTrophy) return;
+        if (!ProfileLock.On) { Recorder.CosmeticNote = "refused: no profile lock"; MelonLogger.Error("SimRecorder: trophy items refused, no profile lock"); return; }
+        var store = Il2CppAssets.Scripts.Data.GameData.Instance.trophyStoreItems;
+        var ids = new Il2CppSystem.Collections.Generic.List<string>();
+        unknown.Clear();
+        foreach (var id in Recorder.Sc.trophy) { if (store.GetStoreItem(id) == null) unknown.Add(id); else ids.Add(id); }
+        var info = new Il2CppAssets.Scripts.Models.PlayerCosmeticInfo();
+        worn = "";
+        foreach (var kv in Recorder.Sc.skins)
+        {
+            var id = SkinId(kv.Key, kv.Value);
+            if (id == null) { unknown.Add(kv.Key + "=" + kv.Value); continue; }
+            var t = new Il2CppAssets.Scripts.Models.TowerCosmetics();
+            t.fullSkin = id;
+            info.towerCosmetics[kv.Key] = t;
+            worn += $" worn {kv.Key}={kv.Value}";
+        }
+        cosmetics = info;
+        enabledStoreItems = ids.Cast<Il2CppSystem.Collections.Generic.IEnumerable<string>>();
+    }
+    static readonly List<string> unknown = new();
+    static string worn = "";
+
+    /// A scenario names a skin by its SkinData.skinName ("CyberQuincySkinName"), but the game's skin id is the asset's name ("Cyber Quincy":
+    /// HeroSkinButton.UpdateVisuals @0x180c1e920 compares the player's selected skin with Object.name). With an id SkinManager.GetSkin
+    /// doesn't know, ApplyCosmeticsToTowerModel (@0x18139d310) hands a null skin on and the match never loads. Null = no such skin (not worn).
+    static string SkinId(string hero, string skin)
+    {
+        foreach (var d in Il2CppAssets.Scripts.Data.GameData.Instance.skinsData.SkinList.items)
+            if (d != null && d.baseTowerName == hero && (d.skinName == skin || d.name == skin))
+                return Il2CppAssets.Scripts.Data.Skins.SkinManager.GetSkin(d.name) != null ? d.name : null;
+        return null;
+    }
+
     static void Postfix(ref Il2CppAssets.Scripts.Models.PlayerCosmeticInfo __result)
     {
-        if (!Recorder.NoTrophy || __result == null) return;
+        if (!Recorder.NoTrophy && !Recorder.ShowTrophy || __result == null) return;
         var r = __result;
         string skins = "";
         try { if (r.towerCosmetics != null) foreach (var kv in r.towerCosmetics) skins += (skins == "" ? "" : ",") + kv.Key; } catch (Exception) { }
         Recorder.CosmeticNote = $"towerCosmetics {N(r.towerCosmetics)} [{skins}] bloonAssetChanges {N(r.bloonAssetChanges)} bloonDecals {N(r.bloonDecals)} bloonPopFX {N(r.bloonPopFX)} globalBloonPopFX {(string.IsNullOrEmpty(r.globalBloonPopFX) ? "-" : r.globalBloonPopFX)} powerAssetChanges {N(r.powerAssetChanges)} frontier {N(r.frontierTowerCosmetics)}";
+        if (Recorder.ShowTrophy)
+        {
+            if (ProfileLock.On) Recorder.CosmeticNote = $"asked {Recorder.Sc.trophy.Count} skins {Recorder.Sc.skins.Count} unknown [{string.Join(",", unknown)}] " + Recorder.CosmeticNote + worn;
+            else Recorder.CosmeticNote = "refused: no profile lock";
+            MelonLogger.Msg("SimRecorder: Trophy Store items shown in memory only: " + Recorder.CosmeticNote);
+            return;
+        }
         MelonLogger.Msg("SimRecorder: player cosmetics hidden (no_trophy): " + Recorder.CosmeticNote);
         __result = new Il2CppAssets.Scripts.Models.PlayerCosmeticInfo();
     }
@@ -3664,7 +3864,7 @@ static class SimCursorBlock
     /// Before each simulated frame (SimFramePatch prefix): the pointer for the frame about to run.
     internal static void Apply(Simulation sim, int next)
     {
-        if (Recorder.Sc == null || Recorder.Sc.real_cursor || Recorder.Sc.pointer.Count == 0) return;
+        if (Recorder.Sc == null || Recorder.Sc.real_cursor || Recorder.Sc.mouse_steps.Count == 0) return;
         var (x, y, on) = At(next);
         var im = sim.GetInputManager(InGame.instance.bridge.GetInputId());
         if (im == null) return;
@@ -6131,19 +6331,19 @@ static class ActiveKnowledgePatch
 [HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager), nameof(Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager.EnterPlacementMode))]
 static class NoPlayerPlacementPatch
 {
-    static bool Prefix() => Recorder.Out == null;
+    static bool Prefix() => Recorder.Out == null || PointerPlay.On;
 }
 
 [HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.UI_New.InGame.Hotkeys), nameof(Il2CppAssets.Scripts.Unity.UI_New.InGame.Hotkeys.IsHotkeyPressed))]
 static class NoHotkeyPressedPatch
 {
-    static bool Prefix(ref bool __result) { if (Recorder.Out == null) return true; __result = false; return false; }
+    static bool Prefix(Il2CppAssets.Scripts.Unity.UI_New.InGame.HotkeyButton __0, ref bool __result) { if (Recorder.Out == null) return true; __result = PointerPlay.On && PointerPlay.Key(__0, false); return false; }
 }
 
 [HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.UI_New.InGame.Hotkeys), nameof(Il2CppAssets.Scripts.Unity.UI_New.InGame.Hotkeys.IsHotkeyDown))]
 static class NoHotkeyDownPatch
 {
-    static bool Prefix(ref bool __result) { if (Recorder.Out == null) return true; __result = false; return false; }
+    static bool Prefix(Il2CppAssets.Scripts.Unity.UI_New.InGame.HotkeyButton __0, ref bool __result) { if (Recorder.Out == null) return true; __result = PointerPlay.On && PointerPlay.Key(__0, true); return false; }
 }
 
 
@@ -6416,6 +6616,16 @@ static class MapActions
             return;
         }
         if (a.kind == "list_buttons") { ListButtons(f); return; }
+        if (a.kind == "online_look")
+        {
+            // Couch co-op shows UiCoopManager.couchPlayers in place of coopPlayer (UiCoopManager.Initialise @0x180da3ec0): the online
+            // match's own object on instead. Shown only; nothing is sent.
+            var cm = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.Coop.UiCoopManager>();
+            if (cm?.coopPlayer != null) cm.coopPlayer.SetActive(true);
+            if (cm?.couchPlayers != null) cm.couchPlayers.SetActive(false);
+            Recorder.Out?.WriteLine($"# online_look {f} {(cm?.coopPlayer != null ? 1 : 0)} {(cm?.couchPlayers != null ? 1 : 0)}");
+            return;
+        }
         if (a.kind == "panel")
         {
             var panel = UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.UI_New.InGame.Removables.RemovablePanel>().FirstOrDefault();
@@ -6432,11 +6642,12 @@ static class MapActions
         }
         if (a.kind == "press")
         {
-            var btns = UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>().Where(x => x.gameObject.activeInHierarchy && x.gameObject.name == a.name).ToList();
+            var btns = UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>().Where(x => x.gameObject.activeInHierarchy && (a.name.Contains('/') ? PathOf(x.transform).EndsWith("/" + a.name) : x.gameObject.name == a.name)).ToList();
             var btn = btns.Skip(a.index).FirstOrDefault();
             Recorder.Out?.WriteLine($"# mappress {N(a.name)} {f} found {btns.Count} interactable {(btn != null && btn.interactable ? 1 : 0)}");
             if (btn == null) { ListButtons(f); return; }
             try { btn.onClick.Invoke(); } catch (Exception e) { MelonLogger.Msg("map press: " + e.Message); }
+            if (a.shots.Count > 0 || a.close) MelonCoroutines.Start(Recorder.PressShots(a));
             Recorder.Later.Add((f + 1, () => Recorder.Out?.WriteLine($"# mappress_result {N(a.name)} {f} cash {cash0} {sim.GetCash(-1)} at {Recorder.Recorded}")));
             return;
         }
@@ -6653,6 +6864,30 @@ static unsafe class Visual
             if (pa == null || !pa.isActiveAndEnabled || pa.currentAnimation == null) continue;
             pa.SetAnimationTime(0f); nm++;
         }
+        // The map's own props that scripts move (windmills, boats, leaves) or scroll (water, belts): from the start, at the plain speed, without
+        // the random angle. (Not a display's or an effect's, "(Clone)": theirs run from when they were made.)
+        int nc = 0;
+        bool OfMap(Component x)
+        {
+            for (var t = x.transform; t != null; t = t.parent)
+            {
+                if (t.name.EndsWith("(Clone)")) return false;
+                if (t.parent == null) return t.name == "Map";
+            }
+            return false;
+        }
+        foreach (var ca in UnityEngine.Object.FindObjectsOfType<Il2Cpp.CustomAnimationComponent>())
+        {
+            if (ca == null || !OfMap(ca)) continue;
+            var cr = ca.TryCast<Il2Cpp.CustomRotationAnimator>();
+            if (cr != null && cr.randomizeSpeed) cr.speedMultiplier = 1f;
+            if (cr != null && cr.randomizeAngle) cr.angleOffset = 0f;
+            ca.elapsed = 0f; nc++;
+        }
+        foreach (var cs in UnityEngine.Object.FindObjectsOfType<Il2Cpp.CustomRotationSimple>())
+            if (cs != null && OfMap(cs)) { cs.angle = cs.startingAngle; nc++; }
+        foreach (var st in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Map.ScrollTexture>())
+            if (st != null && OfMap(st)) { st.currentScroll = st.min; nc++; }
         // (Eyes blink every 300 to 699 frames at random: open and off.)
         foreach (var eb in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Display.Animation.EyesBlink>())
             if (eb != null) { eb.EndBlink(); eb.enabled = false; }
@@ -6662,7 +6897,7 @@ static unsafe class Visual
             h.Patch(AccessTools.Method(typeof(Il2CppAssets.Scripts.Unity.Display.Animation.MonkeyAnimationController), "SelectIdleHighQuality"),
                 postfix: new HarmonyMethod(AccessTools.Method(typeof(Visual), nameof(PlainIdle))));
         }
-        o?.WriteLine($"# visual_restart particles {np} animators {na} simple {ns} monkeys {nm}");
+        o?.WriteLine($"# visual_restart particles {np} animators {na} simple {ns} monkeys {nm} props {nc}");
     }
 
     static bool idlePatched;
@@ -6836,46 +7071,110 @@ static unsafe class Visual
 /// limiter before the call (canPlaySound 1 = let through, 0 = blocked, new = no limiter yet, so it plays).
 /// "SND frame ui selected" / "uiclip selected" AudioFactory.PlaySound / PlaySoundFromUnity: the selected UI object, then
 /// the call's arguments.
-static class SoundLog
+// Native hooks, not Harmony: the clip argument is a struct passed by value (AudioClipReference, one string),
+// and patching such a method through Il2CppInterop killed the game. The hooks read the raw arguments.
+static unsafe class SoundLog
 {
-    internal static void Line(string kind, object[] args)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void SimPlay(IntPtr self, IntPtr clip, byte loop, byte unique, IntPtr uniqueId, float volume, float pitch, float delay,
+        IntPtr groupId, int groupLimit, int audioType, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void LimitPlay(IntPtr self, IntPtr clip, byte loop, byte unique, IntPtr uniqueId, float volume, IntPtr groupId,
+        IntPtr groupLimitId, int groupLimit, int limitCounter, float delay, int audioType, float pitch, IntPtr method);
+    // (AudioFactory.PlaySound's clip is the key's string; PlaySoundFromUnity's is an AudioClip object.)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void UiPlay(IntPtr self, IntPtr clip, IntPtr groupId, int groupLimit, float volume, float delay, byte unique,
+        IntPtr uniqueId, byte loop, byte stop, byte play, int audioType, IntPtr method);
+
+    static NativeHook<SimPlay> sim;
+    static NativeHook<LimitPlay> limit;
+    static NativeHook<UiPlay> ui, uiClip;
+
+    static bool On => Recorder.Out != null && Recorder.Sc != null && Recorder.Sc.sound_log;
+
+    static string Str(IntPtr p) => p == IntPtr.Zero || IL2CPP.Il2CppStringToManaged(p) is not { Length: > 0 } v ? "-" : v.Replace(' ', '_');
+    static string Flag(byte b) => b != 0 ? "True" : "False";
+    static string Num(float f) => f.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    static string Kind(int t) => ((Il2CppAssets.Scripts.Unity.Bridge.AudioType)t).ToString();
+
+    static void Line(Func<string> text)
     {
-        try
-        {
-            if (Recorder.Out == null || Recorder.Sc == null || !Recorder.Sc.sound_log) return;
-            var sb = new StringBuilder($"SND {Recorder.Recorded} {kind}");
-            foreach (var a in args) sb.Append(' ').Append(Text(a));
-            Recorder.Out.WriteLine(sb.ToString());
-        }
+        try { if (On) Recorder.Out.WriteLine(text()); }
         catch (Exception e) { MelonLogger.Msg("sound log: " + e.Message); }
     }
 
-    static string Text(object a)
+    static void Sim(IntPtr self, IntPtr clip, byte loop, byte unique, IntPtr uniqueId, float volume, float pitch, float delay,
+        IntPtr groupId, int groupLimit, int audioType, IntPtr method)
     {
-        if (a == null) return "-";
-        var t = a.GetType();
-        foreach (var n in new[] { "guidRef", "AssetGUID", "name" })
+        Line(() => $"SND {Recorder.Recorded} sim {Str(clip)} {Flag(loop)} {Flag(unique)} {Str(uniqueId)} {Num(volume)} {Num(pitch)} {Num(delay)} {Str(groupId)} {groupLimit} {Kind(audioType)}");
+        sim.Trampoline(self, clip, loop, unique, uniqueId, volume, pitch, delay, groupId, groupLimit, audioType, method);
+    }
+
+    static void Limit(IntPtr self, IntPtr clip, byte loop, byte unique, IntPtr uniqueId, float volume, IntPtr groupId,
+        IntPtr groupLimitId, int groupLimit, int limitCounter, float delay, int audioType, float pitch, IntPtr method)
+    {
+        Line(() =>
         {
-            var p = t.GetProperty(n);
-            if (p != null && p.PropertyType == typeof(string)) return ((string)p.GetValue(a) is { Length: > 0 } v ? v : "-").Replace(' ', '_');
+            string open = "?";
+            try
+            {
+                var key = groupLimitId == IntPtr.Zero ? null : IL2CPP.Il2CppStringToManaged(groupLimitId);
+                var all = self == IntPtr.Zero ? null : new Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager(self).audioLimiters;
+                open = key != null && all != null && all.ContainsKey(key) ? (all[key].canPlaySound ? "1" : "0") : "new";
+            }
+            catch (Exception e) { MelonLogger.Msg("sound log limiter: " + e.Message); }
+            return $"SND {Recorder.Recorded} limit {open} {Str(clip)} {Flag(loop)} {Flag(unique)} {Str(uniqueId)} {Num(volume)} {Str(groupId)} {Str(groupLimitId)} {groupLimit} {limitCounter} {Num(delay)} {Kind(audioType)} {Num(pitch)}";
+        });
+        limit.Trampoline(self, clip, loop, unique, uniqueId, volume, groupId, groupLimitId, groupLimit, limitCounter, delay, audioType, pitch, method);
+    }
+
+    static string Ui(string kind, string clip, IntPtr groupId, int groupLimit, float volume, float delay, byte unique,
+        IntPtr uniqueId, byte loop, byte stop, byte play, int audioType) =>
+        $"SND {Recorder.Recorded} {kind} {Selected()} {clip} {Str(groupId)} {groupLimit} {Num(volume)} {Num(delay)} {Flag(unique)} {Str(uniqueId)} {Flag(loop)} {Flag(stop)} {Flag(play)} {Kind(audioType)}";
+
+    static void UiRef(IntPtr self, IntPtr clip, IntPtr groupId, int groupLimit, float volume, float delay, byte unique,
+        IntPtr uniqueId, byte loop, byte stop, byte play, int audioType, IntPtr method)
+    {
+        Line(() => Ui("ui", Str(clip), groupId, groupLimit, volume, delay, unique, uniqueId, loop, stop, play, audioType));
+        ui.Trampoline(self, clip, groupId, groupLimit, volume, delay, unique, uniqueId, loop, stop, play, audioType, method);
+    }
+
+    static void UiClip(IntPtr self, IntPtr clip, IntPtr groupId, int groupLimit, float volume, float delay, byte unique,
+        IntPtr uniqueId, byte loop, byte stop, byte play, int audioType, IntPtr method)
+    {
+        Line(() => Ui("uiclip", clip == IntPtr.Zero ? "-" : new UnityEngine.AudioClip(clip).name.Replace(' ', '_'), groupId, groupLimit,
+            volume, delay, unique, uniqueId, loop, stop, play, audioType));
+        uiClip.Trampoline(self, clip, groupId, groupLimit, volume, delay, unique, uniqueId, loop, stop, play, audioType, method);
+    }
+
+    static NativeHook<T> Hook<T>(Type type, string name, T detour) where T : Delegate
+    {
+        try
+        {
+            var field = Il2CppInteropUtils.GetIl2CppMethodInfoPointerFieldForGeneratedMethod(AccessTools.Method(type, name));
+            var info = (IntPtr)field.GetValue(null);
+            var hook = new NativeHook<T>(*(IntPtr*)info, Marshal.GetFunctionPointerForDelegate(detour));
+            hook.Attach();
+            MelonLogger.Msg($"sound log: hooked {type.Name}.{name}");
+            return hook;
         }
-        return (a is IFormattable f ? f.ToString(null, System.Globalization.CultureInfo.InvariantCulture) : a.ToString()).Replace(' ', '_');
+        catch (Exception e) { MelonLogger.Error($"sound log: {name} not hooked: {e.Message}"); return null; }
     }
 
     static bool patched;
+    static SimPlay simD;
+    static LimitPlay limitD;
+    static UiPlay uiD, uiClipD;
     internal static void Patch(HarmonyLib.Harmony harmony)
     {
         if (patched) return;
         patched = true;
-        foreach (var (type, name, patch) in new[] {
-            (typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioManagerSim), "PlaySound", typeof(SoundLogSim)),
-            (typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager), "PlaySound", typeof(SoundLogLimit)),
-            (typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySound", typeof(SoundLogUi)),
-            (typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySoundFromUnity", typeof(SoundLogUiClip)) })
-        {
-            try { harmony.Patch(AccessTools.Method(type, name), prefix: new HarmonyMethod(AccessTools.Method(patch, "Prefix"))); }
-            catch (Exception e) { MelonLogger.Error($"sound log: {name} not patched: {e.Message}"); }
-        }
+        // (The delegates are kept: the native side holds their pointers.)
+        (simD, limitD, uiD, uiClipD) = (Sim, Limit, UiRef, UiClip);
+        sim = Hook(typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioManagerSim), "PlaySound", simD);
+        limit = Hook(typeof(Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager), "PlaySound", limitD);
+        ui = Hook(typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySound", uiD);
+        uiClip = Hook(typeof(Il2CppAssets.Scripts.Unity.Audio.AudioFactory), "PlaySoundFromUnity", uiClipD);
     }
 
     internal static string Selected()
@@ -6885,33 +7184,138 @@ static class SoundLog
     }
 }
 
-static class SoundLogSim
+/// Scenario.mouse_steps. Lines: "PTR frame n op | screen sx sy | cursor x y | entity x y | last x y or - | inworld B
+/// placing B tower ID or - ignoreup B nudge N selected B | towers N cash C". cursor / entity / last are the game's own
+/// cursorPositionWorld, entityPositionWorld, lastValidPosition after that Update.
+static class PointerPlay
 {
-    static void Prefix(object[] __args) => SoundLog.Line("sim", __args);
-}
-
-static class SoundLogLimit
-{
-    static void Prefix(Il2CppAssets.Scripts.Simulation.Audio.AudioLimiterManager __instance, object[] __args)
+    static int next, tail;
+    static bool held, rheld, down, up, rdown, rup;
+    static Vector2 screen;
+    static string op = "-";
+    static string keyHeld, keyEdge;
+    public static bool Key(Il2CppAssets.Scripts.Unity.UI_New.InGame.HotkeyButton b, bool edge)
     {
-        string open = "?";
+        var k = edge ? keyEdge : keyHeld;
+        var path = b?.boundPath;
+        return k != null && path != null && path.EndsWith("/" + k, StringComparison.OrdinalIgnoreCase);
+    }
+    public static bool On => Recorder.Out != null && Recorder.Sc != null && Recorder.Sc.mouse_steps.Count > 0;
+    static bool patched;
+    // How often the game asked for the scripted values and ran its own handlers since the last step line.
+    static int askDown, askHeld, askUp, askCursor, ranPrime, ranEnter, ranCursorDown, ranCursorUp;
+    static readonly HashSet<string> logged = new();
+
+    static void Whole(string where, Exception e) { if (logged.Add(where)) MelonLogger.Msg($"pointer {where}: {e}"); }
+    static string Safe(string name, Func<object> read)
+    {
+        try { return Convert.ToString(read(), System.Globalization.CultureInfo.InvariantCulture) ?? "null"; }
+        catch (Exception e) { Whole(name, e); return "err"; }
+    }
+    static void Prime() { if (On) ranPrime++; }
+    static void Enter() { if (On) ranEnter++; }
+    static void SawDown() { if (On) ranCursorDown++; }
+    static void SawUp() { if (On) ranCursorUp++; }
+
+    public static void Patch(HarmonyLib.Harmony h)
+    {
+        next = 0; tail = 30; held = rheld = down = up = rdown = rup = false; op = "-"; keyHeld = keyEdge = null;
+        screen = new Vector2(Screen.width / 2f, Screen.height / 2f);
+        if (patched) return;
+        patched = true;
+        var im = typeof(Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager);
+        var isc = typeof(Il2Cpp.InputSystemController);
+        HarmonyLib.HarmonyMethod M(string n) => new HarmonyLib.HarmonyMethod(typeof(PointerPlay).GetMethod(n, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic));
+        h.Patch(im.GetMethod("Update"), prefix: M(nameof(Before)), postfix: M(nameof(After)));
+        h.Patch(im.GetMethod("GetCursorPosition"), prefix: M(nameof(Cursor)));
+        h.Patch(isc.GetMethod("GetMouseButtonDown"), prefix: M(nameof(Down)));
+        h.Patch(isc.GetMethod("GetMouseButton"), prefix: M(nameof(Held)));
+        h.Patch(isc.GetMethod("GetMouseButtonUp"), prefix: M(nameof(Up)));
+        foreach (var (method, count) in new[] { ("PrimeTower", nameof(Prime)), ("EnterPlacementMode", nameof(Enter)), ("CursorDown", nameof(SawDown)), ("CursorUp", nameof(SawUp)) })
+            try { h.Patch(im.GetMethod(method), postfix: M(count)); } catch (Exception e) { Whole("patch " + method, e); }
+    }
+
+    static bool Cursor(ref Vector2 __result) { if (!On) return true; askCursor++; __result = screen; return false; }
+    static bool Down(int __0, ref bool __result) { if (!On) return true; askDown++; __result = __0 == 0 ? down : __0 == 1 && rdown; return false; }
+    static bool Held(int __0, ref bool __result) { if (!On) return true; askHeld++; __result = __0 == 0 ? held : __0 == 1 && rheld; return false; }
+    static bool Up(int __0, ref bool __result) { if (!On) return true; askUp++; __result = __0 == 0 ? up : __0 == 1 && rup; return false; }
+
+    static void Before(Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager __instance)
+    {
+        if (!On) return;
+        down = up = rdown = rup = false;
+        keyEdge = null;
+        op = "-";
+        // A hand is on a shop button before it presses it. Without that, the frame of the press is the frame the cursor leaves
+        // the map, and InputManager.Update (58.2 @0x180dbf520) then cancels what ButtonActivated has just primed.
+        if (next < Recorder.Sc.mouse_steps.Count && Recorder.Sc.mouse_steps[next] is { sx: not null } h && (h.op == "shop" || h.op == "drag") && h.frame - 3 <= Recorder.Recorded)
+            screen = new Vector2(h.sx.Value * Screen.width, (h.sy ?? 0) * Screen.height);
+        if (next >= Recorder.Sc.mouse_steps.Count || Recorder.Sc.mouse_steps[next].frame > Recorder.Recorded) return;
+        var s = Recorder.Sc.mouse_steps[next++];
+        op = s.op;
         try
         {
-            var key = __args.Length > 6 ? __args[6] as string : null;
-            var all = __instance.audioLimiters;
-            open = key != null && all != null && all.ContainsKey(key) ? (all[key].canPlaySound ? "1" : "0") : "new";
+            var cam = Il2CppAssets.Scripts.Unity.UI_New.InGame.InGame.instance.sceneCamera;
+            if (s.sx != null) screen = new Vector2(s.sx.Value * Screen.width, (s.sy ?? 0) * Screen.height);
+            else if (s.x != null) { var v = cam.WorldToScreenPoint(new Vector3(s.x.Value, 0, -(s.y ?? 0))); screen = new Vector2(v.x, v.y); }
+            switch (s.op)
+            {
+                case "down": down = held = true; break;
+                case "up": up = true; held = false; break;
+                case "rdown": rdown = rheld = true; break;
+                case "rup": rup = true; rheld = false; break;
+                case "cancel": __instance.CancelClicked(); break;
+                case "keydown": keyHeld = keyEdge = s.key; break;
+                case "keyup": keyHeld = null; break;
+                case "shop": case "drag":
+                    Il2CppAssets.Scripts.Unity.UI_New.InGame.StoreMenu.TowerPurchaseButton found = null;
+                    foreach (var b in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.UI_New.InGame.StoreMenu.TowerPurchaseButton>())
+                        if (b.TowerModel != null && b.TowerModel.baseId == s.tower) { found = b; break; }
+                    if (found == null) { op += ":no_button"; break; }
+                    var button = found;
+                    Recorder.Out.WriteLine($"# button {s.tower} locked {Safe("GetLockedState", () => (int)button.GetLockedState())} active {Safe("active", () => button.gameObject.activeInHierarchy)} model {Safe("button model", () => button.TowerModel.name)} focused {Application.isFocused}");
+                    // (A real press is the mouse going down too: InputManager.Update sees it, so the release runs CursorUp.)
+                    if (!held) down = held = true;
+                    if (s.op == "drag") found.StartDragging();
+                    else found.ButtonActivated(new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current) { position = screen }, false);
+                    break;
+            }
         }
-        catch (Exception e) { MelonLogger.Msg("sound log limiter: " + e.Message); }
-        SoundLog.Line("limit " + open, __args);
+        catch (Exception e) { op += ":error_" + e.GetType().Name; MelonLogger.Msg("pointer: " + e); }
     }
-}
 
-static class SoundLogUi
-{
-    static void Prefix(object[] __args) => SoundLog.Line("ui " + SoundLog.Selected(), __args);
-}
-
-static class SoundLogUiClip
-{
-    static void Prefix(object[] __args) => SoundLog.Line("uiclip " + SoundLog.Selected(), __args);
+    static void After(Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager __instance)
+    {
+        if (!On) return;
+        if (next == 0 || (next >= Recorder.Sc.mouse_steps.Count && op == "-" && tail-- <= 0)) return;
+        var im = __instance;
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        string N(float f) => f.ToString("R", ci);
+        // First a short line that needs little to work: where a step stops.
+        if (op != "-")
+        {
+            Recorder.Out.WriteLine($"PTRS {Recorder.Recorded} {next} {op} | placing {Safe("inPlacementMode", () => im.inPlacementMode)} model {Safe("placementModel", () => im.placementModel == null ? "-" : im.placementModel.name)} | asked down {askDown} held {askHeld} up {askUp} cursor {askCursor} | ran prime {ranPrime} enter {ranEnter} cursordown {ranCursorDown} cursorup {ranCursorUp} | focused {Application.isFocused}");
+            askDown = askHeld = askUp = askCursor = ranPrime = ranEnter = ranCursorDown = ranCursorUp = 0;
+        }
+        // lastValidPosition (Nullable<Vector2> at +0x148) read as raw memory: the interop getter of an empty one may throw.
+        string Last()
+        {
+            var at = im.Pointer + 0x148;
+            if (System.Runtime.InteropServices.Marshal.ReadByte(at) == 0) return "-";
+            float F(int o) => BitConverter.Int32BitsToSingle(System.Runtime.InteropServices.Marshal.ReadInt32(at, o));
+            return N(F(4)) + " " + N(F(8));
+        }
+        Il2CppAssets.Scripts.Simulation.Simulation sim = null;
+        try { sim = Il2CppAssets.Scripts.Unity.UI_New.InGame.InGame.Bridge.Simulation; } catch (Exception e) { Whole("Simulation", e); }
+        string valid = Safe("valid", () => !im.inPlacementMode || im.placementModel == null ? "-"
+            : (object)Il2CppAssets.Scripts.Unity.UI_New.InGame.InGame.Bridge.CanPlaceTowerAt(im.entityPositionWorld, im.placementModel, Il2CppAssets.Scripts.Unity.UI_New.InGame.InGame.Bridge.GetInputId(), im.placementEntityId));
+        Recorder.Out.WriteLine($"PTR {Recorder.Recorded} {next} {op} | screen {N(screen.x / Screen.width)} {N(screen.y / Screen.height)}"
+            + $" | cursor {Safe("cursor", () => N(im.cursorPositionWorld.x) + " " + N(im.cursorPositionWorld.y))}"
+            + $" | entity {Safe("entity", () => N(im.entityPositionWorld.x) + " " + N(im.entityPositionWorld.y))}"
+            + $" | last {Safe("last", () => Last())}"
+            + $" | inworld {Safe("cursorInWorld", () => im.cursorInWorld)} placing {Safe("inPlacementMode2", () => im.inPlacementMode)}"
+            + $" tower {Safe("towerModel", () => im.towerModel == null ? "-" : im.towerModel.name)} ignoreup {Safe("ignoreFirstUp", () => im.ignoreFirstUp)}"
+            + $" nudge {Safe("cursorMode", () => (int)im.cursorMode)} selected {Safe("selected", () => im.selected != null)}"
+            + $" | valid {valid} | towers {Safe("towers", () => Recorder.AllTowers(sim).Count)} cash {Safe("cash", () => N((float)Coop.CashOf(sim, 0)))}");
+    }
 }

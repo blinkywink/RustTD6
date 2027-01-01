@@ -5,8 +5,51 @@
 
 use crate::game::{AbilityGroup, Game};
 use crate::hud::{Action, Hud};
-use crate::uitree::Layout;
+use crate::uitree::{Layout, Node};
 use macroquad::prelude::*;
+
+/// `maxGraveyardPip` on Phoenix Rebirth's button (UpdateButton @0x180ed6680, @0x180eca370): the Wizard Paragon's tombstone, on while its
+/// graveyard has the mana for every ZOMG (TowerToSimulation.ShowWizardParagonMaxGraveyardPip @0x1807feca0). Real vi_WizardMorph 470 to 600.
+#[derive(Default)]
+pub(crate) struct GraveyardPip {
+    /// Tower and the step it came.
+    since: Option<(u64, u64)>,
+}
+
+impl GraveyardPip {
+    /// Seconds it has been on `g`'s button.
+    pub(crate) fn at(&mut self, game: &Game, g: &AbilityGroup) -> Option<f32> {
+        if g.name != "Phoenix Rebirth" { return None; }
+        let (tw, now) = (&game.towers[g.tower], game.sim_elapsed as u64);
+        if game.magus_fill_fx(tw) != Some("sub_MagusLvlLast") {
+            self.since = None;
+            return None;
+        }
+        let from = self.since.filter(|s| s.0 == tw.id && s.1 <= now).map_or(now, |s| s.1);
+        self.since = Some((tw.id, from));
+        Some((now - from) as f32 / 60.0)
+    }
+}
+
+/// The glow behind an ability that is under way, and the tombstone: its rays turn by CustomRotationAnimator (a fifth of a turn a second
+/// clockwise, from 0) and its icon swells by CustomScaleAnimator (1 to 1.1 and back in 2/3 s), as the prefab has them. As it comes a white
+/// glow over the button swells to 1.2 and fades in half a second (its Animator's GraveyardAbilityPulse, 1.5 s, not looping).
+pub(crate) fn button_marks(root: &mut Node, b: &str, g: &AbilityGroup, pip: Option<f32>) {
+    let at = |n: &str| if b.is_empty() { n.to_string() } else { format!("{b}/{n}") };
+    root.set_active(&at("ActiveEffect"), g.active);
+    root.set_active(&at("MaxGraveyardPip"), pip.is_some());
+    let Some(t) = pip else { return };
+    if let Some(n) = root.find_mut(&at("MaxGraveyardPip/Glow")) { n.rt.rot = -360.0 * (t * 0.2).fract(); }
+    if let Some(n) = root.find_mut(&at("MaxGraveyardPip/Icon")) {
+        n.rt.scale = Vec2::splat(crate::game::map_logic::curve_eval(&[[0.0, 1.0, 0.2, 0.2], [0.5, 1.1, 0.0, 0.0], [1.0, 1.0, -0.2, -0.2]], (t * 1.5).fract()));
+    }
+    let glow2 = at("MaxGraveyardPip/Glow2");
+    let (u, v) = (t.min(0.5), t.clamp(0.5, 1.5) - 0.5);
+    if let Some(n) = root.find_mut(&glow2) {
+        n.rt.scale = Vec2::splat(if v == 0.0 { 1.0 + u * u * (2.4 - 3.2 * u) } else { 1.2 + v * v * (0.4 * v - 0.6) });
+    }
+    root.set_img_color(&glow2, Color::new(1.0, 1.0, 1.0, 1.0 + u * u * (16.0 * u - 12.0)));
+}
 
 const BUTTONS: &str = "Ratio/Scaler/Abilities/AbilityButtons";
 
@@ -43,7 +86,9 @@ impl Hud {
         // The button darkens while it can't be used (its animator's Disabled clip; colour measured
         // on the real 58.2 pictures).
         self.tsm.set_img_color(b, if ready && mine { WHITE } else { Color::new(164.0 / 255.0, 184.0 / 255.0, 187.0 / 255.0, 1.0) });
-        for n in ["ActiveEffect", "Button", "MaxGraveyardPip", "GlowPulse"] { self.tsm.set_active(&format!("{b}/{n}"), false); }
+        for n in ["Button", "GlowPulse"] { self.tsm.set_active(&format!("{b}/{n}"), false); }
+        let pip = self.graveyard_pip.at(game, g);
+        button_marks(&mut self.tsm, b, g, pip);
         self.tsm.set_text(&format!("{b}/Count"), &if g.stack >= 2 { g.stack.to_string() } else { String::new() });
         let timer = format!("{b}/TimerCountContainer/TimerCount");
         let shown = self.ability_timers && g.secs_left > 0.0;

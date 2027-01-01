@@ -132,6 +132,12 @@ def pack(directory,keep_original=False,order=2):
     meta=json.loads(meta_path.read_bytes())
     if not meta.get("quant"):raise ValueError("word storage requires existing quantized samples")
     stride=meta["vertex_count"]*10;count=max(a["offset"]+a["frames"] for a in meta["anims"])
+    # An empty source where frames are due holds nothing: an earlier data_pack relink made such files (its list names
+    # empty ones), and they stopped every later run of this step.
+    if stride:
+        for path in [p for p in sources if not stamps[p][0]]:path.unlink();sources.remove(path);del stamps[path]
+        if not sources:return 0,0
+        source=sources[0]
     if stride==0 and all(stamp[0]==0 for stamp in stamps.values()):return 0,0
     if not 0<stride<=64*1024*1024 or count<1:raise ValueError("invalid source dimensions")
     expected=stride*count;target=directory/"anim_q.bin.wz"

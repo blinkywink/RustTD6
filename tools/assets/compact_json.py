@@ -11,6 +11,8 @@ import re
 import stat
 import tempfile
 
+# Written by the step after this one: compacted only when this one ran again alone, they would differ from a fresh setup's.
+LATER = ("tweens.json", "spin.json")
 FOLDERS = ("models", "ui", "effects", "maps", "game", "text", "bloon_displays", "screens")
 # Match whole strings first: whitespace inside them (including escaped quotes) stays intact.
 TOKENS = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|[ \t\r\n]+')
@@ -72,7 +74,7 @@ def files(root):
             dirs[:] = [n for n in dirs if not Path(directory, n).is_symlink() and not os.path.isjunction(Path(directory, n))]
             for name in sorted(names):
                 path = Path(directory, name)
-                if path.suffix == ".json" and not path.is_symlink() and path.resolve().is_relative_to(root):
+                if path.suffix == ".json" and name not in LATER and not path.is_symlink() and path.resolve().is_relative_to(root):
                     yield path
 
 
@@ -84,12 +86,12 @@ def main():
     # Files are independent: spread over processes (parsing is CPU-bound; one big JSON peaked at
     # ~2.2 GB, so workers are sized by free memory).
     import sys
-    from concurrent.futures import ProcessPoolExecutor
+    from worker_pool import pool as worker_pool
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from model_batch import worker_count
     paths = list(files(args.assets))
     workers = max(1, min(worker_count(per_worker=1 << 30, max_workers=12), int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
-    with ProcessPoolExecutor(workers) as pool:
+    with worker_pool(workers) as pool:
         results = list(pool.map(compact, paths, chunksize=64))
     for old, new in results:
         before += old

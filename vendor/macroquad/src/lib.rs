@@ -523,6 +523,10 @@ pub mod autotest {
         Move(f32, f32),
         Button { right: bool, down: bool },
         Key { key: miniquad::KeyCode, down: bool },
+        Char(char),
+        /// The wheel's own numbers (up is positive).
+        Wheel(f32),
+        Touch { phase: miniquad::TouchPhase, x: f32, y: f32 },
     }
     pub(crate) static QUEUE: std::sync::Mutex<Vec<Input>> = std::sync::Mutex::new(Vec::new());
     pub fn push(input: Input) {
@@ -787,13 +791,15 @@ impl EventHandler for Stage {
             }
 
             let queued = autotest::QUEUE.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+            // (Given as mouse_position() tells them; the window's own events are in its finest pixels.)
+            let dpi = miniquad::window::dpi_scale();
             for input in queued {
                 let (x, y) = {
                     let m = get_context().mouse_position;
                     (m.x, m.y)
                 };
                 match input {
-                    autotest::Input::Move(x, y) => self.mouse_motion_event(x, y),
+                    autotest::Input::Move(x, y) => self.mouse_motion_event(x * dpi, y * dpi),
                     autotest::Input::Button { right, down } => {
                         let b = if right { miniquad::MouseButton::Right } else { miniquad::MouseButton::Left };
                         if down { self.mouse_button_down_event(b, x, y) } else { self.mouse_button_up_event(b, x, y) }
@@ -801,6 +807,9 @@ impl EventHandler for Stage {
                     autotest::Input::Key { key, down } => {
                         if down { self.key_down_event(key, Default::default(), false) } else { self.key_up_event(key, Default::default()) }
                     }
+                    autotest::Input::Char(c) => self.char_event(c, Default::default(), false),
+                    autotest::Input::Wheel(by) => self.mouse_wheel_event(0.0, by),
+                    autotest::Input::Touch { phase, x, y } => self.touch_event(phase, 0, x * dpi, y * dpi),
                 }
             }
 

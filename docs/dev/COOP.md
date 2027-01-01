@@ -86,12 +86,16 @@ Handler pets, Trophy Store emotes and Named Monkey names.
     HeroXPBonus (every hero placed counts), Healthy Bananas (farm lives into the shared lives).
   - ParagonOfPower isn't applied (P-POPOFF; it compares owners, to do with it).
   - Profile-side (Monkey Money earned, the Monkey Money knowledge): each player's own profile.
-- **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
-  player's towers use their own Trophy Store items; another player's towers get that player's
-  items applied. Here: each player's profile carries their enabled tower items
-  (`PlayerProfile.trophies`, props and pets only, protocol 22) and each tower draws its owner's
-  props and pets (`trophy_cosmetics::player_tower_cosmetics`). Tower effect swaps
-  (TowerAssetChange) stay the local player's: they're baked into the game data.
+- **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (58.2 @0x18139c3a0, VERIFIED-DECOMP): the
+  local player's towers use their own Trophy Store items; another player's towers are made from the plain model
+  with that player's items on it (hero skin, pet, props, then the four kept TowerAssetChanges), a Power likewise
+  (ApplyCoopPlayerCosmeticsToPowerModel @0x18139bf90). Here: each player's profile carries their enabled items
+  (`PlayerProfile.trophies`, protocol 47: also TowerAssetChange and PowerAssetChange). Props and pets:
+  `trophy_cosmetics::player_tower_cosmetics`. Shots, effects, sounds, models and Power skins: `TowerLooks` per
+  player, worn through `Game::wear_looks` (game/owner_looks.rs) on a copy of the tier. They were written into each
+  player's game data until 2026-12-31: every tower showed the viewer's own items, and two players with different ones
+  had different match starts, so no state was sent to one who came back (they replayed). Nothing of a look is in the
+  match's start, its state's `known` hash or the checksum.
 - **Per-player limits and discounts.**
   - `LimitProjectile.IsCounted` (@0x180c7cbd0): with `globalForPlayer` (only Engineer x-x-5's
     XXXL Trap) every trap of the player counts, from any of their towers: one XXXL Trap per player
@@ -296,7 +300,7 @@ others).
   (docs/DEVIATIONS.md "Co-op"; transport.rs take_over_room,
   2026-12-21): on the host's goodbye, or its silence with no answer when asked again, the lowest
   player left hosts the room in slot 0 with a new invite and code; the others come over with their
-  rejoin keys (LOBBY_RETURN 20 s each) to their own seats. Everyone readies again. A room with mods
+  rejoin keys (LOBBY_RETURN 30 s each: one who missed the goodbye notices 15 to 20 s later) to their own seats. Everyone readies again. A room with mods
   that have files loses its mods (the new host may not have them all to give on).
 - The game's join texts CoopLobbyNotFound / CoopLobbyIsFull / CoopHostDisconnected are not used by
   any 58.2 code (no reference to their literal slots), so join failures keep RustTD6's own texts.
@@ -358,11 +362,21 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
     for 10 seconds (`ALONE_HOLD`). Meanwhile it tries the players' addresses every 2 seconds
     (`Rejoin` with `host: true`). If one of them hosts the match, it joins them as a guest: its
     game carries on, and its inputs not in a frame go again (`Event::Host(false)`).
-  - Two hosts that both lost everyone: the lower slot's match goes on (the other gets `YIELD`, and
-    joins it).
-  - A host that played on alone past the hold and then finds another host whose match went on
-    differently stops with "The match went on without you". The Co-op screen's Rejoin Co-op then
-    replays that match.
+  - Two hosts of one match (each side of a broken line went on; `Rejoin`'s `side`, transport.rs `Together`): the one more players
+    played on with after the split keeps it (seats who had its frames since the other was lost, itself included), then the one that
+    got further, then the lower slot. Only the lower slot answers (`YIELD`, or it takes the other in): asked twice at different times
+    both could say yes. A host that is told the other's match goes on stands still, asks only that one (`side` 0) and
+    joins it; not let in within 10 s, it goes on after all. A host with others connected also asks the missing ones, so a pair
+    apart from a pair ends in one match. The one whose stretch is dropped gets its game rebuilt from the other's match, what it did
+    meanwhile is done again there, and it is told once: "Connection was lost: you now follow {0}'s game".
+  - Nobody plays on alone while their own network is out, guest or host, if a relay was ever reached: "Rejoining..."
+    stays up, as in BTD6 (the match runs on NK's servers there: a player without a line sees CoopReconnectingPopup, the others play
+    on). A guest waits up to 5 minutes, then "Disconnected" with Rejoin; a host goes on alone after that. With no relay
+    (LAN) neither can tell whose network it is: both may play on, and the rule above settles it.
+  - A host whose game closes while the guest's network is out: the guest hosts once it is back, and the old host can rejoin.
+  - Tests, all in bad_network_tests.rs, with and without a relay, cuts of 5, 18 and 60 s: `two_players_one_of_them_cut_off`,
+    `one_player_cut_off_never_undoes_the_others_match` (3 and 4 players), `two_against_two_end_in_one_match`,
+    `two_changes_of_host_in_a_row` (both orders of return), `the_host_closes_while_the_guest_is_cut_off`.
 - Tested over the relays:
   - `--match --host-outage` (the host's network goes for 6 seconds at frame 30, its game open), with
     2, 3 and 4 players: everyone ends with the same 120 frames and nothing replayed.
@@ -437,8 +451,12 @@ so a seed gives the same luck, not the same run to the millisecond.
 While a tower is placed, the division's areas show on the ground (InGameUi.unity's
 `CoopAreaProject` / `CoopAreaProjectYours` meshes and `CoopAreaLineRenderers`): the player's own
 (and unclaimed) areas in `CoopYourArea` green (49, 255, 101, 153/255), the others' with the range
-material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in over 0.25 s
+material (`RangeTexture` at uv 0: its invalid red), white `CoopWhiteLine` edges 2.468 wide, all fading in over 0.25 s
 (`MPB_LerpFloatOnEnable` on `_Alpha`). `main.rs` draws them with `render3d::ground_polygon`.
+
+The lobby starts a map on its own division (`CoopLobbyScreen.OnMapChanged` @0x180d6a6d0 sets `CoopDivision.DEFAULT`, which
+`MapInfoPane.SetCoopMapDivision` @0x18083b450 reads from `MapDetails.coopMapDivisionType`; ours: ui/mapset.json `division`), and
+its picture shows halves for up to two players present, quarters for more, as the match uses.
 
 ## Security (reviewed 2026-11-29)
 
@@ -479,8 +497,6 @@ projectile counter and statistics, as MapSaveLoader does); the ignored test
 - Resyncing a player whose simulation diverged (the game's `allowResync`): it needs the host's
   whole state sent over, and there's no full-state serializer yet.
 - Custom maps in rooms.
-- The area overlay's exact colours for other players' areas: the game builds those meshes' UVs into
-  the range lookup texture in the simulation (not found); here they're its invalid red.
 
 ## Lobby screens: matching the game (in progress, 2026-11-28)
 
@@ -489,9 +505,9 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
 - Done:
   - Create Match opens the room at once on the last map (OnCreateGameBtnDown -> Lobby.Create;
     InitUI takes InGameData's selected map).
-  - Ready only with two or more players, and once (PlayerCountChanged, OnReadyClicked). The match
-    starts by itself once all are ready ("Game starting soon ...", CountdownToGame). No "(Ready)"
-    tags or Start button.
+  - Only the host has Ready, with two or more players, and once (UpdateButtonStates, OnReadyClicked): it
+    starts the match ("Game starting soon ...", CountdownToGame). A guest's game reports ready by itself
+    once the mods and the custom map are here. Every screen, checked: research/coop-screens.md.
   - Code box: "Copy Code"; its tick for a second after copying (CopyLobbyCodeAsync); the eye toggle
     hides the code (LobbyCodeHidden; saved as `coop_code_hidden`).
   - Player panels: LvlHolder rank badge, the best co-op medal and its count
@@ -541,6 +557,8 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     match began (Replica::start), the frames carry on; with a player gone, the starting cash is split
     over those left.
 - Not in RustTD6: the Public button (public matchmaking; the owner decided against it).
+  - A player coming in or leaving sounds (UIConnected / UIDisconnected: CoopLobbyScreen.PlayerJoined 58.2
+    @0x180d6c510, PlayerLeft @0x180d6cab0; coop_session.rs `lobby_sound`), 2026-12-29.
   - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private
     lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no
     platform friends).
@@ -565,6 +583,11 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
 - **Any-system test switch.** `RRBTD6_COOP_ANY_PLATFORM=1` with `RRBTD6_AUTOTEST` (both players)
   leaves the system out of the room identity (`identity::any_platform`), for cross-system soaks and
   friend tests while the platform limit is on. Versions and game data still have to match.
+- `tools/coop_soak/roster.py <game> <out> <player folder> ...`: every hero with every skin, drawn: matches of two to four games on
+  one computer, everyone with a different hero, each placed, levelled and used beside towers, Paragons and sales; `ROSTER_PASS`
+  shifts the seats. Fails on a panic, a closed game, a hang over 2 s, a resync, differing digests, a shown price that isn't the
+  charged one, a hero never placed. It found that a skin id with a space ("Wolfpack Quincy") cost its player the whole profile
+  (2026-12-30). On Windows run it under `hidden_desktop.py`, a desktop that is never shown.
 - `tools/coop_soak/friend.sh <run> <host> <guest>` (pc | mac | linux): invite -> join -> play ->
   drop -> crash/rejoin with the real simulation and the any-system switch, every frame compared
   (debug test builds; a release test build OOMs the 15 GB mini PC). 2026-12-22: Mac host, Linux
@@ -572,3 +595,15 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
   Mac host / Windows guest and Windows host / Linux guest PASS too (every frame equal).
 - The Disconnected and ErrorRejoining popups show internal protocol errors ("Duplicate frame
   acknowledgement") as a plain sentence (`coop_lost::plain_reason`); the original goes to stderr.
+
+## Bloon looks (Trophy Store skins, decals, pop effects), 58.2
+
+VERIFIED-DECOMP. Looks only: `Bloon::emission` / `look` and `BloonLooks` (trophy_cosmetics.rs) are in no checksum and in no rule.
+- Players: NetworkedUnityToSimulation..ctor @0x1807f61b0 calls CosmeticHelper.SetCosmeticsForCoopPlayer @0x1813a3970 for each player in
+  order. One with nothing equipped counts; one who leaves keeps their looks (RemoveCosmeticsForCoopPlayer has no caller).
+- CosmeticHelper.GetBloonModel(name, number, useRoot) @0x1813a1d50: player = players[number % count]. The number is Bloon.emissionIndex,
+  the bloon's place in its round's emissions (Spawner.Process @0x1812b3e60); its children, a Regrow's growth, a cleanse, a squeeze and a
+  scrap keep it. A Red made by a morph and a bloon lowered by Syphon Funding take the tower owner's.
+- Plain, whoever plays: bosses, what they and Reanimate spawn, and every bloon with BloonModel.disallowCosmetics (`takes_looks`).
+- INFERRED: the owner's number for the morph and Syphon is the slot + 1.
+- Each player's items go in `PlayerProfile.trophies` (protocol 47).

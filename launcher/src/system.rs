@@ -504,6 +504,30 @@ pub fn ask(title: &str, text: &str, yes_no_cancel: bool) -> i32 {
     }
 }
 
+/// This process gives way to everything else, with its disk reads too where the system can.
+pub fn background() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetPriorityClass(process: *mut std::ffi::c_void, class: u32) -> i32;
+        }
+        unsafe { SetPriorityClass(GetCurrentProcess(), 0x0010_0000) }; // PROCESS_MODE_BACKGROUND_BEGIN
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn nice(by: i32) -> i32;
+            #[cfg(target_os = "macos")]
+            fn setpriority(which: i32, who: u32, value: i32) -> i32;
+        }
+        unsafe { nice(19) };
+        #[cfg(target_os = "macos")]
+        unsafe { setpriority(4, 0, 0x1000) }; // PRIO_DARWIN_PROCESS, PRIO_DARWIN_BG
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

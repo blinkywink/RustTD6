@@ -260,6 +260,8 @@ pub struct CorvusMgr {
     /// duplicateSpiritSubTower: Echo's second Spirit (tower id); a cast of Echo waiting for its
     /// Process (DeferCast).
     pub duplicate: Option<u64>,
+    /// The mana when it was made (P-ECHOATTUNE).
+    pub(super) dup_mana: i32,
     pub(super) echo_due: bool,
     /// queuedEvents: Overload's CancelAllSpellsExceptOverload, on this step.
     pub(super) cancel_at: Option<i64>,
@@ -304,6 +306,7 @@ impl Default for CorvusMgr {
             absorb: 0,
             absorb_at: -1,
             duplicate: None,
+            dup_mana: 0,
             echo_due: false,
             cancel_at: None,
             shots: Vec::new(),
@@ -411,6 +414,9 @@ impl Game {
     /// hits with that until the next mana. Recording cov_pairs/cov_pair_201 rt 3079: 307 mana, the Spirit back in a Skywarden's
     /// range since 3045 on the model written at 172, a WhiteRegrow takes 5, not 6. RRBTD6_NO_SPIRITMODELDMG.
     pub(super) fn corvus_model_mana(&self, id: u64, by: u64) -> Option<i32> {
+        if self.corvus_is_duplicate(by) && !env_flag!("RRBTD6_NO_ECHOATTUNE") {
+            return Some(0);
+        }
         if env_flag!("RRBTD6_NO_SPIRITMODELDMG") || env_flag!("RRBTD6_NO_ATTUNEMODEL") || env_flag!("RRBTD6_NO_MODELCACHE") || env_flag!("RRBTD6_NO_SPIRITREBODY") {
             return None;
         }
@@ -432,6 +438,20 @@ impl Game {
         self.towers.iter().position(|x| x.id == id).and_then(|h| self.tier(h)).is_some_and(|tr| {
             tr.spells.iter().any(|s| s.attack.as_deref() == Some(name) && (c.continuous.has(s.id) || c.instant.has(s.id)))
         })
+    }
+
+    /// VERIFIED-DECOMP P-ECHOMIGHT (EchoMutator.Mutate 58.2 @0x1814a3b60, put on Corvus and taken off by AncestralMight.Process
+    /// @0x1812edd00 while Echo runs too): the first weapon of Might's attack has half its rate, twice the shots. That weapon's place
+    /// among the tower's. No recording yet (scene echo_might). RRBTD6_NO_ECHOMIGHT.
+    pub(super) fn corvus_echo_might(&self, t: usize) -> Option<usize> {
+        let c = self.corvus.get(&self.towers[t].id)?;
+        if !c.instant.has(spell::ECHO) || !c.instant.has(spell::ANCESTRAL_MIGHT) || env_flag!("RRBTD6_NO_ECHOMIGHT") {
+            return None;
+        }
+        let tr = self.tier(t)?;
+        let name = tr.spells.iter().find(|s| s.id == spell::ANCESTRAL_MIGHT)?.attack.as_deref()?;
+        let k = tr.attacks.iter().position(|a| a.model_name == *name)?;
+        Some(tr.attacks[..k].iter().map(|a| a.weapons.len()).sum())
     }
 
     pub(super) fn corvus_passives(&mut self, t: usize) {
@@ -472,12 +492,15 @@ impl Game {
     /// `v` (a speed or an acceleration) by the Spirit's scaleBonusesToSpeed, one after the other:
     /// Attunement's (CorvusManager.UpdateAttunmentRates, VERIFIED-DECOMP @0x180f9ec60: availableMana /
     /// 800 x (maxSpeedMultiplier - 1) + 1), then Haste's while it runs (Haste.Cast @0x1812fb9a0). Haste's
-    /// turning bonus goes in scaleBonusesToTurning (+0xe8), which TrackTowards (58.2 @0x1810c8ff0) never
-    /// reads: it does nothing.
+    /// turning bonus goes in scaleBonusesToTurning (+0xe8): `corvus_turning`.
     pub(super) fn corvus_speed(&self, id: u64, v: f32) -> f32 {
         let Some(c) = self.corvus_of(id) else { return v };
+        // VERIFIED-DECOMP P-ECHOATTUNE (UpdateAttunmentRates 58.2 @0x1812de0d0: GetSpiritTower, the original alone; CopyMovementFromOriginal
+        // @0x1812d45e0): Echo's Spirit keeps the bonus the original had when it was made, and none of the damage (`corvus_model_mana`).
+        // Recording ctl_corvus_echo rt 7009: mana 18 -> 24, its top speed stays 1.67. RRBTD6_NO_ECHOATTUNE.
+        let mana = if c.duplicate == Some(id) && !env_flag!("RRBTD6_NO_ECHOATTUNE") { c.dup_mana } else { c.mana };
         let v = match c.attune_now() {
-            Some([s, _]) => v * ((c.mana as f32 / 800.0) * (s - 1.0) + 1.0),
+            Some([s, _]) => v * ((mana as f32 / 800.0) * (s - 1.0) + 1.0),
             None => v,
         };
         if !c.instant.has(spell::HASTE) {
@@ -486,6 +509,15 @@ impl Game {
         let cid = self.corvus_id(id);
         let haste = self.towers.iter().position(|t| t.id == cid).and_then(|t| self.corvus_spell_model(t, spell::HASTE)).map_or(1.0, |m| m.speed);
         v * haste
+    }
+
+    /// P-HASTETURN: the Spirit's scaleBonusesToTurning, read by SpiritTowerMovement.GetAccelerationState (58.2 @0x1810c79e0) alone.
+    pub(super) fn corvus_turning(&self, id: u64) -> f32 {
+        if !self.corvus_of(id).is_some_and(|c| c.instant.has(spell::HASTE)) || env_flag!("RRBTD6_NO_HASTETURN") {
+            return 1.0;
+        }
+        let cid = self.corvus_id(id);
+        self.towers.iter().position(|t| t.id == cid).and_then(|t| self.corvus_spell_model(t, spell::HASTE)).map_or(1.0, |m| m.turn)
     }
 
     /// Whether tower `t` is a Corvus with castable spells.
@@ -500,6 +532,23 @@ impl Game {
     /// His Spirit (CorvusManager.GetSpiritTower), not Echo's second one.
     pub(super) fn corvus_spirit(&self, corvus: u64) -> Option<usize> {
         self.towers.iter().position(|t| t.sub.as_ref().is_some_and(|s| s.pet && s.parent == corvus && s.spec.id == "Spirit-Tower"))
+    }
+
+    /// The Spirit's model while Aggression runs (Aggression.UpdateDisplayMutators, VERIFIED-DECOMP 58.2 @0x1812ed020: a display mutator on
+    /// him and on Echo's second one), in Corvus's skin.
+    pub fn spirit_look(&self, tw: &Tower) -> Option<&String> {
+        let parent = tw.sub.as_ref().filter(|s| s.spec.id == "Spirit-Tower")?.parent;
+        self.corvus.get(&parent).filter(|c| c.continuous.has(spell::AGGRESSION))?;
+        let corvus = self.towers.iter().find(|t| t.id == parent)?;
+        self.tier_of(corvus)?.spells.iter().find(|s| s.id == spell::AGGRESSION)?.swap.as_ref()
+    }
+
+    /// The attack of Ancestral Might, the model it has while Echo runs too, in his skin, and whether both run now (AncestralMight.Process,
+    /// VERIFIED-DECOMP 58.2 @0x1812edd00: a mutator on Corvus; EchoMutator.Mutate @0x1814a3b60: another display for that attack).
+    pub fn might_hand<'a>(&'a self, tw: &'a Tower) -> Option<(&'a str, &'a String, bool)> {
+        let m = self.tier_of(tw)?.spells.iter().find(|s| s.id == spell::ANCESTRAL_MIGHT)?;
+        let on = self.corvus.get(&tw.id).is_some_and(|c| c.instant.has(spell::ANCESTRAL_MIGHT) && c.instant.has(spell::ECHO));
+        Some((m.attack.as_deref()?, m.swap.as_ref()?, on))
     }
 
     /// Tower.IsStunned, as CanSpellBeCast, CorvusManager.Process and SpiritTowerMovement.Process ask it.
@@ -518,6 +567,15 @@ impl Game {
     /// FilterInvisibleModel off on Corvus and his Spirits while it runs.
     pub(super) fn corvus_vision(&self, t: usize) -> bool {
         !self.corvus.is_empty() && self.corvus_of(self.towers[t].id).is_some_and(|c| c.instant.has(spell::VISION))
+    }
+
+    /// P-ECHOFIRSTTURN (Echo.Process 58.2 @0x1812fabe0 makes the tower in Corvus's turn; RootObject.Create @0x181280bb0 puts it at the end of the
+    /// process list, which is still being gone through): Echo's Spirit, made after tower `last`, has its first turn in that step.
+    pub(super) fn corvus_new_duplicate(&self, last: u64) -> Option<usize> {
+        if self.corvus.is_empty() || env_flag!("RRBTD6_NO_ECHOFIRSTTURN") {
+            return None;
+        }
+        self.towers.iter().rposition(|t| t.id > last && self.corvus_is_duplicate(t.id))
     }
 
     pub(crate) fn corvus_is_duplicate(&self, tower: u64) -> bool {
@@ -882,7 +940,7 @@ impl Game {
         if !env_flag!("RRBTD6_NO_REBODYRATE") {
             let d = Buff::default();
             (now.rate_mult, now.ability_cd_mult, now.move_speed) = (d.rate_mult, d.ability_cd_mult, d.move_speed);
-            (now.cash_mult, now.cash_add, now.cash_bonus, now.town_mult, now.town_add) = (d.cash_mult, d.cash_add, d.cash_bonus, d.town_mult, d.town_add);
+            (now.cash_mult, now.cash_add, now.cash_bonus, now.town_mult, now.town_add, now.town_parts) = (d.cash_mult, d.cash_add, d.cash_bonus, d.town_mult, d.town_add, d.town_parts);
             (now.income_mult, now.income_n, now.te_cash, now.te_icons) = (d.income_mult, d.income_n, d.te_cash, d.te_icons);
         }
         // HYPOTHESIS P-SPIRITOWNZONE: a support Corvus has reaches the Spirit wherever he is (AddMutatorIncludeSubTowers), yet once
@@ -911,6 +969,7 @@ impl Game {
         // Recording cov_late/cov_late_r188: Spirit Walk takes Corvus into a Skywarden's range at rt 413, the Spirit, outside, loses
         // its body with the next mana at 420; 600 to 951 then follow from the same models. RRBTD6_NO_SPIRITPLAINZONE.
         let (mut own_now, mut all) = (Vec::new(), Vec::new());
+        let mut shown = [(false, ""); 2];
         if let Some(c) = self.towers.iter().position(|o| o.id == id).filter(|_| lists) {
             own_now = self.supports_at_ex(self.towers[s].def, self.towers[s].pos, Some(s), false).into_iter().map(|x| x.0.id).collect::<Vec<_>>();
             let of_his = self.supports_at_for(self.towers[c].def, self.towers[c].pos, Some(c), false, Some(s));
@@ -918,6 +977,15 @@ impl Game {
             his = of_his.into_iter().filter(|x| !x.0.not_subs).map(|x| x.0.id).collect();
             own_now.dedup();
             his.dedup();
+            // (Not Might's: AncestralMight.Process 58.2 @0x1812edd00 puts its look on Corvus, and only while Echo runs too; ctl_corvus_might.)
+            // VERIFIED-DECOMP P-SPELLDISPLAY (Aggression.UpdateDisplayMutators 58.2 @0x1812ed020): the spell's look is a
+            // mutator on the Spirit, so another model of his. Recording ctl_corvus_mana_a, TM lines: on at rt 1500, the body goes with the
+            // next mana (1533); off at 1590, back to the older model, it goes at once. RRBTD6_NO_SPELLDISPLAY.
+            if !env_flag!("RRBTD6_NO_SPELLDISPLAY") {
+                let c = &self.corvus[&id];
+                shown = [(c.continuous.has(spell::AGGRESSION), "AggressionDisplay"), (false, "")];
+                own_now.extend(shown.iter().filter(|x| x.0).map(|x| x.1.into()));
+            }
         } else if cached && (!plain || out && !env_flag!("RRBTD6_NO_SPIRITPLAINZONE")) {
             if let Some(c) = self.towers.iter().position(|o| o.id == id) {
                 let ids = |g: &Self, t: usize| g.supports_at_ex(g.towers[t].def, g.towers[t].pos, Some(t), false).into_iter().map(|x| x.0.id.to_string()).collect::<Vec<_>>();
@@ -1010,6 +1078,14 @@ impl Game {
             let had = a.order.clone();
             let spot = corvus_pos;
             let other = std::mem::replace(&mut a.all, all.clone()) != all;
+            // (P-SPELLDISPLAY: CorvusManager.ToggleContinuousSpell 58.2 @0x1812dd3b0 takes the mana first, then the spell goes on, so the cost is
+            // written into the model the new one is made from.)
+            if shown.iter().any(|x| !x.1.is_empty() && x.0 != a.own.iter().any(|o| **o == *x.1)) && attuned && body.is_some() && a.mana != mana && (a.weapon.0 as usize) < a.cache.len() {
+                a.cache[a.weapon.0 as usize].1 = mana;
+                a.weapon.1 = mana;
+                a.live.1 = a.cache[a.live.0 as usize].1;
+                a.mana = mana;
+            }
             let moved = lists && a.at.replace(spot).is_some_and(|p| p != spot) && other && !early && a.level == level;
             if lists {
                 let each = !env_flag!("RRBTD6_NO_MODELEACH");
@@ -1283,7 +1359,16 @@ impl Game {
     /// the model's; Echo's body by CorvusManager.scale (ResetDuplicateScale @0x1812db9a0).
     fn corvus_shrink(&mut self, id: u64, m: &CorvusSpell) {
         let c = self.corvus_mut(id);
-        let (a, b) = (c.grown.take(), c.dup_grown.take());
+        let (mut a, mut b) = (c.grown.take(), c.dup_grown.take());
+        // VERIFIED-DECOMP P-AGGRNEWBODY (CorvusContinuousSpell.Process 58.2 @0x1812f7be0, Aggression.ToggleOff @0x1812ec980): both work on the body
+        // he has then. A new one while the spell runs is so divided and multiplied, back at its own radius: only the body he had at the
+        // cast is larger. Recording ctl_corvus_mana_a: body 1148, made at rt 1534, passes a Zebra at 16.9 and hits it at 15.9 (8 + 8).
+        // RRBTD6_NO_AGGRNEWBODY.
+        if !env_flag!("RRBTD6_NO_AGGRNEWBODY") {
+            a = self.corvus_spirit(id).and_then(|s| self.corvus_body(self.towers[s].id));
+            let scale = b.map_or(1.0, |x| x.1);
+            b = self.corvus_mut(id).duplicate.and_then(|d| self.corvus_body(d)).map(|u| (u, scale));
+        }
         let base = self.corvus_spirit(id).and_then(|s| self.tier(s)).and_then(|tr| tr.attacks.iter().flat_map(|a| a.weapons.iter()).find(|w| &*w.projectile.pid == "MainProjectile")).and_then(|w| w.projectile.clear_hits);
         for (u, k) in a.map(|u| (u, m.size)).into_iter().chain(b) {
             if let Some(p) = self.projectiles.iter_mut().find(|p| p.uid == u) {
@@ -1340,7 +1425,8 @@ impl Game {
             return;
         }
         let dup = self.towers.last().unwrap().id;
-        self.corvus_mut(id).duplicate = Some(dup);
+        let c = self.corvus_mut(id);
+        (c.duplicate, c.dup_mana) = (Some(dup), c.mana);
         let mut on: Vec<u8> = Vec::new();
         for s in &self.corvus[&id].shots {
             if !s.2 && !on.contains(&s.0) && self.projectiles.iter().any(|p| p.uid == s.1) {
@@ -1860,13 +1946,18 @@ mod tests {
         let m = model(&g, t, AGGRESSION);
         let body = |g: &Game| g.projectiles.iter().find(|p| Some(p.uid) == g.corvus_body(s)).map(|p| (p.spec.radius, p.spec.clear_hits)).unwrap();
         let (r, h) = body(&g);
+        let look = |g: &Game| g.spirit_look(&g.towers[spirit(g, id)]).cloned();
+        assert_eq!(look(&g), None);
         assert!(g.corvus_cast(t, AGGRESSION));
+        assert_eq!(look(&g).as_deref(), Some("SpiritTowerAggression"));
+        assert_eq!(g.spirit_look(&g.towers[t]), None, "not on Corvus");
         let (r1, h1) = body(&g);
         assert_eq!(r1, r * m.size);
         assert_eq!(h1.unwrap(), h.unwrap() * m.rehit);
         steps(&mut g, 3);
         assert_eq!(body(&g).0, r1, "not grown twice");
         assert!(g.corvus_cast(t, AGGRESSION));
+        assert_eq!(look(&g), None);
         assert!((body(&g).0 - r).abs() < 1e-4);
         assert_eq!(body(&g).1, h);
     });
@@ -1878,12 +1969,42 @@ mod tests {
         assert!(g.corvus_cast(t, ANCESTRAL_MIGHT));
         assert!(!g.corvus[&id].continuous.has(MALEVOLENCE));
         assert!(g.corvus_attack_on(t, m.attack.as_deref().unwrap()));
+        assert!(!g.might_hand(&g.towers[t]).unwrap().2, "without Echo");
         g.lives = 1e9;
         steps(&mut g, 30);
         assert_eq!(g.corvus[&id].absorb, 2);
         steps(&mut g, (m.duration * 60.0) as usize);
         assert_eq!(g.corvus[&id].absorb, 0);
         assert_eq!(state(&g, t, ANCESTRAL_MIGHT), SpellState::Cooldown);
+    });
+    // (Its hand is another model while Echo runs too; Echo comes first, Might lets no Echo be cast.)
+    spell_test!(ancestral_might_with_echo, |g, t, id| {
+        let hand = |g: &Game| g.might_hand(&g.towers[t]).map(|h| (h.1.clone(), h.2));
+        g.corvus_mut(id).mana = 800;
+        assert!(g.corvus_cast(t, ECHO));
+        assert_eq!(hand(&g), Some(("AncestralHand".into(), false)));
+        g.corvus_mut(id).mana = 800;
+        assert!(g.corvus_cast(t, ANCESTRAL_MIGHT));
+        assert_eq!(hand(&g), Some(("AncestralHand".into(), true)));
+        assert!(!g.corvus_cast(t, ECHO));
+    });
+    spell_test!(echo_halves_the_rate_of_ancestral_might, |g, t, id| {
+        // Might alone, and in a second game with Echo before it (Might keeps Echo from being cast).
+        let (mut h, u, _) = corvus().unwrap();
+        h.lives = 1e9;
+        g.lives = 1e9;
+        assert!(g.corvus_cast(t, ECHO));
+        g.corvus_mut(id).mana = 800;
+        assert!(g.corvus_cast(t, ANCESTRAL_MIGHT));
+        assert!(h.corvus_cast(u, ANCESTRAL_MIGHT));
+        steps(&mut g, 2);
+        steps(&mut h, 2);
+        assert_eq!(h.corvus_echo_might(u), None);
+        let k = g.corvus_echo_might(t).expect("both run");
+        assert!(h.towers[u].weapons[k].buff_rate > 0.0);
+        assert_eq!(g.towers[t].weapons[k].buff_rate, h.towers[u].weapons[k].buff_rate * 0.5);
+        steps(&mut g, 3600);
+        assert_eq!(g.corvus_echo_might(t), None);
     });
     spell_test!(recovery, |g, t, id| {
         g.corvus_cast(t, HASTE);

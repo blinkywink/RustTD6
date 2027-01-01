@@ -126,6 +126,7 @@ pub fn scripted(frame: u32) {
     if !script_set() { return; }
     static CONNECTED: std::sync::Once = std::sync::Once::new();
     CONNECTED.call_once(|| device::push(pad::Event::Connected { pad: 0 }));
+    if std::env::var("RRBTD6_AUTOTEST_PAD").is_ok_and(|v| v == "crawl") { crawl(frame); return; }
     for step in std::env::var("RRBTD6_AUTOTEST_PAD").unwrap_or_default().split(',') {
         let Some((at, name)) = step.split_once(':') else { continue };
         let Ok(at) = at.trim().parse::<u32>() else { continue };
@@ -148,6 +149,75 @@ pub fn scripted(frame: u32) {
             None => pad::Event::Button { pad: 0, button, down: frame == at },
         });
     }
+}
+
+/// RRBTD6_AUTOTEST_PAD=crawl: the D-pad really pressed until every way from every button that can be got to was taken, then which of the
+/// buttons seen it never stood on ("pad crawl: ..."; menu.rs's `out_of_reach` only works it out).
+fn crawl(frame: u32) {
+    /// The buttons seen (where they first lay) and whether the hand was there, and where each way led from each.
+    #[derive(Default)]
+    struct Crawl { seen: std::collections::BTreeMap<u64, (Rect, bool)>, led: std::collections::HashMap<u64, [Option<u64>; 4]>, again: std::collections::HashSet<(u64, usize)>, last: Option<(u64, usize)>, held: Option<pad::Button>, presses: u32, done: bool }
+    thread_local! { static CRAWL: std::cell::RefCell<Crawl> = std::cell::RefCell::default(); }
+    // (Once what opens stands still.)
+    targets::keep_names();
+    if frame < 300 { return; }
+    CRAWL.with_borrow_mut(|c| {
+        if frame % 24 == 5 && let Some(button) = c.held.take() { device::push(pad::Event::Button { pad: 0, button, down: false }); }
+        if frame % 24 != 0 || c.done { return; }
+        let here = STATE.with_borrow(|s| {
+            // (A cell that draws two nodes in one place is one button; `turn_all` makes one of them only of those in sight.)
+            let mut places: Vec<Vec2> = Vec::new();
+            for t in s.core.targets.iter().chain(&s.core.away).filter(|t| t.id != 0) {
+                let at = t.whole.center();
+                if places.iter().any(|p| p.distance_squared(at) < 36.0) { continue; }
+                places.push(at);
+                c.seen.entry(t.id).or_insert((t.whole, false));
+            }
+            s.core.stands_on().map_or(0, |t| t.id)
+        });
+        if let Some(s) = c.seen.get_mut(&here) { s.1 = true; }
+        if std::env::var_os("RRBTD6_TIMING").is_some() {
+            STATE.with_borrow(|s| eprintln!("pad crawl at {frame}: {} on {} {:?}, no scrolling in {:?}, away {}", c.last.map_or("-".into(), |l| format!("{:?}", core::DIRECTIONS[l.1].0)), targets::named(here), s.core.stands_on().map(|t| (t.whole, t.list)), s.core.no_scroll(), s.core.away.len()));
+        }
+        if let Some((from, way)) = c.last { 
+            // (Twice: a flick back the way the hand came leads to where it was, not to what lies next.)
+            let known = !c.again.insert((from, way)) || from == here;
+            let led = c.led.entry(from).or_default();
+            if known { led[way] = Some(here); }
+        }
+        c.led.entry(here).or_default();
+        // The shortest way over known steps to a button with a way not taken yet.
+        let mut from = std::collections::HashMap::from([(here, None)]);
+        let mut next = std::collections::VecDeque::from([here]);
+        let mut step = None;
+        while let Some(at) = next.pop_front() {
+            let led = c.led.get(&at).copied().unwrap_or_default();
+            if let Some(way) = led.iter().position(Option::is_none) {
+                let (mut at, mut way) = (at, way);
+                while let Some(Some((before, by))) = from.get(&at).copied() { (at, way) = (before, by); }
+                step = Some(way);
+                break;
+            }
+            for (way, to) in led.into_iter().enumerate() {
+                let to = to.unwrap_or(at);
+                if !from.contains_key(&to) { from.insert(to, Some((at, way))); next.push_back(to); }
+            }
+        }
+        if step.is_none() || c.presses % 300 == 299 {
+            let never: Vec<String> = c.seen.iter().filter(|(_, s)| !s.1).map(|(id, (r, _))| format!("{}@{:.0},{:.0},{:.0},{:.0}", targets::named(*id), r.x, r.y, r.w, r.h)).collect();
+            eprintln!("pad crawl: {}, {} presses, {} of {} buttons, never: {}", if step.is_none() { "all ways taken" } else { "so far" }, c.presses, c.seen.len() - never.len(), c.seen.len(), never.join(" "));
+        }
+        let Some(way) = step else { c.done = true; return };
+        let button = core::DIRECTIONS[way].0;
+        device::push(pad::Event::Button { pad: 0, button, down: true });
+        (c.held, c.last) = (Some(button), Some((here, way)));
+        c.presses += 1;
+    });
+}
+
+/// A controller, not the mouse or a finger, was used last.
+pub fn driving() -> bool {
+    STATE.with_borrow(|s| !s.core.mouse_last && s.core.pads.connected())
 }
 
 /// Once as every frame starts, before anything reads the input.
@@ -230,6 +300,12 @@ pub fn hand(pointer: Vec2) -> Vec2 {
 pub fn page_turned() -> i32 {
     if !watching() { return 0; }
     STATE.with_borrow(|s| s.core.tapped(KeyCode::Right) as i32 - s.core.tapped(KeyCode::Left) as i32)
+}
+
+/// The menu walker: the places no way of the D-pad leads to from the first one (none without a controller).
+pub fn out_of_reach() -> Vec<Rect> {
+    if !watching() { return Vec::new(); }
+    STATE.with_borrow(|s| if s.core.targets.is_empty() { Vec::new() } else { s.core.out_of_reach(0).iter().map(|t| t.whole).collect() })
 }
 
 /// Automatic runs (RRBTD6_AUTOTEST_STOPS): where the hand stops, where X goes, and what's named like a button and is no stop.

@@ -6,7 +6,7 @@ SkinData.SwapAudioContainer lists {assetToReplace, assetReplacement} AudioClipRe
 (VERIFIED-DECOMP 58.2 @0x18139e270) gives every SoundModel of the skinned tower whose assetId is an `assetToReplace` the
 `assetReplacement`, and leaves the others (the default clip is heard). Geraldo's shop items the same
 (TowerBasedShopItemModel.ApplyAudioSwap @0x1813cae10). Writes <EXTRACTED>/audio/skin_swaps.json:
-{hero: {skinName: {original clip: replacement clip}}}, clip names as catalog_audio.json's (GUID -> file name).
+{hero: {skin id (the asset's name): {original clip: replacement clip}}}, clip names as catalog_audio.json's (GUID -> file name).
 """
 import glob
 import json
@@ -37,15 +37,15 @@ def main():
                 continue
             missing = [g for g in guids if g and g not in audio]
             if missing:
-                print("skin sound not in the catalog:", skin["skinName"], missing, flush=True)
+                print("skin sound not in the catalog:", skin["m_Name"], missing, flush=True)
                 continue
             # (An empty replacement is an empty assetId: nothing is heard.)
             original, new = (Path(audio[g]).stem if g else "" for g in guids)
             if swaps.get(original, new) != new:
-                print("skin sound swapped twice:", skin["skinName"], original, swaps[original], new, flush=True)
+                print("skin sound swapped twice:", skin["m_Name"], original, swaps[original], new, flush=True)
             swaps.setdefault(original, new)
         if swaps:
-            out.setdefault(skin["baseTowerName"], {})[skin["skinName"]] = swaps
+            out.setdefault(skin["baseTowerName"], {})[skin["m_Name"]] = swaps
     dest = root / "audio/skin_swaps.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, indent=1, sort_keys=True), encoding="utf-8")

@@ -28,6 +28,8 @@ const AFTER_A: f64 = 0.35;
 const TAP: f64 = 0.2;
 /// What a wheel notch usually scrolls, of the window's height, until the list has shown it.
 const NOTCH: f32 = 0.14;
+/// How far inside a list the hand waits while it scrolls (of the window's height).
+const EDGE: f32 = 0.04;
 /// A list that hasn't moved for this long won't.
 const STUCK: f64 = 0.2;
 
@@ -300,6 +302,12 @@ impl Core {
         self.parts.iter().find(|p| p.card.is_some_and(|c| targets::same_place(c, goal.target.whole))).map(|p| p.rect)
     }
 
+    /// The button the hand is on or on its way to.
+    pub(super) fn stands_on(&self) -> Option<Target> { self.menu.goal.map(|g| g.target).or_else(|| self.nearest()) }
+
+    /// The list that was found not to scroll.
+    pub(super) fn no_scroll(&self) -> Option<Rect> { self.menu.stuck }
+
     fn nearest(&self) -> Option<Target> {
         let (_, at) = targets::nearest(&self.targets, self.here)?;
         self.targets.iter().find(|t| t.rect.center() == at).copied()
@@ -322,10 +330,11 @@ impl Core {
         next.or_else(|| far().filter(|_| way.y != 0.0)).copied()
     }
 
-    /// Tests: the buttons that can't be got to from this one, by flicks and lists that scroll.
-    #[cfg(test)]
+    /// Tests and the menu walker: the buttons that can't be got to from this one, by flicks and lists that scroll.
     pub(crate) fn out_of_reach(&self, from: usize) -> Vec<Target> {
-        let all: Vec<Target> = self.targets.iter().chain(&self.away).copied().collect();
+        // (A cell that draws two nodes in one place is one button, out of sight too: `turn_all` makes one only of those in sight.)
+        let mut all: Vec<Target> = Vec::new();
+        for t in self.targets.iter().chain(&self.away) { if !all.iter().any(|o| targets::same_place(o.whole, t.whole)) { all.push(*t); } }
         let (mut been, mut next) = (vec![false; all.len()], vec![from]);
         while let Some(i) = next.pop() {
             if std::mem::replace(&mut been[i], true) { continue; }
@@ -433,8 +442,12 @@ impl Core {
         let Some(goal) = self.menu.goal else { return };
         if self.match_play.busy() { return; }
         let mut at = targets::rest_clear(&self.targets, &self.parts, &goal.target, now.size);
-        // (Still out of sight: to the list's edge, where it will come up.)
-        if let Some(l) = goal.target.list.filter(|_| self.menu.scroll.is_some()) { at.y = at.y.clamp(l.y + 4.0, (l.bottom() - 4.0).max(l.y + 4.0)); }
+        // (Still out of sight: near the list's edge, where it will come up. Not at it: a list may take the wheel only from a little
+        // further in, as the rules' monkeys do under their banner, and would stand still with the hand up there.)
+        if let Some(l) = goal.target.list.filter(|_| self.menu.scroll.is_some()) {
+            let inside = (EDGE * now.size.y).min(l.h / 3.0);
+            at.y = at.y.clamp(l.y + inside, l.bottom() - inside);
+        }
         let at = at.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
         if !goal.moving && at == self.here { return; }
         let (dt, off) = (now.dt.clamp(0.0, 0.05), self.here - at);

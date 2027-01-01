@@ -16,13 +16,13 @@ pub mod squads;
 pub mod world;
 
 /// The newest mod API; every one from 1 loads.
-pub const API_VERSION:u32=3;
+pub const API_VERSION:u32=rrbtd6_coop::mods::API_VERSION;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
 pub(crate) const MAX_MANIFEST:u64=8*1024*1024; // a converted BTD6 mod can hold thousands of edits (the largest popular one: 4.5 MB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
-pub const MAX_CUSTOM_SETTINGS:usize=16;
+pub const MAX_CUSTOM_SETTINGS:usize=32;
 use rrbtd6_coop::mods::{MAX_MOD_BYTES,MOD_TOO_BIG};
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
@@ -122,6 +122,8 @@ pub struct SandboxRules {
 pub struct SandboxSettings {
     #[serde(default,skip_serializing_if="Option::is_none")] pub starting_cash:Option<NumberSetting>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub starting_lives:Option<NumberSetting>,
+    /// The order of the section headings on the page (ones left out follow, by name).
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub sections:Vec<String>,
     #[serde(flatten)] pub custom:BTreeMap<String,NumberSetting>,
 }
 #[derive(Clone,Debug,Deserialize,Serialize,PartialEq)]
@@ -135,6 +137,10 @@ pub struct NumberSetting {pub min:f64,pub max:f64,pub step:f64,
     #[serde(default,skip_serializing_if="Option::is_none")] pub label:Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub description:Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub section:Option<String>,
+    /// An on/off switch (min 0, max 1, step 1): off is 0, on is 1.
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] pub switch:bool,
+    /// What each value is called, from `min` in steps, shown instead of the number.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub names:Vec<String>,
 }
 /// The accent colours a mod page may use: (name, RGB).
 /// Gallery limits: images, bytes each, longest side.
@@ -301,7 +307,11 @@ impl SandboxSettings {
     pub fn controls(&self)->Vec<(String,String,&NumberSetting)>{
         let builtin=[("starting_cash","Starting cash",&self.starting_cash),("starting_lives","Starting lives",&self.starting_lives)].into_iter()
             .filter_map(|(k,l,c)|Some((k.to_owned(),c.as_ref()?.label.clone().unwrap_or_else(||l.to_owned()),c.as_ref()?)));
-        builtin.chain(self.custom.iter().map(|(k,c)|(k.clone(),c.label.clone().unwrap_or_else(||k.clone()),c))).collect()
+        // (Those under one heading together: the ones with none first, then in `sections`' order, then by heading.)
+        let mut own:Vec<_>=self.custom.iter().map(|(k,c)|(k.clone(),c.label.clone().unwrap_or_else(||k.clone()),c)).collect();
+        let place=|s:&Option<String>|(s.is_some(),s.as_ref().and_then(|s|self.sections.iter().position(|x|x==s)).unwrap_or(usize::MAX),s.clone());
+        own.sort_by_cached_key(|x|place(&x.2.section));
+        builtin.chain(own).collect()
     }
     pub fn is_empty(&self)->bool{self.starting_cash.is_none()&&self.starting_lives.is_none()&&self.custom.is_empty()}
 }
@@ -406,6 +416,12 @@ impl Manifest {
                 None=>return Err(format!("Setting {key} needs a default")),
                 Some(d) if !c.accepts(d)=>return Err(format!("Setting {key}'s default must be from {} to {} in steps of {}",c.min,c.max,c.step)),
                 _=>{},
+            }
+        }
+        for (key,c) in &m.settings.custom {
+            if c.switch&&(c.min!=0.0||c.max!=1.0||c.step!=1.0){return Err(format!("Setting {key} is a switch: min 0, max 1, step 1"));}
+            if !c.names.is_empty()&&(c.names.len() as f64!=(c.max-c.min)/c.step+1.0||c.names.iter().any(|n|n.trim().is_empty()||n.len()>24||n.chars().any(char::is_control))){
+                return Err(format!("Setting {key}'s names are one for each value, 1 to 24 characters"));
             }
         }
         for c in [&m.settings.starting_cash,&m.settings.starting_lives].into_iter().flatten().chain(m.settings.custom.values()){

@@ -29,6 +29,9 @@ import sys
 
 import UnityPy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from animator_switches import animated_roots  # noqa: E402
+
 GAME, OUT, *PREFABS = sys.argv[1:]
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 # Some bundles ship only in the Half folder (asset_library_assets_all: map editor props, Adora's
@@ -41,6 +44,7 @@ def bpath(b):
     f = os.path.join(AA, b)
     return f if os.path.exists(f) or not os.path.exists(os.path.join(AA_HALF, b)) else os.path.join(AA_HALF, b)
 ROOT = os.path.dirname(os.path.abspath(__file__))
+import case_names
 INDEX = json.load(open(os.path.join(ROOT, "..", "..", "local_extracted", "all_container_paths.json")))
 _CAB_PATH = os.path.join(ROOT, "..", "..", "local_extracted", "cab_index.json")
 CABS = json.load(open(_CAB_PATH)) if os.path.exists(_CAB_PATH) else {}
@@ -195,6 +199,10 @@ def system(ps, out_tex, env):
                       "random_dir": sh.get("randomDirectionAmount", 0.0),
                       "spherize": sh.get("sphericalDirectionAmount", 0.0),
                       "jitter": sh.get("randomPositionAmount", 0.0)}
+        if sh["type"] == 12 and isinstance(sh.get("radius"), dict):
+            # (An edge has no arc: its places go by the radius' own mode. Sulfur Springs' waterfalls keep an unused arc mode 3, which put all their steam at one end.)
+            s["shape"].update(arc_mode=sh["radius"].get("mode", 0), arc_spread=sh["radius"].get("spread", 0.0),
+                              arc_speed=curve(sh["radius"]["speed"]) if "speed" in sh["radius"] else None)
         if sh["type"] == 17:
             s["shape"]["donut"] = sh["donutRadius"]
     for name, key in (("SizeModule", "size"), ("RotationModule", "rotation")):
@@ -244,8 +252,8 @@ def system(ps, out_tex, env):
         rg = cs.get("range", {"x": 0.0, "y": 1.0})
         s["color_speed"] = {"color": color(cs["gradient"]), "range": [rg.get("x", 0.0), rg.get("y", 1.0)]}
     # NoiseModule: turbulence on the particles' positions (strength per axis, frequency, damping
-    # (strength / frequency), octaves, scrollSpeed, positionAmount). particles.rs samples smoothed
-    # value noise for it (STAND-IN for Unity's curl noise of the same parameters).
+    # (strength / frequency), octaves, scrollSpeed, positionAmount; quality 0 low (1D), 1 medium (2D), 2 high (3D);
+    # rotationAmount in degrees a second, sizeAmount). particles.rs has the engine's own curl noise.
     nm = t.get("NoiseModule", {})
     if nm.get("enabled"):
         st = nm.get("strength", nm.get("strengthX"))
@@ -254,7 +262,10 @@ def system(ps, out_tex, env):
                       "damping": bool(nm.get("damping", True)), "octaves": int(nm.get("octaves", 1) or 1),
                       "oct_mult": nm.get("octaveMultiplier", 0.5), "oct_scale": nm.get("octaveScale", 2.0),
                       "scroll": curve(nm["scrollSpeed"]) if "scrollSpeed" in nm else None,
-                      "amount": curve(nm["positionAmount"]) if "positionAmount" in nm else None}
+                      "amount": curve(nm["positionAmount"]) if "positionAmount" in nm else None,
+                      "quality": int(nm.get("quality", 2)), "remap": bool(nm.get("remapEnabled")),
+                      **{k: curve(nm[f]) for k, f in (("rot_amount", "rotationAmount"), ("size_amount", "sizeAmount"))
+                         if nm.get(f) and any(nm[f].get(q) for q in ("scalar", "minScalar"))}}
     uv = t["UVModule"]
     if uv["enabled"]:
         s["sheet"] = {"x": uv["tilesX"], "y": uv["tilesY"], "frame": curve(uv["frameOverTime"]),
@@ -286,7 +297,7 @@ def system(ps, out_tex, env):
 # shader those particles drew nothing: the Skywarden explosion's arcs, picture vis_look_t3_17_155.)
 # (Dissolve_Particle_*: _Dissolve's noise against the particle's alpha cuts clouds with hard edges in two colours: DanD's
 # transformation, the Druid Paragon's cyclones; a plain texture was a soft haze.)
-TRANSLATED = {"Shader Graphs/Dissolve_Particle_Alpha", "Shader Graphs/Dissolve_Particle_Additive", "Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Graphs/BeamLightMesh", "Lightning", "Inferno",
+TRANSLATED = {"Shader Graphs/Dissolve_Particle_Alpha", "Shader Graphs/Dissolve_Particle_Additive", "Shader Graphs/Molotov", "Shader Graphs/ParticleGlow", "Shader Graphs/BeamLightMesh", "Shader Graphs/BeamLight", "Lightning", "Inferno",
               "Shader Graphs/Puke", "NinjaKiwi/BTD6/MatrixRune", "Shader Graphs/FireballCore", "NinjaKiwi/BTD6/GodRay",
               # These cut their shape out of the texture's channels between two levels (_AlphaMin.._AlphaMax): drawn as a plain
               # texture the quad's faint alpha showed as a hard-edged box (Gwendolin's Firestorm).
@@ -297,6 +308,8 @@ TRANSLATED = {"Shader Graphs/Dissolve_Particle_Alpha", "Shader Graphs/Dissolve_P
               # Meshes inside effects: Ray of Doom's arcs, the Magus Perfectus' wings, Etienne's beam, the energy net.
               "DartlingLightning", "Shader Graphs/WindBoost", "Unlit/DroneLight", "NinjaKiwi/BTD6/Gradient_3Color",
               "Shader Graphs/ScrollingCutOut", "NinjaKiwi/BTD6/Pool",
+              # Joan of Arc's Balls of Light: a grey texture, the red is the shader's.
+              "NinjaKiwi/BTD6/SpikyBall",
               # The texture alone, no colour and no fade: Bloonarius' roar (its material's colour has alpha 0: it drew nothing), and
               # Blastapopoulos' and Dreadbloon's flying rocks and dirt.
               "NinjaKiwi/BTD6/UnlitWithDiffuseTransparent", "NinjaKiwi/BTD6/UnlitWithDiffuse",
@@ -395,7 +408,7 @@ def translated(mo, m, name, out_tex):
         if so is None:
             return {}
         try:
-            r = dxbc_glsl.translate(so)
+            r = dxbc_glsl.translate(so, m.get("m_ValidKeywords") or [])
         except Exception as e:
             print("shader translation failed", name, type(e).__name__, e, flush=True)
             return {}
@@ -607,6 +620,9 @@ def shader_blend(so):
                 if rb is None:
                     continue
                 val = lambda x: getattr(x, "val", x)
+                # (Left to the material: BeamLight's Blend [_SrcBlend] [_DstBlend].)
+                if any(getattr(x, "name", "<noninit>") not in ("", "<noninit>", None) for x in (rb.srcBlend, rb.destBlend)):
+                    return None
                 src, dst = val(rb.srcBlend), val(rb.destBlend)
                 return "add" if dst == 1 else ("premul" if src == 1 and dst == 10 else "alpha")
     except Exception:
@@ -729,11 +745,34 @@ def builtin_object(path_id):
     return o.read() if o is not None else None
 
 
-def load_bundle(path):
+# Bundle name -> ([(env.files key, file)], [(env.cabs key, file)]): what the last load_bundle(keep=True) loaded.
+_KEPT = {}
+
+
+def _attach(env, name):
+    """Put kept bundle `name` into `env`, as loading it there would have."""
+    files, cabs = _KEPT[name]
+    for key, f in files:
+        env.files[key] = f
+        stack = [f]
+        while stack:
+            x = stack.pop()
+            if hasattr(x, "environment"):
+                if x.parent is x.environment:
+                    x.parent = env
+                x.environment = env
+                stack += [y for y in (getattr(x, "files", None) or {}).values() if getattr(y, "parent", None) is x]
+    for key, f in cabs:
+        env.register_cab(key, f)
+
+
+def load_bundle(path, keep=False):
     """UnityPy env of bundle `path` with the monoscripts and the bundles its externals live in
     (materials, textures and shaders shared across bundles: unitybuiltinassets, ...), else their
     PPtrs read as missing (an effect with no material, texture or shader). cab_index.py maps the
-    CAB names to bundle files."""
+    CAB names to bundle files. `keep`: files the previous such env had (its caller is done with it) move
+    into the new one instead of being read again: every map and most prefab bundles need the same two big
+    ones, about 1.5 s each time. The env has the same files in the same order either way."""
     # Loaded once, its dependencies added to the same env: a separate probe load kept a second
     # copy of the bundle alive (asset_references_assets_all, ~900 MB, then ran out of memory).
     name = os.path.basename(path)
@@ -743,10 +782,36 @@ def load_bundle(path):
     # reports a failed decompression as a parse error and loads nothing, so the cache comes first.
     cache = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "local_extracted", "_bundle_cache")
     dirs = [d for d in sorted(glob.glob(os.path.join(cache, glob.escape(name) + "-*"))) if os.path.exists(os.path.join(d, ".complete"))]
-    if dirs:
+    now = {}
+
+    def note(bundle, load):
+        """load(), and which files it added to the env."""
+        files, cabs = dict(env.files), dict(env.cabs)
+        load()
+        now[bundle] = ([(k, f) for k, f in env.files.items() if files.get(k) is not f],
+                       [(k, f) for k, f in env.cabs.items() if cabs.get(k) is not f])
+
+    if keep:
+        # (One such env at a time, whichever of the two its caller filled.)
+        ENVS.clear()
+        _ENVS.clear()
+    if keep and name in _KEPT:
+        env = UnityPy.load(*mono)
+        files, cabs = dict(env.files), dict(env.cabs)
+        env.files.clear()
+        env.cabs.clear()
+        note(name, lambda: _attach(env, name))
+        env.files.update(files)
+        env.cabs.update(cabs)
+    elif dirs:
         env = UnityPy.load(*[os.path.join(dirs[0], f) for f in sorted(os.listdir(dirs[0])) if f.startswith("CAB-")], *mono)
     else:
         env = UnityPy.load(path, *mono)
+    if dirs and name not in now:
+        # (A map's own bundle isn't kept: no other needs it.)
+        shared = [os.path.basename(m) for m in mono]
+        own = [(k, f) for k, f in env.files.items() if os.path.basename(str(k)) not in shared]
+        now[name] = (own, [(k, f) for k, f in env.cabs.items() if any(f is o for _, o in own)])
     # The dependencies' own dependencies too: 58.0 split the shared assets, so a generated tower
     # prefab's clip in asset_library can point into asset_references (Geraldo's, Gwendolin's LOD_1).
     loaded, scanned = {name}, set()
@@ -762,9 +827,19 @@ def load_bundle(path):
                     if cab in CABS and CABS[cab] not in loaded and bpath(CABS[cab]) not in mono:
                         deps.add(CABS[cab])
         if not deps:
+            if keep:
+                gone = _KEPT.keys() - now.keys()
+                _KEPT.clear()
+                _KEPT.update(now)
+                if gone:
+                    gc.unfreeze()  # (export() froze what it kept)
             return env
         for d in sorted(deps):
             loaded.add(d)
+            if keep and d in _KEPT:
+                note(d, lambda: _attach(env, d))
+                continue
+            files, cabs = dict(env.files), dict(env.cabs)
             # (A dependency too big to decompress loads from its cache, as above.)
             dd = [x for x in sorted(glob.glob(os.path.join(cache, glob.escape(d) + "-*"))) if os.path.exists(os.path.join(x, ".complete"))]
             if dd:
@@ -773,6 +848,8 @@ def load_bundle(path):
                         env.load_file(os.path.join(dd[0], f))
             else:
                 env.load_file(bpath(d))
+            now[d] = ([(k, f) for k, f in env.files.items() if files.get(k) is not f],
+                      [(k, f) for k, f in env.cabs.items() if cabs.get(k) is not f])
 
 
 def container(env):
@@ -832,13 +909,13 @@ def tag_id(name):
 def export_scene(key):
     """Ambient effects of map <key>: each particle object without a particle-system ancestor."""
     bundle = glob.glob(os.path.join(AA, f"map_{key}_scenes_all_*.bundle"))[0]
-    env = load_bundle(bundle)
+    env = load_bundle(bundle, keep=True)
     # Only the scene's own objects: the dependency bundles load_bundle adds hold other prefabs
-    # (tower effects, ...) that aren't placed in the map.
-    probe = UnityPy.load(bundle)
-    own = {n.lower() for f in probe.files.values() for n in (getattr(f, "files", {}) or {})}
-    del probe
-    gos = [o for o in env.objects if o.type.name == "GameObject" and o.assets_file.name.lower() in own]
+    # (tower effects, ...) that aren't placed in the map: a million objects not worth walking.
+    scene = getattr(env.files.get(bundle), "files", None)
+    own = {n.lower() for n in scene} if scene else {n.lower() for f in UnityPy.load(bundle).files.values() for n in (getattr(f, "files", {}) or {})}
+    mine = [o for f in env.assets if f.name.lower() in own for o in f.objects.values()]
+    gos = [o for o in mine if o.type.name == "GameObject"]
     placed = []
 
     def comps(go):
@@ -867,7 +944,7 @@ def export_scene(key):
             s = [s[i] * ls[i] for i in range(3)]
             if t.m_GameObject.path_id in toggled_gos:
                 below.append(t.m_GameObject.path_id)
-            else:
+            elif (t.m_GameObject.assetsfile.name, t.m_GameObject.path_id) not in animated:
                 active = active and bool(t.m_GameObject.read().m_IsActive)
         return p, r, s, active, below
 
@@ -877,8 +954,10 @@ def export_scene(key):
     # The objects EnableGameObjectAction switches (its fields: gameObjects, turnOn, turnOff) and the systems
     # PlayEffectAction plays (particles, delay): map.json's "toggles", "Show" and "Effect" name them by path id.
     toggled_gos, played = set(), set()
-    for o in env.objects:
-        if o.type.name != "MonoBehaviour" or o.assets_file.name.lower() not in own or o.assets_file.name.endswith(".sharedAssets"):
+    # (Those an Animator can switch on: particles.rs follow_rigs starts and stops their effects with the clip.)
+    animated = animated_roots(env, _pptr)
+    for o in mine:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
             continue
         try:
             t = o.read_typetree()
@@ -909,6 +988,15 @@ def export_scene(key):
             t = f.read() if f and f.path_id else None
         return False
 
+    def scene_path(t):
+        """The object's path in the scene (SimRecorder's seeds of a map's own systems go by it)."""
+        names = []
+        while t is not None:
+            names.append(t.m_GameObject.read().m_Name)
+            f = t.m_Father
+            t = f.read() if f and f.path_id else None
+        return "/".join(reversed(names))
+
     n = 0
     for o in gos:
         go = o.read()
@@ -935,7 +1023,7 @@ def export_scene(key):
         name = f"map_{key}_{n}"
         n += 1
         export_root(env, go, name, {"pos": [0, 0, 0], "rot": r, "scale": s}, parts=False)
-        placed.append({"effect": name, "object": go.m_Name, "pos": p, "toggle": toggled(tr),
+        placed.append({"effect": name, "object": go.m_Name, "path": scene_path(tr), "pos": p, "toggle": toggled(tr),
                        **({"under": below} if below else {}), **({"played": o.path_id} if o.path_id in played else {}),
                        **({} if awake(go) else {"idle": True}),
                        **({} if top else {"part": True})})
@@ -945,16 +1033,16 @@ def export_scene(key):
     # map_<key>_fx<script path id>: export_map_mechanics.py's map.json sold_fx names it with its
     # position and delay. Placed with the script's authored Euler rotation.
     n = 0
-    for o in env.objects:
-        if o.type.name != "MonoBehaviour" or o.assets_file.name.lower() not in own or o.assets_file.name.endswith(".sharedAssets"):
+    for o in mine:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
             continue
         try:
             t = o.read_typetree()
-            # (PlayEffectOnClick.effect too, a prefab's or a scene object's ParticleSystem, instantiated unturned at the
+            # (PlayEffectOnClick.effect too, a prefab or an object of the scene, instantiated unturned at the
             # prop: GetInactiveEffect, VERIFIED-DECOMP 58.2 @0x180525340.)
             if all(k in t for k in ("effect", "clicksBeforeActivate")) and t["effect"]["m_PathID"]:
                 fx = _pptr(o.assets_file, t["effect"])
-                fx = fx and _pptr(fx.assets_file, fx.read_typetree()["m_GameObject"])
+                fx = fx if fx is None or fx.type.name == "GameObject" else _pptr(fx.assets_file, fx.read_typetree()["m_GameObject"])
                 t = {}
             elif all(k in t for k in ("effectPrefab", "useGameObjectPosition", "delay")) and t["effectPrefab"]["m_PathID"]:
                 fx = _pptr(o.assets_file, t["effectPrefab"])
@@ -1044,13 +1132,31 @@ def export_tiers(towers):
         print(tower, "->", len(out), "tier prefabs with particle effects")
 
 
+def export_skin_tier(tower, prefab):
+    """`tier:<Tower>:<prefab>`: the particle systems inside one hero skin's level model (export_hero_skins.py), as
+    tier_<Tower>_<stem>, listed in skin_tiers.json {tower: {model dir: effect}} (tier_<Tower>.json is written whole
+    by every run over the towers)."""
+    path = os.path.join(OUT, "skin_tiers.json")
+    index = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+    stem = os.path.splitext(os.path.basename(prefab))[0].strip().replace(" ", "_")
+    out = index.setdefault(tower, {})
+    out.pop(stem, None)
+    export_tier_prefab(INDEX[prefab], stem, {"prefab": prefab}, tower, out)
+    # (Those without any, so that a repair doesn't look at them again.)
+    none = index.setdefault("_none", {})
+    none.pop(stem, None)
+    if stem not in out:
+        none[stem] = tower
+    json.dump(index, open(path, "w", encoding="utf-8"), indent=1, sort_keys=True)
+
+
 def export_tier_prefab(b, stem, p, tower, out):
     if b not in ENVS:
         # Every reference to the previous env goes first (this function holds none between
         # calls), or both are alive while this loads.
         ENVS.clear()
         gc.collect()
-        ENVS[b] = load_bundle(bpath(b))
+        ENVS[b] = load_bundle(bpath(b), keep=True)
     env = ENVS[b]
     root = container(env)[0][p["prefab"]].read()
     name = f"tier_{tower}_{stem}"
@@ -1069,11 +1175,9 @@ def export_projectiles(after=None):
     Bundle by bundle so only one big bundle is loaded at a time. `after` (projectiles>PREFAB):
     resume past that prefab in a fresh process (a long run can run out of memory late), keeping
     the earlier index entries."""
-    plan = {}
-    for f in sorted(glob.glob(os.path.join(ROOT, "..", "..", "local_extracted", "display_plans", "*.json"))):
-        for g, p in json.load(open(f))["projectiles"].items():
-            if p.get("prefab") and p.get("name"):
-                plan[p["name"]] = p["prefab"]
+    import shot_names
+    displays = shot_names.load(os.path.join(ROOT, "..", "..", "local_extracted"))
+    plan = {p["name"]: p["prefab"] for p in displays.values()}
     out = {}
     order = sorted(plan.items(), key=lambda kv: INDEX.get(kv[1], ""))
     if after:
@@ -1090,7 +1194,7 @@ def export_projectiles(after=None):
             env = root = obj = None
             ENVS.clear()
             gc.collect()
-            ENVS[b] = load_bundle(bpath(b))
+            ENVS[b] = load_bundle(bpath(b), keep=True)
         env = ENVS[b]
         obj = find_prefab(env, prefab)
         if obj is None:
@@ -1105,34 +1209,17 @@ def export_projectiles(after=None):
             shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
             # (The projectile's own prefab has none: the game's particles for it can live in the
             # same-named prefab of the tower's Effects folder, the Druid's BallLightning.)
-            alt = [q for q in INDEX if q.endswith(f"/Effects/{name}.prefab") and INDEX[q] == b and not q.startswith("Assets/Generated/")]
+            alt = [q for q in INDEX if q.endswith(f"/Effects/{shot_names.base(name)}.prefab") and INDEX[q] == b and not q.startswith("Assets/Generated/")]
             ao = find_prefab(env, alt[0]) if alt else None
             if ao is not None and export_root(env, ao.read(), eff, None, alt[0], parts=False):
                 out[name] = eff
             else:
                 shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
-    # Different prefabs under one name (the Village's Shuriken has a trail, the Ninja's none; Dart,
-    # Arrow): the others' effects as proj_<name>_<guid>, indexed by the display GUID.
-    others = {}
-    for f in sorted(glob.glob(os.path.join(ROOT, "..", "..", "local_extracted", "display_plans", "*.json"))):
-        for g, p in json.load(open(f))["projectiles"].items():
-            if p.get("prefab") in INDEX and p.get("name") and p["prefab"] != plan[p["name"]]:
-                others[g] = (p["name"], p["prefab"])
-    for guid, (name, prefab) in sorted(others.items(), key=lambda kv: INDEX[kv[1][1]]):
-        b = INDEX[prefab]
-        if b not in ENVS:
-            env = root = obj = None
-            ENVS.clear()
-            gc.collect()
-            ENVS[b] = load_bundle(bpath(b))
-        obj = find_prefab(ENVS[b], prefab)
-        eff = f"proj_{name}_{guid[:8]}"
-        if obj is not None and export_root(ENVS[b], obj.read(), eff, None, prefab, parts=False):
-            out[guid] = eff
-        else:
-            import shutil
-            shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
-    json.dump(out, open(os.path.join(OUT, "proj_index.json"), "w"), indent=1)
+    # (Of several prefabs under one name, shot_names: the others' effects by their display GUID too.)
+    out.update({g: out[p["name"]] for g, p in displays.items() if p["name"] in out and shot_names.base(p["name"]) != p["name"]})
+    path = os.path.join(OUT, "proj_index.json")
+    out = shot_names.keep(path, out, plan.keys() | displays.keys(), OUT, ["effect.json", "effect.json.zst"])
+    json.dump(out, open(path, "w"), indent=1)
     print(len(out), "projectiles with particle effects")
 
 
@@ -1143,7 +1230,7 @@ def export_one_projectile(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     env = _ENVS[b]
     obj = find_prefab(env, prefab)
     if obj is None:
@@ -1169,7 +1256,7 @@ def export_pet(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     obj = find_prefab(_ENVS[b], prefab)
     if obj is None:
         print(prefab, "-> not in", b, flush=True)
@@ -1187,7 +1274,7 @@ def export_air(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     obj = find_prefab(_ENVS[b], prefab)
     if obj is None:
         print(prefab, "-> not in", b, flush=True)
@@ -1204,7 +1291,7 @@ def export_boss(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     obj = find_prefab(_ENVS[b], prefab)
     if obj is None:
         print(prefab, "-> not in", b, flush=True)
@@ -1221,23 +1308,32 @@ def export_sub(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     obj = find_prefab(_ENVS[b], prefab)
     if obj is None:
         print(prefab, "-> not in", b, flush=True)
         return
     # (A display whose model has no mesh at all (the Herald of Everfrost's snow whirl: SpriteRenderer rings) is drawn only by its
     # effect: its sprites go here too.)
-    meshless = False
+    meshless = still = False
     for kind in ("extra", "subtowers"):
         mp = os.path.join(OUT, "..", "models", kind, name.strip(), "meta.json")
         if os.path.exists(mp):
             try:
-                meshless = not json.load(open(mp, encoding="utf-8")).get("vertex_count")
+                model = json.load(open(mp, encoding="utf-8"))
+                meshless = not model.get("vertex_count")
+                still = not any(p.get("skinned") for p in model["parts"]) and all(a["frames"] == 1 for a in model["anims"])
             except (OSError, ValueError):
                 pass
             break
-    if not export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=meshless):
+    done = export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=meshless)
+    # (A still mesh that a script of the prefab grows, Joan of Arc's Ball of Light: the model has no scripts, so the effect draws it.)
+    if done and still and not meshless:
+        nodes = json.load(open(os.path.join(OUT, f"sub_{name}", "effect.json"), encoding="utf-8"))["nodes"]
+        if any(a["kind"] == "scale" for n in nodes for a in n.get("anims", [])):
+            print(name, "-> its meshes too", flush=True)
+            done = export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=True)
+    if not done:
         import shutil
         shutil.rmtree(os.path.join(OUT, f"sub_{name}"), ignore_errors=True)
 
@@ -1250,7 +1346,7 @@ def export_world(prefab):
     b = INDEX[prefab]
     if b not in _ENVS:
         _ENVS.clear()
-        _ENVS[b] = load_bundle(bpath(b))
+        _ENVS[b] = load_bundle(bpath(b), keep=True)
     obj = find_prefab(_ENVS[b], prefab)
     placed = []
     never = json.load(open(os.path.join(OUT, "..", "models", "boss_worlds", name[:-len("World")], "world.json"), encoding="utf-8"))["never"]
@@ -1290,6 +1386,9 @@ def export(prefab):
     if prefab.startswith("boss:"):
         export_boss(prefab[5:])
         return
+    if prefab.startswith("tier:"):
+        export_skin_tier(*prefab[5:].split(":", 1))
+        return
     if prefab.startswith("proj:"):
         export_one_projectile(prefab[5:])
         return
@@ -1308,6 +1407,8 @@ def export(prefab):
         # file-name index that holds them.)
         _named_files.clear()
         gc.collect()
+        # (What is left is the files the next map uses too: not walked again at every collection.)
+        gc.freeze()
         return
     if prefab.startswith("tiers:"):
         export_tiers([prefab[6:]])
@@ -1317,7 +1418,7 @@ def export(prefab):
     # bundle below; asset_references_assets_all is ~900 MB and takes seconds to load).
     if bundle not in _ENVS:
         _ENVS.clear()
-        _ENVS[bundle] = load_bundle(bpath(bundle))
+        _ENVS[bundle] = load_bundle(bpath(bundle), keep=True)
     env = _ENVS[bundle]
     obj = find_prefab(env, prefab)
     if obj is None:
@@ -1325,7 +1426,7 @@ def export(prefab):
         return
     root = obj.read()
     name = os.path.splitext(os.path.basename(prefab))[0]
-    export_root(env, root, name, None, prefab)
+    export_root(env, root, case_names.twins(INDEX).get(name, name), None, prefab)
 
 
 # NinjaKiwi's CustomAnimationComponent subclasses (decompiled: Update @0x521830 advances elapsed
@@ -1414,12 +1515,17 @@ def sprite_node(sr, out_tex):
         size = [r["width"] / ppu, r["height"] / ppu]
     else:
         size = [t["m_Size"]["x"], t["m_Size"]["y"]]
+    # (Sliced: the edges, m_Border, keep their size and only the middle stretches: SunGodBeamPart's wide white core. Tiled: it repeats.)
+    parts = {}
+    if t.get("m_DrawMode", 0) != 0:
+        b = st["m_Border"]
+        parts = {"border": [b[k] / ppu for k in "xyzw"], "native": [r["width"] / ppu, r["height"] / ppu], **({"tiled": True} if t["m_DrawMode"] == 2 else {})}
     mat = renderer(sr.object_reader, out_tex)
     c = t.get("m_Color", {"r": 1, "g": 1, "b": 1, "a": 1})
     return {"texture": "tex/" + fn, "size": size, "pivot": [st["m_Pivot"]["x"], st["m_Pivot"]["y"]],
             "color": [c["r"], c["g"], c["b"], c["a"]], "flip": [bool(t.get("m_FlipX")), bool(t.get("m_FlipY"))],
             "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0), "enabled": bool(t.get("m_Enabled", 1)),
-            "material": mat.get("material"), "shader": mat.get("shader"), "blend": mat.get("blend", "alpha")}
+            "material": mat.get("material"), "shader": mat.get("shader"), "blend": mat.get("blend", "alpha"), **parts}
 
 
 
@@ -1427,6 +1533,28 @@ def file_name(name):
     """A Unity object's name as a file name on every system. Diamondback's "SheriffGeo1:DynamiteStick" went to an
     NTFS stream of an empty file on Windows, which copying or packing the folder drops."""
     return re.sub(r'[<>:"/\\|?*]', "_", name)
+
+
+def part_outline(r):
+    """The outline pass of a MeshRenderer's materials (export_model.hull has the same rules): [r, g, b, width, whether the vertex
+    colour's alpha scales the width, whether its rgb is the colour], or None. SimpleUnlitOutline's "Outline" pass pushes each vertex out by
+    0.7 x its alpha x _OutlineColor.a; a 3DMoabOutline material by _OutlineThickness."""
+    mats = [_pptr(r.assets_file, m) if m["m_PathID"] else None for m in r.read_typetree().get("m_Materials", [])]
+    for i, o in enumerate(mats):
+        if o is None:
+            continue
+        t = o.read_typetree()
+        p = t["m_SavedProperties"]
+        c = dict(p.get("m_Colors", [])).get("_OutlineColor")
+        so = _pptr(o.assets_file, t["m_Shader"]) if c else None
+        sh = so.read().m_ParsedForm.m_Name if so else None
+        if sh == "NinjaKiwi/BTD6/3DMoabOutline" and c:
+            w = dict(p.get("m_Floats", [])).get("_OutlineThickness", 0.0)
+            return [c["r"], c["g"], c["b"], w, False, False] if w > 0 else None
+        if i == 0 and sh == "NinjaKiwi/SimpleUnlitOutline" and c and c["a"] > 0:
+            keywords = set(t.get("m_ValidKeywords") or []) | set((t.get("m_ShaderKeywords") or "").split())
+            return [c["r"], c["g"], c["b"], 0.7 * c["a"], True, "BAKED_MESHES" in keywords]
+    return None
 
 
 def mesh_node(mf, mr, out_dir):
@@ -1450,12 +1578,21 @@ def mesh_node(mf, mr, out_dir):
     for tri in (subs[0] if subs else []):
         tris.extend(tri if isinstance(tri, (list, tuple)) else [tri])
     fn = f"mesh_{file_name(mesh.m_Name)}.json"
-    json.dump({"v": [a + b for a, b in zip(v, uv)], "i": [int(i) for i in tris]}, open(os.path.join(out_dir, fn), "w"))
+    part = {"v": [a + b for a, b in zip(v, uv)], "i": [int(i) for i in tris]}
+    outline = part_outline(mr.object_reader)
+    # (One mesh of several nodes, only some with an outline: the normals stay.)
+    old = os.path.join(out_dir, fn)
+    if outline or (os.path.isfile(old) and "n" in json.load(open(old))):
+        nrm = _flat(h.m_Normals, 3) or [[0.0, 0.0, 0.0]] * len(v)
+        col = _flat(h.m_Colors, 4) or [[1.0] * 4] * len(v)
+        part["n"] = [[round(x, 4) for x in a + b] for a, b in zip(nrm, col)]
+    json.dump(part, open(old, "w"))
     mat = renderer(mr.object_reader, os.path.join(out_dir, "tex"))
     t = mr.object_reader.read_typetree()
     return {"file": fn, "enabled": bool(t.get("m_Enabled", 1)), "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0),
             "material": mat.get("material"), "shader": mat.get("shader"),
             "texture": mat.get("texture"), "tint": mat.get("tint"), "blend": mat.get("blend", "alpha"),
+            **({"outline": outline} if outline else {}),
             # (A translated shader's material properties: the Sniper Paragon's laser beam, BeamLightMesh.)
             **{k: mat[k] for k in ("shader_file", "props") if k in mat}}
 
@@ -1860,7 +1997,11 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
         ps = next((c for c in cs if c.object_reader.type.name == "ParticleSystem"), None)
         pr = next((c for c in cs if c.object_reader.type.name == "ParticleSystemRenderer"), None)
         if parent_path is None and root_tr is not None:
+            # (`own`: its own scale without its parents', all a system with Local scaling takes: Ancient Portal's glows.)
+            own, over = node["scale"], root_tr.get("scale")
             node.update(root_tr)
+            if over and any(abs(a - b) > 1e-4 for a, b in zip(own, over)):
+                node["own"] = own
         idx = len(systems)
         systems.append(node)
         by_go[go.object_reader.path_id] = idx
@@ -2037,7 +2178,7 @@ _ENVS = {}
 # "@file": one prefab path per line.
 PREFABS = [l.strip() for p in PREFABS for l in (open(p[1:]) if p.startswith("@") else [p]) if l.strip()]
 TIERS = [p[6:] for p in sorted(PREFABS, key=lambda p: (INDEX.get(p, ""), p)) if p.startswith("tiers:")]
-for p in sorted(PREFABS, key=lambda p: (INDEX.get(p.removeprefix("pet:").removeprefix("proj:"), ""), p)):
+for p in sorted(PREFABS, key=lambda p: (INDEX.get(p.rsplit(":", 1)[-1], ""), p)):
     if p.startswith("tiers:"):
         # All the towers at once, where the first was (each still its own json and failure).
         if TIERS:

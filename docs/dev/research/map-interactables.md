@@ -9,6 +9,8 @@ RemovableToSimulation / RemoveablePropToSimulation, OnProjectileHitTrigger, Towe
 `research/dumps/decomp`; their fields are in mechanics.json and the clips / controllers in
 `local_extracted/maps/map_clips.json` (846 entries), so their exact behaviour needs a decompile first.
 
+(Many "missing" rows have been built since. Every tapped or hidden thing that does something, as of 2026-12-28: `map-secrets.md`.)
+
 ## Summary of what the clone does
 
 - **Sim side (works):** removeable purchase (cost, areas, towers sold, events), RegenRemovable, click / click-sequence
@@ -151,7 +153,7 @@ map: cosmetic, live-event driven, not listed per row; status unverified (see bat
 | resort | 4 tap-reactive props (PlayAnimationOnClick 4, PlayEffectOnClick 0, RotateObjectOnClick 0) | OnClickHandler.OnSceneHit @180524a30, OnActivate @1805244a0 | cosmetic | missing (no tap target, no reaction) |
 | sanctuary | 8 MovingPlatformActions on StartRound (areas + towers move) | MovingPlatformAction @180f88600 / Process @180f88680 | gameplay | sim works (default on); platform visuals follow the model clips only |
 |  | event-driven prop animations (6 PlayAnimationAction; triggers: StartRound x8) | MapEvent.Trigger @1812c68e0, PlayAnimationAction (not decompiled) | cosmetic | missing (only default looping clips play, map_motion.rs) |
-| scrapyard | Crusher (click, EmitProjectile) + UnlockEasterEggSequence (3 dirt-pile clicks, 2 s) -> TriggerMapActionsAction | TriggerMapActionsAction @1812d1230 | gameplay | crusher works (MATCH); sequence wired, visuals missing |
+| scrapyard | Crusher (click, EmitProjectile) + UnlockEasterEggSequence (3 dirt-pile clicks, 2 s) -> TriggerMapActionsAction | TriggerMapActionsAction @1812d1230 | gameplay | crusher works (MATCH); sequence wired, visuals missing. **Completing it writes the profile** (GiveBloonchipperPetAction.PerformAction @0x1818268e0 applies the pet's loot when not owned); so does Candy Falls' MonkaMonkeys sequence (CandyFallsOompaChecker.CompletedTheLoompas @0x181822470, profile flag oompaLoompad). No other map script does (calls of all script types on the 91 maps, 2026-12-29): never complete these two in a recording |
 |  | event-driven prop animations (6 PlayAnimationAction; triggers: SimTimeElapsed x1, InteractableClick x1) | MapEvent.Trigger @1812c68e0, PlayAnimationAction (not decompiled) | cosmetic | missing (only default looping clips play, map_motion.rs) |
 |  | 9 tap-reactive props (PlayAnimationOnClick 3, PlayEffectOnClick 6, RotateObjectOnClick 0) | OnClickHandler.OnSceneHit @180524a30, OnActivate @1805244a0 | cosmetic | missing (no tap target, no reaction) |
 | scrapyardderby | 6 purchasable obstacle(s), cost 500 (total 3000) | Map.SellRemoveable @180f5e810, Removeable.Initialise @180f70fa0, SetActiveRemovables @180f5ecd0 | gameplay (cash, areas, towers sold) | works (areas/events); effect (useGameObjectPosition) + sound + hide delay exported; not looked at |

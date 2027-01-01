@@ -140,15 +140,30 @@ if model_file.exists() and not IMAGES_ONLY:
     def items(ref):
         return containers.get(str(ref.get("$ref")),{}).get("items",[]) if isinstance(ref,dict) else []
     game_model = None
+    emote_sprites = {}
     for line in model_file.open(encoding="utf8"):
         item = json.loads(line)
         if item.get("type") in ("MonkeyBoostModel","ThriveModel","GlueTrapModel","CamoTrapModel") and item["f"].get("_name")==item["type"]+"_"+item["type"].removesuffix("Model"):
             description_models[item["type"]] = item["f"]
+        if item.get("type") == "TowerModel" and item["f"].get("emoteSpriteSmall") and item["f"].get("baseId") in skins:
+            emote_sprites.setdefault(item["f"]["baseId"],(item["f"]["emoteSpriteSmall"],item["f"]["emoteSpriteLarge"]))
         if item.get("type") == "ProjectileModel":
             projectile_pierce[item["i"]] = item["f"].get("pierce",0)
         if item.get("type") in ("PowerModel","PowerProModel","ApplyModModel","ModModel","PowerModModel","PowerProUpgradePathModel","PowerProUpgradeModel"):
             models[item["i"]] = item
         if item.get("type") == "GameModel": game_model = item["f"]
+    # The heroes' faces of the co-op emotes: CosmeticHelper.GetHeroEmote (58.2 @0x1813a2080): TowerModel.emoteSpriteSmall on the button,
+    # emoteSpriteLarge at the player, each swapped by the skin's SwapSpriteContainer. {hero: {skin: [small, large]}}.
+    def emote_image(ref,swaps):
+        ref = swaps.get(ref,ref)
+        name = ref.split("[",1)[1].rstrip("]") if "[" in ref else image({"guidRef":ref})
+        return (name or "").removesuffix(".png")
+    hero_emotes = {}
+    for t in ordered:
+        pair = emote_sprites.get(t["baseTowerName"])
+        swaps = {s["assetToReplace"]["guidRef"]:s["assetReplacement"]["guidRef"] for s in t["SwapSpriteContainer"]["items"]}
+        if pair: hero_emotes.setdefault(t["baseTowerName"],{})[t["m_Name"]] = [emote_image(ref,swaps) for ref in pair]
+    (extracted/"ui/runtime/hero_emotes.json").write_text(json.dumps(hero_emotes,indent=1),encoding="utf8")
     by_name = {m["f"]["_name"]:m["f"] for m in models.values() if m["type"] in ("ModModel","PowerProUpgradeModel")}
     discount = {m["f"]["_name"]:m["f"]["costDecrease"] for m in models.values() if m["type"]=="PowerModModel"}
     # GameData.powersProData.baseAndProIds: "BaseId,ProId" pairs (PowersProData.GetProOrBasePowerId).

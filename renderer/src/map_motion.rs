@@ -23,7 +23,7 @@
 //! A rig with "sold" is inactive in the scene (a removeable's PlayAnimationOnRemoveableSold
 //! animationPrefab: Cracked's pickaxe worker): still and hidden (render3d's "inactive" parts) until
 //! `play_sold` places its root and starts its clip from 0; `stop_sold` hides it again.
-use crate::frontend::home_world::{local_pose, sample, skin_position, Channels, RigidNodeData, SkinData, SkinVertex};
+use crate::frontend::home_world::{sample, skin_position, Channels, SkinData, SkinVertex};
 use crate::render3d::Model;
 use macroquad::prelude::*;
 use std::path::Path;
@@ -40,6 +40,8 @@ struct Clip {
     speed: f32,
     phase: f32,
     driver: Option<Driver>,
+    /// The Animator of an enclosing rig (its index) that binds nodes of this one.
+    outer: Option<(usize, Driver)>,
     /// Per node: the model parts at its path, when the rig has toggle curves (else empty).
     shown: Vec<Vec<usize>>,
     /// Per node: active in hierarchy this frame (nested rigs inherit their enclosing node's).
@@ -48,6 +50,8 @@ struct Clip {
     hid: Vec<usize>,
     /// The boss scenes' scripts moving a node (boss_world.rs): (node, script).
     scripts: Vec<(usize, Script)>,
+    /// ScrollTexture on a map's node: (its parts, script, where it is).
+    scrolls: Vec<(Vec<usize>, Script, f32)>,
     /// Outlines of rigid parts: (hull, its part, node, rest normals).
     rigid_hulls: Vec<(usize, usize, usize, Vec<Vec3>)>,
     /// Material curves: (node, property, component, the parts' scene values).
@@ -75,13 +79,41 @@ pub struct Script {
     #[serde(default)] angle: f32,
     #[serde(default)] start: [f32; 3],
     #[serde(default)] end: [f32; 3],
+    /// (Maps, export_map_motion.py.) Turned in the world's coordinates, not its parent's.
+    #[serde(default)] world: bool,
+    /// Awake: a random angle up to this on top, a random speed in this range.
+    #[serde(default)] angle_range: f32,
+    #[serde(default)] speed_range: Option<[f32; 2]>,
+    #[serde(default)] node: usize,
+    /// "scroll" on a map: down rather than across, flipped across, flipped down.
+    #[serde(default)] scroll: Option<[u8; 3]>,
 }
 impl Script {
+    /// Its random numbers drawn (the display's own, never the simulation's), as at Awake; none for picture comparisons.
+    fn started(mut self) -> Self {
+        if std::env::var_os("RRBTD6_VISUAL_START").is_none() {
+            if self.angle_range > 0.0 { self.angle += macroquad::rand::gen_range(0.0, self.angle_range).floor(); }
+            if let Some([lo, hi]) = self.speed_range { self.speed = macroquad::rand::gen_range(lo, hi); }
+        }
+        self
+    }
+    /// The node's local transform `time` seconds in; `parent` turns world coordinates into its own.
+    fn apply(&self, local: Mat4, home: Vec3, parent: Mat4, time: f32) -> Mat4 {
+        let (scale, r, p) = local.to_scale_rotation_translation();
+        if self.kind == "scale" {
+            let e = time * self.speed / self.duration.max(1e-6);
+            let v = crate::particles::eval_keys(&self.curve, if self.looped { e.rem_euclid(1.0) } else { e.min(1.0) });
+            return Mat4::from_scale_rotation_translation(Vec3::splat(v), r, p);
+        }
+        let (turn, place) = self.pose(home, time);
+        let turn = turn.map(|t| if self.world { parent.to_scale_rotation_translation().1.inverse() * t } else { t });
+        Mat4::from_scale_rotation_translation(scale, turn.unwrap_or(r), place.unwrap_or(p))
+    }
     /// The node's local rotation or position `time` seconds in.
     fn pose(&self, home: Vec3, time: f32) -> (Option<Quat>, Option<Vec3>) {
         let axis = Vec3::from_array(self.axis).normalize_or(Vec3::Y);
         if self.kind == "spin" {
-            return (Some(Quat::from_axis_angle(axis, (time * self.speed * 360.0).rem_euclid(360.0).to_radians())), None);
+            return (Some(Quat::from_axis_angle(axis, (time * self.speed * 360.0 + self.angle).rem_euclid(360.0).to_radians())), None);
         }
         let e = time * self.speed / self.duration.max(1e-6);
         let v = crate::particles::eval_keys(&self.curve, if self.looped { e.rem_euclid(1.0) } else { e.min(1.0) });
@@ -144,12 +176,20 @@ struct ControllerData {
     states: Vec<StateData>,
     any: Vec<TransitionData>,
     clips: Vec<ControllerClip>,
+    /// The override layers over this one (weight 1), the topmost last: what their state's clip binds is theirs.
+    #[serde(default)]
+    layers: Vec<ControllerData>,
 }
 /// motion.json entries' "controller" (next to the SkinData fields).
 #[derive(serde::Deserialize)]
-struct EntryController { #[serde(default)] controller: Option<ControllerData>, #[serde(default)] sold: Option<SoldData> }
+struct EntryController { #[serde(default)] controller: Option<ControllerData>, #[serde(default)] sold: Option<SoldData>, #[serde(default)] scripts: Vec<Script>, #[serde(default)] outer: Option<OuterData> }
+#[derive(serde::Deserialize)]
+struct OuterData { rig: usize, controller: ControllerData }
 #[derive(serde::Deserialize)]
 struct SoldData { path: String, below: [f32; 16] }
+
+/// A node's position, rotation and scale.
+type Rest = ([f32; 3], [f32; 4], [f32; 3]);
 
 struct Driver {
     data: ControllerData,
@@ -161,13 +201,15 @@ struct Driver {
     time: f32,
     /// A cross-fade: (from state, its time, seconds elapsed, seconds long).
     fade: Option<(usize, f32, f32, f32)>,
+    layers: Vec<Driver>,
 }
 
 impl Driver {
-    fn new(data: ControllerData, nodes: usize) -> Option<Self> {
+    fn new(mut data: ControllerData, nodes: usize) -> Option<Self> {
         if data.default >= data.states.len() {
             return None;
         }
+        let layers = std::mem::take(&mut data.layers).into_iter().filter_map(|l| Driver::new(l, nodes)).collect();
         let channels = data.clips.iter().map(|c| {
             let mut per: Vec<Vec<Channels>> = (0..nodes).map(|_| Vec::new()).collect();
             for (i, chs) in &c.nodes {
@@ -178,7 +220,27 @@ impl Driver {
             per
         }).collect();
         let params = data.params.iter().map(|p| p.2).collect();
-        Some(Driver { state: data.default, time: 0.0, fade: None, params, channels, data })
+        Some(Driver { state: data.default, time: 0.0, fade: None, params, channels, layers, data })
+    }
+
+    /// Back in its default state, its parameters at their defaults.
+    fn reset(&mut self) {
+        self.state = self.data.default;
+        self.time = 0.0;
+        self.fade = None;
+        self.params = self.data.params.iter().map(|p| p.2).collect();
+        self.layers.iter_mut().for_each(Driver::reset);
+    }
+
+    /// In the state the same controller has on its own rig.
+    fn follow(&mut self, own: &Driver) {
+        (self.state, self.time, self.fade) = (own.state, own.time, own.fade);
+        self.layers.iter_mut().zip(&own.layers).for_each(|(l, o)| l.follow(o));
+    }
+
+    /// The channels any of its clips binds on node `i`, its layers' too.
+    fn bound(&self, i: usize) -> Vec<&Channels> {
+        self.channels.iter().filter_map(|c| c.get(i)).flatten().chain(self.layers.iter().flat_map(|l| l.bound(i))).collect()
     }
 
     fn length(&self, state: usize) -> f32 {
@@ -198,6 +260,7 @@ impl Driver {
                 self.params[i] = 1.0;
             }
         }
+        self.layers.iter_mut().for_each(|l| l.set_trigger(name));
     }
 
     fn holds(&self, t: &TransitionData, before: f32, now: f32) -> bool {
@@ -246,6 +309,7 @@ impl Driver {
     }
 
     fn advance(&mut self, dt: f32) {
+        self.layers.iter_mut().for_each(|l| l.advance(dt));
         let before = self.normalized(self.state, self.time);
         self.time += dt;
         if let Some(f) = &mut self.fade {
@@ -284,6 +348,9 @@ impl Driver {
     /// A generic channel of node `i` now; a cross-fade blends it with the source state's (a side
     /// that doesn't bind it takes `default`).
     fn generic(&self, i: usize, attribute: u32, prop: Option<&str>, comp: i32, default: Option<f32>) -> Option<f32> {
+        if let Some(over) = self.layers.iter().rev().find_map(|l| l.generic(i, attribute, prop, comp, None)) {
+            return Some(over);
+        }
         let at = |state: usize, time: f32| self.clip_at(state, time).and_then(|(c, t)| generic(&self.channels[c][i], attribute, prop, comp, t));
         let now = at(self.state, self.time);
         let Some((from, time, elapsed, seconds)) = self.fade else { return now };
@@ -294,11 +361,21 @@ impl Driver {
         }
     }
 
-    fn local(&self, node: &RigidNodeData, i: usize) -> Mat4 {
+    fn local(&self, rest: Rest, i: usize) -> (Vec3, Quat, Vec3) {
+        let (mut p, mut r, mut s) = self.pose(rest, i);
+        // (A layer that binds nothing of this node leaves it as it is.)
+        for l in self.layers.iter().filter(|l| l.channels.iter().any(|c| c[i].iter().any(|ch| ch.attribute <= 4))) {
+            (p, r, s) = l.pose((p.to_array(), r.to_array(), s.to_array()), i);
+        }
+        (p, r, s)
+    }
+
+    /// Node `i` in this layer's state, over `rest` (position, rotation, scale).
+    fn pose(&self, rest: Rest, i: usize) -> (Vec3, Quat, Vec3) {
         let pose = |state: usize, time: f32| -> (Vec3, Quat, Vec3) {
             match self.clip_at(state, time) {
-                Some((c, t)) => trs(node, &self.channels[c][i], t),
-                None => trs(node, &[], 0.0),
+                Some((c, t)) => trs(rest, &self.channels[c][i], t),
+                None => trs(rest, &[], 0.0),
             }
         };
         let (mut p, mut r, mut s) = pose(self.state, self.time);
@@ -309,15 +386,12 @@ impl Driver {
             r = r0.slerp(r, w);
             s = s0.lerp(s, w);
         }
-        Mat4::from_scale_rotation_translation(s, r, p)
+        (p, r, s)
     }
 }
 
-/// local_pose's transform from `channels` instead of the node's own (none bound: its rest).
-fn trs(node: &RigidNodeData, channels: &[Channels], time: f32) -> (Vec3, Quat, Vec3) {
-    let mut position = node.position;
-    let mut scale = node.scale;
-    let mut rotation = node.rotation;
+/// home_world::local_pose's transform from `channels` instead of the node's own (none bound: its rest).
+fn trs((mut position, mut rotation, mut scale): Rest, channels: &[Channels], time: f32) -> (Vec3, Quat, Vec3) {
     for ch in channels {
         match ch.attribute {
             1 => for (v, c) in position.iter_mut().zip(&ch.curves) { if let Some(x) = sample(c, time) { *v = x; } },
@@ -334,19 +408,45 @@ fn trs(node: &RigidNodeData, channels: &[Channels], time: f32) -> (Vec3, Quat, V
     (Vec3::from_array(position), Quat::from_array(rotation).normalize(), Vec3::from_array(scale))
 }
 
+/// The model's parts of a rig's node: those at its path, its own ones among them when others share it.
+fn parts_of(model: &Model, node: &crate::frontend::home_world::RigidNodeData) -> Vec<usize> {
+    let all = model.parts_at_path(&node.path);
+    match &node.slots {
+        Some(s) => s.iter().filter_map(|&i| all.get(i).copied()).collect(),
+        None => all,
+    }
+}
+
+impl Clip {
+    /// `MapMotion::add_script` at node `i`.
+    fn add_script(&mut self, i: usize, script: Script) {
+        let attributes: &[u32] = match script.kind.as_str() { "move" => &[1], "scale" => &[3], _ => &[2, 4] };
+        let bound = |chs: &[Channels]| chs.iter().any(|ch| attributes.contains(&ch.attribute));
+        if !bound(&self.data.rig.nodes[i].channels) && !self.driver.as_ref().is_some_and(|d| d.bound(i).into_iter().any(|ch| bound(std::slice::from_ref(ch)))) {
+            self.scripts.push((i, script));
+        }
+    }
+}
+
 impl MapMotion {
     /// Loads a map's moving parts (motion.json) and their animation controllers.
     pub fn load(dir: &Path, model: &Model) -> Option<Self> {
         let text = crate::packed::read_to_string(&dir.join("motion.json")).ok()?;
         let entries: Vec<SkinData> = serde_json::from_str(&text).ok()?;
-        let (mut controllers, mut solds): (Vec<Option<ControllerData>>, Vec<Option<SoldData>>) = serde_json::from_str::<Vec<EntryController>>(&text)
-            .map(|v| v.into_iter().map(|e| (e.controller, e.sold)).unzip()).unwrap_or_default();
+        let (mut controllers, mut solds, mut scripts, mut outers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for e in serde_json::from_str::<Vec<EntryController>>(&text).unwrap_or_default() {
+            controllers.push(e.controller);
+            solds.push(e.sold);
+            scripts.push(e.scripts);
+            outers.push(e.outer);
+        }
+        outers.resize_with(entries.len(), || None);
         controllers.resize_with(entries.len(), || None);
         solds.resize_with(entries.len(), || None);
         let mut skinned = std::collections::HashSet::new();
         let mut clips = Vec::new();
         let switches = entries.iter().any(|e| e.rig.nodes.iter().any(|n| n.inactive));
-        for ((data, controller), sold) in entries.into_iter().zip(controllers).zip(solds) {
+        for (((data, controller), sold), outer) in entries.into_iter().zip(controllers).zip(solds).zip(outers) {
             let mut slots = std::collections::HashMap::<String, usize>::new();
             let mut skins = Vec::new();
             for part in &data.parts {
@@ -381,6 +481,7 @@ impl MapMotion {
             // (SimRecorder's `visual_restart` does the same to the real game's: picture comparisons.)
             let (speed, phase) = if std::env::var_os("RRBTD6_VISUAL_START").is_some() { (if data.speed_range.is_some() { 1.0 } else { speed }, 0.0) } else { (speed, phase) };
             let driver = controller.and_then(|c| Driver::new(c, data.rig.nodes.len()));
+            let outer = outer.and_then(|o| Some((o.rig, Driver::new(o.controller, data.rig.nodes.len())?)));
             // Every generic channel the rig's clips bind, per node.
             let mut toggles = false;
             let mut mats: Vec<(usize, String, i32, Vec<MatTarget>)> = Vec::new();
@@ -391,8 +492,8 @@ impl MapMotion {
             };
             for (i, n) in data.rig.nodes.iter().enumerate() {
                 n.channels.iter().for_each(|ch| note(i, ch));
-                if let Some(d) = &driver {
-                    d.channels.iter().flat_map(|c| c.get(i)).flatten().for_each(|ch| note(i, ch));
+                for d in driver.iter().chain(outer.iter().map(|o| &o.1)) {
+                    d.bound(i).into_iter().for_each(|ch| note(i, ch));
                 }
             }
             for (i, prop, comp, targets) in &mut mats {
@@ -412,15 +513,17 @@ impl MapMotion {
                 }
             }
             // (A nested rig follows its enclosing node's active too.)
-            let shown = if toggles || data.rig.nodes.iter().any(|n| n.inactive) || data.within.is_some() { data.rig.nodes.iter().map(|n| model.parts_at_path(&n.path)).collect() } else { Vec::new() };
+            let shown = if toggles || data.rig.nodes.iter().any(|n| n.inactive) || data.within.is_some() { data.rig.nodes.iter().map(|n| parts_of(model, n)).collect() } else { Vec::new() };
             // (Parts whose object starts inactive are hidden from the start, for a clip to show.)
             let hid = if sold.is_none() && switches {
-                shown.iter().flatten().copied().filter(|&p| model.starts_hidden(p)).collect()
+                let nodes = &data.rig.nodes;
+                let below = |i: usize| std::iter::successors(Some(i), |&i| nodes[i].parent).any(|i| nodes[i].inactive);
+                shown.iter().enumerate().filter(|(i, _)| data.within.is_some() || below(*i)).flat_map(|(_, p)| p).copied().filter(|&p| model.starts_hidden(p)).collect()
             } else { Vec::new() };
             clips.push(Clip {
-                scripts: Vec::new(), rigid_hulls: Vec::new(), shown, mat_values: vec![None; mats.len()], mats, active: vec![true; data.rig.nodes.len()], hid,
+                scripts: Vec::new(), scrolls: Vec::new(), rigid_hulls: Vec::new(), shown, mat_values: vec![None; mats.len()], mats, active: vec![true; data.rig.nodes.len()], hid,
                 sold: sold.map(|s| (s.path, Mat4::from_cols_array(&s.below))), started: None,
-                driver,
+                driver, outer,
                 parent: Mat4::from_cols_array(&data.rig.parent),
                 worlds: vec![Mat4::IDENTITY; data.rig.nodes.len()],
                 inverse_rest: data.rig.nodes.iter().map(|n| Mat4::from_cols_array(&n.rest).inverse()).collect(),
@@ -429,7 +532,7 @@ impl MapMotion {
         }
         // Rigid parts: a node's own parts that no clip skins.
         for clip in &mut clips {
-            clip.rigid = clip.data.rig.nodes.iter().map(|n| model.parts_at_path(&n.path).into_iter().filter(|i| !skinned.contains(i))
+            clip.rigid = clip.data.rig.nodes.iter().map(|n| parts_of(model, n).into_iter().filter(|i| !skinned.contains(i))
                 .map(|i| (i, model.parts[i].vertices.iter().map(|v| v.position).collect())).collect()).collect();
             clip.rigid_hulls = clip.rigid.iter().enumerate().flat_map(|(n, r)| r.iter().map(move |(p, _)| (*p, n)))
                 .filter_map(|(p, n)| model.hulls.iter().position(|h| h.0 == p).map(|h| (h, p, n, model.hulls[h].1.vertices.iter().map(|v| v.normal.truncate()).collect())))
@@ -439,17 +542,24 @@ impl MapMotion {
             eprintln!("map motion: {} clips, {} rigid parts, {} skinned parts", clips.len(),
                 clips.iter().flat_map(|c| &c.rigid).map(Vec::len).sum::<usize>(), clips.iter().map(|c| c.skins.len()).sum::<usize>());
         }
-        (!clips.is_empty()).then_some(Self { clips, last_time: 0.0 })
+        let mut out = Self { clips, last_time: 0.0 };
+        for (c, scripts) in out.clips.iter_mut().zip(scripts) {
+            for s in scripts.into_iter().filter(|s| s.kind != "scroll" || s.scroll.is_some()) {
+                match c.data.rig.nodes.get(s.node) {
+                    Some(n) if s.scroll.is_some() => c.scrolls.push((parts_of(model, n), s.clone(), s.range[0])),
+                    Some(_) => c.add_script(s.node, s.started()),
+                    None => {}
+                }
+            }
+        }
+        (!out.clips.is_empty()).then_some(out)
     }
 
     /// Every driven Animator back in its default state, its parameters at their defaults (a new
     /// game on the same map).
     pub fn reset(&mut self) {
         for d in self.clips.iter_mut().filter_map(|c| c.driver.as_mut()) {
-            d.state = d.data.default;
-            d.time = 0.0;
-            d.fade = None;
-            d.params = d.data.params.iter().map(|p| p.2).collect();
+            d.reset();
         }
     }
 
@@ -481,6 +591,14 @@ impl MapMotion {
         for p in model.subtree_parts(path) { model.set_part_hidden(p, true); }
     }
 
+    /// Lets the Animator at `path` take the trigger it has before the next: as a match starts, StartMap's and the caught-up events' come in
+    /// frames of their own (Polyphemus from round 7 on: its eye opens, then closes; recording popup_2_sale_polyphemus_eye).
+    pub fn settle(&mut self, path: &str) {
+        for c in self.clips.iter_mut().filter(|c| c.data.rig.nodes.first().is_some_and(|n| n.path == path)) {
+            if let Some(d) = &mut c.driver { d.advance(0.0); }
+        }
+    }
+
     /// Animator.SetTrigger(`name`) on the Animator at scene path `path` (every rig there).
     pub fn set_trigger(&mut self, path: &str, name: &str) {
         for c in &mut self.clips {
@@ -497,11 +615,7 @@ impl MapMotion {
     pub fn add_script(&mut self, script: &Script) {
         for c in &mut self.clips {
             let Some(i) = c.data.rig.nodes.iter().position(|n| n.path == script.path) else { continue };
-            let turns = script.kind != "move";
-            let bound = |chs: &[Channels]| chs.iter().any(|ch| if turns { matches!(ch.attribute, 2 | 4) } else { ch.attribute == 1 });
-            if !bound(&c.data.rig.nodes[i].channels) && !c.driver.as_ref().is_some_and(|d| d.channels.iter().any(|x| bound(&x[i]))) {
-                c.scripts.push((i, script.clone()));
-            }
+            c.add_script(i, script.clone());
         }
     }
 
@@ -523,6 +637,26 @@ impl MapMotion {
         })
     }
 
+    /// The node of a scene object by its name and where it rests (an entry of effects/map_<key>.json), the innermost rig's.
+    pub fn find(&self, name: &str, rest: Vec3) -> Option<(usize, usize)> {
+        self.clips.iter().enumerate().rev().find_map(|(c, clip)| {
+            clip.data.rig.nodes.iter().zip(&clip.inverse_rest).position(|(n, r)| {
+                n.path.rsplit('/').next() == Some(name) && (r.inverse().w_axis.truncate() - rest).abs().max_element() < 0.05
+            }).map(|n| (c, n))
+        })
+    }
+
+    /// Where that node is now, and whether it is active.
+    pub fn at(&self, (c, n): (usize, usize)) -> (Vec3, bool) {
+        let clip = &self.clips[c];
+        (clip.worlds[n].w_axis.truncate(), clip.active.get(n).copied().unwrap_or(true))
+    }
+
+    /// The tap box at `path`: on or off by the clip playing now (BoxCollider.m_Enabled, exported on the rig's first node); None: as in the scene.
+    pub fn tappable(&self, path: &str) -> Option<bool> {
+        self.clips.iter().find_map(|c| c.driver.as_ref()?.generic(0, 8, Some(path), -1, None)).map(|v| v >= 0.5)
+    }
+
     /// The four channels of `prop` that a clip sets on the renderer at `path` now.
     pub fn colour(&self, path: &str, prop: &str) -> [Option<f32>; 4] {
         let mut out = [None; 4];
@@ -542,6 +676,8 @@ impl MapMotion {
 
     /// Pose every prop at `time` seconds since the map loaded.
     pub fn update(&mut self, model: &mut Model, time: f32) {
+        static DUMP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let dump = DUMP.get_or_init(|| std::env::var("RRBTD6_RIGDUMP").ok()).as_deref();
         let reflection = Mat4::from_scale(vec3(1.0, 1.0, -1.0));
         let dt = (time - self.last_time).max(0.0);
         self.last_time = time;
@@ -549,10 +685,19 @@ impl MapMotion {
             // A nested rig hangs from its enclosing rig's node, posed earlier this frame.
             let within = self.clips[c].data.within.filter(|&[o, n]| o < c && n < self.clips[o].worlds.len());
             let parent = within.map(|[o, n]| self.clips[o].worlds[n]);
-            let clip = &mut self.clips[c];
+            let (before, rest) = self.clips.split_at_mut(c);
+            let clip = &mut rest[0];
             // (A sold rig not playing is hidden: nothing to pose.)
             if clip.sold.is_some() && clip.started.is_none() { continue; }
             let parent = parent.unwrap_or(clip.parent);
+            for (parts, s, at) in &mut clip.scrolls {
+                *at += dt * s.speed;
+                if *at > s.range[1] { *at = s.range[0]; }
+                let [down, x, y] = s.scroll.unwrap_or_default().map(f32::from);
+                for fx in parts.iter().filter_map(|&p| model.fx[p].as_ref()) {
+                    for (name, v) in [("_ScrollX", *at * (1.0 - down)), ("_ScrollY", *at * down), ("_FlipX", x), ("_FlipY", y)] { fx.set_prop(name, 0, v); }
+                }
+            }
             let rig = &clip.data.rig;
             let duration = (rig.stop - rig.start).max(0.0001);
             // (PlayableAnimatorSimple.set_Time(0) at the sale.)
@@ -561,20 +706,23 @@ impl MapMotion {
             if let Some(d) = &mut clip.driver {
                 d.advance(dt);
             }
+            if let Some((o, d)) = &mut clip.outer && let Some(own) = before.get(*o).and_then(|c| c.driver.as_ref()) { d.follow(own); }
             for (i, node) in rig.nodes.iter().enumerate() {
-                let local = match &clip.driver { Some(d) => d.local(node, i), None => local_pose(node, t) };
-                let local = clip.scripts.iter().filter(|s| s.0 == i).fold(local, |local, (_, s)| {
-                    let (scale, r, p) = local.to_scale_rotation_translation();
-                    let (turn, place) = s.pose(Vec3::from_array(node.position), time);
-                    Mat4::from_scale_rotation_translation(scale, turn.unwrap_or(r), place.unwrap_or(p))
-                });
-                clip.worlds[i] = node.parent.and_then(|p| clip.worlds.get(p).copied()).unwrap_or(parent) * local;
+                let rest = (node.position, node.rotation, node.scale);
+                let (mut p, mut r, mut s) = match &clip.driver { Some(d) => d.local(rest, i), None => trs(rest, &node.channels, t) };
+                // (Where both bind it the enclosing one's holds: Encrypted's green coffin, recording popup_1_sale_encrypted.)
+                if let Some((_, o)) = &clip.outer { (p, r, s) = o.local((p.to_array(), r.to_array(), s.to_array()), i); }
+                let local = Mat4::from_scale_rotation_translation(s, r, p);
+                let above = node.parent.and_then(|p| clip.worlds.get(p).copied()).unwrap_or(parent);
+                let local = clip.scripts.iter().filter(|s| s.0 == i).fold(local, |local, (_, s)| s.apply(local, Vec3::from_array(node.position), above, time));
+                clip.worlds[i] = above * local;
                 if clip.rigid[i].is_empty() { continue; }
                 let matrix = reflection * clip.worlds[i] * clip.inverse_rest[i] * reflection;
                 for (part, original) in &clip.rigid[i] {
                     for (vertex, p) in model.parts[*part].vertices.iter_mut().zip(original) {
                         vertex.position = matrix.transform_point3(*p);
                     }
+                    if let Some(fx) = &model.fx[*part] { fx.moved(clip.worlds[i] * clip.inverse_rest[i]); }
                 }
             }
             for (h, part, n, normals) in &clip.rigid_hulls {
@@ -600,10 +748,10 @@ impl MapMotion {
                     }
                 }
             }
-            let value = |clip: &Clip, i: usize, attribute: u32, prop: Option<&str>, comp: i32, default: Option<f32>| match &clip.driver {
+            let value = |clip: &Clip, i: usize, attribute: u32, prop: Option<&str>, comp: i32, default: Option<f32>| clip.outer.as_ref().and_then(|o| o.1.generic(i, attribute, prop, comp, None)).or_else(|| match &clip.driver {
                 Some(d) => d.generic(i, attribute, prop, comp, default),
                 None => generic(&clip.data.rig.nodes[i].channels, attribute, prop, comp, t),
-            };
+            });
             // GameObject active / Renderer enabled.
             let outer = within.map_or(true, |[o, n]| self.clips[o].active.get(n).copied().unwrap_or(true));
             let clip = &self.clips[c];
@@ -648,6 +796,13 @@ impl MapMotion {
                 }
             }
             self.clips[c].mat_values = now;
+            // RRBTD6_RIGDUMP=<end of a rig's path>: what it plays, a line a second.
+            if let Some(want) = dump && self.clips[c].data.rig.nodes[0].path.ends_with(want) && (time - dt).floor() != time.floor() {
+                let clip = &self.clips[c];
+                let (state, at) = clip.driver.as_ref().map_or(("", 0.0), |d| (d.data.states[d.state].name.as_str(), d.time));
+                eprintln!("rig {want} at {time:.2}: {state} {at:.2}, {} of {} nodes on, colours {:?}", clip.active.iter().filter(|a| **a).count(), clip.active.len(),
+                    clip.mats.iter().zip(&clip.mat_values).map(|(m, v)| (m.0, m.1.as_str(), m.2, m.3.len(), *v)).collect::<Vec<_>>());
+            }
         }
     }
 }
@@ -659,6 +814,31 @@ mod tests {
     fn tr(to: usize, exit: Option<f32>, cond: &[&str]) -> TransitionData {
         TransitionData { to, exit, duration: 0.0, fixed: true, offset: 0.0, to_self: true,
             conditions: cond.iter().map(|c| (c.to_string(), 1, 0.0)).collect() }
+    }
+
+    /// Polyphemus' force field: an override layer's clip is over the layer below it, on the same trigger, where it binds something.
+    #[test]
+    fn an_override_layer_is_over_the_first() {
+        let up = |attribute: u32, x: f32| Channels { attribute, curves: vec![vec![[0.0, 0.0, 0.0, 0.0, x]]; 3], prop: (attribute == 7).then(|| "_Alpha".into()), comp: -1 };
+        let machine = |chs: Vec<Vec<Channels>>, layers| ControllerData {
+            default: 0,
+            params: vec![("Close".into(), 9, 0.0)],
+            states: (0..2).map(|c| StateData { name: format!("{c}"), clip: Some(c), speed: 1.0, transitions: vec![] }).collect(),
+            any: vec![tr(1, None, &["Close"])],
+            clips: chs.into_iter().map(|c| ControllerClip { start: 0.0, stop: 0.5, looped: false, nodes: vec![(0, c)] }).collect(),
+            layers,
+        };
+        let over = machine(vec![vec![up(7, 0.0)], vec![up(7, 0.6), up(1, 9.0)]], vec![]);
+        let mut d = Driver::new(machine(vec![vec![up(1, 1.0), up(7, 0.3)], vec![up(1, 2.0)]], vec![over]), 1).unwrap();
+        let rest = ([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]);
+        let alpha = |d: &Driver| d.generic(0, 7, Some("_Alpha"), -1, None);
+        assert_eq!((alpha(&d), d.pose(rest, 0).0.x), (Some(0.0), 1.0));
+        d.set_trigger("Close");
+        d.advance(0.1);
+        assert_eq!((d.state, d.layers[0].state, alpha(&d)), (1, 1, Some(0.6)));
+        assert_eq!(d.local(rest, 0).0.x, 9.0);
+        d.reset();
+        assert_eq!((d.state, d.layers[0].state), (0, 0));
     }
 
     #[test]
@@ -674,6 +854,7 @@ mod tests {
             any: vec![tr(1, None, &["ButtonClick"])],
             clips: vec![ControllerClip { start: 0.0, stop: 0.5, looped: true, nodes: vec![] },
                         ControllerClip { start: 0.0, stop: 1.0, looped: false, nodes: vec![] }],
+            layers: vec![],
         };
         let mut d = Driver::new(data, 1).unwrap();
         d.advance(0.1);
@@ -687,5 +868,57 @@ mod tests {
         assert_eq!(d.state, 1);
         d.advance(0.6);
         assert_eq!(d.state, 0, "exit time 1 reached");
+    }
+
+    /// On the exported map (RRBTD6_REC_DATA: maps/ and models/): Flooded Valley's secret by taps alone. The buttons under the hatches
+    /// take none until their hatch has opened, the sword and the rocket none while they fly.
+    #[test]
+    #[ignore = "needs an exported map"]
+    fn tap_boxes_follow_their_clips() {
+        use crate::game::map_logic::{ClickHandlerDef, LogicDef};
+        let root = std::env::var("RRBTD6_REC_DATA").unwrap();
+        let load = |key: &str| {
+            let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/maps/{key}/map.json")).unwrap()).unwrap();
+            let logic: LogicDef = serde_json::from_value(map["logic"].clone()).unwrap();
+            let text = std::fs::read_to_string(format!("{root}/models/map_{key}/motion.json")).unwrap();
+            let rigs: Vec<SkinData> = serde_json::from_str(&text).unwrap();
+            let controllers: Vec<EntryController> = serde_json::from_str(&text).unwrap();
+            let drivers: Vec<(String, Driver)> = rigs.iter().zip(controllers)
+                .filter_map(|(r, c)| Some((r.rig.nodes[0].path.clone(), Driver::new(c.controller?, r.rig.nodes.len())?))).collect();
+            (logic, drivers)
+        };
+        let is_open = |drivers: &[(String, Driver)], h: &ClickHandlerDef| drivers.iter()
+            .find_map(|d| d.1.generic(0, 8, Some(&h.path), -1, None)).map_or(!h.shut, |v| v >= 0.5);
+        let (logic, mut drivers) = load("floodedvalley");
+        let mut taps = crate::map_clicks::MapClicks::default();
+        let off = Default::default();
+        let (steps, mut now, mut done) = (logic.clicks[0].steps.clone(), 0.0, false);
+        let opened: Vec<bool> = steps.iter().map(|h| is_open(&drivers, h)).collect();
+        assert_eq!(opened, [true, true, false, false]);
+        for (h, times) in steps.iter().zip([5, 5, 1, 1]) {
+            for _ in 0..times {
+                let b = h.collider.as_ref().unwrap();
+                let p = [b.center[0], b.center[2] + b.center[1] / 60f32.to_radians().tan()];
+                let out = taps.tap(&logic.props, &logic.clicks, &off, &|h| is_open(&drivers, h), p, now, 0);
+                done |= !out.is_empty();
+                for (path, trigger) in std::mem::take(&mut taps.anims) {
+                    drivers.iter_mut().filter(|d| d.0 == path).for_each(|d| d.1.set_trigger(&trigger));
+                }
+                for _ in 0..12 { drivers.iter_mut().for_each(|d| d.1.advance(1.0 / 60.0)); }
+                now += 0.2;
+            }
+            eprintln!("{} at {now:.1}: {:?}", h.path, steps.iter().map(|h| is_open(&drivers, h)).collect::<Vec<_>>());
+            // (Half a second to find the next one.)
+            for _ in 0..30 { drivers.iter_mut().for_each(|d| d.1.advance(1.0 / 60.0)); }
+            now += 0.5;
+        }
+        assert!(done, "the sequence is through");
+        for key in ["ravine", "tinkerton"] {
+            let (logic, drivers) = load(key);
+            for h in logic.props.iter().filter(|h| drivers.iter().any(|d| d.1.generic(0, 8, Some(&h.path), -1, None).is_some())) {
+                eprintln!("{key} {} open {}", h.path, is_open(&drivers, h));
+                assert!(is_open(&drivers, h));
+            }
+        }
     }
 }

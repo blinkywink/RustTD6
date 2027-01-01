@@ -40,7 +40,7 @@ use std::time::{Duration,Instant};
 fn env(name:&str)->Option<String>{std::env::var(name).ok().filter(|v|!v.is_empty())}
 fn env_num<T:std::str::FromStr>(name:&str,default:T)->T{env(name).and_then(|v|v.parse().ok()).unwrap_or(default)}
 
-const HEROES:&[&str]=&["Quincy","Gwendolin","ObynGreenfoot","StrikerJones","Churchill","Benjamin","Ezili","PatFusty","Adora","AdmiralBrickell","Etienne","Sauda","Psi","Geraldo","Corvus","Rosalia"];
+pub(crate) const HEROES:&[&str]=&["Quincy","Gwendolin","ObynGreenfoot","StrikerJones","CaptainChurchill","Benjamin","Ezili","PatFusty","Adora","AdmiralBrickell","Etienne","Sauda","Psi","Geraldo","Corvus","Rosalia","Silas","DanDMonke"];
 
 #[derive(Clone)]
 enum Chaos{Drop(u64),Crash(u64),Quit(u64),Freeze(u64,u64)}
@@ -266,7 +266,9 @@ fn run()->Result<(),String>{
                 if gap>Duration::from_millis(500)&&replica.frame>0{log.event(&format!("PAUSE {:.1} s before frame {}",gap.as_secs_f64(),frame.number));}
                 if role=="rejoin"&&slow>0{std::thread::sleep(Duration::from_millis(slow));}
                 let results=replica.begin(g,&frame).map_err(|e|format!("frame {}: {e}",frame.number))?;
-                for (input,ok) in frame.actions.iter().zip(results){if input.slot==me{framed+=1;accepted+=ok as u64;}}
+                for (input,ok) in frame.actions.iter().zip(results){if input.slot==me{framed+=1;accepted+=ok as u64;}
+                    // (A run that must lose and go on says it did.)
+                    if ok&&matches!(input.action,rrbtd6_coop::Action::Continue|rrbtd6_coop::Action::Restart){log.event(&format!("{:?} applied frame={} round={}",input.action,frame.number,g.round));}}
             }
             let t=Instant::now();
             for _ in 0..STEPS_PER_FRAME{
@@ -465,3 +467,29 @@ fn finish(dir:&Path,log:&mut Log,game:&Option<(Game,Replica)>,resyncs:u32,errors
 }
 
 fn hex(d:&[u8;32])->String{d.iter().take(12).map(|b|format!("{b:02x}")).collect()}
+
+/// The soak's lists are written by hand: every tower and hero of the game's data belongs on them (four were missing until
+/// 2026-12-28, and one had a name the data doesn't know).
+#[test]
+#[cfg_attr(not(rrbtd6_game_data),ignore="needs local_extracted/game/game.json (run setup)")]
+fn every_tower_and_hero_can_come_up(){
+    let text=std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game.json")).expect("game.json");
+    let j:serde_json::Value=serde_json::from_str(&text).unwrap();
+    let mut data:Vec<&str>=j["tower_tiers"].as_object().unwrap().keys().map(|k|k.as_str()).collect();
+    let mut lists:Vec<&str>=crate::coop_play::TOWERS.iter().chain(HEROES).copied().collect();
+    data.sort();
+    lists.sort();
+    assert_eq!(lists,data);
+    // The other hand-written lists: hotkeys, Paragons, bosses.
+    let sorted=|mut v:Vec<String>|{v.sort();v};
+    let own=|v:&[&str]|sorted(v.iter().map(|s|s.to_string()).collect());
+    let shop=j["shop"].as_array().unwrap().iter().filter_map(|s|s["id"].as_str()).filter(|id|crate::coop_play::TOWERS.contains(id)||!HEROES.contains(id)).map(str::to_owned).collect();
+    assert_eq!(sorted(crate::keybinds::TOWER_DEFAULTS.iter().map(|t|t.0.to_owned()).collect()),sorted(shop),"hotkeys");
+    let paragons=j["tower_tiers"].as_object().unwrap().iter().filter(|(_,t)|!t["paragon"].is_null()).map(|(k,_)|k.clone()).collect();
+    assert_eq!(own(crate::coop_play::PARAGONS),sorted(paragons),"Paragons");
+    // (A boss is the bloon "<family>Elite5"; its parts and the minions with tiers of their own aren't bosses.)
+    let families=&crate::boss_event::BOSS_TYPES;
+    let bosses=j["bloons"].as_object().unwrap().keys().filter_map(|k|k.strip_suffix("Elite5"))
+        .filter(|k|families.iter().all(|b|b==k||!k.starts_with(b))&&!["MiniLych","Tombstone","DreadRockBloon"].contains(k)).map(str::to_owned).collect();
+    assert_eq!(own(families),sorted(bosses),"bosses");
+}

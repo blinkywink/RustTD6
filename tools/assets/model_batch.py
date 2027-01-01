@@ -8,9 +8,24 @@ import sys
 import tempfile
 from collections import deque
 import threading
+import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_animated_batch import complete
 import bundle_index
+
+
+def few(items):
+    """The list itself; for tools/setup_try.py (RRBTD6_SAMPLE=n) about one in n of it, chosen by name (a job's by its output
+    folder), so that a fresh setup and an update choose the same."""
+    n = int(os.environ.get("RRBTD6_SAMPLE") or 0)
+    items = list(items)
+    if not n:
+        return items
+
+    def number(item):
+        path = str(item if isinstance(item, (str, Path)) else item[0]).replace("\\", "/")
+        return zlib.crc32("/".join(path.split("/")[-2:]).encode())
+    return [i for i in items if number(i) % n == 0]
 
 
 def chunks(jobs, size=16):
@@ -59,17 +74,54 @@ def available_memory():
     return 0
 
 
+def _windows_cores():
+    """Physical cores by GetLogicalProcessorInformationEx(RelationProcessorCore): one record each."""
+    import ctypes
+    query = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
+    size = ctypes.c_uint32(0)
+    query(0, None, ctypes.byref(size))
+    data = ctypes.create_string_buffer(size.value)
+    if not size.value or not query(0, data, ctypes.byref(size)):
+        return 0
+    count = at = 0
+    while at + 8 <= size.value:
+        length = int.from_bytes(data.raw[at + 4:at + 8], "little")
+        if length < 8:
+            return 0
+        count, at = count + 1, at + length
+    return count
+
+
+def _linux_cores(base="/sys/devices/system/cpu"):
+    """Physical cores: the distinct sets of threads that share one."""
+    return len({f.read_text().strip() for f in Path(base).glob("cpu[0-9]*/topology/thread_siblings_list")})
+
+
 def cores():
-    """Physical cores: half the logical ones where they come in hyperthread pairs (most Windows and
-    Linux PCs); Apple silicon has none, so every core counts there."""
+    """Physical cores. Half the logical ones where the system doesn't say: they come in hyperthread
+    pairs on many PCs, not on newer Intel ones (16 cores without it got 8 workers); Apple silicon has none."""
     logical = os.cpu_count() or 1
-    return logical if sys.platform == "darwin" else max(1, logical // 2)
+    if sys.platform == "darwin":
+        return logical
+    try:
+        found = _windows_cores() if os.name == "nt" else _linux_cores()
+    except (OSError, AttributeError, ValueError):
+        found = 0
+    return found if 0 < found <= logical else max(1, logical // 2)
+
+
+def setup_cores(logical=None, physical=None):
+    """Cores setup may fill: one stays free for the person at the PC. With hyperthreading every
+    physical core counts: their second threads are what stays free."""
+    logical = logical or os.cpu_count() or 1
+    physical = physical or cores()
+    return max(1, physical if logical > physical else physical - 1)
 
 
 def worker_count(cpu=None, free=None, per_worker=4 << 30, max_workers=4):
-    """One single-threaded exporter per physical core, keeping 2 GiB free; callers may use a
+    """One single-threaded exporter per core (setup_cores), keeping 2 GiB free; callers may use a
     measured budget for a known bundle family. (cpu: a logical count, as on a hyperthreaded PC.)"""
-    physical = max(1, cpu // 2) if cpu is not None else cores()
+    physical = max(1, cpu // 2) if cpu is not None else setup_cores()
     free = free if free is not None else available_memory()
     return max(1, min(max_workers, physical, max(1, (free - (2 << 30)) // per_worker)))
 
@@ -112,7 +164,7 @@ def run_lists(game, lists, size=16, workers=None, *, progress_offset=0, progress
         if on_drained is not None and not drained:
             drained.append(True)
             threading.Thread(target=on_drained, daemon=True).start()
-    planned = [(plan_groups(jobs, size), keep) for jobs, keep in lists]
+    planned = [(plan_groups(jobs, size), keep) for jobs, keep in ((few(j), k) for j, k in lists)]
     outputs = {}
     for which, ((original, generated), keep) in enumerate(planned):
         for group in original + generated:

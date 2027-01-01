@@ -72,6 +72,12 @@ EFFECT_FIELDS = {
     ("PerRoundCashBonusTowerModel", "assetId"),
     ("BankModel", "fullBankAssetId"),
     ("OverclockModel", "buffDisplayPath"),
+    # The marker on each tower an ability or a link can take, and the links' line.
+    ("BloodSacrificeModel", "selectionObjectPath"),
+    ("RedeployModel", "selectionObjectPath"),
+    ("DoorGunnerModel", "selectionObjectPath"),
+    ("TechBotLinkModel", "selectionObjectPath"),
+    ("TechBotLinkModel", "lineDisplayPath"),
     ("MagusPerfectusGraveyardStateManagerModel", "textDisplayPrefab"),
     # Their effect as their own assetId, no EffectModel (Mortar's Shell Shock explosions, First
     # Strike's, Wall of Fire's exit; tools/assets/audit_dropped_displays.py).
@@ -122,10 +128,14 @@ def export_chunks(chunks, count, command, run=subprocess.run):
 def main():
     prefabs = json.loads((L / "catalog_prefabs.json").read_text(encoding="utf-8"))
     paths = json.loads((L / "all_container_paths.json").read_text(encoding="utf-8"))
+    from catalog_bin import AssetPaths
+    exact = AssetPaths(L)
     PREFABS = {}  # prefab file name -> its container paths (a lookup, not a scan of every path)
     for _p in paths:
         if "/" in _p:
             PREFABS.setdefault(_p.rsplit("/", 1)[1], []).append(_p)
+    import case_names
+    twins = case_names.twins(paths)
     have = set()
     have_models = set()
     for top in ("models", "effects", "bloon_displays"):
@@ -143,7 +153,7 @@ def main():
         exported_before = set()
 
     wanted = {}  # name -> (kind, guids)
-    effects = set()  # effect prefab names
+    effects = {}  # effect prefab name -> its guids
     # --only A,B: just these prefabs (a model each, as models/extra; one with no mesh goes to effects/),
     # without the scan of the decoded dump (a quick run into a private root: run from a folder whose
     # local_extracted has catalog_prefabs.json and all_container_paths.json).
@@ -171,6 +181,8 @@ def main():
                 if not isinstance(guid, str) or guid not in prefabs:
                     continue
                 name = os.path.splitext(prefabs[guid].rsplit("/", 1)[-1])[0]
+                if effect and name in twins:
+                    continue  # (made before this script runs, under a name of its own: case_names.py)
                 # (The Great White grab display is wanted animated under models/extra even where a
                 # static projectile copy exists.)
                 gw = typ == "CreateGreatWhiteEffectModel"
@@ -184,13 +196,13 @@ def main():
                 if (found and not (gw and not (L / "models/extra" / name.strip() / "meta.json").exists()))                         or key(name) in ("empty", "emptyprefab", "#emptyasset"):
                     continue
                 if effect:
-                    effects.add(name)
+                    effects.setdefault(name, set()).add(guid)
                     continue
                 wanted.setdefault(name, (kind, set()))[1].add(guid)
 
     jobs, missing = [], []
-    for name, (kind, _) in sorted(wanted.items()):
-        cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
+    for name, (kind, guids) in sorted(wanted.items()):
+        cand = sorted(exact.only(guids, PREFABS.get(f"{name}.prefab", ())))
         if cand:
             # Windows folders can't end in a space ("210-NinjaMonkey .prefab").
             out = str(L / "models" / kind / name.strip())
@@ -201,13 +213,13 @@ def main():
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import threading
-    from model_batch import run as run_models, worker_count
+    from model_batch import few, run as run_models, worker_count
 
     def pending_effects(names):
-        """The effect prefabs of these names not exported yet."""
+        """The effect prefabs of these {name: display GUIDs} not exported yet."""
         todo = []
         for name in sorted(names):
-            cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
+            cand = sorted(exact.only(names[name], PREFABS.get(f"{name}.prefab", ())))
             if cand and not (L / "effects" / name / "effect.json").exists():
                 todo.append(cand[0])
         return todo
@@ -215,11 +227,11 @@ def main():
     def export_effects(todo):
         """Effects, a few dozen prefabs a process (each keeps its bundles loaded). Chunks are
         independent (each writes its own effect folders, as the particles step's parallel jobs do):
-        side by side, as many as free memory allows (~2 GB each, measured)."""
+        side by side, as many as free memory allows (1.0-1.1 GB each, measured)."""
         chunks = [todo[i:i + 40] for i in range(0, len(todo), 40)]
         if not chunks:
             return
-        count = max(1, min(len(chunks), worker_count(per_worker=2 << 30, max_workers=12),
+        count = max(1, min(len(chunks), worker_count(per_worker=3 << 29, max_workers=12),
                            int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
 
         export_chunks(chunks, count, lambda chunk: [sys.executable, "tools/assets/export_particles.py", GAME,
@@ -227,7 +239,7 @@ def main():
 
     # The effects the model names start once the models' last groups have (the models' tail leaves
     # workers idle); the prefabs that turn out to have no mesh follow the models.
-    first = pending_effects(effects)
+    first = few(pending_effects(effects))
     models_drained = threading.Event()
     effect_errors = []
 
@@ -263,7 +275,7 @@ def main():
             and not (L / "effects" / ("sub_" + os.path.basename(out)) / "effect.json").exists()]
     if subs:
         print(len(subs), "model particle effects to export", flush=True)
-        export_effects(subs)
+        export_effects(few(subs))
 
     # GUID -> folder, for what exported (a prefab with no mesh writes no meta.json).
     index = {}
@@ -285,7 +297,7 @@ def main():
         return n in SPRITE_EFFECTS and not json.loads(meta.read_text(encoding="utf-8")).get("vertex_count")
     meshless = {n for n, (k, _) in wanted.items() if no_mesh(n, k)}
     print(len(index), "display GUIDs indexed;", len(meshless), "had no mesh", flush=True)
-    rest = pending_effects(meshless - effects)  # (the effects' own were tried above)
+    rest = few(pending_effects({n: wanted[n][1] for n in meshless - effects.keys()}))  # (the effects' own were tried above)
     export_effects(rest)
     todo = first + rest
     print(len(todo), "pending effects exported", flush=True)

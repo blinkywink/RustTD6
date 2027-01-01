@@ -1,6 +1,7 @@
 """Author RustTD6 mods in Python; emit data consumed by the native client.
 
 python tools/modsdk.py build path/to/mod.py --out mods/my-mod/mod.json
+python tools/modsdk.py package mods/my-mod          (a zip to give to other players)
 The author script receives Mod in its globals and must leave an instance named mod.
 Python author scripts run only on explicit build. Optional embedded Rhai event scripts run in the client.
 """
@@ -190,6 +191,7 @@ class Mod:
             raise ValueError(f"api_version is {' or '.join(map(str, API_VERSIONS))} (a number), not {api_version!r}")
         self.id = identifier
         self.directory = self.author_directory
+        self.art = []   # models and pictures under assets/ the mod names; `write` ships them
         self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
                              description=description, content=[])
 
@@ -200,12 +202,16 @@ class Mod:
             raise ValueError("Put model mods in a folder matching the mod ID")
         if not (self.directory / "assets" / asset / "meta.json").is_file():
             raise ValueError(f"Bake assets/{asset} first with tools/mod_model.py")
+        self.art += sorted(f"assets/{asset}/{f.name}" for f in (self.directory / "assets" / asset).iterdir() if f.is_file())
         return f"mod:{self.id}/{asset}"
 
     def asset_png(self, rel):
         """Reference a PNG inside this mod's assets/ folder (e.g. 'icons/portal.png')."""
+        if len(rel) > 128 or not all(re.fullmatch(r"[A-Za-z0-9._-]{1,64}", part) and part.strip(".") for part in rel.split("/")):
+            raise ValueError(f"{rel!r} is not a path inside assets/ (letters, digits, . _ - and /)")
         if not (self.directory / "assets" / rel).is_file():
             raise ValueError(f"Missing assets/{rel}")
+        self.art.append(f"assets/{rel}")
         return f"mod:{self.id}/{rel}"
 
     def icon_file(self, rel, source=None):
@@ -330,19 +336,24 @@ class Mod:
         self.manifest["content"].append(dict(op="remove",path=path,index=index))
         return self
 
-    def setting(self, name, label, *, default, min, max, step=1, description=None, section=None):
+    def sections(self, *names):
+        """The order of the headings on the mod's settings page (`setting(section=...)`)."""
+        self.manifest.setdefault("settings", {})["sections"] = list(names)
+        return self
+
+    def setting(self, name, label, *, default, min, max, step=1, description=None, section=None, switch=False, names=None):
         """A number setting of this mod's own on the Mods screen. Returns the reference to put wherever
         content takes a number: `mod.upgrade_rules(max_total=mod.setting("max_tiers", "Max Tiers",
         default=15, min=7, max=15))`, or as a value of `mod.set`."""
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name in ("starting_cash", "starting_lives"):
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name in ("starting_cash", "starting_lives", "sections"):
             raise ValueError("A setting's name is 1-32 of a-z, 0-9 and _, starting with a letter (not starting_cash or starting_lives)")
         if not all(type(v) is int for v in (default, min, max, step)): raise ValueError("A setting's default, min, max and step are whole numbers")
         if step < 1 or min > max or not min <= default <= max or (default - min) % step:
             raise ValueError("A setting's default is from min to max, in steps of step")
         if not 1 <= len(label) <= 48: raise ValueError("A setting's label is 1-48 characters")
         settings = self.manifest.setdefault("settings", {})
-        own = [k for k in settings if k not in ("starting_cash", "starting_lives")]
-        if name not in settings and len(own) >= 16: raise ValueError("A mod has at most 16 settings of its own")
+        own = [k for k in settings if k not in ("starting_cash", "starting_lives", "sections")]
+        if name not in settings and len(own) >= 32: raise ValueError("A mod has at most 32 settings of its own")
         entry = dict(min=min, max=max, step=step, default=default, label=label)
         if description is not None:
             if not 1 <= len(description) <= 240: raise ValueError("A setting's description is 1-240 characters")
@@ -350,8 +361,18 @@ class Mod:
         if section is not None:
             if not 1 <= len(section) <= 48: raise ValueError("A setting's section is 1-48 characters")
             entry["section"] = section
+        if switch:
+            if (min, max, step) != (0, 1, 1): raise ValueError("A switch is min 0, max 1, step 1")
+            entry["switch"] = True
+        if names is not None:
+            if len(names) != (max - min) // step + 1 or not all(1 <= len(n) <= 24 for n in names): raise ValueError("One name of 1-24 characters for each value")
+            entry["names"] = list(names)
         settings[name] = entry
         return {"$setting": name}
+
+    def switch(self, name, label, *, default=True, description=None, section=None):
+        """An on/off setting (`setting`): the reference is 1 when on, 0 when off."""
+        return self.setting(name, label, default=int(default), min=0, max=1, description=description, section=section, switch=True)
 
     @staticmethod
     def _limits(what, fields):
@@ -543,19 +564,21 @@ class Mod:
         return Tower(self, identifier)
 
     @staticmethod
-    def member(tower, count, tiers="000", *, count_by=0, tiers_by=1, reach=None):
+    def member(tower, count, tiers="000", *, count_by=0, tiers_by=1, reach=None, helped=False):
         """One line of a squad's roster: `count` of the game's `tower` at `tiers`. Each is one value, or a list
         by the squad's tier (0 to 5) on path `count_by` / `tiers_by`; a short list's last value goes on.
-        `reach` times its range and its buffs' radius."""
+        `reach` times its range and its buffs' radius. `helped`: at its tier 1 while its own path is at 0 and
+        another at 3 or more."""
         def six(v):
             v = list(v) if isinstance(v, (list, tuple)) else [v]
             if not 1 <= len(v) <= 6: raise ValueError("count and tiers take 1 to 6 values")
             return v + [v[-1]] * (6 - len(v))
         entry = dict(tower=tower.id if isinstance(tower, Tower) else tower, count=six(count), tiers=six(tiers), count_by=count_by, tiers_by=tiers_by)
         if reach is not None: entry["reach"] = reach
+        if helped: entry["helped"] = True
         return entry
 
-    def squad(self, name, base, roster, *, title=None, description=None, radius=24, share=20, price=100, category=None, upgrades=((), (), ()), crosspath=None, dip=False, top=None, sight=0):
+    def squad(self, name, base, roster, *, title=None, description=None, radius=24, share=20, price=100, category=None, upgrades=((), (), ()), crosspath=None, dip=False, top=None, sight=0, weight=None):
         """A shop tower that is a whole group of the game's towers, placed, aimed, upgraded and sold as one.
         `base` lends the shop entry its art, `roster` is a list of `Mod.member(...)` (leaders first: they
         stand in the middle), `radius` the ground it takes. It costs what its members cost in the player's
@@ -581,6 +604,7 @@ class Mod:
             edit["set"] = {"primary": 1, "military": 2, "magic": 4, "support": 8}[category] if isinstance(category, str) else category
         if crosspath is not None: edit["crosspath"] = list(crosspath)
         if dip: edit["dip"] = True
+        if weight is not None: edit["weight"] = weight
         if top is not None: edit["top"] = top
         if sight: edit["sight"] = sight
         self.manifest["content"].append(edit)
@@ -597,25 +621,26 @@ class Mod:
         self.manifest["content"].append(edit)
         return self
 
-    def crowd(self, count, *, moab_count=None, gap=0.0, moab_gap=0.0, speed=None, health=None, cash=None, endless=False, push=None, boss_size=None):
+    def crowd(self, count, *, moab_count=None, gap=0.0, moab_gap=0.0, speed=None, health=None, cash=None, endless=False, push=None, boss_size=None, amount=None, calm=None):
         """Each bloon a round sends becomes `count`, which pay together what it paid alone; lives grow as
         much. A group is made longer where its bloons would come closer than `gap` seconds. `push`: rounds
         as an army's pushes, a dict of `platoons`, `size`, `from`, `ahead` and `bosses` (mods/README.md)."""
         edit = dict(op="crowd", count=count, gap=gap, moab_gap=moab_gap)
         if moab_count is not None: edit["moab_count"] = moab_count
-        for key, value in (("speed", speed), ("health", health), ("cash", cash), ("boss_size", boss_size)):
+        for key, value in (("speed", speed), ("health", health), ("cash", cash), ("boss_size", boss_size), ("amount", amount), ("calm", calm)):
             if value is not None: edit[key] = value
         if endless: edit["endless"] = True
         if push is not None: edit["push"] = push
         self.manifest["content"].append(edit)
         return self
 
-    def world(self, scale, *, lanes=1, gap=0.0, strays=0, weave=0.0, boss_screens=1):
+    def world(self, scale, *, lanes=1, gap=0.0, strays=0, weave=0.0, boss_screens=1, wander=None, shortcuts=None):
         """Makes every map `scale` times larger (1 to 5) while towers and bloons keep their size, and splits
         each track into `lanes` side by side, `gap` apart. About `strays` bloons of a hundred cut a bend.
         Each lane wanders up to `weave` to either side. `boss_screens=0` (or a mod.setting): bosses' effects
         that cover the whole map aren't drawn."""
-        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap, **({"strays": strays} if strays else {}), **({"weave": weave} if weave else {}), **({"boss_screens": boss_screens} if boss_screens != 1 else {})))
+        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap, **({"strays": strays} if strays else {}), **({"weave": weave} if weave else {}), **({"boss_screens": boss_screens} if boss_screens != 1 else {}),
+                                             **({"wander": wander} if wander is not None else {}), **({"shortcuts": shortcuts} if shortcuts is not None else {})))
         return self
 
     def bloon(self, name, base="Red", **patch):
@@ -679,10 +704,10 @@ class Mod:
         if len(data.encode("utf-8")) > 8 * 1024 * 1024:
             raise ValueError("Manifest exceeds 8 MiB")
         path = Path(path)
-        # Modules, icons and shader files travel with the manifest.
+        # Modules, icons, shader files, models and pictures travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]
         shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
-        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
+        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) + sorted(set(self.art)) if m]
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
@@ -691,6 +716,77 @@ class Mod:
                 (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
                 (path.parent / module).write_bytes((self.directory / module).read_bytes())
         return path
+
+
+# What the game unpacks from a mod's zip (renderer/src/mod_unpack.rs, mod_catalog.rs): plain names in one folder
+# named after the mod, so many files at most.
+MAX_ZIP_FILES = 512
+
+
+def _zip_name_ok(name):
+    """A file name every system can create as it is written (mod_unpack.rs, segment_ok)."""
+    device = re.fullmatch(r"(CON|PRN|AUX|NUL|(COM|LPT)[0-9])(\..*)?", name, re.IGNORECASE)
+    return bool(re.fullmatch(r"[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,62}[A-Za-z0-9_-])?", name)) and name.strip(".") != "" and not name.endswith(".") and not device
+
+
+def package(folder, out=None):
+    """Zips a built mod for other players: only what the game reads (mod.json, assets/, the icon and gallery
+    pictures), in one folder named after the mod's ID. Returns (the zip's path, the names in it)."""
+    import zipfile
+    folder = Path(folder)
+    if folder.name == "mod.json":
+        folder = folder.parent
+    manifest = folder / "mod.json"
+    if not manifest.is_file():
+        built = " Build it first: python tools/modsdk.py build " + str(folder / "mod.py") if (folder / "mod.py").is_file() else ""
+        raise ValueError(f"{folder} has no mod.json.{built}")
+    try:
+        data = json.loads(manifest.read_bytes().decode("utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{manifest} can't be read ({error}). Check it with python tools/mod_check.py {folder}") from None
+    identifier, version = (data.get(key) if isinstance(data, dict) else None for key in ("id", "version"))
+    if not isinstance(identifier, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier) or not isinstance(version, str):
+        raise ValueError(f"{manifest} needs an id and a version. Check it with python tools/mod_check.py {folder}")
+    files = {"mod.json": manifest}
+    gallery = data.get("gallery")
+    pictures = [data.get("icon") or "icon.png", *(gallery if isinstance(gallery, list) else [])]
+    for rel in pictures:
+        if isinstance(rel, str) and (folder / rel).is_file():
+            files[rel] = folder / rel
+        elif rel != "icon.png":
+            raise ValueError(f"{manifest} names the picture {rel!r}, which isn't in {folder}")
+    for file in sorted((folder / "assets").rglob("*")):
+        if file.is_file() and file.name not in (".DS_Store", "Thumbs.db", "desktop.ini"):
+            files[file.relative_to(folder).as_posix()] = file
+    inside = folder.resolve()
+    for rel, file in files.items():
+        if ".." in rel.split("/") or inside not in file.resolve().parents:
+            raise ValueError(f"{rel} is outside the mod's folder")
+        bad = next((part for part in rel.split("/") if not _zip_name_ok(part)), None)
+        if bad is not None:
+            raise ValueError(f"{rel}: the game can't unpack a file named {bad!r}; use letters, digits, . _ - and up to 64 characters")
+    seen = {}
+    for rel in files:
+        if seen.setdefault(rel.lower(), rel) != rel:
+            raise ValueError(f"{seen[rel.lower()]} and {rel} are the same name on Windows and macOS; rename one")
+    if len(files) > MAX_ZIP_FILES:
+        raise ValueError(f"A mod's zip holds at most {MAX_ZIP_FILES} files (this one has {len(files)})")
+    if sum(file.stat().st_size for file in files.values()) >= MAX_MOD_BYTES:
+        raise ValueError(MOD_TOO_BIG)
+    if out is None:
+        tail = f"-{version}" if re.fullmatch(r"[A-Za-z0-9._+-]{1,32}", version) else ""
+        out = folder.resolve().parent / f"{identifier}{tail}.zip"
+    out = Path(out)
+    if out.is_dir() or out.suffix.lower() != ".zip":
+        raise ValueError(f"--out is the zip to write, such as {identifier}.zip")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel, file in files.items():
+            # (A fixed date, so the same mod always makes the same zip.)
+            entry = zipfile.ZipInfo(f"{identifier}/{rel}", (1980, 1, 1, 0, 0, 0))
+            entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, 0o100644 << 16
+            archive.writestr(entry, file.read_bytes())
+    return out, sorted(files)
 
 
 def _author_line(error, script):
@@ -729,11 +825,21 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build"])
-    parser.add_argument("script", type=Path)
-    parser.add_argument("--out", type=Path)
+    parser.add_argument("command", choices=["build", "package"])
+    parser.add_argument("script", type=Path, help="build: the mod.py to run; package: the mod's folder")
+    parser.add_argument("--out", type=Path, help="build: the mod.json to write (default: beside mod.py); package: the zip")
     parser.add_argument("--traceback", action="store_true", help="show the full Python traceback for an SDK error")
     args = parser.parse_args()
+    if args.command == "package":
+        try:
+            written, names = package(args.script, args.out)
+        except (ValueError, OSError) as error:
+            if args.traceback:
+                raise
+            print(f"modsdk: {_explain(error)}", file=sys.stderr)
+            raise SystemExit(1)
+        print(f"{written} ({len(names)} file{'s' * (len(names) != 1)})")
+        return
     if not args.script.is_file():
         parser.error(f"no such mod script: {args.script}")
     Mod.author_directory = args.script.resolve().parent

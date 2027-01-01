@@ -53,7 +53,7 @@ fn drain(g: &mut Game) {
     g.pops.clear(); g.bursts.clear(); g.tracers.clear(); g.beams.clear(); g.bolts.clear(); g.cash_pops.clear(); g.hit_texts.clear();
     g.text_fx.clear(); g.sfx.clear(); g.removed.clear(); g.sacrifices.clear(); g.vine_fx.clear(); g.line_ends_shown.clear();
     g.upgrade_fx.clear(); g.spell_fx.clear(); g.shot_fx.clear(); g.place_fx.clear(); g.muzzle_fx.clear(); g.line_tips.clear();
-    g.line_shows.clear(); g.eject_shots.clear(); g.hit_fx.clear(); g.ability_fx.clear();
+    g.line_shows.clear(); g.eject_shots.clear(); g.hit_fx.clear(); g.hit_lives.clear(); g.ability_fx.clear();
 }
 
 struct Play<'a> {
@@ -304,6 +304,10 @@ impl Play<'_> {
         for (path, a, b) in diffs {
             // (Numbers off the paths: one line per field, whatever tower it is.)
             let field: String = path.split('/').filter(|p| p.parse::<u64>().is_err()).collect::<Vec<_>>().join("/");
+            // (A train on its way isn't after Continue: `gizmos_restore`, as in BTD6.)
+            if matches!(field.as_str(), "/map_state/gizmos/sending" | "/map_state/gizmos/waiting") {
+                continue;
+            }
             self.find(&format!("save differs {field}"), format!("{path}: {a} -> {b}"));
         }
         *g = loaded;

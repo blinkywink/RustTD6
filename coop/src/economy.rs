@@ -46,6 +46,10 @@ impl Wallets{
         let balances=starting_balances(total,&players,true,double_cash)?;
         Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],loans:Vec::new(),actor:None,owners:BTreeMap::new()})
     }
+    /// Every player it names is one of the match's four (a damaged state could name others).
+    pub fn sane(&self)->bool{
+        self.players.iter().chain(self.actor.iter()).chain(self.owners.values()).all(|&s|(s as usize)<MAX_PLAYERS)
+    }
     pub fn total(&self)->f64{self.players.iter().map(|&s|self.balances[s as usize]).sum()}
     pub fn debt(&self)->f64{self.players.iter().map(|&s|self.debts[s as usize]).sum()}
     pub fn credit(&mut self,slot:u8,amount:f64){

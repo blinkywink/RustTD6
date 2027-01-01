@@ -49,7 +49,7 @@ class PlanTests(unittest.TestCase):
             ctx = Context(Path(folder))
             for key in ("tutorial", "-ouch", "logs", "cubism", "quad"):
                 (ctx.out / f"models/map_{key}").mkdir(parents=True)
-                (ctx.out / f"models/map_{key}/meta.json").write_text("{}")
+                (ctx.out / f"models/map_{key}/meta.json").write_text('{"parts": []}')
             (ctx.out / "models/map_nometa").mkdir(parents=True)
             with patch("assets.model_batch.worker_count", return_value=1):
                 driver.map_props(ctx)
@@ -58,6 +58,16 @@ class PlanTests(unittest.TestCase):
             motion = [call[2:] for call in ctx.calls if call[0] == "tools/assets/export_map_motion.py"]
             self.assertEqual(sorted(k for call in motion for k in call), keys)
             self.assertTrue(all(len(call) <= 4 for call in motion))
+            # A map with the two-texture shader from before map_props 10 is exported again first, a newer one isn't.
+            old = {"shader": "Shader Graphs/UnlitWithDiffuseLerp"}
+            (ctx.out / "models/map_logs/meta.json").write_text(json.dumps({"parts": [old]}))
+            (ctx.out / "models/map_quad/meta.json").write_text(json.dumps({"parts": [{**old, "shader_file": "x"}]}))
+            ctx.calls.clear()
+            with patch("assets.model_batch.worker_count", return_value=1):
+                driver.map_props(ctx)
+            again = ("tools/assets/export_model.py", "game-fixture", str(ctx.out / "models/map_logs"), "scene", "map_logs")
+            self.assertEqual([call for call in ctx.calls if call[0] == "tools/assets/export_model.py"], [again])
+            self.assertEqual(ctx.calls[0], again)
         self.assertLess(driver.STEPS.index(driver.map_props), driver.STEPS.index(driver.finish))
 
     def test_projectiles_with_skinned_parts_are_exported_again(self):
@@ -199,8 +209,8 @@ class PlanTests(unittest.TestCase):
             ("tools/assets/export_ui_sounds.py", "game-fixture"),
             ("tools/assets/compress_audio.py", str(ctx.out / "audio")),
         ])
-        # (8: every bundle with sounds, by the container index.)
-        self.assertEqual(driver.STEP_VERSIONS["audio"], 10)
+        # (16: map_sounds.json also has the rotating areas' sounds. 17: 13 and 14 again, for data built at 15 without them. Later raises are fine.)
+        self.assertGreaterEqual(driver.STEP_VERSIONS["audio"], 17)
 
     def test_sprite_atlases_are_exported_once_and_late_animations_are_compacted(self):
         ctx = Context(Path("fixture"))
@@ -210,6 +220,7 @@ class PlanTests(unittest.TestCase):
                          [("tools/assets/export_sprites.py", "game-fixture", str(ctx.out / "sprites"))])
         ctx.calls.clear()
         driver.finish(ctx)
+        self.assertEqual(ctx.calls.pop(0), ("tools/assets/export_anim_states.py", "game-fixture", "--new"))
         self.assertEqual(ctx.calls[0], ("tools/assets/canonical_anims.py", str(ctx.root), str(ctx.out / "models")))
         self.assertIn(("tools/assets/compact_anims.py", str(ctx.out / "models")), ctx.calls)
         self.assertIn(("tools/assets/pack_anims.py", str(ctx.out / "models")), ctx.calls)
@@ -222,6 +233,10 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(driver.STEPS[-5:], [driver.finish, driver.gpu_assets, driver.dedupe, driver.pack_storage, driver.hosted_data])
         # Models for unbuilt mechanics are exported before finish packs every model's animations.
         self.assertLess(driver.STEPS.index(driver.pending_models), driver.STEPS.index(driver.finish))
+        # A skin's looks take the forms their originals have: after all of those, before the passes over every shot's effects and model.
+        after = [driver.tower_models, driver.extended_towers, driver.particles, driver.pending_models, driver.anim_states]
+        self.assertTrue(all(driver.STEPS.index(x) < driver.STEPS.index(driver.hero_skins) for x in after))
+        self.assertLess(driver.STEPS.index(driver.hero_skins), driver.STEPS.index(driver.projectile_effects))
         ctx.calls.clear()
         driver.dedupe(ctx)
         self.assertEqual(ctx.calls, [("tools/assets/link_duplicates.py", str(ctx.out))])

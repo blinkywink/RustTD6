@@ -94,6 +94,8 @@ pub fn open_data(dcm: &Value) -> Value {
         "abilityCooldownReductionMultiplier": dcm["abilityCooldownReductionMultiplier"],
         "removeableCostMultiplier": dcm["removeableCostMultiplier"],
         "disableMK": dcm["disableMK"], "disableSelling": dcm["disableSelling"], "disablePowers": dcm["disablePowers"],
+        "disableInstas": dcm["disableInstas"], "disableDoubleCash": dcm["disableDoubleCash"], "disableFastTrack": dcm["disableFastTrack"],
+        "seed": dcm["seed"],
         "noContinues": dcm["noContinues"], "leastCashUsed": dcm["leastCashUsed"], "leastTiersUsed": dcm["leastTiersUsed"],
         "roundSets": dcm["roundSets"],
     });
@@ -189,6 +191,7 @@ mod tests {
         let dcm = |lives: i64, towers: i64| json!({"map": "BloonariusPrime", "difficulty": "Medium", "mode": "Standard", "maxTowers": towers,
             "bloonModifiers": {"speedMultiplier": 1.0, "moabSpeedMultiplier": 1.0, "regrowRateMultiplier": 1.0,
                 "healthMultipliers": {"bloons": 1.0, "moabs": 1.0, "boss": 1.0}, "allCamo": false, "allRegen": false},
+            "disableFastTrack": true, "seed": 1,
             "disableMK": false, "startRules": {"lives": lives, "cash": 650, "round": 1, "maxLives": -1, "endRound": 140},
             "disableSelling": false, "disablePowers": false, "noContinues": false, "removeableCostMultiplier": 1.0,
             "abilityCooldownReductionMultiplier": 1.0, "leastCashUsed": -1, "leastTiersUsed": -1, "roundSets": ["bloonarius"], "maxParagons": 4,
@@ -210,6 +213,7 @@ mod tests {
         let c = &normal.planned.challenge;
         assert_eq!((c.cash, c.lives, c.max_lives, c.end_round, c.max_towers, c.max_paragons), (650, 200, -1, 140, 45, 4));
         assert_eq!(c.round_sets, ["bloonarius"]);
+        assert_eq!((c.disable_fast_track, c.disable_double_cash, c.seed), (true, false, Some(1)));
         // (Quincy at 0 isn't allowed; the picked hero and the Dart Monkey with its blocked tier are.)
         assert_eq!(c.towers.iter().map(|t| (t.tower.as_str(), t.max, t.blocked)).collect::<Vec<_>>(),
             [("ChosenPrimaryHero", 99, [0, 0, 0]), ("DartMonkey", -1, [1, 0, 0])]);
@@ -226,6 +230,20 @@ mod tests {
         crate::data::merge_rounds(&mut rounds, vec![m(2, false, "Moab"), m(3, true, "Bfb"), m(0, false, "Zomg"), m(4, false, "Bad")]);
         let names: Vec<Vec<&str>> = rounds.iter().map(|r| r.iter().map(|g| g.bloon.as_str()).collect()).collect();
         assert_eq!(names, [vec!["Red"], vec!["Moab"], vec!["Green", "Bfb"]]);
+    }
+
+    /// The live Diamondback event of 2026-12: Elite's boss at x0.35 health and x0.5 speed; and a tower kept from its Paragon.
+    #[test]
+    fn an_events_own_boss_numbers_reach_the_rules() {
+        let maps = vec!["BloonariusPrime".to_owned()];
+        let mut e = event();
+        e["eliteDcm"]["bloonModifiers"]["bossSpeedMultiplier"] = json!(0.5);
+        e["eliteDcm"]["bloonModifiers"]["healthMultipliers"]["boss"] = json!(0.35);
+        e["eliteDcm"]["towers"][2]["restrictParagon"] = json!(true);
+        let c = plan(&e, true, &maps, &have()).unwrap().planned.challenge;
+        assert_eq!((c.boss_health, c.boss_speed, c.no_paragon), (35, 50, vec!["DartMonkey".to_owned()]));
+        let c = plan(&e, false, &maps, &have()).unwrap().planned.challenge;
+        assert_eq!((c.boss_health, c.boss_speed, c.no_paragon.len()), (100, 100, 0));
     }
 
     #[test]

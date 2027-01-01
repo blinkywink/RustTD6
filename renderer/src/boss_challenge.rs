@@ -244,6 +244,10 @@ impl BossChallenge{
             m.set_sprite(&format!("{path}/Icon"),crate::boss_event::sprite(root,boss,"normalBtn").as_deref());
             m.set_active(&format!("{path}/Selected"),*boss==sel);
             m.set_active(&format!("{path}/InEventObj"),Some(*boss)==event);
+            // BossSelectButton.Update @0x180d3da70: what is left of the event.
+            if Some(*boss)==event&&let Some(left)=super::home_events::detail(root,"bossBloon").and_then(|d|super::home_events::boss_time_left(&d,super::home_events::now_ms())){
+                m.set_text(&format!("{path}/InEventObj/Timer/Time Remaining"),&super::home_events::event_time_remaining(left,&t("day"),&t("days")));
+            }
             if m.clicked(&path){self.picking=Some(boss);}
         }
         m.set_text(&format!("{SELECT}/Panel/Banner/Title"),&t("SelectABoss"));

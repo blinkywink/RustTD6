@@ -11,6 +11,7 @@ prefab, mapping}}}. Run after build_display_plan.py and build_game_data.py.
 import glob
 import json
 import os
+import sys
 import re
 
 L = os.path.abspath("local_extracted")  # (As every exporter: the folder it is run in.)
@@ -33,6 +34,9 @@ def main():
     guids = json.load(open(_gp)) if os.path.exists(_gp) else {}
     prefabs = json.load(open(os.path.join(L, "catalog_prefabs.json")))
     paths = json.load(open(os.path.join(L, "all_container_paths.json")))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from catalog_bin import AssetPaths
+    exact = AssetPaths(L)
     by_base = {}
     for p in paths:
         by_base.setdefault(os.path.basename(p), []).append(p)
@@ -61,7 +65,7 @@ def main():
         if gd in planned:
             continue
         name = guids.get(gd) or prefabs.get(gd)
-        cand = sorted(by_base.get(name, []), key=lambda c: (f"/{tower}/" not in c, "/Generated/" in c, c)) if name else []
+        cand = sorted(exact.only(gd, by_base.get(name, [])), key=lambda c: (f"/{tower}/" not in c, "/Generated/" in c, c)) if name else []
         if not cand:
             missing.append((gd, tower, name))
             continue

@@ -107,10 +107,10 @@ pub(super) fn mk_power_towers(mk: &[serde_json::Value], towers: &mut HashMap<Str
     }
 }
 
-/// VERIFIED-DECOMP P-POSITIONTOWER: Tower.PositionTower (58.0 @0x180c15230) moves the tower by the difference, old + (new - old), which
+/// VERIFIED-DECOMP P-POSITIONTOWER: Tower.PositionTower (58.2 @0x180d12e80) moves the tower by the difference, old + (new - old), which
 /// need not be `to` to the last bit. Recordings chinook/ch_sub_dartling_aim rt 1023, ch_sub_mortar_point rt 1026: a tower
 /// redeployed to 40 stands at 40.000004. RRBTD6_NO_POSITIONTOWER.
-fn position_tower(old: [f32; 2], to: [f32; 2]) -> [f32; 2] {
+pub(super) fn position_tower(old: [f32; 2], to: [f32; 2]) -> [f32; 2] {
     if env_flag!("RRBTD6_NO_POSITIONTOWER") { to } else { [(to[0] - old[0]) + old[0], (to[1] - old[1]) + old[1]] }
 }
 
@@ -377,6 +377,7 @@ impl Game {
                 self.towers[h].paused_attacks.extend(names);
             }
             self.named_sound(h, "Redeploy.pickupSound", Room::plain("RedeploySounds", 1));
+            self.lift_tops(o);
             let tw = &mut self.towers[o];
             tw.redeploying = true;
             tw.rd_paused = true;
@@ -519,6 +520,7 @@ impl Game {
                         a.hm_custom = None;
                     }
                     self.named_sound(h, "DoorGunner.pickupSound", Room::plain("DoorGunnerSounds", 1));
+                    self.lift_tops(o);
                     let tw = &mut self.towers[o];
                     tw.redeploying = true;
                     tw.area_on = None;
@@ -596,8 +598,8 @@ impl Game {
                 } else {
                     tw.brews.push(ActiveBrew {
                         brew: crate::data::Brew {
-                            buff_icon: None,
-                            buff_name: String::new(),
+                            buff_icon: s.icon.clone(),
+                            buff_name: s.buff_name.clone(),
                             kind: "acid".to_string(),
                             id,
                             replaces: Vec::new(),
@@ -618,6 +620,7 @@ impl Game {
                         frames_left: f32::INFINITY,
                         added: now,
                         added_step,
+                        from: 0,
                     });
                 }
             }
@@ -692,6 +695,7 @@ impl Game {
             crate::boss_logic::with_rules(std::sync::Arc::make_mut(&mut b.minions), &self.minion_rules);
         }
         self.boss_game = boss;
+        self.boss_health_for(1);
     }
 
     /// Whether Power `id` can be used in the clone: its behaviours are built, or it places a tower
@@ -734,12 +738,15 @@ impl Game {
         let slot = self.coop_wallets.as_ref().and_then(|w| w.actor);
         self.queued_powers.push((id.to_string(), behaviors.clone(), at, slot));
         self.stats.powers += 1;
+        self.life_actor().n[crate::lifetime::POWERS] += 1;
         true
     }
 
     pub fn use_power(&mut self, id: &str, behaviors: &serde_json::Value, at: [f32; 2]) -> bool {
         let own = self.power_rules.get(id).map(|p| p["behaviors"].clone());
         let behaviors = own.as_ref().unwrap_or(behaviors);
+        let dressed = self.power_behaviors_dressed(id, behaviors);
+        let behaviors = dressed.as_ref().unwrap_or(behaviors);
         // A tower Power (PowerManager.GetPowerTowerFromId @0x180f383a0): its TowerModel placed free
         // where a tower of it may go. HYPOTHESIS P-POWERTOWERPLACE: Power.CheckLocation is the tower's
         // own placement rule (Game::place).
@@ -794,6 +801,7 @@ impl Game {
                 // modelled: the segment's height and the projectile's power flag (+0x1a5).
                 Some("CashDropModel" | "RoadSpikesModel" | "GlueTrapModel" | "MoabMineModel" | "CamoTrapModel") => {
                     let Some(proj) = self.power_projectiles.get(id).cloned() else { return false };
+                    let proj = self.power_dressed(id, proj);
                     let single = Self::single_emission();
                     // Co-op: owned by the player who used it, so its cash goes to them.
                     let owner = self.power_owner();
@@ -959,7 +967,7 @@ impl Game {
     }
 
     /// The co-op slot that owns tower `t` (Tower.owner; None in single player).
-    fn tower_slot(&self, t: usize) -> Option<u8> {
+    pub(super) fn tower_slot(&self, t: usize) -> Option<u8> {
         self.coop_wallets.as_ref().and_then(|w| w.owners.get(&self.towers[t].id).copied())
     }
 
@@ -974,10 +982,7 @@ impl Game {
     /// or without an ability it could use.
     pub fn tech_link_banned(&self, tb: usize, t: usize) -> bool {
         let Some(tw) = self.towers.get(t) else { return true };
-        if self.tower_slot(t) != self.tower_slot(tb) || Self::TECH_BANNED_TOWERS.contains(&self.tower_defs[tw.def].0.as_str()) {
-            return true;
-        }
-        if tw.sub.as_ref().is_some_and(|s| s.spec.expires) {
+        if self.tower_slot(t) != self.tower_slot(tb) || self.tech_never_links(t) {
             return true;
         }
         // IsTowerLinkedToOtherTechbot (VERIFIED-DECOMP @0x1811965c0).
@@ -986,6 +991,12 @@ impl Game {
             return true;
         }
         !self.tech_valid_abilities(t)
+    }
+
+    /// A banned baseId, or a tower with a TowerExpire.
+    pub(super) fn tech_never_links(&self, t: usize) -> bool {
+        let tw = &self.towers[t];
+        Self::TECH_BANNED_TOWERS.contains(&self.tower_defs[tw.def].0.as_str()) || tw.sub.as_ref().is_some_and(|s| s.spec.expires)
     }
 
     /// Tech Bots that activated a linked ability since the last call (tower ids): a display-only queue for the
@@ -1509,7 +1520,7 @@ impl Game {
     /// The MonkeyBankers whose range holds tower `t` (Filter @0x18106c830: a Banana Farm with a
     /// middle path over 2, no owner test; range TowerModel.range, distance^2 <= range^2 as the
     /// clone's other tower zones), in tower order.
-    fn bankers_holding(&self, t: usize) -> Vec<usize> {
+    pub(super) fn bankers_holding(&self, t: usize) -> Vec<usize> {
         let tw = &self.towers[t];
         if env_flag!("RRBTD6_NO_BANKER") || self.def_kind(tw.def) != "BananaFarm" || tw.tiers[1] <= 2 {
             return Vec::new();
@@ -1847,6 +1858,65 @@ impl Game {
         self.power_extras_placed(def);
     }
 
+    /// What a Power tower's own behaviours write into a saved game (P-SAVEPOWER): roundsRemaining of EnergisingTotemBehavior (58.2
+    /// @0x18104ffc0) and of TowerExpire (@0x1810e3630), ActivateAbilityAfterInterval.lastActivatedAt (@0x1810075a0).
+    pub(crate) fn power_save(&self, id: u64) -> Option<PowerSave> {
+        let of = PowerSave {
+            totem: self.totem_rounds.iter().find(|x| x.0 == id).map(|x| x.1),
+            rounds: self.power_expiries.iter().find(|x| x.0 == id).map(|x| x.2),
+            last: self.interval_last.iter().find(|x| x.0 == id).map(|x| x.1),
+            born: self.power_expiries.iter().find(|x| x.0 == id).map(|x| x.1),
+            after: self.ability_expiries.iter().find(|x| x.0 == id).map(|x| (x.1, x.2)),
+        };
+        (of != PowerSave::default()).then_some(of)
+    }
+
+    /// VERIFIED-DECOMP P-SAVEPOWER: a Power tower of a saved game is made as any (its behaviours' Initialise: the lifetime, the Totem's
+    /// rounds, the shield), then takes what was saved (EnergisingTotemBehavior @0x1810507e0, TowerExpire @0x1810e3950). Without it a
+    /// continued game's Totem never ran out and a timed Power tower stayed for good. RRBTD6_NO_SAVEPOWER.
+    ///
+    /// P-SAVEPOWERBORN: the tower's createdAtRoundTime is saved and read back (Tower.GetSaveData @0x180d0bed0, SetSaveData
+    /// @0x180d14270: +0x17c), and TowerExpire.Process (@0x1810e38d0) ends it once roundTime - createdAtRoundTime reaches its
+    /// lifespan: a load doesn't start the lifetime again. A save without it: from the load, as before. RRBTD6_NO_SAVEPOWERBORN.
+    pub(crate) fn power_restore(&mut self, i: usize, saved: Option<PowerSave>) {
+        if env_flag!("RRBTD6_NO_SAVEPOWER") {
+            return;
+        }
+        let id = self.towers[i].id;
+        self.power_tower_placed(self.towers[i].def);
+        let Some(saved) = saved else { return };
+        if let (Some(v), Some(x)) = (saved.totem, self.totem_rounds.iter_mut().find(|x| x.0 == id)) {
+            x.1 = v;
+        }
+        if let (Some(v), Some(x)) = (saved.rounds, self.power_expiries.iter_mut().find(|x| x.0 == id)) {
+            x.2 = v;
+        }
+        if let (Some(v), Some(x)) = (saved.born.filter(|_| !env_flag!("RRBTD6_NO_SAVEPOWERBORN")), self.power_expiries.iter_mut().find(|x| x.0 == id)) {
+            x.1 = v;
+        }
+        if let Some(v) = saved.last {
+            self.interval_last.push((id, v));
+        }
+        if let Some(v) = saved.after.filter(|_| !env_flag!("RRBTD6_NO_SAVEAFTERABILITY")) {
+            self.after_ability_restore(i, v);
+        }
+    }
+
+    /// P-SAVEAFTERABILITY: ExpireTowerAfterAbility saves roundsLeft and framesLeft (GetSaveMetaData @0x1811641d0, SetSaveMetaData
+    /// @0x181164590) and the ability's ActivateAttack keeps running over a load: without it a loaded Battle Cat was no longer
+    /// transformed (its cooldown spent) and stayed for good. The ability's effects start again, then take the saved counts; the
+    /// cooldown stays as loaded. RRBTD6_NO_SAVEAFTERABILITY.
+    fn after_ability_restore(&mut self, i: usize, (rounds, frames): (i32, i32)) {
+        let Some(a) = self.tier(i).and_then(|t| t.abilities.iter().find(|a| a.expire_after.is_some())).cloned() else { return };
+        let cd = self.towers[i].ability_cd.clone();
+        self.use_ability(i, &a);
+        self.towers[i].ability_cd = cd;
+        let id = self.towers[i].id;
+        if let Some(e) = self.ability_expiries.iter_mut().find(|e| e.0 == id) {
+            (e.1, e.2) = (rounds, frames);
+        }
+    }
+
     fn power_extras_placed(&mut self, def: usize) {
         let Some((_, ex, sh, _)) = self.power_extras.iter().find(|x| x.0 == def).cloned() else { return };
         let Some(id) = self.towers.iter().rev().find(|t| t.def == def).map(|t| t.id) else { return };
@@ -2159,6 +2229,34 @@ mod tests {
             g.expire_subs(true);
         }
         assert!(!g.towers.iter().any(|t| t.id == id), "gone after 4 round ends");
+    }
+
+    /// P-SAVEAFTERABILITY: a transformed Battle Cat stays transformed over a save and load and goes after the rounds it had left.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_loaded_battle_cat_stays_transformed_and_expires() {
+        let mut g = game();
+        let Some(&def) = g.power_tower_defs.get("BattleCat") else {
+            eprintln!("game.json without the ability behaviours (game_data 25): skipped");
+            return;
+        };
+        let c = g.track.pos(300.0);
+        let spot = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 40.0 * a.dcos(), c[1] + 40.0 * a.dsin()] })
+            .find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.use_power("BattleCat", &serde_json::json!([]), spot));
+        assert!(g.activate_ability("Battle Cat Transform"));
+        g.expire_subs(true);
+        let s = crate::saved_games::snapshot(&g, "MonkeyMeadow", &g.mode_name, None, "test");
+        let mut b = game();
+        crate::saved_games::restore(&mut b, &s).unwrap();
+        let t = b.towers.iter().position(|t| t.def == def).expect("the cat is back");
+        let id = b.towers[t].id;
+        assert!(!b.towers[t].temp.is_empty(), "its transformed attack runs");
+        for k in 0..3 {
+            assert!(b.towers.iter().any(|t| t.id == id), "still there after {k} more round ends");
+            b.expire_subs(true);
+        }
+        assert!(!b.towers.iter().any(|t| t.id == id), "gone 4 round ends after the ability");
     }
 
     /// Tech Bot: Link picks a tower with an ability; in the Tech Bot's turn that ability goes off
@@ -2527,6 +2625,85 @@ mod tests {
         assert!(g.activate_ability_at("Ambush Tech", c));
     }
 
+    /// Two players' Adoras (slot 0's first) beside a Sword of Power, each in its owner's skin.
+    fn two_adoras(skins: [Option<&str>; 2]) -> Option<Game> {
+        let mut g = game();
+        let &sword = g.power_tower_defs.get("SwordOfPower")?;
+        g.sandbox = true;
+        let [dart, adora] = ["DartMonkey", "Adora"].map(|n| g.tower_defs.iter().position(|(x, _)| x == n).unwrap());
+        let c = g.track.pos(400.0);
+        let spot = (0..96).map(|k| { let r = 20.0 + k as f32; let q = k as f32 / 12.0 * std::f32::consts::TAU; [c[0] + r * q.dcos(), c[1] + r * q.dsin()] })
+            .find(|p| g.can_place(sword, *p)).unwrap();
+        assert!(g.use_power("SwordOfPower", &serde_json::json!([]), spot));
+        // (One hero a player: darts placed, made Adoras.)
+        let ids: Vec<u64> = [180.0, 560.0].map(|d| {
+            let t = place_near(&mut g, dart, d);
+            (g.towers[t].def, g.towers[t].tiers) = (adora, [1, 0, 0]);
+            g.towers[t].id
+        }).into();
+        g.coop_start_cash(2);
+        g.coop_init_cash(vec![0, 1]).unwrap();
+        for (slot, id) in ids.iter().enumerate() {
+            g.coop_wallets.as_mut().unwrap().owners.insert(*id, slot as u8);
+        }
+        g.player_skins = skins.map(|s| s.map(str::to_owned)).into();
+        g.steps += 2;
+        Some(g)
+    }
+
+    /// The rate of each player's Adora.
+    fn adora_rates(g: &Game) -> Vec<f32> {
+        let buffs = g.compute_buffs();
+        (0..g.towers.len()).filter(|&t| g.tower_defs[g.towers[t].def].0 == "Adora").map(|t| buffs[t].rate_mult as f32).collect()
+    }
+
+    /// Co-op: the Sword of Power's rate goes by the skin of the hero's owner, whoever looks and whichever of them wears it.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn sword_of_power_goes_by_the_owners_skin_in_coop() {
+        let (she_ra, other) = (Some("AdoraSheRa"), Some("Voidora"));
+        for (skins, rates) in [([she_ra, None], [0.75, 1.0]), ([None, she_ra], [1.0, 0.75]), ([she_ra, she_ra], [0.75, 0.75]), ([other, None], [1.0, 1.0])] {
+            let Some(mut g) = two_adoras(skins) else { return };
+            for view in [None, Some(0), Some(1)] {
+                g.coop_view = view;
+                assert_eq!(adora_rates(&g), rates, "{skins:?} seen by {view:?}");
+            }
+        }
+    }
+
+    /// A player who comes back (the host's state over their game) or whose match is played again from its start has the same rates and the
+    /// same game as the host.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn sword_of_power_in_coop_after_a_rejoin_and_a_resync() {
+        use crate::coop_game::{Replica, States};
+        for (skins, rates) in [([Some("AdoraSheRa"), None], [0.75, 1.0]), ([None, Some("AdoraSheRa")], [1.0, 0.75])] {
+            let Some(mut host) = two_adoras(skins) else { return };
+            let mut r = Replica::new(vec![0, 1]).unwrap();
+            r.prepare(&mut host).unwrap();
+            let start = Box::new(host.clone());
+            r.start = Some(start.clone());
+            let play = |g: &mut Game, r: &mut Replica, from: u64, to: u64| for number in from..=to {
+                r.apply(g, &rrbtd6_coop::Frame { number, actions: Vec::new() }).unwrap();
+            };
+            play(&mut host, &mut r, 1, 30);
+            let known = crate::saved_state::known(&r).unwrap();
+            let packed = crate::saved_state::pack(&crate::saved_state::bytes(&host, &r, &known).unwrap(), &known.hash).unwrap();
+            let (mut guest, mut gr) = ((*start).clone(), Replica::new(vec![0, 1]).unwrap());
+            gr.prepare(&mut guest).unwrap();
+            gr.start = Some(start);
+            assert!(States::default().load(&mut guest, &mut gr, 30, &packed));
+            assert_eq!((adora_rates(&guest), adora_rates(&host)), (rates.to_vec(), rates.to_vec()), "back {skins:?}");
+            play(&mut host, &mut r, 31, 60);
+            play(&mut guest, &mut gr, 31, 60);
+            assert_eq!(gr.digest(&guest), r.digest(&host), "after a rejoin {skins:?}");
+            gr.resync(&mut guest).unwrap();
+            play(&mut guest, &mut gr, 1, 60);
+            assert_eq!(adora_rates(&guest), rates, "resynced {skins:?}");
+            assert_eq!(gr.digest(&guest), r.digest(&host), "after a resync {skins:?}");
+        }
+    }
+
     /// Sword of Power: its global x0.75 rate reaches only a hero wearing the She-Ra / He-Man skin;
     /// each of its attacks gives shield (+40 the first time, then +10); it goes after 30 s of
     /// round time.
@@ -2562,6 +2739,13 @@ mod tests {
         }
         assert!(g.shield > before, "its attacks give shield: {before} -> {}", g.shield);
         let born = g.power_expiries[0].1;
+        // A load later on: the lifetime still runs from when it was made (P-SAVEPOWERBORN).
+        let saved = g.power_save(id).unwrap();
+        g.round_clock = born + 900;
+        let t = g.towers.iter().position(|t| t.id == id).unwrap();
+        g.power_expiries.clear();
+        g.power_restore(t, Some(saved));
+        assert_eq!(g.power_expiries[0].1, born);
         g.round_clock = born + 1799;
         g.expire_subs(false);
         assert!(g.towers.iter().any(|t| t.id == id));
@@ -2809,7 +2993,10 @@ mod tests {
             g.expire_subs(true);
         }
         assert_eq!(g.compute_buffs()[d].rate_mult, 1.0, "out of rounds");
-        assert!(g.recharge_totem(tt));
+        // (The panel's button: 20 Monkey Money in BTD6, free here. Its rounds last through a saved game.)
+        assert_eq!(g.recharge_menu(tt), Some(true));
+        assert_eq!(g.power_save(g.towers[tt].id), Some(PowerSave { totem: Some(0), ..Default::default() }));
+        assert!(g.recharge(tt) && !g.recharge(tt), "once, then it's full");
         assert_eq!(g.compute_buffs()[d].rate_mult, 0.75);
     }
 

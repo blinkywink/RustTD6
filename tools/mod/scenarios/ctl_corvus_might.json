@@ -1,0 +1,1 @@
+{"map":"Tutorial","difficulty":"Hard","mode":"Standard","round":40,"cash":10000000,"seed":777123,"quit":true,"name":"ctl_corvus_might","frames":14900,"towers":[{"id":"Corvus","x":-2.0,"y":0.2,"level":20,"sets":[{"frame":12600,"press":"Spell:4"},{"frame":12690,"press":"Spell:4"}]}]}

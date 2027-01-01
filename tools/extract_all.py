@@ -13,6 +13,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -28,6 +29,8 @@ from pathlib import Path
 from collections import deque
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extraction_progress import Progress, load_history
+import content_check
+import install_check
 
 TOWERS = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "BoomerangMonkey", "IceMonkey", "GlueGunner",
           "NinjaMonkey", "WizardMonkey", "SuperMonkey", "SpikeFactory", "BananaFarm", "MonkeyVillage", "Druid",
@@ -70,6 +73,14 @@ class Ctx:
         self.progress = None
         self.log_lock = threading.Lock()
 
+    def note_time(self, **line):
+        """A line of .extract_profile.jsonl: wall times, kept with the install (an update adds to it)."""
+        try:
+            with open(self.out / ".extract_profile.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps(line) + "\n")
+        except OSError:
+            pass  # Never let the timing log hide a step's own result.
+
     def py(self, script, *args, env=None, progress=(0., 1.)):
         """Run one tools/ script with this interpreter (isolated mode), from ROOT."""
         cmd = [sys.executable, "-X", "utf8", "-I", str(self.root / script), *map(str, args)]
@@ -91,12 +102,7 @@ class Ctx:
                           "WARNING, what it named in .extract.log is missing"), flush=True)
         finally:
             # Per-exporter wall time, for finding where setup time goes.
-            try:
-                with open(self.out / ".extract_profile.jsonl", "a", encoding="utf-8") as log:
-                    log.write(json.dumps({"script": script, "args": [str(a) for a in args][1:4],
-                                          "seconds": round(time.time() - began, 2)}) + "\n")
-            except OSError:
-                pass  # Never let the timing log hide the exporter's own result.
+            self.note_time(script=script, args=[str(a) for a in args][1:4], seconds=round(time.time() - began, 2))
 
     def _run(self, cmd, full_env, progress, script=""):
         if self.progress is None:
@@ -293,11 +299,15 @@ def container_index(c):
     Before the catalogs, which find sprites by it (index_sprite_guids.py)."""
     (c.out / "all_container_paths.json").unlink(missing_ok=True)
     c.py("tools/assets/build_display_plan.py", c.game)
+    import data_pack
+    data_pack.keep_known(c.out)
 
 
 def rounds_maps(c):
     c.py("tools/assets/export_rounds.py", c.game, c.out / "data")
     keys = sorted({Path(b).name[4:].split("_scenes_all_")[0] for b in glob.glob(str(c.aa / "map_*_scenes_all_*.bundle"))} - {"baseeditormap"})
+    from assets.model_batch import few
+    keys = sorted({*few(keys), *({"tutorial"} & set(keys))})  # (game_data reads that map)
     # One map pair measured 0.16-0.26 GiB peak working set; 1 GiB each leaves ample headroom.
     c.parallel("Maps", [["tools/assets/export_map_pair.py", c.game, k, c.out / "maps", c.out / f"models/map_{k}"] for k in keys
                         if not ((c.out / f"maps/{k}/map.json").exists() and (c.out / f"models/map_{k}/meta.json").exists())], 1 << 30)
@@ -308,11 +318,11 @@ def map_mechanics(c):
     keys = sorted({Path(b).name[4:].split("_scenes_all_")[0] for b in glob.glob(str(c.aa / "map_*_scenes_all_*.bundle"))})
     # Only playable maps: baseeditormap has no map.json.
     keys = [k for k in keys if (c.out / f"maps/{k}/map.json").exists()]
-    # (Models from before what an ore vein's start or a map event shows was in them: again, for the parts' numbers.)
-    for key in ("threeminesaround", "quarry", "lotusisland"):
-        model = c.out / f"models/map_{key}/meta.json"
-        if key in keys and model.exists() and not any(p.get("inactive") for p in json.loads(model.read_text(encoding="utf-8"))["parts"]):
-            c.py("tools/assets/export_model.py", c.game, model.parent, "scene", f"map_{key}")
+    # (Models from before their standing pictures and all that starts switched off were in them: again, for the parts' numbers.)
+    metas = [(k, c.out / f"models/map_{k}/meta.json") for k in keys]
+    c.parallel("Map models", [["tools/assets/export_model.py", c.game, m.parent, "scene", f"map_{k}"] for k, m in metas
+                              # (Without its spaces: finish took them out.)
+                              if m.exists() and '"pictures":1' not in m.read_text(encoding="utf-8")[-200:].replace(" ", "")], 1 << 30)
     c.py("tools/assets/export_map_mechanics.py", c.game, c.out / "maps", *keys)
     c.py("tools/assets/export_map_clips.py", c.game, c.out / "maps", *keys)
     # The co-op divisions' placement areas, the same for every map (Game.coopLayouts).
@@ -323,7 +333,16 @@ def map_props(c):
     """Map props' idle animation (models/map_<key>/motion.json: the Animators that sway trees,
     bushes and grass, map_motion.rs) and the scenes' transparent materials (blend.json)."""
     keys = sorted(p.parent.name[4:] for p in (c.out / "models").glob("map_*/meta.json"))
+    # Once, on installs from before map_props 10: the maps with a two-texture shader (export_model.TRANSLATED) again.
+    for k in keys:
+        parts = json.loads((c.out / f"models/map_{k}/meta.json").read_text(encoding="utf-8"))["parts"]
+        if any(p.get("shader") == "Shader Graphs/UnlitWithDiffuseLerp" and not p.get("shader_file") for p in parts):
+            c.py("tools/assets/export_model.py", c.game, c.out / f"models/map_{k}", "scene", f"map_{k}")
     c.py("tools/assets/export_map_blend.py", c.game, *keys)
+    # The scenes' sprites (shadows under props, candle rings, fairy lights) as parts of the models, before what moves them.
+    c.parallel("Map sprites", [["tools/assets/export_map_sprites.py", c.game, *keys[i:i + 4]] for i in range(0, len(keys), 4)], 2 << 30)
+    # The digits of the maps' clocks (map_texts.rs).
+    c.py("tools/assets/export_font.py", c.game, "map_workshop_scenes_all", "DS-DIGIB SDF", "DS-Digital", c.out / "fonts/clock")
     # Four maps a process (a few seconds each); 2 GiB covers the largest scenes (-ouch).
     c.parallel("Map props", [["tools/assets/export_map_motion.py", c.game, *keys[i:i + 4]]
                              for i in range(0, len(keys), 4)], 2 << 30)
@@ -341,6 +360,7 @@ def catalogs(c):
     cat = c.game / "BloonsTD6_Data/StreamingAssets/aa/catalog.bin"
     c.parallel("Catalogs", [
         ["tools/assets/catalog_guids.py", cat, c.out / "catalog_guids.json"],
+        ["tools/assets/catalog_bin.py", cat, c.out / "catalog_paths.json"],
         ["tools/assets/catalog_audio.py", cat, c.out / "catalog_audio.json"],
         ["tools/assets/catalog_audio.py", cat, c.out / "catalog_prefabs.json", "prefab"],
         ["tools/assets/catalog_audio.py", cat, c.out / "catalog_sprites.json", "png"],
@@ -551,6 +571,24 @@ def drop_rooted_models(c, kind):
                     shutil.rmtree(meta.parent, ignore_errors=True)
                     dropped += 1
     print(f"{dropped} models will be exported again at their prefab's origin", flush=True)
+
+
+def drop_coloured_old_blimps(c):
+    """Once: remove the Old Timey blimps exported in the ordinary blimps' colours, so export_trophy_changes.py makes them again."""
+    for meta in (c.out / "models/bloons").glob("*Sepia*/meta.json"):
+        if not meta.parent.is_symlink() and '"desaturated"' not in meta.read_text(encoding="utf-8"):
+            shutil.rmtree(meta.parent, ignore_errors=True)
+
+
+def drop_black_sunbeams(c):
+    """Once: remove Adora's Sunbeam effects exported without their beam's own shader (a black square), so export_trophy_changes.py makes
+    them again. The new ones bring its two-coordinate variant to shaders/."""
+    if (c.out / "shaders" / "Shader_Graphs_BeamLight_uvzw.json").is_file():
+        return
+    for name in ("AdoraSunBeamPlacement", "AdoraSunBeamUpgrade", "AdoraSunBeamUpgradeLvl20"):
+        folder = c.out / "effects" / name
+        if not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def drop_textureless_effects(c):
@@ -768,7 +806,8 @@ def ingame_ui(c):
         [dump, c.game, prefabs, "root:CorvusSpellbook"],
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "root:CorvusSpellbook",
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
-        ["tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
+        # (One after the other: side by side the later one wrote _borders.json without the spellbook's lines.)
+        Chain([["tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
          "CorvusSpellbookCover", "SpellbookPageEnd", "SpellbookPage", "CorvusSpellbookBg", "SpellbookPageNotch",
          "SpellBookFiligree", "SpellbookFrame", "SpellbookFrameSelected", "SpellbookCornerFiligree",
          "SpellbookFiligree2", "CastBtnSquareOff", "CastBtnSquare", "ManaBarFill",
@@ -778,7 +817,7 @@ def ingame_ui(c):
          "CircleUi", "ControlBtn", "GlowUi", "GlowyStar", "GodRay", "GodRaySmallUi", "LightGradientWhite", "PerksBtn",
          "ResetIcon", "SmallPanelWhite", "SpeechBubblePoint", "SpeechBubbleSquare", "TowerContainerT5Bottom",
          "TowerContainerT5Top", "YellowRibbonShop", "GiftboxIconSmall", "TowerContainerMilitaryLarge",
-         "TowerContainerHeroLarge", "TowerContainerParagonLarge"],
+         "TowerContainerHeroLarge", "TowerContainerParagonLarge"]]),
         ["tools/assets/export_textures.py", c.game, c.out / "ui/panels",
          *[f"{b}/{n}.png" for n in ["TowerContainerPrimary", "TowerContainerPrimaryLarge", "TowerContainerMilitary",
                                      "TowerContainerMagic", "TowerContainerMAgicLarge", "TowerContainerSupport",
@@ -787,6 +826,7 @@ def ingame_ui(c):
 
 def game_data(c):
     root_index = struct.unpack("<i", (c.out / "game_model/sim_model.bytes").read_bytes()[-4:])[0]
+    c.py("tools/assets/export_dark_temple.py", c.game, c.out / "data")
     c.py("tools/assets/build_game_data.py", c.out, "tutorial", root_index)
     # The bloon overlay table (game.json "overlays": each overlay type's prefab per bloon class), which
     # build_game_data.py keeps from the previous game.json: without it a fresh install planned 122
@@ -885,8 +925,9 @@ def split_args(args, most=24000, items=40):
     """The arguments in groups short enough for one command each: Windows takes 32,767 characters
     in all (WinError 206), and the extra models' effects alone passed that. At most `items` in a
     group: a process keeps what it loaded, and about 260 sub-tower models in one ran past 11 GB."""
+    from assets.model_batch import few
     groups, size = [], 0
-    for arg in args:
+    for arg in few(args):
         n = len(str(arg)) + 3
         if not groups or size + n > most or len(groups[-1]) >= items:
             groups.append([])
@@ -959,7 +1000,13 @@ def particles(c):
         names.update(catalog[g].removesuffix(".prefab") for g in buffs)
     index = c.containers()
     paths = []
+    # (The game data's names are the disk's: two effects whose names differ only in capitals have one each, case_names.py.)
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "assets"))
+    import case_names
+    disk = case_names.twins(index)
+    own = {v: k for k, v in disk.items()}
     for name in sorted(names):
+        name = own.get(name, name)
         matches = sorted(path for path in index if path.endswith(f"/{name}.prefab"))
         # (A BTD6 update can rename or duplicate a prefab: setup carries on without that effect, or
         # with the first match, rather than stopping; the log names it for fixing.)
@@ -985,13 +1032,6 @@ def particles(c):
     paths += sorted(p for p in index if "/BossBloons/" in p and p.endswith(("AmbientMapFx.prefab", "TrackFx.prefab")) and p not in paths)
     # GameData.towerEffectText: "Immune" and "Resist" over a tower (Tower.ShowTowerEffect); a mined ore vein's "$n".
     paths += [p for p in index if p.endswith(("/TextFloatGeneric.prefab", "/CashUpThreeMines.prefab")) and p not in paths]
-    # A BTD6 mod can show any of the towers' other effects, and the map props that are effects, on anything (official_mods.py shown_shot).
-    stem = lambda p: p.rsplit("/", 1)[-1].removesuffix(".prefab")
-    have = {stem(p) for p in paths}
-    for p in sorted(index):
-        if p.endswith(".prefab") and stem(p) not in have and (p.startswith("Assets/Monkeys/") and "/Effects/" in p or "/MapEditor/Props/" in p and stem(p).lower().startswith("fx")):
-            have.add(stem(p))
-            paths.append(p)
     jobs = [[script, c.game, effects, *part] for part in split_args(paths)] + [[script, c.game, effects, "projectiles"]]
     # Air units' displays (Heli, Ace, the Bloonscrapper x-x-3+ Hoverscrapper's wind circle and jet
     # flames): their particle systems as air_<display>, played on the model's joints (main.rs).
@@ -1002,8 +1042,8 @@ def particles(c):
             for key in ("air", "hover"):
                 if isinstance(value.get(key), dict) and isinstance(value[key].get("display"), str):
                     air.add(value[key]["display"])
-                if isinstance(value.get(key), dict) and isinstance(value[key].get("boost_display"), str):
-                    air.add(value[key]["boost_display"])
+                if isinstance(value.get(key), dict):
+                    air.update(v for k in ("boost_display", "display_b", "boost_display_b") if isinstance(v := value[key].get(k), str))
             for item in value.values():
                 visit_air(item)
         elif isinstance(value, list):
@@ -1011,6 +1051,21 @@ def particles(c):
                 visit_air(item)
 
     visit_air(game["tower_tiers"])
+    # (And what the Dark Temple shows in their place: GoldenPlane555, whose smoke was missing.)
+    swaps = set()
+
+    def visit_swaps(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("from"), str) and isinstance(value.get("name"), str):
+                swaps.add((value["from"], value["name"]))
+            for item in value.values():
+                visit_swaps(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit_swaps(item)
+
+    visit_swaps(game["tower_tiers"])
+    air |= {to for of, to in swaps if of in air}
     air_jobs = []
     for name in sorted(air):
         matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
@@ -1020,7 +1075,10 @@ def particles(c):
     # Sub-towers' displays (the Sentry Paragon turret's lightning): their particle systems as sub_<model>.
     sub_jobs = []
     # (The towers' extra mesh displays too: the Mermonkey 5xx base's ink whirlpool.)
-    subs = {d.name for k in ("subtowers", "extra") if (c.out / "models" / k).is_dir() for d in (c.out / "models" / k).iterdir()}
+    # (Not those whose effect a later step makes, beside the model: here the model may be gone or half made, and
+    # Joan of Arc's Ball of Light lost its ball in a repair, 2026-12-31.)
+    later = {n.split("/")[1] for n, entry in install_check.load(record_path(c)).items() if n.startswith("effects/sub_") and "/effect.json" in n and entry[0] != "particles"}
+    subs = {name for name in sub_models(c) if f"sub_{name}" not in later}
     for name in sorted(subs):
         matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
         if matches:
@@ -1040,7 +1098,8 @@ def particles(c):
     jobs += [[script, c.game, effects, *(f"tiers:{t}" for t in towers[i::groups])] for i in range(groups)]
     # The effects other steps made first (pending_models: hero placements, weather, CashUpSniper...; pets): they skip what
     # exists, so an install that updates gets a newer exporter's version of those only here (364 of 2,600 on 58.2).
-    planned = {p.rsplit("/", 1)[-1].removesuffix(".prefab") for p in paths}
+    stem = lambda p: p.rsplit("/", 1)[-1].removesuffix(".prefab")
+    planned = {disk.get(stem(p), stem(p)) for p in paths}
     planned |= {f"{k}_{p.rsplit('/', 1)[-1].removesuffix('.prefab')}" for k, of in (("air", air_jobs), ("sub", sub_jobs), ("boss", boss_jobs)) for p in of}
     others = []
     for d in sorted(effects.iterdir()) if effects.is_dir() else []:
@@ -1065,8 +1124,6 @@ def particles(c):
 def audio(c):
     c.py("tools/assets/export_audio.py", c.game)
     c.py("tools/assets/export_jukebox.py", c.game)
-    # What each hero skin's sounds replace (audio/skin_swaps.json).
-    c.py("tools/assets/export_skin_audio.py", c.game, c.out)
     # The menus' and HUD's click sounds (needs export_audio.py's audio/clip_index.json).
     c.py("tools/assets/export_ui_sounds.py", c.game)
     c.py("tools/assets/compress_audio.py", c.out / "audio")
@@ -1127,6 +1184,8 @@ def frontend(c):
     # What each Trophy Store item changes in game (game/trophy_changes.json, its models, effects,
     # sprites and emote prefabs): it reads only earlier steps' catalogs and indexes, so it runs
     # beside the rest until the menu chrome, which reads every prefab (the emotes' too).
+    drop_coloured_old_blimps(c)
+    drop_black_sunbeams(c)
     trophies = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out)
     backgrounds = [k for k in c.containers() if "/Heroes/HeroBackgrounds/" in k and k.endswith(".prefab")]
     c.parallel("Front-end scenes", [
@@ -1140,6 +1199,8 @@ def frontend(c):
         # export_frontend_data) apart from its data, which needs the scenes.
         ["tools/assets/export_frontend_data.py", c.game, c.out, "--images-only"],
         ["tools/assets/export_rank_info.py", c.game, c.out],
+        # Where each player's co-op emotes show (the areas' CoopAreaMarks). Not in game/coop_areas.json: a room compares that file.
+        ["tools/assets/export_coop_areas.py", c.game, c.out / "ui/runtime/coop_marks.json", "--marks"],
         # The boss events' sprites (BossData portraits, tabs, HUD icons): ui/boss_ui, ui/runtime/boss_ui.json.
         ["tools/assets/export_boss_ui.py", c.game, c.out],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
@@ -1323,6 +1384,18 @@ def builtin_ui_sprites(c):
 def pending_models(c):
     """Models for mechanics not built yet (Paragon degree add-ons, Magus Perfectus' phoenix...)."""
     drop_rooted_models(c, "extra")
+    # Effects whose names differ only in capitals shared a folder on Windows and macOS before case_names.py: each its own, once.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "assets"))
+    import case_names
+    index = c.containers()
+    twins = case_names.twins(index)
+    again = [n for n, disk in twins.items() if not list((c.out / "effects" / disk).glob("effect.json*"))]
+    if again:
+        low = {n.lower() for n in again}
+        paths = [p for p in index if p.endswith(".prefab") and case_names.EFFECT.search(p) and case_names.stem(p).lower() in low]
+        for n in {case_names.stem(p) for p in paths}:
+            shutil.rmtree(c.out / "effects" / n, ignore_errors=True)
+        c.py("tools/assets/export_particles.py", c.game, c.out / "effects", *sorted(paths))
     c.py("tools/assets/export_pending_models.py", c.game)
     # The Bloon Traps exported before export_animated.py wrote the states that open and close them: once more.
     again = []
@@ -1346,16 +1419,75 @@ def anim_states(c):
     # Beside it, the Trophy Store skins' effects whose originals pending_models exported after the
     # frontend step chose them (a skin effect is exported when the effect it replaces is): without
     # this pass a fresh install lacked them and only a later re-run of frontend added them.
-    skin_effects = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out, "--effects-only")
+    skin_effects = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out, "--after-pending")
     c.py("tools/assets/export_anim_states.py", c.game)
+    skin_effects()
     # Capes, scarves, hair, coats and flags that play a clip of their own (inner.json beside the model), and the
     # parts a script of the prefab turns (turns.json).
     c.py("tools/assets/export_inner_clips.py", c.game)
-    skin_effects()
+
+
+# Exported wrong before hero_skins 214: at their prefab root's own scale, which the game replaces (export_model.py PREFAB_ROOT_UNSCALED), a clip
+# that keys nothing taken for a still pose, a bending part's axis, Joan of Arc's ball without the script that grows it.
+UNSCALED_SHOTS = ("SpikeOPultProjectile", "SpikeOPultSnowball", "GreenGlueSplatter", "BOMBParagonClusterBomb2", "BOMBParagonClusterBomb3", "LifeguardBrickellBuoylvl1")
+OLD_SKIN_LOOKS = ("models/Ezili/tiers/SmudgeCatt*", "models/AdmiralBrickell/tiers/LifeguardBrickellLvl*", "models/Corvus/tiers/CorvusDecryptorLvl20",
+                  "models/air/BookWyrmU*", "effects/sub_JoanofArcBallofLightLVL*")
+
+
+def drop_old_skin_looks(c):
+    """Once: remove OLD_SKIN_LOOKS, so the step makes them again, and export UNSCALED_SHOTS again (default shots among them)."""
+    done = c.out / "models/.skin_looks_214"
+    if done.exists():
+        return
+    for look in OLD_SKIN_LOOKS:
+        for folder in c.out.glob(look):
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder, ignore_errors=True)
+    again = [name for name in UNSCALED_SHOTS if (c.out / "models/projectiles" / name).is_dir()]
+    for name in again:
+        (c.out / "models/projectiles" / name / ".export_complete").unlink(missing_ok=True)
+    if again:
+        c.py("tools/assets/export_projectiles.py", c.game, *again)
+    done.touch()
+
+
+def hero_skins(c):
+    """What each hero skin swaps on its hero in a match, after everything that exports the originals: models, shots, effects, portraits
+    and game/hero_skins.json. Models that are there stay (a fixed exporter of theirs needs this without --missing once)."""
+    drop_old_skin_looks(c)
+    c.py("tools/assets/export_hero_skins.py", c.game, "--missing")
+    # What each hero skin's sounds replace (audio/skin_swaps.json).
+    c.py("tools/assets/export_skin_audio.py", c.game, c.out)
+
+
+def drop_unreadable_models(c):
+    """The game's converter stops at the first meta.json it can't read, also one of an old version's model that setup only
+    removes at its end. Those go; one this install needs is then missing, and made again. Returns how many went."""
+    gone = 0
+    for folder, _, names in os.walk(c.out / "models"):
+        if "meta.json" not in names:
+            continue
+        path = Path(folder, "meta.json")
+        try:
+            json.loads(path.read_bytes())
+        except ValueError:
+            path.unlink()
+            gone += 1
+            print(f"== removed an unreadable file: {path.relative_to(c.out).as_posix()}", flush=True)
+    return gone
 
 
 def finish(c):
-    c.py("tools/assets/canonical_anims.py", c.root, c.out / "models")
+    # (Which parts write no stencil, for the models a step has written again since anim_states.)
+    c.py("tools/assets/export_anim_states.py", c.game, "--new")
+    # (Left out only by tools/setup_try.py in a checkout without a built game.)
+    if not os.environ.get("RRBTD6_SAMPLE") or any((c.root / n).is_file() for n in ("rrbtd6.exe", "BTD6.exe", "rrbtd6")):
+        try:
+            c.py("tools/assets/canonical_anims.py", c.root, c.out / "models")
+        except subprocess.CalledProcessError:
+            if not drop_unreadable_models(c):
+                raise
+            c.py("tools/assets/canonical_anims.py", c.root, c.out / "models")
     # Home/startup models are exported after bloon_models' earlier compaction pass.
     # Keep that earlier pass to bound peak disk usage; finish compresses late models too.
     c.py("tools/assets/compact_anims.py", c.out / "models")
@@ -1431,6 +1563,39 @@ DISSOLVE_EFFECTS = (
 )
 
 
+def sub_models(c):
+    """The sub-towers' and extra displays' folders, but for those holding only what the hosted pack brings: a first setup
+    hasn't got them yet when it makes the effects, so one that runs again made 34 effects no clean install has."""
+    made = {tuple(n.split("/")[1:3]) for n, entry in install_check.load(record_path(c)).items() if entry[0] != "hosted_data" and n.startswith("models/")}
+    return {d.name for k in ("subtowers", "extra") if (c.out / "models" / k).is_dir() for d in (c.out / "models" / k).iterdir()
+            if d.is_dir() and (not made or (k, d.name) in made)}
+
+
+def late_effects(c, index):
+    """The exporter arguments still wanted once every model exists (projectile_effects).
+    A BTD6 mod can show any of the towers' other effects, and the map props that are effects, on anything
+    (official_mods.py shown_shot). Not in the particles step: export_pending_models takes a display whose
+    name already has an effect for exported, so it made no model of the target markers, Arctic Wind's rings...
+    And sub_<model> for the models made after the particles step read their folders."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "assets"))
+    import case_names
+    disk = case_names.twins(index)
+    has = lambda name: any((c.out / "effects" / name / f).is_file() for f in ("effect.json", "effect.json.zst"))
+    stem = lambda p: p.rsplit("/", 1)[-1].removesuffix(".prefab")
+    wanted, seen = [], set()
+    for p in sorted(index):
+        if p.endswith(".prefab") and stem(p) not in seen and (p.startswith("Assets/Monkeys/") and "/Effects/" in p or "/MapEditor/Props/" in p and stem(p).lower().startswith("fx")):
+            seen.add(stem(p))
+            if not has(disk.get(stem(p), stem(p))):
+                wanted.append(p)
+    models = sub_models(c)
+    for name in sorted(models):
+        matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
+        if matches and not has(f"sub_{name}"):
+            wanted.append(f"sub:{matches[0]}")
+    return wanted
+
+
 def projectile_effects(c):
     """Projectile particle effects, again, once every display plan exists. The particles step reads
     display_plans/*.json when it starts, but TrophyProjectiles.json (frontend) and Overlays.json
@@ -1441,6 +1606,8 @@ def projectile_effects(c):
     if not (c.out / "shaders" / "Shader_Graphs_Dissolve_Particle_Alpha.json").exists():
         c.py("tools/assets/export_particles.py", c.game, c.out / "effects", *DISSOLVE_EFFECTS)
     c.py("tools/assets/export_particles.py", c.game, c.out / "effects", "projectiles")
+    late = late_effects(c, c.containers())
+    c.parallel("Effects", [["tools/assets/export_particles.py", c.game, c.out / "effects", *part] for part in split_args(late)], UI_WORKER)
     # The skinned models some effects hold: DanD's and Sauda's leaps, Super Monkey Storm, hero placements.
     c.py("tools/assets/export_effect_models.py", c.game, c.out)
 
@@ -1486,7 +1653,7 @@ def prune_achievements(c):
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
 STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, languages, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, bloon_models, particles, audio, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, bloon_models, particles, audio, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, hero_skins, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
 
 
 def install_hook(root, purelib=None):
@@ -1545,9 +1712,11 @@ STEP_INPUTS = {
 # run after it too. rounds_maps writes maps/<key>/map.json fresh; map_mechanics adds the map's
 # logic, spawner and removeables to it. 0.875 rebuilt map.json (rounds_maps 11) without them, and
 # every map recording diverged. map_props numbers the model's parts (motion.json).
-RERUN_AFTER = {"rounds_maps": ("map_mechanics", "map_props")}
+# tower_models drops level models it makes again, hero_skins' among them. hero_skins makes a skin's own of the aircraft models
+# extended_towers has (Rosalia's with her Grenade, 21).
+RERUN_AFTER = {"rounds_maps": ("map_mechanics", "map_props"), "tower_models": ("hero_skins",), "extended_towers": ("hero_skins",)}
 STEP_OUTPUTS = {
-    "catalogs": ["catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
+    "catalogs": ["catalog_guids.json", "catalog_paths.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
                  "catalog_sprite_paths.json"],
     # The Power and bloon overlay display plans: export_projectiles.py (extended_towers' run, an
     # update's re-export) reads every plan, and nothing else plans Cash Drop's crate, the track items
@@ -1556,9 +1725,10 @@ STEP_OUTPUTS = {
     # The upgrade screen's ability badges (export_upgrade_xp.py; frontend 18).
     "frontend": ["ui/runtime/upgrade_abilities.json"],
     # (An update carries models/ over, not this new file.)
-    "pending_models": ["models/projectiles/sorting.json", "models/projectiles/sprite_displays.json", "models/ropes/ropes.json"],
+    "pending_models": ["models/projectiles/sorting.json", "models/projectiles/sprite_displays.json", "models/projectiles/sprite_depths.json", "models/ropes/ropes.json"],
     # Community custom maps' item tables (props' baked areas, textures).
     "map_editor": ["map_editor/map_editor.json"],
+    "hero_skins": ["game/hero_skins.json", "effects/skin_tiers.json"],
 }
 # Of those, display plans that must plan something: one planned from stale or missing inputs (an
 # older game.json without the overlay classes, an incomplete decoded model) was written empty and
@@ -1576,11 +1746,12 @@ EXPECTED = {
     "ingame_ui": [("ui/prefabs/TowerSelectionMenu.json", "upgrade panel dump")],
     "extended_towers": [("models/projectiles/*/meta.json", "projectile models"), ("models/air/*/meta.json", "air unit models")],
     "particles": [("effects/*/effect.json", "effects")],
-    "audio": [("audio/*.ogg", "sound clips"), ("ui/runtime/ui_sounds.json", "UI click sounds"), ("audio/map_sounds.json", "map sale sounds"), ("audio/skin_swaps.json", "hero skin sounds")],
+    "audio": [("audio/*.ogg", "sound clips"), ("ui/runtime/ui_sounds.json", "UI click sounds"), ("audio/map_sounds.json", "map sale sounds")],
     "bloon_models": [("models/bloons/*/meta.json", "bloon models"), ("models/bosses/*/meta.json", "boss models")],
     "frontend": [("models/pets/*/meta.json", "pet models"), ("ui/hero_skins/*", "hero skin images"),
                  ("ui/menu_icons/*", "menu icons"), ("game/trophy_changes.json", "Trophy Store changes"),
                  ("ui/boss_ui/*", "boss event sprites")],
+    "hero_skins": [("models/Quincy/tiers/CyberQuincy*/meta.json", "hero skin models"), ("ui/portraits/_skins/*", "hero skin portraits"), ("audio/skin_swaps.json", "hero skin sounds")],
     "home": [("models/mainmenu/meta.json", "home world model")],
     "languages": [("text/languages.json", "language list"), ("fonts/lang/ChineseSimplified/body/font.json", "CJK fonts")],
 }
@@ -1647,8 +1818,8 @@ STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shot
 STEP_VERSIONS["particles"] = 16  # 16: removeables' PlayEffectOnRemoveableSold effects (map_<key>_fx<id>: Cracked's rock burst). 15: the Paragon degree pop-up (degree_text: ParagonDegree). 14: map ambient effects marked "toggle" (under a GameObject tagged AmbientMapFxToggle: Ambient Map Effects). 13: same-named projectile prefabs' own effects, by display GUID (the Village's Shuriken trail). 12: extra mesh displays' particle systems as sub_<name> (MermonkeyBase5xx whirlpool); 11: a projectile with no particles of its own takes the same-named Effects-folder prefab (Druid BallLightning); 10: sub-towers' display effects (sub_<model>); 9: the Effects-folder prefab of a name with several variants (GlueSplatter, IceShards...); 8: every [effect, scale] entry of the *_fx lists (GlueSplatter...); 7: air units' display effects (air_<display>: the Hoverscrapper's wind circle and jet flames)
 STEP_VERSIONS["particles"] = 21  # 21: Jungle's Bounty's vine displays (vine_display). 20: boss displays' own particle systems (boss_<model>: BodySmokeFX, censer smoke). 19: boss behaviours' effects (towerStunEffect, fireballDisplay, portalAsset...). 18: Paragon per-degree displays (Druid Cyclone T3-T5) and Spike Factory spirit objects. 17: Rosalia's boost display (air_<flightBoostLaser>)
 # mapset 2: also at ui/mapset.json, where the menus read it. 3: browser-only maps (ProtectTheYacht,
-# Blons) as "browser": true, for the Custom match's map picker.
-STEP_VERSIONS["mapset"] = 3
+# Blons) as "browser": true, for the Custom match's map picker. 4: each map's own co-op division ("division").
+STEP_VERSIONS["mapset"] = 4
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
@@ -1689,6 +1860,8 @@ STEP_VERSIONS["home"] = 7
 # bundle loaded from _bundle_cache: Christmas sub's hull, Easter Boomerang, Halloween pirate ship),
 # the Christmas Ace's Santa loop from its PlayableAnimatorSimple; interact_N / event_idle_N re-made.
 STEP_VERSIONS["home"] = 8
+# The standing pictures (fairy lights, fountain streams, shadows), each part placed by its own scene's numbers.
+STEP_VERSIONS["home"] = 11
 # ingame_ui 2: RightPanel's animators.
 STEP_VERSIONS["ingame_ui"] = 13  # 13: BossAbilityMarker (BossUI.skullPrefab, the boss bar's skull marker); 12: BossUi.prefab (the boss events' HUD; BossUI-RushUi is Boss Rush's); 11: Corvus's spellbook (CorvusSpellbook prefab, Animators, sprites); 10: AbilitiesPanel + StackedAbilityButton, Image fillOrigin / fillClockwise; 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
@@ -1910,6 +2083,8 @@ STEP_VERSIONS["languages"] += 1  # the letters' own sizes, their pairs (kerning)
 STEP_VERSIONS["gpu_assets"] = max(STEP_VERSIONS["gpu_assets"], 16)  # 16 (reserved with next_step.sh): tweens.json by each part's path (blimp overlays, raised blimps, potions had none), models/extra too
 STEP_VERSIONS["gpu_assets"] = max(STEP_VERSIONS["gpu_assets"], 17)  # 17 (reserved with next_step.sh): tweens.json "fly", the Sniper's supply planes (CustomFlyoverAnimator)
 STEP_VERSIONS["gpu_assets"] = max(STEP_VERSIONS["gpu_assets"], 18)  # 18 (reserved with next_step.sh): the same for their tweens.json
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 12)  # 12 (reserved with next_step.sh): motion.json "scripts" (windmills, boats, flowers, hedge leaves, Spillway's barrel) and "slots"
+STEP_VERSIONS["gpu_assets"] = max(STEP_VERSIONS["gpu_assets"], 19)  # 19 (reserved with next_step.sh): tweens.json "kept", clocks that go on when a display is used again
 STEP_VERSIONS["social"] += 1  # the boss scenes' fog, outlines, rocks and ghosts
 STEP_VERSIONS["builtin_ui_sprites"] += 1  # the lists' and banners' soft edges (RectMask2D m_Softness) in the existing UI dumps
 STEP_VERSIONS["frontend"] += 1  # DanDMonke's second form: its portrait and level abilities (ui/hero_skins, hero_data.json, hero_levels.json)
@@ -1967,9 +2142,10 @@ GENERATED_FOLDERS = ("audio", "bloon_displays", "data", "decoded", "decoded_mk",
                      "engine_data", "fonts", "game", "game_model", "map_editor", "maps", "models", "shaders",
                      "sprites", "text", "ui")
 GENERATED_FILES = ("all_container_paths.json", "cab_index.json", "asset_references_paths.json", "game_version.json",
-                   "catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
-                   "catalog_sprite_paths.json", "hosted_data_applied.json", "relink_manifest.json",
-                   "relink_report.json", ".extract_state.json", ".extract_stamps.json")
+                   "catalog_guids.json", "catalog_paths.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
+                   "catalog_sprite_paths.json", "hosted_data_applied.json", "relink_manifest.json", "known_paths.json",
+                   "relink_report.json", ".extract_state.json", ".extract_stamps.json", ".extract_files.json", ".extract_list_key",
+                   ".extract_sums", ".extract_damaged", ".extract_no_plans", ".extract_lost_sizes")
 # What the game writes there for the player (renderer: saved_games, tower XP, presets, favourites...).
 PLAYER_FILES = ("settings*.json", "local-profile*.json", "tower-xp*.json", "custom_presets*.json",
                 "community_favourites.json", "player-name.json", "mod_shaders_hang.json")
@@ -1978,11 +2154,12 @@ PLAYER_FOLDERS = ("saved-games", "online")
 
 def outdated(previous, fp):
     """Whether this data was made by other export tools or from another game build: some step's
-    recorded version isn't today's."""
+    recorded version isn't today's. (hosted_data's is the pack's own: a new pack is laid over the
+    install as it is, unless its display plans name other models: data_pack.plans_changed.)"""
     done = previous.get("done") if isinstance(previous, dict) else None
     if not isinstance(done, dict) or not done:
         return False
-    return previous.get("fingerprint") != fp or any(STEP_VERSIONS.get(n) != v for n, v in done.items())
+    return previous.get("fingerprint") != fp or any(STEP_VERSIONS.get(n) != v for n, v in done.items() if n != "hosted_data")
 
 
 def is_checkout(root):
@@ -1998,13 +2175,29 @@ def start_clean(c, state_file, fp):
     try:
         previous = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    if is_checkout(c.root) or not outdated(previous, fp):
+        previous = None
+    # (An update starts from a copy of the installed data. When nothing says which version made it, it is as good as old.)
+    unknown = not (isinstance(previous, dict) and isinstance(previous.get("done"), dict) and previous["done"]) \
+        and c.root.name == "payload" and any((c.out / n).is_dir() for n in GENERATED_FOLDERS)
+    if is_checkout(c.root) or previous is None and not unknown:
         return False
     is_link = lambda path: path.is_symlink() or getattr(path, "is_junction", lambda: False)()
     if is_link(c.out):
         return False
+    if not unknown and not outdated(previous, fp):
+        import data_pack
+        done = previous.get("done") if isinstance(previous, dict) else None
+        if not data_pack.plans_changed(c.out, done.get("hosted_data") if isinstance(done, dict) else None):
+            return False
+        print("== the new game data names other models", flush=True)
     print("== this version's data differs: exporting all of it again", flush=True)
+    remove_generated(c)
+    return True
+
+
+def remove_generated(c):
+    """Everything setup made, and nothing of the player's."""
+    is_link = lambda path: path.is_symlink() or getattr(path, "is_junction", lambda: False)()
     # (First the mark of a finished setup, so a half-removed tree is never taken for one.)
     (c.out / "assets_version.json").unlink(missing_ok=True)
     for folder in [c.out / n for n in GENERATED_FOLDERS] + [c.root / "research/dumps"]:
@@ -2012,7 +2205,43 @@ def start_clean(c, state_file, fp):
             shutil.rmtree(folder)
     for name in GENERATED_FILES:
         (c.out / name).unlink(missing_ok=True)
-    return True
+
+
+def rebuild_asked(c, fp):
+    """Repair RustTD6 found nothing wrong and the player asked for all files anew (a file wrong from the start has the
+    right checksum). The note goes last: cut short while removing, the next run removes the rest."""
+    note = c.out / REBUILD
+    if not note.is_file() or is_checkout(c.root):
+        return
+    if why := why_not_from_nothing(c, fp, ()):
+        note.unlink()
+        sys.exit(why)
+    print("== asked for: preparing everything from nothing", flush=True)
+    remove_generated(c)
+    note.unlink()
+
+
+def why_not_from_nothing(c, fp, names):
+    """Why a clean setup can't be started for `names` (None: it can): never twice for the same file, and nothing is
+    removed unless BTD6 is whole and the disk has room."""
+    import old_launcher
+    if set(names) & set(install_check.load(c.out / STARTED_OVER).get(build_id(c), ())):
+        return "Preparing everything from nothing was tried before."
+    if changed := game_changed(c, fp):
+        return changed
+    need = max(3, round(old_launcher.EXPORT_GB - old_launcher.folder_gb(c.out)))
+    free = shutil.disk_usage(c.out).free / 2**30
+    return f"Everything must be prepared again for it: that needs {need} GB of free disk space, and {free:.1f} GB are free." if free < need else None
+
+
+def from_nothing(c, state, sizes, names):
+    """The last way to a file that its steps don't make again in this install: a clean setup, once (noted first)."""
+    print("== some files can't be made again on their own: preparing everything from nothing", flush=True)
+    noted = install_check.load(c.out / STARTED_OVER).get(build_id(c), [])
+    atomic_write(c.out / STARTED_OVER, json.dumps({build_id(c): sorted({*noted, *names})}))
+    remove_generated(c)
+    state["done"].clear()
+    sizes.clear()
 
 
 def carry_player_files(c):
@@ -2155,6 +2384,350 @@ def only_run(only, stamps, fp, names):
     return run
 
 
+# Without what these make nothing else works, whatever BTD6 it is.
+BORDERS = "sprites/MenuChrome/_borders.json"
+STARTED_OVER = ".extract_started_over"  # {build: [files a clean setup was started for]}: once each, whatever comes of it
+REBUILD = ".extract_rebuild"  # written by the launcher (main.rs REBUILD): the player asked for every file anew
+COMPARE = ".extract_compare"  # there: the files' contents are still to be compared (setup changed some; launcher main.rs: Repair by hand)
+COMPARED = ".extract_compared"  # what came of it, for the launcher: {"remade": n, "differ": n, "note": a line for the player}
+ACCEPTED = ".extract_accepted"  # {list's key: {name: fingerprint}}: made again and still other than the release's, so left as they are
+DIFFERS = ".extract_differs"  # how many, which kinds and the first names, for a crash report (launcher crash_report.rs)
+LOST_SIZES = ".extract_lost_sizes"  # {build: {name: size}}: what the files a repair makes again were
+RUN_REPORTS = ("relink_report.json",)  # (what the last run did: other contents after another run)
+WAY_OUT = ("Make room on the disk, pause the virus scanner, and try again. If that doesn't help, run Repair RustTD6 or "
+           "install RustTD6 again, and ask for help on Discord (discord.gg/5QGNUVRWfX) with setup.log.")
+ESSENTIAL = ("cab_index", "container_index", "catalogs", "sprites", "tower_models", "finish", "gpu_assets", "dedupe", "pack_storage",
+             "hosted_data")
+# What an exporter says when the game's own content isn't what it knows. Not here: memory, the disk, a
+# refused file, a stopped program; those stop setup, and "Try again" goes on from there.
+CONTENT_ERRORS = ("KeyError", "ValueError", "IndexError", "TypeError", "AttributeError", "AssertionError", "StopIteration",
+                  "LookupError", "FileNotFoundError", "NotImplementedError", "struct.error", "UnicodeDecodeError")
+
+
+def go_on_without(c, name, error):
+    """With a BTD6 newer than RustTD6 knows (the launcher's RRBTD6_NEWER_BTD6: its version), a step that can't
+    read something new is left out and setup goes on: True. Its data comes from the hosted pack (the rules are
+    the pack's anyway), its art is missing until RustTD6 knows that version; the step stays unfinished, so the
+    next update runs it again."""
+    newer = os.environ.get("RRBTD6_NEWER_BTD6")
+    said = (getattr(error, "cause", "") or f"{type(error).__name__}: {error}").removeprefix("Error: ")
+    if not newer or name in ESSENTIAL or isinstance(error, ShortOfMemory) or not said.split(":")[0].endswith(CONTENT_ERRORS):
+        return False
+    import data_pack
+    pack = data_pack.ensure_pack(c.out)
+    if pack is None:
+        return False
+    data_pack.lay(pack, c.out)
+    print(f"WARNING {name}: BTD6 {newer} has something here this RustTD6 can't read yet ({said[:200]}); going on without it", flush=True)
+    return True
+
+
+def record_path(c):
+    return c.out / install_check.RECORD
+
+
+def scan_outputs(c):
+    return install_check.scan(c.out, GENERATED_FOLDERS, [n for n in GENERATED_FILES if not n.startswith(".")])
+
+
+def build_id(c):
+    """Which BTD6 build and which step versions the release list is for (no times: the same on every
+    computer). A list left over from another version is then no list at all."""
+    return f"{(c.game / 'GameAssembly.dll').stat().st_size}:{c.meta.stat().st_size}:{asset_revision()}"
+
+
+def release_list(c):
+    return install_check.load_list(c.root / "tools" / install_check.LIST, build_id(c))
+
+
+def seed_record(c):
+    """An install made before the record: the release list says whose each file there is."""
+    listed = release_list(c)
+    if listed and not record_path(c).is_file():
+        empty = set(install_check.load_list(c.root / "tools" / install_check.LIST, build_id(c), "empty"))
+        record = install_check.seeded(scan_outputs(c), listed, empty)
+        atomic_write(record_path(c), json.dumps(record))
+
+
+def broken_files(c):
+    """{step: [names]} of this install's missing or damaged files (hosted data: its pack's own)."""
+    record = install_check.load(record_path(c))
+    found = scan_outputs(c)
+    elsewhere = set(install_check.load_list(c.root / "tools" / install_check.LIST, build_id(c), "elsewhere"))
+    bad = install_check.problems(found, record, {n: step for n, step in release_list(c).items() if n not in elsewhere})
+    bad.pop("hosted_data", None)
+    for step, names in install_check.changed_contents(c.out, found, record).items():
+        bad[step] = sorted(set(bad.get(step, [])) | set(names))
+    return bad
+
+
+def is_damaged(c, state, bad):
+    """Whether a finished install, made by these very steps from this BTD6, lost files: no update, no setup cut short."""
+    return bool(bad) and record_path(c).is_file() and (c.out / "assets_version.json").is_file() and c.root.name != "payload" \
+        and not is_checkout(c.root) and not outdated(state, state["fingerprint"])
+
+
+def sizes_of(c, state, bad):
+    """{name: size} of a damaged install's lost data files, as its setup made them: made again, they can't be smaller.
+    (The release list has no sizes: they aren't the same on every system.) Kept on disk until a setup ends well: one cut
+    short leaves other sizes in the record, of files the last steps hadn't packed (847 whole files counted as short)."""
+    record, kept = install_check.load(record_path(c)), install_check.load(c.out / LOST_SIZES).get(build_id(c), {})
+    if any(state["done"].get(s.__name__) != STEP_VERSIONS[s.__name__] for s in STEPS if s.__name__ != "hosted_data"):
+        return kept
+    return kept | {n: record[n][1] for names in bad.values() for n in names if ".json" in n and n in record and n not in RUN_REPORTS}
+
+
+def still_broken(c, sizes):
+    """What is wrong after the steps ran: broken_files, and those of `sizes` that came back with less in them (a file
+    that steps add to, as they make other files that were still there)."""
+    bad, record = broken_files(c), install_check.load(record_path(c))
+    for name, size in sizes.items():
+        if name in record and record[name][1] < size and name not in bad.get(record[name][0], ()):
+            print(f"== {name} came back with {record[name][1]} of {size} bytes", flush=True)
+            bad.setdefault(record[name][0], []).append(name)
+    return bad
+
+
+class Comparing:
+    """The files' contents against the release's (content_check.py), at the end of a setup that changed some, and whenever
+    Repair is started by hand. `wrong()` says which to make again; what still differs then is noted and left."""
+
+    def __init__(self, c, fresh):
+        self.c, self.contents, self.remade, self.note = c, content_check.Contents(c.out), set(), ""
+        self.fresh, self.rounds, self.left = fresh, 0, 0
+        self.listed = {} if is_checkout(c.root) or not (c.out / COMPARE).is_file() else content_check.load(c.root / "tools" / content_check.LIST)
+        self.on = bool(self.listed)
+
+    def possible(self):
+        """Only for the BTD6 the list was made from: another one's files are its own."""
+        key, mine = self.listed.get("key"), content_check.key_of(self.c.out, asset_revision(), self.c.root)
+        if mine and key and mine["btd6"] != key["btd6"]:
+            number = lambda v: [int(n) for n in re.findall(r"\d+", v)]
+            kind = "newer" if number(mine["btd6"]) > number(key["btd6"]) else "older"
+            self.note = f"Your BTD6 ({mine['btd6']}) is {kind} than the one this version was made for ({key['btd6']}), so the files weren't compared with it. You can play."
+        elif mine != key:
+            print("WARNING: tools/content_list.json.gz was made by other tools: not compared", flush=True)
+        return mine is not None and mine == key
+
+    def wrong(self, may_start_over):
+        """{step: [names]} to make again ({}: done): by their steps (rounds 1), with their folders (2), and in a clean setup
+        (3, once per file): a file that steps add to can come back with less. Of an install just made from nothing once only."""
+        if not self.on:
+            return {}
+        if not self.possible():
+            self.on = False
+            return {}
+        began, record = time.time(), install_check.load(record_path(self.c))
+        print("== comparing the files with the release's", flush=True)
+        show = lambda done, total: print(f"  Comparing: {done} of {total}", flush=True)
+        found = {n: s for n, s in scan_outputs(self.c).items() if n in record}
+        wrong = content_check.differing(self.contents, found, self.listed, show)
+        noted = install_check.load(self.c.out / ACCEPTED)
+        key = json.dumps(self.listed["key"], sort_keys=True)
+        accepted = noted.get(key, {})
+        new = {n: v for n, v in wrong.items() if accepted.get(n) != (v or "")}
+        print(f"== compared {len(found)} files: {len(wrong)} differ, {len(new)} not seen before ({time.time() - began:.0f}s)", flush=True)
+        # (All just made from nothing, and many differ: this computer makes them so, and would again.)
+        again = len(new) <= content_check.MANY and self.rounds < 1 if self.fresh else self.rounds < 2 or self.rounds == 2 and may_start_over(sorted(new))
+        if new and again:
+            self.rounds += 1
+            self.remade |= set(new)
+            bad = {}
+            for name in sorted(new):
+                bad.setdefault(record[name][0], []).append(name)
+            return bad
+        # (For the log, and for the launcher's crash report: whether it is this computer's way or a fault of ours.)
+        if wrong:
+            kinds = {}
+            for name in wrong:
+                kind = name.split("/")[0] + "/*." + install_check.plain(name).rsplit("/", 1)[-1].split(".", 1)[-1]
+                kinds[kind] = kinds.get(kind, 0) + 1
+            told = [f"{len(wrong)} of {len(found)} files differ from the release's: " + ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items(), key=lambda i: -i[1])[:20]), *sorted(wrong)[:50]]
+            print("\n".join(f"NOTE: {line}" for line in told), flush=True)
+            atomic_write(self.c.out / DIFFERS, "\n".join(told) + "\n")
+        else:
+            (self.c.out / DIFFERS).unlink(missing_ok=True)
+        self.left = len(wrong)
+        self.remade -= set(wrong)
+        atomic_write(self.c.out / ACCEPTED, json.dumps({key: {n: v or "" for n, v in sorted(wrong.items())}}))
+        if wrong:
+            self.note = f"{len(wrong)} {'file differs' if len(wrong) == 1 else 'files differ'} from the expected ones. You can play."
+        if len(wrong) > content_check.MANY:
+            self.note += " If the game looks wrong, let Steam check BTD6's files (Properties > Installed Files), then start Repair RustTD6 again."
+        self.on = False
+        return {}
+
+    def finish(self):
+        if self.note:
+            print(f"NOTE: {self.note}", flush=True)
+        if (self.c.out / COMPARE).is_file():
+            atomic_write(self.c.out / COMPARED, json.dumps({"remade": len(self.remade), "differ": self.left, "note": self.note}))
+            (self.c.out / COMPARE).unlink()
+
+
+def drop_made_extras(c, before):
+    """Files a repair made that no fresh install has and this one (`before`: its names) hadn't: an exporter going over
+    everything again meets what later steps made, and made ten Christmas effects more (2026-12-31). Out of the record, they
+    go with remove_stale_files."""
+    listed, record = release_list(c), install_check.load(record_path(c))
+    if not listed or not before:
+        return
+    known = {install_check.same(n) for n in listed} | {install_check.same(n) for n in before}
+    new = [n for n in record if "/" in n and not n.startswith(install_check.BY_CONTENT) and install_check.same(n) not in known]
+    if new:
+        atomic_write(record_path(c), json.dumps({n: entry for n, entry in record.items() if n not in set(new)}))
+
+
+def remove_stale_files(c, state, names):
+    """After a setup that finished every step, on a player's install: files in the generated folders
+    that no fresh install has and this one's record doesn't know (an older version's models) go."""
+    if is_checkout(c.root) or any(state["done"].get(n) != STEP_VERSIONS[n] for n in names):
+        return
+    listed = release_list(c)  # ({} unless made for this BTD6 build and these step versions)
+    record = install_check.load(record_path(c))
+    found = install_check.scan(c.out, GENERATED_FOLDERS, [], unfinished=True)
+    removed, kept = install_check.tidy(c.out, GENERATED_FOLDERS, found, record, listed)
+    for name in removed:
+        print(f"== removed a file no longer used: {name}", flush=True)
+    if kept:
+        print(f"NOTE: {len(kept)} files no fresh install has are too many to remove, e.g. {', '.join(kept[:5])}", flush=True)
+
+
+def writers_of(c):
+    """{plain name: [steps]} of the files more than one step writes: seen by the release's setup, and by this install's own
+    (steps it didn't run lately are missing there). None: nobody noted them (0.876, a list for another BTD6)."""
+    writers = install_check.load_list(c.root / "tools" / install_check.LIST, build_id(c), "writers")
+    own = c.out / install_check.WRITERS
+    if not writers and not own.is_file():
+        return None
+    writers = {name: list(steps) for name, steps in writers.items()}
+    for name, steps in install_check.load(own).items():
+        writers[name] = writers.get(name, []) + [s for s in steps if s not in writers.get(name, [])]
+    return writers
+
+
+def made_on_the_side(c, state, bad):
+    """Files that come only with others, which the exporters keep and so wouldn't make again (found by taking half of all
+    such files away, 2026-12-31):
+    - a translated shader (shaders/) and a shared texture come with each model drawn with them: one such model goes, whole;
+    - a map's picture comes with its map.json;
+    - MenuChrome/_borders.json holds a line per sprite, added with its picture: made again without them it had 47 of 597;
+    - a menu sprite or portrait isn't exported when a later step of the setup before put one of its name in another folder.
+    (Not models/extra/index.json: made again it lacks the models that are there, and with those gone too, the ones whose
+    name has an effect by now. It comes back smaller, and the clean setup does it.)"""
+    files = {n for names in bad.values() for n in names}
+    record = install_check.load(record_path(c))
+
+    def also(wanted):
+        for name, (step, _) in record.items():
+            if name not in files and wanted(name):
+                files.add(name)
+                bad.setdefault(step, []).append(name)
+    menu = BORDERS.rsplit("/", 1)[0] + "/"
+    if BORDERS in files:
+        also(lambda n: n.startswith(menu))
+    sprites = {n.rsplit("/", 1)[1] for n in files if n.startswith((menu, "ui/portraits/_named/"))} - {"_borders.json"}
+    if sprites:
+        also(lambda n: n.startswith("sprites/") and n.rsplit("/", 1)[1] in sprites)
+    maps = {n.rsplit("/", 1)[0] + "/map.json" for n in files if n.startswith("maps/") and n.count("/") == 2 and n.endswith(".png")}
+    if maps:
+        also(lambda n: n in maps)
+    shared = install_check.BY_CONTENT
+    lost = {n.removeprefix("shaders/") for n in files if n.startswith("shaders/")}
+    textures = {n.removeprefix(shared).split(".")[0] for n in files if n.startswith(shared)}
+    lost |= {name for name in textures if not (c.out / f"{shared}{name}.png").is_file()}
+    if not lost:
+        return
+    known, users = {install_check.plain(n) for n in record}, {}
+    for path in (c.out / "models").rglob("*.json"):
+        name = path.relative_to(c.out).as_posix()
+        if path.name in ("meta.json", "rig.json") and (folder := model_folder(name, known)):
+            found = re.findall(r'"shader_file":\s*"([^"]+)"|shared_textures/([0-9a-f]{64})\.', path.read_text(encoding="utf-8", errors="replace"))
+            for what in lost & {a or b for a, b in found}:
+                users.setdefault(what, set()).add((path.stat().st_size, name))
+    if users:
+        forget_folders(c, state, {"": [min(names)[1] for names in users.values()]})
+
+
+def forget_broken(c, state, bad):
+    """The steps that made missing or damaged files run again (the steps over everything with them:
+    run_steps). The damaged files go first: an exporter keeps what is already there. A file several steps write needs
+    them all: the record names only the last one, which reads what the ones before it made (sprite_displays.json)."""
+    bad = {name: list(files) for name, files in bad.items()}
+    made_on_the_side(c, state, bad)
+    writers = writers_of(c) if bad else {}
+    if writers is None:  # (Any step may be needed then: all go over the files again, keeping what is there.)
+        writers = {}
+        state["done"].clear()
+    for name, files in sorted(bad.items()):
+        for file in files:
+            (c.out / file).unlink(missing_ok=True)
+            for step in writers.get(install_check.plain(file), ()):
+                state["done"].pop(step, None)
+        print(f"== {name}: {len(files)} of its files are missing or damaged ({files[0]}); preparing it again", flush=True)
+        state["done"].pop(name, None)
+
+
+def take_back_cut_short(c):
+    """The step a killed or failed setup was in: what it had already rewritten is no damage (install_check.adopt)."""
+    note = c.out / install_check.RUNNING
+    try:
+        step, since = note.read_text(encoding="utf-8").strip(), note.stat().st_mtime_ns
+    except (OSError, ValueError):
+        return
+    record, found = install_check.load(record_path(c)), scan_outputs(c)
+    names = install_check.adopt(c.out, record, found, since, step)
+    if names:
+        damaged = c.out / install_check.DAMAGED
+        if damaged.is_file():  # (The launcher compared them with the sums of before.)
+            left = set(damaged.read_text(encoding="utf-8").splitlines()) - set(names)
+            atomic_write(damaged, "\n".join(sorted(left)))
+        print(f"== {step} was cut short; {len(names)} files it had rewritten are kept", flush=True)
+    atomic_write(record_path(c), json.dumps(record))
+    if names and (c.out / install_check.SUMS).is_file():
+        install_check.write_sums(c.out, found, record, only=names)
+    note.unlink()
+
+
+def model_folder(name, known):
+    """The folder an exporter makes as one that holds `name` (an effect, a projectile, a tier, a base model), or None.
+    `known`: every file's plain name."""
+    p = name.split("/")
+    if p[0] == "effects" and len(p) > 2:
+        return "/".join(p[:2])
+    if p[0] != "models" or len(p) < 3:
+        return None
+    if f"models/{p[1]}/meta.json" in known:  # a tower's or map's own model; its tiers/ are models of their own
+        return "/".join(p[:4]) if p[2] == "tiers" and len(p) > 4 else None if p[2] == "tiers" else "/".join(p[:2])
+    return "/".join(p[:3]) if len(p) > 3 else None
+
+
+def forget_folders(c, state, bad):
+    """For files still wrong after the steps that made them ran again: most exporters keep a model or effect whose
+    folder or description is there, so the whole folder goes, and every step that makes some of its kind runs again
+    (which of them makes this one can hang on what was there: a setup stopped near its end, 2026-12-31)."""
+    record = install_check.load(record_path(c))
+    known = {install_check.plain(n) for n in record} | {n for files in bad.values() for n in files}
+    folders = {f for files in bad.values() for n in files if (f := model_folder(n, known))}
+    kinds = {f if f.count("/") == 1 and f.startswith("models/") else f.rsplit("/", 1)[0] for f in folders}
+    for name, entry in record.items():
+        folder = model_folder(name, known)
+        if folder and (folder in kinds or folder.rsplit("/", 1)[0] in kinds - {"models"}):
+            state["done"].pop(entry[0], None)
+    # (What is drawn beside an extra model or a sub-tower, sub_<model>, is made by looking at the model: again too.)
+    beside = {f"effects/sub_{f.rsplit('/', 1)[1]}" for f in folders if f.startswith(("models/extra/", "models/subtowers/"))}
+    for name, entry in record.items():
+        if name.startswith("effects/sub_") and name.rsplit("/", name.count("/") - 1)[0] in beside:
+            state["done"].pop(entry[0], None)
+    folders |= beside
+    for folder in sorted(folders):
+        if (c.out / folder).is_dir():
+            if folder.count("/") == 1 and folder.startswith("models/"):
+                clear_model(c.out / folder)
+            else:
+                shutil.rmtree(c.out / folder, ignore_errors=True)
+
+
 def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
     """Runs the steps that need it, in order, checkpointing after each: a step already prepared at its
     STEP_VERSIONS number is skipped (without --only); before a step, the clean-ups an older version
@@ -2237,7 +2810,18 @@ def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
         c.progress.start(name)
         began = time.time()
         index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
-        step(c)
+        files_before = scan_outputs(c)
+        record = install_check.load(record_path(c))
+        running = c.out / install_check.RUNNING
+        running.write_text(name, encoding="utf-8")
+        try:
+            step(c)
+        except Exception as error:
+            if only or not go_on_without(c, name, error):
+                raise
+            traceback.print_exc()
+            c.progress.complete(name, skipped=True)
+            continue
         if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
             # Assets moved between bundles (or the index was a previous build's): every later
             # step looked them up there, so each runs again, as after a game update.
@@ -2245,7 +2829,20 @@ def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
             if later:
                 print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
         check_outputs(c, name)
+        files_after, writers = scan_outputs(c), install_check.load(c.out / install_check.WRITERS)
+        install_check.note_step(record, files_before, files_after, name, name in POST_STEPS or name == "dedupe", writers)
+        atomic_write(c.out / install_check.WRITERS, json.dumps(writers))
+        atomic_write(record_path(c), json.dumps(record))
+        running.unlink(missing_ok=True)
+        if not only and name not in POST_STEPS and name != "dedupe":
+            # What this step made again, the later steps that also write it have to go over again.
+            also, later = writers_of(c) or {}, names[names.index(name) + 1:]
+            again = {t for n, now in files_after.items() if files_before.get(n) != now for t in also.get(install_check.plain(n), ()) if t in later}
+            if again := sorted(t for t in again if state["done"].pop(t, None) is not None):
+                print(f"== {name} wrote files that these steps add to; preparing them again: {', '.join(again)}", flush=True)
+                atomic_write(state_file, json.dumps(state))
         print(f"== {name}: {time.time() - began:.0f}s", flush=True)
+        c.note_time(step=name, seconds=round(time.time() - began, 2))
         c.progress.complete(name)
         state["done"][name] = STEP_VERSIONS[name]
         atomic_write(state_file, json.dumps(state))
@@ -2281,6 +2878,19 @@ def main():
         raise
 
 
+def note_run(c, steps):
+    """The start of a run in the timing log (one file holds every run of an install), with what the
+    launcher downloaded before it (RRBTD6_DOWNLOADS: [[name, seconds, bytes]...])."""
+    from assets.model_batch import available_memory, cores
+    c.note_time(run=time.strftime("%Y-%m-%d %H:%M:%S"), steps=steps, cores=cores(), threads=os.cpu_count(),
+                free_gb=round(available_memory() / (1 << 30), 1))
+    try:
+        for name, seconds, size in json.loads(os.environ.get("RRBTD6_DOWNLOADS") or "[]"):
+            c.note_time(download=name, seconds=seconds, bytes=size)
+    except (ValueError, TypeError):
+        pass
+
+
 def run_setup(c, args, old):
     """Every step. `old`: the install an older launcher is updating (tools/old_launcher.py), else None."""
     import old_launcher
@@ -2292,6 +2902,7 @@ def run_setup(c, args, old):
     state_file = c.out / ".extract_state.json"
     fp = fingerprint(c)
     if not args.only:
+        rebuild_asked(c, fp)
         start_clean(c, state_file, fp)
     state = {"fingerprint": fp, "done": {}} if args.force else load_state(state_file, fp)
     if not args.only and not args.force:
@@ -2313,12 +2924,88 @@ def run_setup(c, args, old):
     print("Time remaining is an estimate and will adjust as stages finish.", flush=True)
     print("Setup uses a lot of CPU, memory and disk. It goes faster with more free memory: close programs you aren't using, then let it finish.", flush=True)
     print(f"Install data: {c.out} | Free space: {shutil.disk_usage(c.out).free / 1e9:.1f} GB", flush=True)
+    note_run(c, len(selected))
     c.progress.begin()
     success = False
     try:
         if not args.only and repair_dropped_models(c, state):
             atomic_write(state_file, json.dumps(state))
+        if not args.only:
+            seed_record(c)
+            take_back_cut_short(c)
+            bad = broken_files(c)
+            damaged = is_damaged(c, state, bad)
+            sizes = sizes_of(c, state, bad) if damaged else {}
+            if sizes:
+                atomic_write(c.out / LOST_SIZES, json.dumps({build_id(c): sizes}))
+            forget_broken(c, state, bad)
+            forget_missing_outputs(c, state)  # (now that the damaged ones are gone)
+            atomic_write(state_file, json.dumps(state))
+            # (Those files are gone now, so a run that stops here finds them missing.)
+            (c.out / install_check.DAMAGED).unlink(missing_ok=True)
+            # (A clean setup that was stopped and goes on is still one.)
+            before = set(install_check.load(record_path(c)))
+            fresh = not state["done"] or (c.out / COMPARE).is_file() and (c.out / COMPARE).read_text(encoding="utf-8") == "fresh"
+            if any(state["done"].get(n) != STEP_VERSIONS[n] for n in names):
+                atomic_write(c.out / COMPARE, "fresh" if fresh else "")
         run_steps(c, STEPS, state, state_file, stamps, stamps_path, fp, args.only, run)
+        if not args.only:
+            # Once more for whatever is still wrong, then everything from nothing (what no step makes again on its own,
+            # because something else is there, a clean setup does), then say which file rather than go round.
+            # Then their contents are compared, and what differs is made again like a damaged file.
+            started_over, attempt, comparing = False, 0, Comparing(c, fresh)
+            while True:
+                attempt += 1
+                record = install_check.load(record_path(c))
+                install_check.keep_unpacked(record, scan_outputs(c))
+                atomic_write(record_path(c), json.dumps(record))
+                bad = still_broken(c, sizes)
+                if attempt > 1 and bad and not started_over:
+                    # A file this setup was never seen to make (only the list says so, or a version of
+                    # the list that is off) never stops it; nor does one no fresh install has any more.
+                    listed, record = release_list(c), install_check.load(record_path(c))
+                    for name in [n for files in bad.values() for n in files]:
+                        if name not in record or (listed and name not in listed):
+                            print(f"WARNING: {name} was not made", flush=True)
+                            record.pop(name, None)
+                    atomic_write(record_path(c), json.dumps(record))
+                    bad = {step: [n for n in files if n in record] for step, files in bad.items() if any(n in record for n in files)}
+                if not bad and (bad := comparing.wrong(lambda names: not started_over and why_not_from_nothing(c, fp, names) is None)):
+                    if comparing.rounds == 3:
+                        from_nothing(c, state, sizes, [n for files in bad.values() for n in files])
+                        started_over = True
+                    else:
+                        forget_broken(c, state, bad)
+                    if comparing.rounds == 2:
+                        forget_folders(c, state, bad)
+                    forget_missing_outputs(c, state)
+                    atomic_write(state_file, json.dumps(state))
+                    run_steps(c, STEPS, state, state_file, stamps, stamps_path, fp, args.only, run)
+                    attempt, damaged = 0, damaged or not fresh
+                    continue
+                if not bad:
+                    left_over = None
+                    break
+                names_left = sorted(n for files in bad.values() for n in files)
+                print(f"== after going over them: {len(names_left)} files are still missing or damaged: {', '.join(names_left[:20])}", flush=True)
+                left_over = f"Error: setup couldn't make {names_left[0]}. {WAY_OUT}"
+                if started_over:
+                    break  # (Everything else is there: the setup is finished first, so the game can start.)
+                made = install_check.load(record_path(c))  # (Not for a file that only the list names: a list that is off.)
+                known = {install_check.plain(n) for n in made} | set(names_left)
+                why_not = why_not_from_nothing(c, fp, names_left) if damaged else ""
+                # (While a model folder is among them the gentle way first: the other files may only be short of that model.)
+                if why_not is None and (attempt == 2 or not any(model_folder(n, known) for n in names_left) and any(n in made for n in names_left)):
+                    from_nothing(c, state, sizes, names_left)
+                    started_over = True
+                elif attempt == 2:
+                    sys.exit(f"Error: setup couldn't make {names_left[0]}. {why_not} {WAY_OUT}".replace(".  ", ". "))
+                else:
+                    forget_broken(c, state, bad)
+                    forget_folders(c, state, bad)
+                forget_missing_outputs(c, state)
+                atomic_write(state_file, json.dumps(state))
+                run_steps(c, STEPS, state, state_file, stamps, stamps_path, fp, args.only, run)
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:
@@ -2329,9 +3016,25 @@ def run_setup(c, args, old):
                 old_launcher.wait_until_closed(old)
             carry_player_files(c)
             remove_shipped_strays(c)
+            # (Only a setup with every step done may have extras removed against the release list.)
+            if all(state["done"].get(n) == STEP_VERSIONS[n] for n in names):
+                atomic_write(c.out / install_check.KEY, build_id(c))
+            else:
+                (c.out / install_check.KEY).unlink(missing_ok=True)
+            if not fresh and not started_over:
+                drop_made_extras(c, before)
+            remove_stale_files(c, state, names)
+            if not is_checkout(c.root):
+                began = time.time()
+                read = install_check.write_sums(c.out, scan_outputs(c), install_check.load(record_path(c)))
+                print(f"== checksums of {read} files: {time.time() - began:.0f}s", flush=True)
             atomic_write(c.out / "assets_version.json", json.dumps({"revision": asset_revision(), "source": fp}))
             if old:
                 old_launcher.wait_until_movable(c.out)
+            if left_over:
+                sys.exit(left_over)
+            (c.out / LOST_SIZES).unlink(missing_ok=True)
+            comparing.finish()
         success = True
         print("Asset preparation complete. Starting RustTD6...", flush=True)
     except Exception as error:
@@ -2355,6 +3058,15 @@ STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 9)  # 9 (reserved w
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 40)  # 40 (reserved with next_step.sh): effects under switched objects, PlayEffectOnClick (map_<key>_fx<id>)
 STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 12)  # 12 (reserved with next_step.sh): map_sounds.json: the sounds of map events, tapped props and click sequences
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 185)  # 185 (reserved with next_step.sh): map_projectiles of ChangeEmitProjectileAction (Lotus Island)
+STEP_VERSIONS["tower_models"] = max(STEP_VERSIONS["tower_models"], 10)  # 10: the Vengeful True Sun God's and dark Adora's models and portraits
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 188)  # 188 (reserved with next_step.sh): the Vengeful True Sun God's effects and Sun God Adora's bonuses; 186 (reserved with next_step.sh): sounds: hero ability lines, Paragon fanfares, boss entrances, behaviours' own (NAMED_SOUNDS), weapon sound types
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 189)  # 189 (reserved with next_step.sh): Snow Storm's sound by chance (SnowstormProjectile)
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 10)  # 10 (reserved with next_step.sh): Adora's Temple, Skull Tweak and Spa Pits drawn with their two-texture shader
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 11)  # 11 (reserved with next_step.sh): motion_paths.json with the props a tap turns
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 36)  # 36 (reserved with next_step.sh): Popped triggers (Ancient Portal's bomb), animations, sounds and objects of events that go through TriggerMapActionsAction
+STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 13)  # 13 (reserved with next_step.sh): map_sounds.json: those events' sounds
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 37)  # 37 (reserved with next_step.sh): what bought machines show and sound (gizmos' on / off / ready / lit)
+STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 14)  # 14 (reserved with next_step.sh): map_sounds.json: the machines' sounds
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 186)  # 186 (reserved with next_step.sh): sounds: hero ability lines, Paragon fanfares, boss entrances, behaviours' own (NAMED_SOUNDS), weapon sound types
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 190)  # 190 (reserved with next_step.sh): target_types, the game's targeting list and order per tier
 STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 15)  # 15 (reserved with next_step.sh): audio/skin_swaps.json, the sounds hero skins replace
@@ -2365,10 +3077,69 @@ STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 196)  # 196 (reserv
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 197)  # 197 (reserved with next_step.sh): the Tack Shooter's shop icon again (its 191 lies below 194)
 STEP_VERSIONS["bloon_models"] = max(STEP_VERSIONS["bloon_models"], 23)  # 23 (reserved with next_step.sh): boss_export 8, clip players in the boss rigs together with 7
 STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 38)  # 38 (reserved with next_step.sh): sounds of Ship Capture's ships and planks and Glacial Trail's freeze
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 39)  # 39 (reserved with next_step.sh): the rotating areas' start and stop clips
+STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 16)  # 16 (reserved with next_step.sh): map_sounds.json: the rotating areas' loop and stop
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 199)  # 199 (reserved with next_step.sh): 196 (Mod Editor mods) joined with 197
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 44)  # 44 (reserved with next_step.sh): 43 (every effect, for mods) joined with 42
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 200)  # 200 (reserved with next_step.sh): discount zones of the Sun Temple's Support sacrifices, its two bonus cash buffs apart
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 40)  # 40 (reserved with next_step.sh): 36 and 37 again, for data built at 38 without them
+STEP_VERSIONS["audio"] = max(STEP_VERSIONS["audio"], 17)  # 17 (reserved with next_step.sh): 13 and 14 again, for data built at 15 without them
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 198)  # 198 (reserved with next_step.sh): leakDamageSet of a bloon (the Diamondback's diamonds)
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 201)  # 201 (reserved with next_step.sh): 199 (mods) joined with 198
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 45)  # 45 (reserved with next_step.sh): noise quality, size and rotation amounts
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 46)  # 46 (reserved with next_step.sh): the outlines of effects' solid parts (part_outline)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 50)  # 50 (reserved with next_step.sh): 45 and 46 above the stack's 47; sliced sprites (the Sun Gods' light columns), BeamLight, GoldenPlane555's smoke
+STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 18)  # 18 (reserved with next_step.sh): sprite channels in screen clips (the boss's shield bar)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 202)  # 202 (reserved with next_step.sh): range_through (TowerModel.ignoreBlockers), cpoep_life (displayLifetime)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 41)  # 41 (reserved with next_step.sh): map.json areas' doesNotHighlight
+STEP_VERSIONS["profile_menu"] = max(STEP_VERSIONS["profile_menu"], 3)  # 3 (reserved with next_step.sh): the Trophy Store's sub-filters (TrophyStoreSubFilter.json, trophyStoreFilterData)
+STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 19)  # 19 (reserved with next_step.sh): each of several same-named shots its own prefab and folder (shot_names.py: the Ace's and Dartling's Dart, Quincy's Arrow, the Ninja's Shuriken)
+STEP_VERSIONS["bloon_models"] = max(STEP_VERSIONS["bloon_models"], 27)  # 27 (reserved with next_step.sh; 20 to 24 lay below the real 26 and changed nothing): Road Spikes' own spikes, not the Spike Factory's of the same name (catalog_bin.py)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 16)  # 16 (reserved with next_step.sh): shot_names.py's names in sorting.json
+STEP_VERSIONS["projectile_effects"] = max(STEP_VERSIONS["projectile_effects"], 6)  # 6 (reserved with next_step.sh): shot_names.py's names in proj_index.json
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 203)  # 203 (reserved with next_step.sh): 200 (the Sun Temple's discounts and cash buffs) joined with 201
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 205)  # 205 (reserved with next_step.sh): over_track of CheckIsOverTrackModel (Corvus's Ember)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 206)  # 206 (reserved with next_step.sh): 203 joined with 205
+STEP_VERSIONS["tower_models"] = max(STEP_VERSIONS["tower_models"], 11)  # 11 (reserved with next_step.sh): four shots by the catalog's id, not the hand-made table (Glue Gunner, Dartling and Desperado, Wizard, Bomb Shooter)
+STEP_VERSIONS["tower_models"] = max(STEP_VERSIONS["tower_models"], 12)  # 12 (reserved with next_step.sh): see-through URP Unlit parts (the Goliath Doomship's spotlights), 5 lay below 11
+STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 20)  # 20 (reserved with next_step.sh): the same
+STEP_VERSIONS["frontend"] = max(STEP_VERSIONS["frontend"], 25)  # 25 (reserved with next_step.sh): the skins of the four shots by the catalog's id (tower_models 11)
+STEP_VERSIONS["finish"] = max(STEP_VERSIONS["finish"], 26)  # 26 (reserved with next_step.sh): the outline marks of models an update wrote again
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 207)  # 207 (reserved with next_step.sh): a temple's own radius and footprint
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 209)  # 209 (reserved with next_step.sh): 207 for a Paragon too, and only where it differs from the 0-0-0
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 210)  # 210 (reserved with next_step.sh): how a click picks a tower (pick_bonus, pick_air, no_pick, select_parent)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 216)  # 216 (reserved with next_step.sh): the Pet Rabbits' walk curve and merge effect, the Wererabbit's idle time (wanderCurve, merge_fx, wereIdle)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 212)  # 212 (reserved with next_step.sh): barrage.fx, barrage.sounds (MOAB Barrage)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 214)  # 214 (reserved with next_step.sh): air.display_b, boost_display_b (Rosalia with her Grenade)
+STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 21)  # 21 (reserved with next_step.sh): the same
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 47)  # 47 (reserved with next_step.sh): the same
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 215)  # 215 (given by the manager): the Mortar 0-5-0's PopAndAweSupport, weapons' damage_per_use
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 217)  # 217 (reserved with next_step.sh): buff icons from the models' own BuffIndicatorModel, model_icons, own_icon, icon_has
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 218)  # 218 (given by the manager): upgrade_anim, the animation state of a level-up (PlayAnimationIndexModel)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 215)  # 215 (reserved with next_step.sh): a disk name each for effects whose names differ only in capitals (case_names.py: the Beast Handler's StompFx)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 19)  # 19 (reserved with next_step.sh): the two StompFx effects, a folder each
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 211)  # 211 (reserved with next_step.sh): 202 (range_through, cpoep_life) joined with 210
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 42)  # 42 (reserved with next_step.sh): the obstacles' own places (at), the switches' texts (text_key)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 43)  # 43 (reserved with next_step.sh): a sold obstacle hides its holiday decorations too (P-MAPPARTS, nine maps); where the machines' panels open; obstacles whose price rises (cost_increase) or that a tower blocks (deny_stacked); Ship Capture's ships (ship_capture anims)
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 13)  # 13 (reserved with next_step.sh): the second layer of five maps' Animators (P-MAPLAYERS: Polyphemus, Tinkerton, Hedge, Encrypted, Dark Dungeons)
+STEP_VERSIONS["frontend"] = max(STEP_VERSIONS["frontend"], 212)  # 212 (reserved): the co-op emotes (emotes.json, hero_emotes.json, coop_marks.json, the emote prefabs)
+STEP_VERSIONS["frontend"] = max(STEP_VERSIONS["frontend"], 213)  # 213 (reserved): the Old Timey blimps in their own grey, scratched colours; the Possum pet's two bodies switched by its clips; Adora's Sunbeam with its beam's own shader
+STEP_VERSIONS["hero_skins"] = 213  # 213 (given by the manager): a new step, every hero skin's looks, and audio/skin_swaps.json (from the audio step) by the skins' ids. game_data itself is the same.
+STEP_VERSIONS["hero_skins"] = max(STEP_VERSIONS["hero_skins"], 214)  # 214 (reserved): what the skins' abilities put on bloons, every skin shot's own effects, and drop_old_skin_looks
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 18)  # 18 (reserved with next_step.sh): the markers of the towers an ability or a link can take (BloodSacrificeTowerMarker, SelectedTowerMarker, TechBotSelectedTowerMarker)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 10)  # 10 (reserved with next_step.sh): states.json of the Desperado's 36 crosspath models and of the dark temple's two
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 14)  # 14 (reserved with next_step.sh): Animators that sit above their model move it (Resort's umbrellas, Cargo's bunting)
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 48)  # 48 (reserved with next_step.sh): the effects tapped props play (geysers, dust, bubbles): their field is a GameObject, all were left out
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 49)  # 49 (reserved with next_step.sh): map effects' own scale beside their parents', for systems with Local scaling (Ancient Portal's glow)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 44)  # 44 (reserved with next_step.sh): every map's model again: its standing pictures (string lights, glows), what an Animator switches on (speech bubbles, gift boxes, signal lights) and its texts, the outlines of its monkeys and vehicles (hull.bin) and its eyelids (blinks.json)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 219)  # 219 (reserved with next_step.sh): 202 / 211 of the menus branch (range_through, cpoep_life) joined with 218
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 221)  # 221 (reserved with next_step.sh): weapons' air_anim (AnimateAirUnitOnFire)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 222)  # 222 (reserved with next_step.sh): weapons' air_trigger (SetTriggerOnAirUnitFire: an Apache's guns)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 11)  # 11 (reserved with next_step.sh): turns.json holds the parts an event trigger moves (an Apache's guns)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 20)  # 20 (reserved with next_step.sh): 18 of the menus branch joined with 19
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 15)  # 15: 12 (scripts, slots) joined with 13 and 14 of the menus branch
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 21)  # 21 (reserved with next_step.sh): sprite_depths.json, how far each sprite of a display stands behind its others
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 220)  # 220 (reserved): how long a line effect shows (secs, effectDuration: the Skywarden's zap)
 
 if __name__ == "__main__":
     main()

@@ -106,7 +106,7 @@ def survey(imp, path):
     if manifest is not None:
         lost = imp.last_lost
         r.update(result="partly" if lost else "fully", edits=len(manifest["content"]), lost=lost,
-                 only_looks=bool(lost) and all(om.LOOKS.search(k.split(".")[1]) or k in om.LOOKS_ONLY for k in lost), note=om.lost_note(lost))
+                 only_looks=bool(lost) and all(om.LOOKS.search(k.split(".")[1]) for k in lost), note=om.lost_note(lost))
     else:
         r.update(result="refused", why=why)
         if r["ops"] < 1500:  # (rule by rule it is slow: 20 minutes for 5,600 operations)

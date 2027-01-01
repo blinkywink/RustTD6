@@ -9,10 +9,13 @@
 //! - MenuManager.Back (@0x18180ad40), the foreground's Back button: return2Sound (UIReturn02),
 //!   volume 0.5. Escape (ProcessEscape @0x18180d860) closes the menu without it.
 //! - Popup.OKClickedAsync / CancelClickedAsync -> Popup.PlayClickSound (@0x180f14dc0): the
-//!   popup's clickSound (CommonPopup: UIClick01), volume 1, one at a time.
+//!   popup's clickSound (CommonPopup, FirstTimePanel: UIClick01), volume 1, one at a time.
 //! - InGame.PlayFastForwardClicked (@0x180dd34d0): clickSound (UIClick02), volume 1, unless a
 //!   popup or menu shows or the play button is disabled.
 //! - RightMenu.TogglePowersMenu / ToggleAbilityMenu: clickSound (UIClick01), volume 1.
+//! - The menus' own ones (MapSelectTransition, MonkeySelectMenu, HeroUpgradeDetails, KnowledgeSkillTree, PowersSelectScreen,
+//!   PowersMenu, PlayerStatsScreen, TrophyStoreScreen, BossEventScreen, UpgradeScreen, SummaryScreen): every method that calls
+//!   PlaySoundFromUnity (xrefs of @0x181882e60), named where ours plays it; the co-op lobby's and players panel's buttons play none.
 //! - TowerSelectionMenu.SelectTower (@0x180ed4bc0): returnSound (UIReturn01), volume 1.
 //! - TSMButton.OnButtonPressed (@0x180edbd80): one of the button's sounds at random (targeting
 //!   UIReturn01, Close UIReturn02, Info / camo / bank deposit UIClick01, collect UIGetGold...),
@@ -35,12 +38,13 @@ pub enum Click {
 }
 
 /// The game's clips for setups without ui_sounds.json (the values it exports).
-const FALLBACK: [(&str, &str); 12] = [
+const FALLBACK: [(&str, &str); 14] = [
     ("MenuManager.buttonClick2Sound", "UIClick02"), ("MenuManager.return2Sound", "UIReturn02"),
     ("Popup.clickSound", "UIClick01"), ("InGame.clickSound", "UIClick02"), ("RightMenu.clickSound", "UIClick01"),
     ("TowerSelectionMenu.returnSound", "UIReturn01"), ("MenuManager.buttonClickSound", "UIClick01"),
     ("CoopPlayerSliderPanel.cashReceivedSound", "UIGetGold"), ("CoopPlayerSliderPanel.alertSound", "UIAlert"), ("VictoryScreen.victorySound", "UIVictory"), ("DefeatScreen.defeatSound", "UIDefeat"),
     ("UiCoopManager.disconnectedSound", "UIDisconnected"),
+    ("CoopLobbyScreen.playerJoinedSound", "UIConnected"), ("CoopLobbyScreen.playerLeftSound", "UIDisconnected"),
 ];
 /// TSMThemeDefault's buttons, the same way.
 const TSM_FALLBACK: [(&str, &str); 5] = [("TargetTypeForwards", "UIReturn01"), ("TargetTypeBackwards", "UIReturn01"),
@@ -98,6 +102,11 @@ pub fn play(field: &str, volume: f32, why: &str) {
     }
 }
 
+/// Plays a clip by its name at full volume (a prefab's own sound: PlayInteractableAudio).
+pub fn play_clip(name: &str, why: &str) {
+    queue(name, 1.0, 0.0, why);
+}
+
 fn queue(clip: &str, volume: f32, delay: f32, why: &str) {
     if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
         eprintln!("ui sound: {clip} volume {volume} delay {delay} ({why})");
@@ -138,7 +147,7 @@ pub fn annotate(root: &mut crate::uitree::Node) {
             Some(Click::Popup) => n.click = None,
             _ => {}
         }
-        if popup && n.button && matches!(n.name.as_str(), "ConfirmButton" | "CancelButton") {
+        if popup && n.button && matches!(n.name.as_str(), "ConfirmButton" | "CancelButton" | "OKButton") {
             n.click = clip("Popup.clickSound").map(|c| Click::Play(vec![c], 1.0, 0.0));
         }
         for c in &mut n.children {
@@ -152,6 +161,24 @@ pub fn annotate(root: &mut crate::uitree::Node) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Every clip field the code plays is one the game's screens have (a mistyped one would be silent).
+    #[test]
+    fn every_field_played_is_the_games() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Ok(text) = std::fs::read_to_string(base.join("../local_extracted/ui/runtime/ui_sounds.json")) else { return };
+        let game = parse(&serde_json::from_str(&text).unwrap());
+        let mut seen = 0;
+        for f in std::fs::read_dir(base.join("src")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+            for part in std::fs::read_to_string(f.path()).unwrap().split(concat!("ui_sound::", "play(\"")).skip(1) {
+                let field = part.split('"').next().unwrap();
+                assert!(game.fields.contains_key(field), "{field} in {:?}", f.path());
+                seen += 1;
+            }
+        }
+        assert!(seen > 40, "{seen}");
+        for clip in ["openSound", "clickSound", "selectSound"] { assert!(game.fields.contains_key(&format!("TrophyStoreScreen.{clip}"))); }
+    }
 
     #[test]
     fn exported_fields_and_tsm_buttons_parse_with_the_games_fallbacks() {

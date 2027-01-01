@@ -76,6 +76,33 @@ pub struct Spec {
     pub perf_spawn_count: usize,
     #[serde(default = "d60")]
     pub perf_spawn_frame: u32,
+    /// What a player does while it measures, for the frames that takes (`Event`), in order of time.
+    #[serde(default)]
+    pub events: Vec<Event>,
+}
+
+/// `s` seconds into the measuring, `act`: hold / place `tower` (at x, y), select / upgrade (path) the `n`th tower placed by an event,
+/// round (starts the next), spawn (`n` of `tower`), pause, close, end.
+#[derive(Deserialize, Default, Clone, Debug)]
+pub struct Event {
+    pub s: f64,
+    pub act: String,
+    #[serde(default)]
+    pub tower: String,
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub n: usize,
+    #[serde(default)]
+    pub path: usize,
+}
+/// What an event leaves to the main loop: the tower in hand, the one selected, the pause menu opened or shut.
+pub enum Ui {
+    Hold(Option<usize>),
+    Select(Option<u64>),
+    Pause(bool),
 }
 fn tutorial() -> String { "Tutorial".into() }
 fn medium() -> String { "Medium".into() }
@@ -231,6 +258,8 @@ pub struct Run {
     last: Option<std::time::Instant>,
     frames: u32,
     spawned: bool,
+    next_event: usize,
+    placed: Vec<u64>,
     empty: u32,
     ms: Vec<f32>,
     cpu: Vec<f64>,
@@ -251,6 +280,8 @@ impl Run {
             last: None,
             frames: 0,
             spawned: false,
+            next_event: 0,
+            placed: Vec::new(),
             empty: 0,
             ms: Vec::new(),
             cpu: Vec::new(),
@@ -261,6 +292,43 @@ impl Run {
             sample: None,
             cores: std::thread::available_parallelism().map(|n| n.get() as f64).unwrap_or(1.0),
         }
+    }
+
+    /// Whether a menu may open without ending the run.
+    pub fn scripted(&self) -> bool { !self.spec.events.is_empty() }
+
+    /// The next event that is due, done as far as the game itself goes; the rest is the caller's.
+    pub fn event(&mut self, game: &mut crate::game::Game) -> Option<Ui> {
+        self.file.as_ref()?;
+        let e = self.spec.events.get(self.next_event).filter(|e| self.t0.elapsed().as_secs_f64() >= e.s)?.clone();
+        self.next_event += 1;
+        crate::frame_parts::event(&format!("{} {} {}", e.act, e.tower, e.n));
+        let def = game.tower_defs.iter().position(|(id, _)| *id == e.tower);
+        let at = |game: &crate::game::Game, run: &Run| run.placed.get(e.n).and_then(|id| game.towers.iter().position(|t| t.id == *id));
+        match e.act.as_str() {
+            "hold" => return Some(Ui::Hold(def)),
+            "place" => {
+                let t0 = std::time::Instant::now();
+                let ok = def.is_some_and(|d| game.place_at(d, [e.x, -e.y], false));
+                eprintln!("event took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+                if ok { self.placed.extend(game.towers.iter().rev().find(|t| t.sub.is_none()).map(|t| t.id)); }
+                else { eprintln!("bench: {e:?} not placed"); }
+                return Some(Ui::Hold(None));
+            }
+            "select" => return Some(Ui::Select(self.placed.get(e.n).copied())),
+            "upgrade" => {
+                let t0 = std::time::Instant::now();
+                if !at(game, self).is_some_and(|t| game.upgrade(t, e.path)) { eprintln!("bench: {e:?} not bought"); }
+                eprintln!("event took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+            }
+            "round" => if !game.round_active { game.start_round() },
+            "spawn" => if !game.debug_spawn(&e.tower, e.n.max(1), 0.0) { eprintln!("bench: {e:?} not sent"); },
+            "pause" => return Some(Ui::Pause(true)),
+            "close" => return Some(Ui::Pause(false)),
+            "end" => self.spec.perf_frames = 1,
+            _ => eprintln!("bench: {e:?} unknown"),
+        }
+        None
     }
 
     fn start(&mut self, game: &crate::game::Game, now: std::time::Instant) -> bool {

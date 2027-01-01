@@ -41,6 +41,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
       btd6: ${{ steps.version.outputs.btd6 }}
+      notes: ${{ steps.version.outputs.notes }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -58,6 +59,8 @@ jobs:
             || { echo "PYTHON_EMBED ($PYTHON_EMBED) differs from the launcher's PYTHON_VERSION"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "btd6=$(tr -d '[:space:]' < BTD6_VERSION)" >> "$GITHUB_OUTPUT"
+          notes="$(python3 website/release_notes.py "$version")" || echo "::warning::no release notes for $version"
+          { echo "notes<<END_OF_NOTES"; printf '%s\n' "$notes"; echo "END_OF_NOTES"; } >> "$GITHUB_OUTPUT"
           # Only GitHub's "no such release" (404) means the version is new. Any other failure (an
           # API outage, a rate limit) used to count as "not released" too, which rebuilt and
           # re-uploaded a version players already have; now it is retried, then stops the run.
@@ -445,21 +448,13 @@ jobs:
           COMMIT: ${{ github.sha }}
 
       - name: Publish release
+        env:
+          NOTES: ${{ needs.version.outputs.notes }}
         run: |
           version="${{ needs.version.outputs.version }}"
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
-          notes="$(cat <<EOF
-          ### Downloads
-          - **Windows:** [RustTD6Setup.exe]($base/RustTD6Setup.exe) — run it; it finds BTD6, installs itself and sets everything up.
-          - **macOS (Apple Silicon):** [RustTD6-macOS.dmg]($base/RustTD6-macOS.dmg) — open it and drag RustTD6 into Applications.
-          - **Linux:** [RustTD6-linux.tar.gz]($base/RustTD6-linux.tar.gz) — unpack it and run \`RustTD6\`.
-
-          *(The \`rrbtd6-*\` files and \`version.json\` in Assets are for the built-in auto-updater; you don't need to download them manually.)*
-
-          RustTD6 version $version (${{ github.sha }}). Game data is not included; it is extracted from your own BTD6 install.
-          EOF
-          )"
-          notes="$(printf '%s\n' "$notes" | sed 's/^          //')"
+          # Only this version's notes from website/news.json (website/release_notes.py): how to install is on
+          # rusttd6.com. A release never fails over missing notes; tools/publish.sh asks for them earlier.
+          notes="${NOTES:-RustTD6 $version}"
           # A re-run (GitHub had no macOS runner the first time, so only that job ran again) adds its
           # files and the new version.json to the release the first attempt made.
           if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

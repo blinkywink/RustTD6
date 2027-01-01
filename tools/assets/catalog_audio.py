@@ -13,6 +13,7 @@ import json
 import re
 import struct
 import sys
+from pathlib import Path
 
 d = open(sys.argv[1], "rb").read()
 exts = "|".join(re.escape(e) for e in (sys.argv[3:] or ["wav", "ogg", "mp3"]))
@@ -34,6 +35,14 @@ def name_at(loc):
     return nm.decode() if name_re.fullmatch(nm) else None
 
 
+# The exact catalog reader first; the scan is for a catalog of another format.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from catalog_bin import named  # noqa: E402
+out = named(sys.argv[1], sys.argv[3:] or ["wav", "ogg", "mp3"])
+if out is not None:
+    json.dump(out, open(sys.argv[2], "w"), indent=0)
+    print(len(out), "guid ->", exts)
+    sys.exit()
 out = {}
 for m in re.finditer(rb"\x20\x00\x00\x00([0-9a-f]{32})", d):
     p = m.start()

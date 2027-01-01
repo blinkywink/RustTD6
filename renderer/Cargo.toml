@@ -33,7 +33,9 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 
 # `deterministic`: the Wasm 3.0 deterministic profile (every NaN a float op makes is canonical, so
 # x86 and ARM players compute the same bits). Co-op lockstep needs it.
-wasmi = { version = "2.0", features = ["deterministic"] }
+# `portable-dispatch`: a plain loop over the instructions. The default calls from one to the next and leaves it to the optimizer to
+# make jumps of those: where it doesn't, an endless loop in a mod needs over 128 MB of stack before its fuel is out, a crash.
+wasmi = { version = "2.0", features = ["deterministic", "portable-dispatch"] }
 # wasmi's own parser version: the load-time check of a mod's module (`mod_wasm::check`).
 wasmparser = { version = "0.228", default-features = false, features = ["std"] }
 rhai = { version = "1.23", features = ["sync", "serde", "no_time"] }

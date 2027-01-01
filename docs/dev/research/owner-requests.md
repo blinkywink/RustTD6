@@ -120,7 +120,14 @@ the game code / recordings), or it hides problems later.
   (Tower +0xc8, Tower.SetTargetType) is "Submerged" (no TargetType in the data is: Submerge sets
   "Submerge"), else a MonkeySub or hero tower within the Navarch's TowerModel.range gets the inactive
   BuffIconMonkeySubParagon query after the tower's own (Game::buff_icons_shown; test
-  sub_paragon_inactive_icon). Not checked on screen. The UpdateBuffs list is complete.
+  sub_paragon_inactive_icon). Not checked on screen. (Not complete, as this said until 2026-12-30: see the next lines.)
+  2026-12-30 (58.2 addresses, found by gap-hunt): a model's icon is its own child BuffIndicatorModel (SupportModel's get @0x1815b1240,
+  TowerBehaviorBuffModel's @0x1815b3d30), whatever showBuffIcon says; the exporter asked for showBuffIcon, which twelve classes lack, so
+  their icons were missing. game_data step 217 reads the child (buff_icon_of), and `model_icons` holds those of the buffs that are no
+  support; game/buff_icons.rs has the query for each with the address of the mutator that carries it. onlyShowBuffIfMutated
+  (WasModelMutated @0x181271560) is `icon_needs`: Monkey City and Obyn's income only on towers with income, Submerge's on towers with
+  an ability. Never shown: BuffIconSniperLeakxx5 (LeakDangerAttackSpeed has no GetBuffs and no mutator), BuffIconSheriffGiddyUp
+  (Legends). Test every_buff_icon_shows (game/buff_icons_tests.rs) names all 101 of GameModel.buffIndicatorModels with a case each.
   PLAN (2026-11-12, read): the icons are Tower.activeBuffs (BuffQuery: buffIndicator, timedMutator, tower,
   canEventuallyBuff, canCurrentlyBuff, availableBuffCount, unavailableBuffCount), rebuilt by Tower.UpdateBuffs
   (@0x180c186b0): one per mutator on the tower whose BehaviorMutator has a buffIndicator (+0x40; with
@@ -132,6 +139,11 @@ the game code / recordings), or it hides problems later.
   (@0x180a41020) shows "x" + count unless dontShowX, the inactive image when not canCurrentlyBuff. The clone's
   Game::buff_icons only sums supports (so one Village's x2): port activeBuffs from the mutators the clone
   applies (overclock, brews, village...), with BuffIndicatorModel exported per mutator.
+  COMPARED with 40 real pictures (2026-12-30, tools/mod/scenarios/buff_icons; our list with RRBTD6_REC_ICONS): 35 usable, all the same
+  icons, numbers and order now. Fixed by them: a beast's icon has its power beside it without an "x" (ContributionMutator.StackCount), also on
+  a handler whose beast isn't out; a 0-0-4 Desperado's shotgun counts the towers in its own range. Not seen in a picture yet: Overcharge,
+  Blood Sacrifice (scenes corrected, not recorded again), Creepy Idol, Genie Bottle, Paragon Power Totem (SelectSpec can't select them), Vigilante,
+  Naval Tactics, Heat It Up, Paragon of Power (the recorded Knowledge lacks it). Sizes and places on screen weren't compared.
 - Monkey Village 3xx / 4xx / 5xx buffs (and MIB) show a stack count (2x) with only one village;
   these buffs don't stack in the game.
   FIXED (2026-11-12): Game::buff_icons groups as BuffIndicatorUi.GroupStackableBuffs: one icon per FullName

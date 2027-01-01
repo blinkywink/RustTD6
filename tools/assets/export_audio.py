@@ -110,10 +110,15 @@ def export(bundle, table, names=None):
 def map_played(logic):
     """What a map's tapped props, tap sequences and events play (map.json "logic"): {id: its clips}."""
     out = {}
-    for x in logic.get("props", []) + [a for e in logic.get("events", []) for a in e["actions"] if a["kind"] == "Sound"]:
+    for x in logic.get("props", []) + [a for e in logic.get("events", []) for a in e["actions"] if a["kind"] == "Sound"] + \
+             [a for g in logic.get("gizmos", []) for k in ("on", "off", "ready", "lit") for a in g.get(k, []) if a["kind"] == "Sound"]:
         for field, at in (("track", ""), ("any", "/any")):
             if x.get(field):
                 out[f"{x['id']}{at}"] = x[field]
+    for a in (a for e in logic.get("events", []) for a in e["actions"] if a["kind"] == "RotateArea"):
+        for field, at in (("loop_sound", "loop"), ("stop_sound", "stop")):
+            if a.get(field):
+                out[f"{a['id']}/{at}"] = a[field]
     for c in logic.get("clicks", []):
         for i, clips in enumerate(c.get("step_sounds") or []):
             if clips:

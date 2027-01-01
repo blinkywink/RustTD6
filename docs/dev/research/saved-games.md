@@ -112,6 +112,19 @@ skulls its health has passed. `RRBTD6_NO_BOSSSAVE`, `RRBTD6_NO_SAVECLOCK`. Real-
 - **OPEN:** the saveId'd projectiles that move (Magus' zombies, Kinetic Charge, Corvus' shots, magic barriers...) are still lost;
   whether the loaded model has the tower's buffs (ours: not) has no recording.
 
+## Found by random play (2026-12-29, game/random_play.rs)
+
+Load bugs, ours, all fixed; `saves_of_the_seeds_that_failed` replays them:
+- A hero's drones made as it was placed again stood before it: a stale index (crash).
+- Sub-towers of sub-towers (a Paragon sentry's sentries) were read before their parent.
+- P-SAVEORPHAN (VERIFIED-DECOMP 58.2 LoadMapSaveData @0x1807b46a0): a saved sub-tower whose parent is gone is made
+  all the same, from its own model. We dropped them.
+- A Sun Temple's sacrifice groups' sub-towers weren't found; a group earned before a crosspath upgrade lost its step.
+- P-SAVETEMPID: temporary ids during the load collided with saved ones (placing Corvus took a Village along).
+- A sold removeable a new match doesn't offer yet refused the whole save.
+
+The format is unchanged: older saves load the same way. Co-op doesn't use this loader.
+
 ## Open
 - Bloons: effects (status mutators: slow, freeze, DoT, stun...), children / layer state,
   emissionIndex and the Spawner's progress when the next round was already sent (that round's
@@ -181,11 +194,7 @@ With `# save_start_round` the round starts as the load opens, as SimRecorder did
 - Results: save_hero_mid matches; save_hero_between differs only by 7 projectile-position frames
   (~0.01). save_basic_exitonly matches. Others diverge later (basic rt 852, farm rt 1427) or
   before the save (abilities rt 282: not save/load).
-- Not restored yet: sub-towers (TowerSaveDataModel.parentTowerId; LoadMapSaveData recreates
-  them): Engineer sentries (save_engineer_*: 44 vs 37 throws from rt 1333) and the Beast Handler's
-  beast (save_beast_*: 25 vs 6 throws); the patrol tower's current hover spot (save_patrol_*: first
-  projectile from the tower's base spot at rt 822). Bloon/projectile save data not checked (the
-  scenarios save between rounds).
+- Sub-towers, patrol spots and shots were added later (P-SAVESUBS, P-SAVESUBANY, P-SAVEHOVER, P-SAVEPROJ: `../history/sim-fixes-done.md`).
 - The first save_* recordings' `# save_loaded` was written before the load (round 2, cash 650);
   SimRecorder 63a13852b waits for the save's health and adds `# save_clock`.
 - Modded saves (save_mod_*, _nopkg too: "# save_mods save 1 ... keep 0", "the game never loaded", no

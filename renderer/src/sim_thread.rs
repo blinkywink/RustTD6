@@ -29,6 +29,8 @@ pub struct StepJob {
     pub root: PathBuf,
     /// A single-player match the game keeps a map save of (saved_games.rs).
     pub save: Option<std::sync::Arc<crate::saved_games::Meta>>,
+    /// The match counts for the profile's statistics (lifetime::Rules::recorded).
+    pub recorded: bool,
 }
 
 /// What it leaves: the accumulator after it, and (total step seconds, steps, worst step).
@@ -56,7 +58,7 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
         if let Some(meta) = &job.save {
             crate::saved_games::after_step(&job.root, meta, game, completed_before, over_before);
         }
-        round_completed(&job.root, game, completed_before);
+        round_completed(&job.root, game, completed_before, job.recorded);
         let dt_step = t_step.elapsed().as_secs_f64();
         stats.0 += dt_step;
         stats.1 += 1;
@@ -72,7 +74,7 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
 
 /// After a step that ended a round: InGame.RoundEnd -> DrainXpAndCheckLevelUp (the round's Monkey
 /// XP into the profile) and the local profile's highest round / experience.
-fn round_completed(root: &Path, game: &mut Game, completed_before: usize) {
+fn round_completed(root: &Path, game: &mut Game, completed_before: usize, recorded: bool) {
     if game.round == completed_before || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
         return;
     }
@@ -90,10 +92,11 @@ fn round_completed(root: &Path, game: &mut Game, completed_before: usize) {
         }
         let profile_root = root.to_path_buf();
         let completed_round = game.round;
+        let (chimps, deflation) = (recorded && game.chimps(), recorded && game.mode_name == "Deflation");
         std::thread::spawn(move || {
             let ranks = crate::local_profile::ranks(&profile_root);
             if crate::local_profile::update(&profile_root, |p| {
-                p.highest_round = p.highest_round.max(completed_round);
+                crate::lifetime::completed_round(p, chimps, deflation, completed_round);
                 crate::local_profile::gain_xp(p, ranks, xp);
             })
             .is_ok()

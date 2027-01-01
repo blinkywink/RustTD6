@@ -87,7 +87,9 @@ def chain(t, root):
 def anim(tt, kind):
     keys = [[k["time"], k["value"], k["inSlope"], k["outSlope"]] for k in tt["curve"]["m_Curve"]]
     a = {"keys": keys, "duration": float(tt.get("duration", 1.0)), "speed": float(tt.get("speedMultiplier", 1.0)),
-         "loop": bool(tt.get("loop", 0)), "playing": bool(tt.get("isPlaying", 1))}
+         "loop": bool(tt.get("loop", 0)), "playing": bool(tt.get("isPlaying", 1)),
+         # (Its clock goes on when the display is used again: OnEnable @0x180521770.)
+         "kept": not tt.get("resetOnEnable", 0)}
     if kind == "rot":
         ax = int(tt.get("axis", 1))
         a.update(turns=float(tt.get("rotationsPerDuration", 1.0)), offset=float(tt.get("angleOffset", 0.0)),
@@ -106,7 +108,7 @@ def simple(tt):
     n = sum(x * x for x in a) ** 0.5
     return {"keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "duration": 1.0 / abs(tt["speed"]), "speed": 1.0, "loop": True, "playing": True,
             "turns": 1.0 if tt["speed"] > 0 else -1.0, "offset": lo, "axis": [x / n for x in a], "local": bool(tt["useLocalCoordinates"]),
-            "random_angle": lo != hi}
+            "random_angle": lo != hi, "kept": True}  # (It has no OnEnable at all.)
 
 
 def main():
@@ -121,12 +123,10 @@ def main():
     paths = json.loads((OUT / "all_container_paths.json").read_text(encoding="utf-8"))
     by_bundle = defaultdict(list)
     # (The prefab a model was exported from, by its display plan: several prefabs share a name, BomberAce has two.)
-    planned = {}
-    for plan in sorted((OUT / "display_plans").glob("*.json")):
-        for x in json.loads(plan.read_text(encoding="utf-8"))["projectiles"].values():
-            planned.setdefault(x["name"], x["prefab"])
+    import shot_names
+    planned = {x["name"]: x["prefab"] for x in shot_names.load(OUT).values()}
     for f in folders:
-        cand = sorted(p for p in paths if p.endswith("/" + f.name + ".prefab"))
+        cand = sorted(p for p in paths if p.endswith("/" + f.name + ".prefab") or p == planned.get(f.name))
         cand.sort(key=lambda p: p != planned.get(f.name))
         if cand:
             by_bundle[paths[cand[0]]].append((f, cand[0]))

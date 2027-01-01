@@ -8,6 +8,7 @@ Reads game.json's bloon overlay classes and effect overlay types; writes
 local_extracted/display_plans/Overlays.json. Proprietary art: local use only.
 """
 import json
+import sys
 from pathlib import Path
 
 L = Path("local_extracted")
@@ -47,9 +48,12 @@ def main():
         stem = n.rsplit("/", 1)[-1].removesuffix(".prefab")
         if stem in names:
             by_name.setdefault(stem, guid)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from catalog_bin import AssetPaths
+    exact = AssetPaths(L)
     plan = {}
     for stem, guid in sorted(by_name.items()):
-        cand = sorted(p for p in paths if p.endswith(f"/{stem}.prefab"))
+        cand = sorted(exact.only(guid, [p for p in paths if p.endswith(f"/{stem}.prefab")]))
         if cand:
             plan[guid] = {"name": stem, "prefab": cand[0], "mapping": "bloon-overlay"}
     # An empty plan (a game.json from before the overlay classes, incomplete catalogs) would be kept

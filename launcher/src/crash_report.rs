@@ -37,7 +37,7 @@ pub fn install_hook() {
 /// Writes a report for `error` into `install`'s logs folder.
 pub fn save(install: &Path, error: &str) -> std::io::Result<PathBuf> {
     let log = tail(&install.join("setup.log"), LOG_LINES);
-    let text = report(&Report {
+    let mut text = report(&Report {
         version: crate::APP_VERSION.trim(),
         os: &os_line(),
         thread: std::thread::current().name().unwrap_or("unnamed"),
@@ -45,8 +45,16 @@ pub fn save(install: &Path, error: &str) -> std::io::Result<PathBuf> {
         backtrace: &std::backtrace::Backtrace::force_capture().to_string(),
         log: log.as_deref(),
     });
+    text.push_str(&differs(install));
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     write(&crate::crash_notice::dir(install), seconds, &crate::redact::redact(&text))
+}
+
+/// What setup found that isn't as in the release (tools/extract_all.py DIFFERS): this computer's way, or a fault of ours.
+pub const DIFFERS: &str = ".extract_differs";
+
+pub fn differs(install: &Path) -> String {
+    std::fs::read_to_string(install.join("local_extracted").join(DIFFERS)).map_or_else(|_| String::new(), |t| format!("\ngame files:\n{}\n", t.trim()))
 }
 
 pub struct Report<'a> {
@@ -171,6 +179,10 @@ mod tests {
         let (version, os, _) = crate::crash_notice::summary(&text);
         assert_eq!(version, crate::APP_VERSION.trim());
         assert!(!os.is_empty());
+        std::fs::create_dir_all(install.join("local_extracted")).unwrap();
+        std::fs::write(install.join("local_extracted").join(DIFFERS), "1 of 9 files differ from the release's: 1 ui/*.png\nui/a.png\n").unwrap();
+        assert_eq!(differs(&install), "\ngame files:\n1 of 9 files differ from the release's: 1 ui/*.png\nui/a.png\n");
+        assert!(include_str!("../../tools/extract_all.py").contains(&format!("\nDIFFERS = \"{DIFFERS}\"")));
         assert_eq!(crate::crash_notice::unseen(&install).as_deref(), Some(path.as_path()));
         std::fs::remove_dir_all(&install).unwrap();
     }

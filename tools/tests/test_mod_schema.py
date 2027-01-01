@@ -6,6 +6,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "mods" / "mod.schema.json").read_text(encoding="utf-8")
+# The website doesn't change until 1.0: until then its copy may be older than the game's schema.
+WEBSITE_FROZEN = (ROOT / "VERSION").read_text(encoding="utf-8").strip().startswith("0.")
 
 
 def no_repeats(pairs):
@@ -26,6 +28,7 @@ class SchemaTests(unittest.TestCase):
             self.assertRegex(reference, r"^#/\$defs/\w+$")
             self.assertIn(reference.rsplit("/", 1)[1], schema["$defs"])
 
+    @unittest.skipIf(WEBSITE_FROZEN, "the website is frozen until 1.0; from 1.0 on its copy must be this file")
     def test_website_copy_is_the_same_file(self):
         self.assertEqual((ROOT / "website/public/mods/mod.schema.json").read_text(encoding="utf-8"), TEXT)
 

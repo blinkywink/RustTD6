@@ -17,7 +17,7 @@ recording; *read* = only code was read; *none*.
 | Bloonscrapper x-4-x / x-5-x **deposit button** ($1000 buys 500 scrap, overfill to 2x; `Bloonscrapper.OnTsmThemeAction` @0x18102c710, `get_DepositAmount` @0x18102d4f0) | FIXED (RRBTD6_NO_SCRAPDEPOSIT); Tower.additionalCashSpent += amount (P-ADDSPENT, section 3) | test |
 | Wizard Paragon **mana toggle** (`DrainingBeamToggleButton`; `MagusPerfectusGraveyardStateManager.OnTsmThemeAction` @0x181065bd0 swaps consuming and generating) | FIXED (RRBTD6_NO_MAGUSTOGGLE): 60-frame cooldown, consuming with room or generating with mana | test |
 | Heli Pilot **Patrol Points** (every Heli tier, Portable Lake Pro 3-0-0) | FIXED (P-HELIPATROL, RRBTD6_NO_HELIPATROL) | test; recorder scenarios wait |
-| Dartling 0-0-4+ (and x-x-5) **Independent** targeting | FIXED (P-INDEPENDENT, RRBTD6_NO_TARGETTYPES, game_data 190): each barrel aims by its own First/Last/Close/Strong | list test; aiming read only |
+| Dartling 0-0-4+ (and x-x-5) **Independent** targeting | FIXED (P-INDEPENDENT, RRBTD6_NO_TARGETTYPES, game_data 190): each barrel aims by its own First/Last/Close/Strong | ctl_dart_indep, ctl_modes_dartling MATCH (P-INDEPSUPPLIER, P-DARTLOCKLAST, P-DARTPOINTGONE; game_data 194) |
 | Skywarden (tiers without the point ability) | FIXED (RRBTD6_NO_TARGETTYPES, game_data 190: the tier's own targetTypes) | export check |
 | Monkey Ace flight patterns | FIXED (same switch and step) | export check |
 | Tack Shooter 5-x-x targeting | FIXED (same switch and step) | export check |
@@ -73,6 +73,7 @@ the clone has not got), Elite Military Training's one-time XP, and icons (`AddBu
 | **Dan D'Monke's Teleport** (level 7+) is a `RedeployModel`, not a Darkshift: pick a tower, then its new spot; no air unit, so it goes at once and stops for 15 frames (`Redeploy.StartRedeploy` @0x181188ea0, `Process` @0x181188320) | FIXED (P-TELEPORTTOWER, RRBTD6_NO_TELEPORTTOWER): ours teleported Dan himself | test |
 | **Rosalia's panel**: Pursuit on / off, jump, and the weapon buttons (`RosaliaMovement`, `SwapProjectile`) | FIXED (P-ROSACONTROLS, RRBTD6_NO_ROSACONTROLS): none of them was offered | test |
 | **Etienne's targeting** (Divide and Conquer from level 7, Zone Defense from 11; `DroneSupport.OnChangeTargetPriority` @0x18104aa50; a new type switches itself on, `TargetDivideAndConquer.Attatched` @0x181113780) | FIXED (P-ETIENNETARGET, RRBTD6_NO_ETIENNETARGET): always the newest, no choice | test |
+| **Etienne levels up while his UCAV flies**: the flight time left becomes the new level's (`UCAV.UpdatedModel` @0x1811a2bc0, `Process` @0x1811a29c0). The catch-up step of its path is recorded (exam_a_056 rt 164133) | FIXED (P-UCAVNEWLEVEL, RRBTD6_NO_UCAVNEWLEVEL) | UCAV flight time after a level-up: from the code, no recording |
 | **Ambush Tech** (Knowledge's Tech Bot, every Tech Bot Prime but 0-0-1+): Set Ambush with its spot, No Ambush (`NoAmbushSetting.OnSwitchedTo` @0x1810fe340, `AmbushPointsSetting` @0x1810d4110) | FIXED (P-AMBUSHPOINTS, RRBTD6_NO_AMBUSHPOINTS): the zone could not be set | test |
 | Sniper's ammo swap (`ToggeableAbilityBehavior`) | FIXED (P-ABILITYTOGGLE) | test |
 | Stored charges of the Pro Powers' abilities, their Recharge button; Energising Totem's | FIXED (P-CHARGES) | from the code, not recorded (test `a_pro_powers_ability_stores_charges`: Ability.ClearCooldown @0x1811259b0). Recharge's payment is in the button only (TSMThemeSuperMonkeyBeacon.OnButtonPress @0x180eec3a0: Btd6Player.SpendMonkeyMoney, then PerformCustomUIAction); never recorded |
@@ -83,13 +84,13 @@ the clone has not got), Elite Military Training's one-time XP, and icons (`AddBu
 | A Tech Bot's links and ambush spot in a saved game (`TechBotLink.GetSaveMetaData` @0x181195d50, `LateSetSaveMetaData` @0x181196870) | FIXED (P-SAVETECHLINKS, RRBTD6_NO_SAVETECHLINKS): lost on load | test |
 | Every other ability with a second step (Darkshift, Heli Redeploy, Take Aim, Overclock, Ultraboost, Paragon sentries, Carpet Bomb, Mega Mine, Spirit Walk, Blood Sacrifice, Lake Pro's, Comortarated Strike): every tier with the model has it in ours | there | data compare |
 | Heat and overheat | bosses only | data compare |
-| **Temple radius**: the tower's own mutated range, so a Village's +10% counts, and the Sun Temple's earned range for the True Sun God (`StartSacrifice` @0x181073f00 reads Tower +0x1a0's range +0x64) | FIXED (P-TEMPLEREACH, RRBTD6_NO_TEMPLEREACH): ours always took 65 | from the code, not recorded (test; `ctl_temple_village` waits) |
-| **Temple: timed mutators end first** (removeAt != -1: brews, Overclock, Biohack, stun; round-counted ones stay) | FIXED (P-TEMPLETIMED, RRBTD6_NO_TEMPLETIMED); a Call to Arms stays on in ours, its mutators live with the Village | from the code, not recorded (test) |
+| **Temple radius**: the tower model's 65; a Village's +10% adds nothing (`ctl_temple_village`: a Dart at 66.7 stays) | the code reading (`StartSacrifice` @0x181073f00 reads the mutated model's range) is off: RRBTD6_TEMPLEREACH=1 | recorded (MATCH); the True Sun God's earned range not recorded |
+| **Temple: timed mutators end first** (removeAt != -1: brews, Overclock, Biohack, stun; round-counted ones stay) | FIXED (P-TEMPLETIMED, RRBTD6_NO_TEMPLETIMED); a Call to Arms stays on in ours, its mutators live with the Village | `ctl_temple_brew` MATCH |
 | Temple: worth per tower set, thresholds (`worth >= (float)cost`), the 3 (Sun Temple) or 4 (True Sun God) richest sets, conditional mutators, presets of a temple placed at its tier (`ActOnSacrifice` @0x18106e1d0, `OnTowerCreated` @0x181070f00), Paragons never taken | same as the game | test, read |
 | **Stunned tower**: sale, upgrade, target change and menu buttons go through at once; its abilities are refused, not queued (`IsReady` @0x181126900) | same as the game | test, read |
 | Stunned: the Mermonkey's Select Target / Default, the Skywarden's stances, Tech Bot Prime's Auto / Manual are greyed out (`UpdateFromSimInfo` @0x180eeb5e0, @0x180f04300, @0x180eedcc0; the simulation doesn't check) | FIXED (P-STUNBUTTONS, RRBTD6_NO_STUNBUTTONS) | from the code, not recorded (test (rule), read (panel)) |
 | **Carried or teleporting tower, one hidden by Warcry, a Paragon not awake yet**: can't be picked, and is deselected (`IsSelectable` @0x180d19050, `SetSelectionBlocked` @0x180d14ed0) | FIXED (P-SELECTBLOCKED, RRBTD6_NO_SELECTBLOCKED) | from the code, not recorded (test) |
-| Carried: upgrades refused as "Redeploying" (`IsUpgradeBlocked` @0x180d0ea00); sale and target change aren't checked | FIXED (P-CARRIEDUPGRADE, RRBTD6_NO_CARRIEDUPGRADE) | from the code, not recorded (test) |
+| Carried: upgrades refused as "Redeploying" (`IsUpgradeBlocked` @0x180d0ea00); sale and target change aren't checked | FIXED (P-CARRIEDUPGRADE, RRBTD6_NO_CARRIEDUPGRADE) | RECORDED: `ctl_carried_upgrade3` (Redeploy at 960): the upgrades sent at 990 and 1030, the Dart still in the air, were refused, those from 1070 went through. `ctl_carried_sell` proves nothing about selling: the order takes about 5 to 10 frames and the Dart had landed (the free-placed Dart sells for 0). The replay skips refused upgrades by their cash, so the unit test is what checks ours |
 | Rosalia's jump and Darkshift | no selection block found, buttons stay | read |
 | Targeting hotkey (single player) goes the menu's way, so a lock spot or Pointer is set up too | FIXED | read |
 
@@ -123,13 +124,12 @@ Not scriptable yet: collecting a bank by hand.
 ## Results of the ctl_ recordings (2026-12-29)
 
 - Heli, Lock In Place (LockInPlaceSetting.OnSwitchedTo @0x1810fb850): 10 ahead along the heading.
-  UNPROVEN, OFF unless RRBTD6_COMANCHELOCK=1: OnChangeTargetPriority re-applies the spot on every
-  Heli, so only the call order could single out 0-0-4/5 ones, and it is not found (those tiers also
-  lack lockToInsideTowerRange, so "has escorts" is not the only candidate condition). Seen: they go
-  to the map's middle. First reading, kept for the next pass:
-  HeliMovement.OnChangeTargetPriority @0x181057aa0, which calls SetLockedPosition(GetLockedPosition
-  @0x1810fb230) before the switch. Read only partly (which setting it picks is not traced); the
-  recordings ctl_patrol_b/c prove the result.
+  A Heli that has had a Comanche mini goes to its spot instead, the map's middle if never locked
+  (P-MINILOCK): ComancheDefence.CreateDefenceHeli @0x181037bf0 runs
+  SetLockedPosition(GetLockedPosition()) on it as it makes a mini. ctl_lock_bought, ctl_patrol_b/c.
+  An upgraded Heli's minis come one frame sooner (P-COMANCHEAFTERMOVE): ctl_lock_upgraded.
+- sniper_paragon_target_close / _strong: the replay left out setting changes of towers placed
+  during the match (P-RECLATESETS, harness); the clone's S.P.I.D.E.R. targeting was right.
 - Open: ctl_modes_dartling (first shots differ from rt 301; ctl_dart_plain / locked / indep split it).
 - Open: ctl_lych_sell, shot positions from rt 1858 (bloons, cash and throws equal).
 

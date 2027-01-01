@@ -38,6 +38,9 @@ pub struct SquadSpec {
     /// Every member that attacks sees at least this far: those in the middle see past their comrades.
     #[serde(default, skip_serializing_if = "none")]
     pub sight: f32,
+    /// What this squad pays of its price, per cent (left out: 100): for one whose members do less for their money.
+    #[serde(default, skip_serializing_if = "none")]
+    pub weight: f32,
     /// Three paths of upgrade names, up to five each (their shown names and descriptions are `text`).
     pub upgrades: [Vec<String>; 3],
     /// The crosspath rule (left out: the game's 2 / 1 / 2). A fourth number: only one path goes above that tier
@@ -64,11 +67,12 @@ impl SquadSpec {
             return Err("A squad needs an id, a base tower and category 1, 2, 4 or 8".into());
         }
         if !(0.0..=200.0).contains(&self.sight) { return Err("A squad's sight is 0 to 200".into()); }
+        if !(self.weight == 0.0 || (10.0..=400.0).contains(&self.weight)) { return Err("A squad's weight is 10 to 400 per cent".into()); }
         if !(6.0..=80.0).contains(&self.radius) || !within(&self.share, 1.0..=1000.0) || !within(&self.price, 1.0..=1000.0) || !within(&self.top, 1.0..=5000.0) {
             return Err("A squad's radius is 6 to 80, its share 1 to 1000, its price 1 to 1000 and its top 1 to 5000 per cent".into());
         }
-        if self.roster.is_empty() || self.roster.len() > 24 {
-            return Err("A squad has 1 to 24 roster entries".into());
+        if self.roster.is_empty() || self.roster.len() > 48 {
+            return Err("A squad has 1 to 48 roster entries".into());
         }
         for e in &self.roster {
             if !identifier(&e.tower) || e.count_by > 2 || e.tiers_by > 2 || e.count.iter().any(|&n| n > 200)
@@ -97,7 +101,8 @@ impl SquadSpec {
         let rule = self.crosspath.as_ref().map_or(crate::data::Crosspath::GAME, |c| crate::data::Crosspath { paths: c[0], high: c[1], above: c[2] });
         let alone = self.crosspath.as_ref().and_then(|c| c.get(3)).copied().unwrap_or(5);
         let set = self.set.map(Value::from).or_else(|| base_states["tiers"]["000"].get("set").cloned()).unwrap_or(json!(1));
-        let share = number(&self.share, "share", 1.0..=1000.0)? * 100.0 / number(&self.price, "price", 1.0..=1000.0)?;
+        let share = number(&self.share, "share", 1.0..=1000.0)? * 100.0 / number(&self.price, "price", 1.0..=1000.0)?
+            * if self.weight > 0.0 { 100.0 / f64::from(self.weight) } else { 1.0 };
         let top = number(&self.top, "top", 1.0..=5000.0)? / 100.0;
         // Every state the rule and the named upgrades allow, with what its members cost.
         let mut states: std::collections::BTreeMap<[u8; 3], f64> = Default::default();
@@ -277,6 +282,12 @@ pub struct Crowd {
     /// boss or a tenth round).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub endless: bool,
+    /// Per cent of the bloons (10 to 500): that many more or fewer come, paying the same together.
+    #[serde(default = "full", skip_serializing_if = "hundred")]
+    pub amount: Num,
+    /// With `endless`, the longer pause before a boss or a tenth round: 0 none, 1 as usual, 2 twice as long.
+    #[serde(default = "one_time", skip_serializing_if = "once")]
+    pub calm: Num,
     /// Rounds come as pushes of an army (left out: as the game sends them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<Push>,
@@ -284,6 +295,8 @@ pub struct Crowd {
 
 fn hundred(n: &Num) -> bool { matches!(n, Num::Value(v) if *v == 100.0) }
 fn same() -> f64 { 1.0 }
+fn one_time() -> Num { Num::Value(1.0) }
+fn once(n: &Num) -> bool { matches!(n, Num::Value(v) if *v == 1.0) }
 fn is_same(v: &f64) -> bool { *v == 1.0 }
 
 /// A round as an army's pushes: each crowd comes in platoons with a pause between them, the strongest bloon the
@@ -299,6 +312,9 @@ pub struct Push {
     pub ahead: usize,
     #[serde(default)]
     pub bosses: Vec<BossPush>,
+    /// Per cent of every boss's health (10 to 1000).
+    #[serde(default = "full", skip_serializing_if = "hundred")]
+    pub health: Num,
 }
 
 /// Boss `bloon` leads round `round` (from 1): its health times `health`, as fast as `speed` times a MOAB. One that
@@ -310,6 +326,15 @@ pub struct BossPush {
     pub bloon: String,
     pub health: f64,
     pub speed: f64,
+    /// 0 (or a setting at 0): this boss stays away, and one of those that are on takes its round.
+    #[serde(default = "one_time", skip_serializing_if = "once")]
+    pub on: Num,
+}
+
+/// A boss bloon's family and tier: "Lych1" is ("Lych", 1).
+fn family(id: &str) -> (&str, u32) {
+    let name = id.trim_end_matches(|c: char| c.is_ascii_digit());
+    (name, id[name.len()..].parse().unwrap_or(1))
 }
 
 impl Push {
@@ -318,11 +343,46 @@ impl Push {
             || self.bosses.iter().any(|b| b.round == 0 || b.bloon.is_empty() || !(0.01..=100.0).contains(&b.health) || !(0.01..=5.0).contains(&b.speed)) {
             return Err("A push is 1 to 8 platoons, leaders from up to 60 rounds ahead, bosses with health 0.01 to 100 and speed 0.01 to 5".into());
         }
+        if !within(&self.health, 10.0..=1000.0) { return Err("A push's boss health is 10 to 1000 per cent".into()); }
         Ok(())
     }
 
+    /// The bosses that come: each round's own where its switch is on. A round whose boss is off gets one of the families
+    /// that are on, in turn, with the health the round's own boss would have had. With none on, no boss comes.
+    /// Returns (round, bloon, health, speed): `health` as the bloon's whole health.
+    fn lineup(&self, bloons: &serde_json::Map<String, Value>) -> Result<Vec<(usize, String, f64, f64)>, String> {
+        let health = |id: &str| bloons.get(id).filter(|m| m.get("isBoss").is_some_and(|v| v == true)).and_then(|m| m["maxHealth"].as_f64());
+        let percent = number(&self.health, "boss health", 10.0..=1000.0)? / 100.0;
+        let mut on = Vec::new();
+        let mut families: Vec<&str> = Vec::new();
+        for b in &self.bosses {
+            let here = b.on.value()? != 0.0;
+            on.push(here);
+            if here && !families.contains(&family(&b.bloon).0) { families.push(family(&b.bloon).0); }
+        }
+        let mut claimed: std::collections::BTreeSet<String> = self.bosses.iter().zip(&on).filter(|(_, on)| **on).map(|(b, _)| b.bloon.clone()).collect();
+        let mut out = Vec::new();
+        for (slot, (b, &here)) in self.bosses.iter().zip(&on).enumerate() {
+            let whole = health(&b.bloon).ok_or(format!("{} is no boss", b.bloon))? * b.health * percent;
+            let id = if here {
+                b.bloon.clone()
+            } else {
+                if families.is_empty() { continue; }
+                let (name, tier) = (families[slot % families.len()], family(&b.bloon).1);
+                // (A tier of that family nobody else comes as, if it has one left: each kind has one health.)
+                let free = (0..5).map(|k| format!("{name}{}", (tier + k + 4) % 5 + 1)).find(|id| !claimed.contains(id) && health(id).is_some());
+                let id = free.unwrap_or_else(|| format!("{name}{tier}"));
+                if health(&id).is_none() { continue; }
+                claimed.insert(id.clone());
+                id
+            };
+            out.push((b.round, id, whole, b.speed));
+        }
+        Ok(out)
+    }
+
     /// `rounds` as they are after the crowd, `was` as the game has them.
-    fn march(&self, rounds: &mut [Value], was: &[Value], bloons: &serde_json::Map<String, Value>, gap: f64) {
+    fn march(&self, rounds: &mut [Value], was: &[Value], bloons: &serde_json::Map<String, Value>, bosses: &[(usize, String, f64, f64)], gap: f64) {
         let flag = |id: &str, f: &str| bloons.get(id).and_then(|b| b.get(f)).is_some_and(|v| v == true);
         let num = |id: &str, f: &str| bloons.get(id).and_then(|b| b.get(f)).and_then(Value::as_f64).unwrap_or(0.0);
         let strength = |id: &str| (flag(id, "isMoab"), num(id, "maxHealth"), num(id, "danger"));
@@ -366,8 +426,8 @@ impl Push {
                     }
                 }
             }
-            for b in self.bosses.iter().filter(|b| b.round == r + 1) {
-                out.push(json!({"bloon": b.bloon, "count": 1, "start": if heads.is_empty() { 0.0 } else { first(&heads) }, "duration": 0.0}));
+            for (_, bloon, _, _) in bosses.iter().filter(|b| b.0 == r + 1) {
+                out.push(json!({"bloon": bloon, "count": 1, "start": if heads.is_empty() { 0.0 } else { first(&heads) }, "duration": 0.0}));
             }
             *groups = out;
         }
@@ -379,6 +439,7 @@ impl Crowd {
         if !within(&self.count, 1.0..=50.0) || ![self.gap, self.moab_gap].iter().all(|g| (0.0..=5.0).contains(g)) {
             return Err("A crowd is 1 to 50 bloons for one, with gaps of 0 to 5 seconds".into());
         }
+        if !within(&self.amount, 10.0..=500.0) || !within(&self.calm, 0.0..=2.0) { return Err("A crowd's amount is 10 to 500 per cent and its calm 0 to 2".into()); }
         if !within(&self.health, 10.0..=5000.0) || !within(&self.cash, 10.0..=5000.0) { return Err("A crowd's health and cash are 10 to 5000 per cent".into()); }
         if !(0.25..=5.0).contains(&self.speed) { return Err("A crowd's speed is 0.25 to 5".into()); }
         if !(0.5..=4.0).contains(&self.boss_size) { return Err("A crowd's boss size is 0.5 to 4".into()); }
@@ -389,13 +450,17 @@ impl Crowd {
         let k = number(&self.count, "count", 1.0..=50.0)?.round();
         let many = k as u64;
         let few = match &self.moab_count { Some(n) => number(n, "moab_count", 1.0..=50.0)?.round().min(k), None => k };
+        let amount = number(&self.amount, "amount", 10.0..=500.0)? / 100.0;
+        let calm = number(&self.calm, "calm", 0.0..=2.0)?;
         let flag = |b: &Value, f: &str| b.get(f).is_some_and(|v| v == true);
         let kinds: std::collections::HashMap<String, (bool, bool)> = game["bloons"].as_object().ok_or("No bloons found")?.iter()
             .map(|(id, b)| (id.clone(), (flag(b, "isBoss"), flag(b, "isMoab")))).collect();
         let more = |g: &mut Value| -> Result<(), String> {
             let &(boss, moab) = kinds.get(g["bloon"].as_str().unwrap_or("")).unwrap_or(&(false, false));
             if boss { return Ok(()); }
-            let count = g["count"].as_u64().ok_or("A round group has no count")? * if moab { few as u64 } else { many };
+            let was = g["count"].as_u64().ok_or("A round group has no count")?;
+            let count = was * if moab { few as u64 } else { many };
+            let count = if amount == 1.0 { count } else { ((count as f64 * amount).round() as u64).max(was.min(1)) };
             let gap = if moab { self.moab_gap } else { self.gap };
             let long = g["duration"].as_f64().unwrap_or(0.0).max(gap * count.saturating_sub(1) as f64);
             g["count"] = json!(count.min(100_000));
@@ -412,18 +477,20 @@ impl Crowd {
         for g in game["rounds"].as_array_mut().into_iter().flatten().filter_map(Value::as_array_mut).flatten() { more(g)?; }
         for g in game.get_mut("round_sets").and_then(Value::as_object_mut).into_iter().flat_map(|o| o.values_mut()).filter_map(Value::as_array_mut).flatten().filter_map(Value::as_array_mut).flatten() { more(g)?; }
         for g in game.get_mut("freeplay").and_then(Value::as_array_mut).into_iter().flatten() { more(g)?; }
+        // Who leads which round (none of its health changed yet).
+        let bosses = match &self.push { Some(p) => p.lineup(game["bloons"].as_object().ok_or("No bloons found")?)?, None => Vec::new() };
         if let Some(push) = &self.push {
             let mut bloons = game["bloons"].as_object().cloned().unwrap_or_default();
-            if let Some(rounds) = game["rounds"].as_array_mut() { push.march(rounds, &before, &bloons, self.gap); }
+            if let Some(rounds) = game["rounds"].as_array_mut() { push.march(rounds, &before, &bloons, &bosses, self.gap); }
             for (id, rounds) in game.get_mut("round_sets").and_then(Value::as_object_mut).into_iter().flatten() {
-                if let Some(rounds) = rounds.as_array_mut() { push.march(rounds, &sets[id], &bloons, self.gap); }
+                if let Some(rounds) = rounds.as_array_mut() { push.march(rounds, &sets[id], &bloons, &bosses, self.gap); }
             }
             let quick = bloons.get("Moab").and_then(|b| b["speed"].as_f64()).unwrap_or(25.0);
             let mut done = std::collections::HashSet::new();
-            for b in push.bosses.iter().filter(|b| done.insert(&b.bloon)) {
-                let m = bloons.get_mut(&b.bloon).filter(|m| m.get("isBoss").is_some_and(|v| v == true)).ok_or(format!("{} is no boss", b.bloon))?;
-                m["maxHealth"] = json!((m["maxHealth"].as_f64().unwrap_or(1.0) * b.health).round().clamp(1.0, 2e9) as i64);
-                m["speed"] = json!(quick * b.speed);
+            for (_, bloon, health, speed) in bosses.iter().filter(|b| done.insert(&b.1)) {
+                let m = bloons.get_mut(bloon).filter(|m| m.get("isBoss").is_some_and(|v| v == true)).ok_or(format!("{bloon} is no boss"))?;
+                m["maxHealth"] = json!(health.round().clamp(1.0, 2e9) as i64);
+                m["speed"] = json!(quick * speed);
                 m["leakDamage"] = json!(1_000_000.0);
             }
             game["bloons"] = Value::Object(bloons);
@@ -431,8 +498,8 @@ impl Crowd {
         if self.endless {
             // (Another pause for every round, the same in every match: 0 to 3 seconds, and a calm before a storm: seven more
             // where a boss leads, four more before every tenth round.)
-            let big = |r: usize| self.push.as_ref().is_some_and(|p| p.bosses.iter().any(|b| b.round == r + 1));
-            let wait = |r: usize| (if big(r) { 7.0 } else if (r + 1) % 10 == 0 { 4.0 } else { 0.0 }) + ((r as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as f64 / 65536.0 * 3.0;
+            let big = |r: usize| bosses.iter().any(|b| b.0 == r + 1);
+            let wait = |r: usize| (if big(r) { 7.0 } else if (r + 1) % 10 == 0 { 4.0 } else { 0.0 }) * calm + ((r as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as f64 / 65536.0 * 3.0;
             let shift = |rounds: &mut Value| for (r, round) in rounds.as_array_mut().into_iter().flatten().enumerate() {
                 for g in round.as_array_mut().into_iter().flatten() { g["start"] = json!(g["start"].as_f64().unwrap_or(0.0) + wait(r)); }
             };
@@ -449,15 +516,17 @@ impl Crowd {
         }
         times(&mut game["start"]["cash"], cash);
         times(&mut game["start"]["lives"], k);
+        // (More or fewer bloons pay the same together.)
+        let paid = k * amount;
         for m in game.get_mut("modes").and_then(Value::as_object_mut).into_iter().flat_map(|o| o.values_mut()) {
             // (One life stays one life: a mode where any leak loses.)
             if m["lives"].as_f64().is_some_and(|l| l > 1.0) { times(&mut m["lives"], k); }
             if self.speed != 1.0 { m["speed_mult"] = json!(m.get("speed_mult").and_then(Value::as_f64).unwrap_or(1.0) * self.speed); }
             // Every income is a `count`th, the round's bonus alone as it was.
             let was = m.get("cash_mult").and_then(Value::as_f64).unwrap_or(1.0);
-            m["cash_mult"] = json!(was / k * cash);
+            m["cash_mult"] = json!(was / paid * cash);
             times(&mut m["cash"], cash);
-            for b in m.get_mut("bonus").and_then(Value::as_array_mut).into_iter().flatten() { times(b, k); }
+            for b in m.get_mut("bonus").and_then(Value::as_array_mut).into_iter().flatten() { times(b, paid); }
         }
         Ok(())
     }

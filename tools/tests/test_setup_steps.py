@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,9 +44,10 @@ class Context:
     """The parts of extract_all.Ctx the scheduler uses; tools it would run are recorded."""
 
     def __init__(self, out):
-        self.out = Path(out)
+        self.out = self.root = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.progress = Progress()
+        self.note_time = lambda **line: None
         self.calls = []
 
     def py(self, *args, **kwargs):
@@ -103,6 +105,7 @@ def quiet():
     patches = [patch.object(driver, n, lambda c: None) for n in names]
     patches.append(patch.object(driver, "has_packed", lambda c: False))
     patches.append(patch.object(driver, "check_outputs", lambda c, name: None))
+    patches.append(patch.object(driver, "build_id", lambda c: "b"))
     return patches
 
 
@@ -130,6 +133,72 @@ class StepTests(unittest.TestCase):
         self.assertEqual(state["done"], {n: driver.STEP_VERSIONS[n] for n in NAMES})
         self.assertEqual(self.setup.stamps(), {n: FP for n in NAMES})
         self.assertFalse(list(self.setup.c.out.glob("*.pending")), "no checkpoint left half written")
+
+    def test_a_file_made_again_goes_through_every_later_step_that_writes_it(self):
+        def write(c, name="models/projectiles/shared.json"):
+            write.n += 1
+            (c.out / name).write_text(str(write.n) * write.n, encoding="utf-8")
+        write.n = 0
+        for step in ("pending_models", "hero_skins"):
+            self.setup.on_run[step] = write
+        self.setup.on_run["anim_states"] = lambda c: write(c, "models/projectiles/own.json")
+        self.install()
+        self.assertFalse((self.setup.c.out / driver.install_check.RUNNING).exists())
+        state = self.setup.state()
+        del state["done"]["pending_models"]
+        self.setup.state_file.write_text(json.dumps(state), encoding="utf-8")
+        ran = [n for n in self.setup.run() if n not in driver.POST_STEPS and n != "dedupe"]
+        self.assertEqual(ran, ["pending_models", "hero_skins"])
+        # Cut short, the step's name stays for the next start.
+        state = self.setup.state()
+        del state["done"]["pending_models"]
+        self.setup.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.setup.fail = "pending_models"
+        with self.assertRaises(RuntimeError):
+            self.setup.run()
+        self.assertEqual((self.setup.c.out / driver.install_check.RUNNING).read_text(), "pending_models")
+
+    def test_a_newer_btd6_never_stops_setup_at_a_step_it_can_do_without(self):
+        import data_pack
+        laid = []
+        with patch.object(data_pack, "ensure_pack", lambda out: "pack"), patch.object(data_pack, "lay", lambda pack, out: laid.append(pack)), \
+                patch.object(driver.traceback, "print_exc", lambda: None):
+            def fails(name, error, newer="58.9"):
+                """Runs a first install whose step `name` ends with `error`: the steps that ran, or None when setup stopped."""
+                for f in (self.setup.state_file, self.setup.stamps_path):
+                    f.unlink(missing_ok=True)
+                failing = {"on": True}
+
+                def step(c):
+                    if failing["on"]:
+                        raise error
+                    self.setup.ran.append(name)
+                step.__name__ = name
+                steps, self.setup.steps = self.setup.steps, [step if s.__name__ == name else s for s in self.setup.steps]
+                try:
+                    with patch.dict(os.environ, {"RRBTD6_NEWER_BTD6": newer}):
+                        try:
+                            ran = self.setup.run()
+                        except Exception:
+                            return None
+                        self.assertNotIn(name, self.setup.state()["done"])  # tried again at the next update
+                        failing["on"] = False
+                        self.assertIn(name, self.setup.run())
+                        return ran
+                finally:
+                    self.setup.steps = steps
+            for name in NAMES:
+                expected = None if name in driver.ESSENTIAL else [n for n in NAMES if n != name]
+                self.assertEqual(fails(name, KeyError("newField")), expected, name)
+            self.assertEqual(len(laid), len(NAMES) - len(driver.ESSENTIAL))  # the pack's data stands in each time
+            stopped = subprocess.CalledProcessError(1, "export")
+            stopped.cause = "AssertionError: several tag filters"
+            self.assertIsNotNone(fails("game_data", stopped))
+            # The BTD6 we know: a real failure, said. So is anything that isn't the game's content.
+            self.assertIsNone(fails("game_data", KeyError("newField"), newer=""))
+            for cause in ("MemoryError", "OSError: [Errno 28] No space left on device", "PermissionError: [WinError 5] x"):
+                stopped.cause = cause
+                self.assertIsNone(fails("game_data", stopped), cause)
 
     def test_a_second_run_with_nothing_new_runs_nothing(self):
         self.install()
@@ -350,7 +419,8 @@ class StaleDataTests(unittest.TestCase):
         for step in NAMES:
             with tempfile.TemporaryDirectory() as t:
                 self.install(Path(t), dict(driver.STEP_VERSIONS, **{step: 0}))
-                self.assertTrue(self.clean(Path(t)), step)
+                # (A new data pack is laid over the install; only the exporters' versions start over.)
+                self.assertEqual(self.clean(Path(t)), step != "hosted_data", step)
         with tempfile.TemporaryDirectory() as t:
             # An interrupted setup of this version resumes.
             self.install(Path(t), {NAMES[0]: driver.STEP_VERSIONS[NAMES[0]]})
@@ -360,6 +430,53 @@ class StaleDataTests(unittest.TestCase):
             (Path(t) / "Cargo.toml").write_text("")
             self.assertFalse(self.clean(Path(t)))
             self.assertTrue((out / "effects/Pop/effect.json").exists())
+
+    def test_an_update_of_data_nobody_knows_the_version_of_starts_over(self):
+        for text in (None, "{broken", "[]", '{"fingerprint": "x"}', '{"done": {}}'):
+            for folder, starts_over in (("payload", True), ("RustTD6", False)):
+                with tempfile.TemporaryDirectory() as t:
+                    out = self.install(Path(t) / folder, {})
+                    state = out / ".extract_state.json"
+                    state.unlink() if text is None else state.write_text(text)
+                    self.assertEqual(self.clean(Path(t) / folder), starts_over, (text, folder))
+                    self.assertEqual((out / "effects/Pop/effect.json").exists(), not starts_over)
+                    self.assertEqual((out / "settings.json").read_text(), "old")
+
+    def test_a_new_pack_with_other_display_plans_makes_the_models_again(self):
+        import data_pack
+        old, new = "a" * 64, "b" * 64
+        plan = {"projectiles": {"Bomb": {"prefab": "Cluster.prefab", "bundle": "ours"}}}
+        other = {"projectiles": {"Bomb": {"prefab": "Smaller.prefab", "bundle": "ours"}}}
+
+        def run(pack_plan, applied=old, done=old, on_disk=plan, pack="pack"):
+            with tempfile.TemporaryDirectory() as t:
+                versions = dict(driver.STEP_VERSIONS)
+                versions.pop("hosted_data")
+                if done:
+                    versions["hosted_data"] = data_pack.pack_number(done)
+                out = self.install(Path(t), versions)
+                (out / "display_plans").mkdir()
+                (out / "display_plans/base.json").write_text(json.dumps(on_disk))
+                (out / "display_plans/_catalog.json").write_text("{}")  # (in every pack since 8d0bf72a8)
+                if applied:
+                    (out / data_pack.STATE).write_text(json.dumps({"sha256": applied}))
+                config = Path(t) / "hosted_data.json"
+                config.write_text(json.dumps({"sha256": new}))
+                files = {"display_plans/base.json": json.dumps(pack_plan).encode(), "display_plans/_catalog.json": b"{}"}
+                with patch.object(data_pack, "CONFIG", config), patch.object(data_pack, "ensure_pack", lambda root: pack), \
+                        patch.object(data_pack, "members", lambda pack, prefix: files):
+                    again = self.clean(Path(t))
+                self.assertNotEqual(again, (out / "effects/Pop/effect.json").exists())
+                self.assertEqual((out / "settings.json").read_text(), "old")
+                return again
+        self.assertTrue(run(other))
+        self.assertTrue(run(other, applied=None), "an update's staged copy")
+        self.assertTrue(run(other, done=None), "stopped while a step ran again")
+        elsewhere = {"projectiles": {"Bomb": {"prefab": "Cluster.prefab", "bundle": "theirs"}}}
+        self.assertFalse(run(elsewhere), "only the bundle differs: the data is laid")
+        self.assertFalse(run(other, applied=new, done=None), "the same pack")
+        self.assertFalse(run(other, applied=None, done=None), "a first setup that was stopped")
+        self.assertFalse(run(other, pack=None), "no download")
 
     def test_a_staged_update_takes_the_players_files_from_the_install(self):
         with tempfile.TemporaryDirectory() as t:

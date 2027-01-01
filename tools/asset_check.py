@@ -129,6 +129,30 @@ def effects(data, need):
             for item in v:
                 visit(item)
     visit(game)
+    # A tower's extra display is drawn from its model (a mesh or sprites) or effects/sub_<name>; with no model
+    # folder, from effects/<name> (main.rs). A hook's portal only from effects/sub_<name>.
+    def drawn(name):
+        for kind in ("extra", "subtowers"):
+            meta = f"models/{kind}/{name}/meta.json"
+            if data.has(meta):
+                model = data.load(meta) or {}
+                return bool(model.get("parts") or model.get("sprites")) or data.has(f"effects/sub_{name}/effect.json")
+        return data.has(f"effects/sub_{name}/effect.json") or data.has(f"effects/{name}/effect.json")
+
+    def shown(v):
+        if isinstance(v, dict):
+            for key, item in v.items():
+                if key == "extras":
+                    for e in item if isinstance(item, list) else []:
+                        if isinstance(e, dict) and e.get("name"):
+                            need("effect", e["name"], key, drawn(e["name"]))
+                elif key == "portal" and isinstance(item, str) and item:
+                    need("effect", item, key, data.has(f"effects/sub_{item}/effect.json"))
+                shown(item)
+        elif isinstance(v, list):
+            for item in v:
+                shown(item)
+    shown(game)
     for path, s in walk(data.load("effects/proj_index.json") or {}):
         need("effect", s, "proj_index", data.has(f"effects/{s}/effect.json"))
 

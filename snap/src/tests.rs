@@ -101,3 +101,20 @@ fn bad_bytes_are_an_error() {
     struct Deep(#[allow(dead_code)] Option<Box<Deep>>);
     assert!(unpack::<Deep>(&deep, &known).is_err());
 }
+
+/// `renamed`: every text but ids and map keys, inside shared parts too; those stay shared.
+#[test]
+fn looks_are_renamed_and_ids_are_not() {
+    #[derive(Snap, PartialEq, Debug)]
+    struct Look {
+        #[snap(id)]
+        id: String,
+        fx: Option<String>,
+        by: HashMap<String, String>,
+    }
+    let look = |id: &str, fx: &str| Look { id: id.into(), fx: Some(fx.into()), by: [("Bow".to_string(), fx.to_string())].into() };
+    let shared = Arc::new(look("Bow", "Bow"));
+    let out = renamed(&vec![shared.clone(), shared], &[("Bow".to_string(), "Laser".to_string())].into()).unwrap();
+    assert_eq!(*out[0], look("Bow", "Laser"));
+    assert!(Arc::ptr_eq(&out[0], &out[1]));
+}

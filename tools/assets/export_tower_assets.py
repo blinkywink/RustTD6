@@ -254,7 +254,7 @@ for t in TOWERS:
     sub_prefabs(tt, names)
     # Air units: the tower's own (Heli, Ace, Bloonscrapper x-x-3+) and its pets' (Beast Handler birds).
     air = {(tr.get(k) or {}).get("display") for tr in (tt.get("tiers") or {}).values() for k in ("air", "hover")}
-    air |= {(tr.get("air") or {}).get("boost_display") for tr in (tt.get("tiers") or {}).values()}
+    air |= {(tr.get("air") or {}).get(k) for tr in (tt.get("tiers") or {}).values() for k in ("boost_display", "display_b", "boost_display_b")}
     air |= {((p.get("tier") or {}).get("air") or {}).get("display")
             for tr in (tt.get("tiers") or {}).values() for p in tr.get("pets") or []}
     # ... and its spawned sub-towers' (Aircraft Carrier planes).
@@ -276,6 +276,12 @@ for t in TOWERS:
     sub_air(tt, air)
     air -= {None}
     # Monkey Fan Club fans (the ability's towerDisplay) -> models/fans/.
+    # The Vengeful True Sun God's and dark Adora's (temple.vengeful.looks, sun_god_look.looks) in place of those.
+    for tr in (tt.get("tiers") or {}).values():
+        for look in (((tr.get("temple") or {}).get("vengeful") or {}).get("looks") or []) + ((tr.get("sun_god_look") or {}).get("looks") or []):
+            for ns in (names, air):
+                if look.get("name") and look["from"] in ns:
+                    ns.add(look["name"])
     fans = {((a.get(k) or {}).get("display")) for tr in (tt.get("tiers") or {}).values()
             for a in tr.get("abilities") or [] for k in ("fan_club", "switch", "morph")} - {None}
     for kind, ns in (("subtowers", names), ("air", air), ("fans", fans)):

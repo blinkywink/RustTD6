@@ -24,6 +24,9 @@ every player has it. What the game does (decompiled, Steam build, 2026-11-28):
   .PopulateNamedMonkeyStats`, `OnSelectNamedMonkey`, `OnSetNamedMonkeyName`) lists them
   (`account_preview::bind_named_monkeys` already lays the menu out).
 
+- Added with the Overall Stats (research/overall-stats.md): what is new since the last time, at a loss, a win, a boss tier
+  or on leaving; not from matches with mods, Sandbox or players' challenges and maps.
+
 ## Keys (TowerManager.CreateTower, VERIFIED-DISASM @0x180c27b54)
 
 - A hero: its skin's English name (LocalizationManager.GetTextEnglish of the skin's name).

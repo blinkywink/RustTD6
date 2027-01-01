@@ -101,6 +101,9 @@ fn freeze_chance() {
         let d = (0..g.tracks[0].cum.last().copied().unwrap_or(0.0) as i32).map(|d| d as f32)
             .min_by(|a, b| { let q = |d: f32| { let p = g.tracks[0].pos(d); (p[0] - at[0]).hypot(p[1] - at[1]) }; q(*a).total_cmp(&q(*b)) }).unwrap();
         let p = g.tracks[0].pos(d);
+        // (Six draws at one half: without a seed all or none froze now and then.)
+        g.freeplay_seed = 7;
+        g.synced = None;
         g.towers[0].pos = [p[0] + 10.0, p[1]];
         for k in 0..6 {
             g.spawn_at(red, d - 6.0 + 2.0 * k as f32, 0, Birth::New);
@@ -423,4 +426,80 @@ fn imported_mods_play_rounds() {
     }
     println!("{} mods, {own} with their own Knowledge edits; played as without a mod: {}", folders.len(), same.join(", "));
     assert!(!folders.is_empty() && bad.is_empty(), "{} fail:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// P-TIERFOOT: a tier with its own footprint (a temple's 37 x 40) keeps others off that, not off the plain tower's circle.
+#[test]
+fn a_tier_has_its_own_footprint() {
+    let free = |own: bool, off: [f32; 2]| {
+        let g = game("SuperMonkey", 1, |t| {
+            if own {
+                t["place_radius"] = json!(20.0);
+                t["foot"] = json!({"rect": [37.0, 40.0]});
+            }
+        });
+        let at = g.towers[0].pos;
+        !g.on_tower(&g.towers[0], [at[0] + off[0], at[1] + off[1]], 6.0)
+    };
+    // (A Super Monkey's 11 and the other's 6; then 18.5 + 6 sideways, 20 + 6 up.)
+    assert!(free(false, [18.0, 0.0]) && !free(false, [16.0, 0.0]));
+    assert!(!free(true, [24.0, 0.0]) && free(true, [25.0, 0.0]));
+    assert!(!free(true, [0.0, 25.5]) && free(true, [0.0, 26.5]));
+    assert!(!free(true, [22.0, 23.0]) && free(true, [23.5, 24.5]));
+}
+
+/// P-DAMAGEPERUSE: a shot of the n-th use does 1 + percent x the uses before it, up to the most that count (Piercing Wind, with 2 for its 150).
+#[test]
+fn a_weapon_grows_with_its_ability() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json");
+    let j: Value = serde_json::from_str(&text).unwrap();
+    let mut wind = j["power_towers"]["SuperMonkeyBeacon"]["tiers"]["tiers"]["003"]["abilities"][0].clone();
+    if wind.is_null() {
+        eprintln!("game.json without the Super Monkey Beacon's upgrades: skipped");
+        return;
+    }
+    wind["name"] = json!(NAME);
+    for w in wind["activate"][0]["attacks"][0]["weapons"].as_array_mut().unwrap() {
+        if w["name"] == "Weapon" {
+            w["damage_per_use"] = json!([0.25, 2]);
+        }
+    }
+    let mut g = game("DartMonkey", 1, |t| {
+        t["abilities"] = json!([wind]);
+        t["attacks"] = json!([]);
+    });
+    g.step();
+    let mut hits = Vec::new();
+    for _ in 0..4 {
+        g.bloons.clear();
+        g.debug_spawn("Bad", 1, 100.0);
+        g.step();
+        let hp = g.bloons[0].hp;
+        g.clear_cooldown(0, NAME);
+        assert!(g.player_ability(NAME));
+        for _ in 0..12 {
+            g.step();
+        }
+        hits.push(hp - g.bloons[0].hp);
+    }
+    assert_eq!(hits, [3000, 3750, 4500, 4500]);
+    assert_eq!(crate::saved_games::snapshot(&g, "MonkeyMeadow", "Medium", None, "").towers[0].damage_uses, 4);
+}
+
+/// P-POPANDAWE: the 0-5-0 gives the other Mortars from 0-4-0 on + 1 to a BAD, once, itself none.
+#[test]
+fn pop_and_awe_helps_the_other_mortars() {
+    let mut g = game("MortarMonkey", 4, |_| ());
+    let def = g.towers[0].def;
+    let of = |g: &Game, t: usize| g.buffs[t].tag_mods.iter().filter(|m| m.tag == "Bad").map(|m| m.add).collect::<Vec<_>>();
+    for (t, tiers) in [[0, 5, 0], [0, 4, 0], [0, 3, 0], [0, 4, 2]].into_iter().enumerate() {
+        g.towers[t].tiers = tiers;
+    }
+    if g.tower_tiers[def].as_ref().unwrap().by_tiers([0, 5, 0]).unwrap().supports.iter().all(|s| s.id != "PopAndAweSupport") {
+        eprintln!("game.json from before step 215: skipped");
+        return;
+    }
+    g.step();
+    g.step();
+    assert_eq!([of(&g, 0), of(&g, 1), of(&g, 2), of(&g, 3)], [vec![], vec![1.0], vec![], vec![1.0]]);
 }

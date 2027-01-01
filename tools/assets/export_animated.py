@@ -58,7 +58,9 @@ EATERS = ("BloonTrapTrap", "XXLBloonTrap", "BloonTrapTrapCoffin", "XXLBloonTrapT
 def translated(mat_obj, mt):
     """{shader, shader_file, props, queue} for a material whose shader is translated, else {}."""
     sh = em.shader_name(mat_obj, mt)
-    if sh not in ANIM_TRANSLATED or not em.export_shader(mat_obj, mt, sh):
+    # (URP's plain Unlit only where it's see-through: the Goliath Doomship's spotlights, TorchLight. A solid one looks the same without.)
+    clear = sh == "Universal Render Pipeline/Unlit" and dict(mt["m_SavedProperties"].get("m_Floats", [])).get("_Surface") == 1
+    if not (sh in ANIM_TRANSLATED or clear) or not em.export_shader(mat_obj, mt, sh):
         if os.environ.get("RRBTD6_SHADER_LOG"):
             print("untranslated shader:", sh, "material", mt.get("m_Name"), flush=True)
         return {}
@@ -73,6 +75,25 @@ def translated(mat_obj, mt):
             "props": {"floats": dict(sp.get("m_Floats", [])),
                       "colors": {k: [c["r"], c["g"], c["b"], c["a"]] for k, c in sp.get("m_Colors", [])},
                       "textures": texs}}
+
+
+def desaturated(mat_obj, mt):
+    """NinjaKiwi/BTD6/3DMoabDesaturate (the Old Timey blimps) reads nothing but the texture coordinates, so its picture is made here:
+    (_MainTex as grey) * _ColorTint * _Brightness + _Color01 + _NoiseTex (the scratches) * _ColorTint (its DXBC). Returns tex/<material>_grey.png."""
+    from PIL import Image
+    envs, cols = dict(mt["m_SavedProperties"]["m_TexEnvs"]), dict(mt["m_SavedProperties"]["m_Colors"])
+    main, noise = (em.resolve(mat_obj.assets_file, envs[k]["m_Texture"]) for k in ("_MainTex", "_NoiseTex"))
+    img = main.read().image.convert("RGBA")
+    a = np.asarray(img, dtype=np.float32) / 255.0
+    n = np.asarray(noise.read().image.convert("RGB").resize(img.size, Image.BILINEAR), dtype=np.float32) / 255.0 if noise else np.ones_like(a[..., :3])
+    tint, base = (np.array([cols[k][c] for c in "rgb"], dtype=np.float32) for k in ("_ColorTint", "_Color01"))
+    grey = (a[..., :3] @ np.array([0.3, 0.59, 0.11], dtype=np.float32))[..., None]
+    rgb = grey * tint * dict(mt["m_SavedProperties"]["m_Floats"])["_Brightness"] + base + n * tint
+    out = np.dstack([np.clip(rgb, 0, 1), a[..., 3:]])
+    os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
+    name = f"tex/{mt['m_Name']}_grey.png"
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, name))
+    return name
 
 
 def unorm_colors(mesh, col):
@@ -105,10 +126,15 @@ def euler_quat(e):
 
 
 def trs_mat(p, q, s):
-    m = np.eye(4)
-    m[:3, :3] = quat_mat(q) * np.asarray(s)  # R @ diag(s): each column scaled
-    m[:3, 3] = p
-    return m
+    """R @ diag(s) (each column scaled) and p: quat_mat's sums in one array (a big model asks for 100,000 of these)."""
+    x, y, z, w = q
+    a, b, c = s
+    n = x * x + y * y + z * z + w * w
+    k = 2.0 / n if n > 0 else 0.0
+    return np.array([[(1 - k * (y * y + z * z)) * a, k * (x * y - z * w) * b, k * (x * z + y * w) * c, p[0]],
+                     [k * (x * y + z * w) * a, (1 - k * (x * x + z * z)) * b, k * (y * z - x * w) * c, p[1]],
+                     [k * (x * z - y * w) * a, k * (y * z + x * w) * b, (1 - k * (x * x + y * y)) * c, p[2]],
+                     [0.0, 0.0, 0.0, 1.0]], dtype=np.float64)
 
 
 from mecanim_clip import Clip  # noqa: E402
@@ -207,6 +233,22 @@ def frame_count(c):
     return dur, max(1, int(round(dur * FPS)) + (0 if c.loop else 1))
 
 
+def event_triggers(T, order, af):
+    """The scripts the states' event triggers call without an argument (Trigger, SpinUp), by path id: the state's number."""
+    out = {}
+    for tid in order:
+        for ref in T[tid]["go"]["m_Component"]:
+            mb = af.objects.get(ref["component"]["m_PathID"])
+            if mb is None or mb.type.name != "MonoBehaviour":
+                continue
+            for n, state in enumerate(mb.read_typetree().get("animationStates") or []):
+                calls = ((state.get("eventTrigger") or {}).get("m_PersistentCalls") or {}).get("m_Calls") or [] if isinstance(state, dict) else []
+                for call in calls:
+                    if call["m_MethodName"] in ("Trigger", "SpinUp") and call["m_Target"]["m_FileID"] == 0:
+                        out[call["m_Target"]["m_PathID"]] = n
+    return out
+
+
 def write_turns(turning, clips, remaps, world, T, top):
     """The parts a script of the prefab turns by itself, whatever the body does (CustomRotationSimple: propellers, wheels, gears, saws;
     CustomRotationAnimator: a ship's rocking). turns.json: the turns, a child's before its parent's, each with its parts; turns_anchor.bin:
@@ -245,6 +287,8 @@ def write_turns(turning, clips, remaps, world, T, top):
             {"parts": mine, "name": T[t["tid"]]["name"], "rest": [float(x) for x in T[t["tid"]]["q"]], **t["turn"]} for t, mine in out]}, f)
 
 
+M_ISACTIVE = 2086281974  # crc32("m_IsActive"): a GameObject binding's attribute
+
 # Clip players whose object never moves in the real game although their clock runs: Permanent Brew's pot stands exactly in its rest pose in
 # all of real vb_Alchemist_500's pictures (0.04 at rest, up to 1.7 with the clip). Why is open.
 STILL = {("PermanentBrew", "StimulantGrp")}
@@ -280,7 +324,17 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
         c, up = p["clip"], T[p["tid"]]["parent"]
         hash_of = {v: k for k, v in p["by_hash"].items()}
         dur, n = frame_count(c)
-        slots, rows = [], []
+        slots, rows, drawn_by = [], [], []
+        # GameObjects the clip switches on and off (m_IsActive; Sushi Bento's neon signs): a renderer under one that is off has no size.
+        switched = {p["by_hash"][h]: i for h, a, ty, pptr, i, _ in c.generic_layout if ty == 1 and a == M_ISACTIVE and not pptr and h in p["by_hash"]}
+
+        def off(tid, vals):
+            while tid is not None and tid in p["tids"]:
+                if tid in switched and vals[switched[tid]] < 0.5:
+                    return True
+                tid = T[tid]["parent"]
+            return False
+
         K = max([remaps[k][0]["skin"][2].shape[1] for k, _ in mine if remaps[k][0]["skin"] is not None] or [1])
         for k, used in mine:
             r = remaps[k][0]
@@ -293,6 +347,7 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
                 bones, bind, w, bi = r["skin"]
                 slots += [(b, bind[i] if i < len(bind) else np.eye(4)) for i, b in enumerate(bones)]
                 idx[:, :w.shape[1]], wts[:, :w.shape[1]] = bi[used] + b0, w[used]
+            drawn_by += [r["tid"]] * (len(slots) - b0)
             rows.append((r["v"][used], r["n"][used], idx, wts))
         mats = np.zeros((n, len(slots), 3, 4))
         for f in range(n):
@@ -305,6 +360,11 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
                 W[tid] = W[t["parent"]] @ trs_mat(h.get(1, t["p"]), q, h.get(3, t["s"]))
             for i, (b, bind) in enumerate(slots):
                 mats[f, i] = ((W[b] if b in W else np.eye(4)) @ bind)[:3, :4]
+            if switched:
+                vals = c.values(c.start + f / FPS)
+                for i, tid in enumerate(drawn_by):
+                    if off(tid, vals):
+                        mats[f, i] = 0.0
         v, nrm, idx, wts = (np.concatenate([x[i] for x in rows]) for i in range(4))
         v, nrm = v.astype(np.float32), nrm.astype(np.float32)
         lo, hi, worst = skin_anims.check(v, nrm, idx, wts, mats.astype(np.float32), mats)
@@ -394,6 +454,9 @@ def main():
         return None
 
     entry_clip = None
+    root_scale = af.objects[comp(root.read_typetree(), "Transform").path_id].read_typetree()["m_LocalScale"]
+    # (Marked in meta.json where it matters: an install tells by it a model made with the prefab's scale still in it.)
+    ROOT_UNSCALED = "/Monkeys/" in PREFAB and any(abs(v - 1.0) > 1e-4 for v in root_scale.values())
     stack = [(comp(root.read_typetree(), "Transform").path_id, None)]
     while stack:
         tid, parent = stack.pop()
@@ -407,7 +470,8 @@ def main():
                   # (The prefab's root: the game switches the display on itself, Etienne's drone lights are saved switched off.)
                   "active": go.get("m_IsActive", 1) or parent is None,
                   "p": (0.0, 0.0, 0.0) if at_origin else (lp["x"], lp["y"], lp["z"]), "q": (0.0, 0.0, 0.0, 1.0) if at_origin else (lq["x"], lq["y"], lq["z"], lq["w"]),
-                  "s": (ls["x"], ls["y"], ls["z"])}
+                  # (And its scale: UnityDisplayNode.set_Scale 58.2 @0x181880c30, see export_model.py PREFAB_ROOT_UNSCALED.)
+                  "s": (1.0, 1.0, 1.0) if at_origin and "/Monkeys/" in PREFAB else (ls["x"], ls["y"], ls["z"])}
         order.append(tid)
         an = comp(go, "Animator")
         if an is not None and animator is None:
@@ -818,6 +882,7 @@ def main():
     inner = [p for p in inner if (os.path.basename(os.path.normpath(OUT)), T[p["tid"]]["name"]) not in STILL]
     # Nodes a script turns by itself (`write_turns`), parents first. One whose rotation the clips key is the Animator's: it writes last.
     turning, keyed = [], {tid for h, tid in by_hash.items() for c in clips if any(k in (2, 4) for k in c.pose(c.start).get(h, {}))}
+    triggers = event_triggers(T, order, af) if INNER_ONLY else {}
     for tid in order if INNER_ONLY else []:
         for ref in T[tid]["go"]["m_Component"]:
             mb = af.objects.get(ref["component"]["m_PathID"])
@@ -834,6 +899,31 @@ def main():
                         own.add(k)
                 turning.append({"tid": tid, "tids": own, "turn": {"axis": [0.0, 1.0, 0.0], "offset": 0.0, "keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "turns": 0.0,
                                 "duration": 1.0, "speed": 1.0, "loop": True, "rps": float(f["rotationsPerSecond"]), "start": float(f["startingRotation"])}})
+                continue
+            # What only moves when a state's event trigger calls it (UnityDisplayNode's SetTrigger; an Apache's guns): SpinUpDisplayModel
+            # (SpinUp) turns its own transform, a CustomMoveAnimator that doesn't play by itself (Trigger) shifts its target.
+            shift = "startOffset" in f and "endOffset" in f and "curve" in f and not f.get("isPlaying")
+            if (shift or "axisMaxSpeeds" in f) and f.get("m_Enabled", 1) and mb.path_id in triggers:
+                target = em.resolve(af, f["target"]) if shift and isinstance(f.get("target"), dict) else None
+                if target is not None and target.type.name == "GameObject":
+                    target = comp(target.read_typetree(), "Transform")
+                node = tid if target is None else target.path_id
+                if node not in T or node in keyed:
+                    print(f"  triggered {T[tid]['name']}: {'keyed by the clips' if node in keyed else 'outside the prefab'}; left out")
+                    continue
+                own = {node}
+                for k in order:
+                    if T[k]["parent"] in own:
+                        own.add(k)
+                xyz = lambda v: [float(v[k]) for k in "xyz"]
+                turn = {"axis": [0.0, 1.0, 0.0], "offset": 0.0, "turns": 0.0, "loop": False, "trigger": triggers[mb.path_id]}
+                if shift:
+                    turn |= {"keys": [[k["time"], k["value"], k["inSlope"], k["outSlope"]] for k in f["curve"]["m_Curve"]], "duration": float(f["duration"]),
+                             "speed": float(f.get("speedMultiplier", 1.0)), "shift": [xyz(f["startOffset"]), xyz(f["endOffset"])]}
+                else:
+                    turn |= {"keys": [], "duration": 1.0, "speed": 1.0, "spin_up": {"start": xyz(f["axisStartingSpeeds"]), "min": xyz(f["axisMinSpeeds"]),
+                             "max": xyz(f["axisMaxSpeeds"]), "accel": xyz(f["axisAccelerations"]), "down_after": float(f["autoSpinDownTime"]) if f.get("autoSpinDown") else None}}
+                turning.append({"tid": node, "tids": own, "turn": turn})
                 continue
             if not (simple or "rotationsPerDuration" in f) or not f.get("m_Enabled", 1) or not f.get("isEnabled" if simple else "isPlaying", 1):
                 continue
@@ -1009,8 +1099,10 @@ def main():
                         oc = dict(xp.get("m_Colors", [])).get("_OutlineColor", oc)
                         floats = {**floats, "_Outline": dict(xp.get("m_Floats", [])).get("_OutlineThickness", 0.0) / 0.7}
                         baked = False
-                subs.append((np.array(sub, dtype=np.uint32).reshape(-1), em.export_texture(mat_obj), mt["m_Name"],
-                             floats.get("_Outline", 0.0), [oc["r"], oc["g"], oc["b"], oc["a"]], baked, {**translated(mat_obj, mt), **em.shader_cull(mat_obj, mt)}))
+                grey = shader == "NinjaKiwi/BTD6/3DMoabDesaturate"
+                subs.append((np.array(sub, dtype=np.uint32).reshape(-1), desaturated(mat_obj, mt) if grey else em.export_texture(mat_obj), mt["m_Name"],
+                             floats.get("_Outline", 0.0), [oc["r"], oc["g"], oc["b"], oc["a"]], baked,
+                             {**translated(mat_obj, mt), **em.shader_cull(mat_obj, mt), **({"desaturated": True} if grey else {})}))
                 r_mats.append((tid, si, mat_obj))
             # The renderer's object space (unity_ObjectToWorld): a skinned mesh's root bone, else its own.
             root_bone = (r.get("m_RootBone") or {}).get("m_PathID", 0) if kind == "SkinnedMeshRenderer" else 0
@@ -1127,7 +1219,12 @@ def main():
             names.append(T[tid]["name"])
             tid = T[tid]["parent"]
         return "/".join(reversed(names))
-    attach = [tid for tid in order if comp(T[tid]["go"], "ParticleSystem") is not None]
+    # RRBTD6_ATTACH_SPRITES=1 (the hero skins' run): the sprites hung on the model too (the lights on SmudgeCatt's staff and cat).
+    def hung(tid):
+        go = T[tid]["go"]
+        return comp(go, "ParticleSystem") is not None or (
+            os.environ.get("RRBTD6_ATTACH_SPRITES") == "1" and "Shadow" not in T[tid]["name"] and comp(go, "SpriteRenderer") is not None)
+    attach = [tid for tid in order if hung(tid)]
     af_attach = open(os.path.join(OUT, "attach.bin"), "wb") if attach else None
 
     if RIG:
@@ -1142,7 +1239,42 @@ def main():
         if id(r) not in slot_base:
             slot_base[id(r)] = nslot
             nslot += len(r["skin"][0]) if r["skin"] is not None else 1
+    # A bending part whose shader moves it along the object's own z (unlit/Flag): a skinned mesh's object space is its root bone's, so
+    # [slot, z in the mesh's space]; the runtime turns it by the slot's matrix.
+    for part, (r, _) in zip(parts, remaps):
+        if r["skin"] is None or "_Stiffness" not in ((part.get("props") or {}).get("floats") or {}):
+            continue
+        if r["object"] in r["skin"][0]:
+            at = r["skin"][0].index(r["object"])
+            z = np.linalg.inv(np.asarray(r["skin"][1][at])[:3, :3])[:, 2]
+            part["wave"] = [slot_base[id(r)] + at, *(float(x) for x in z / np.linalg.norm(z))]
+        else:
+            print("wave: the root bone is none of the part's bones", part["name"], flush=True)
     frame_mats = []
+    # A pet's clips switch whole bodies (the Possum's transformed one): a renderer whose GameObject, or one above it, is off in a clip
+    # has its joints' matrices at 0, and so has a particle system's place (particles.rs set_attach). Of the prefabs drawn this way only
+    # the Possum has any; the effects' own are export_particles.py's.
+    ISACTIVE = 2086281974  # crc32("m_IsActive")
+    switch_hashes = {h for c in clips for h, a, ty, *_ in getattr(c, "generic_layout", []) if ty == 1 and a == ISACTIVE and h in by_hash}
+    if RIG or not (any(by_hash[h] in {r["tid"] for r, _ in remaps} for h in switch_hashes) and "pets" in os.path.normpath(OUT).split(os.sep)):
+        switch_hashes = set()
+
+    def switched_off(c, t):
+        """The transforms of the GameObjects off at `t` (one a clip doesn't bind is as the prefab has it)."""
+        if not switch_hashes:
+            return set()
+        values, state = c.values(t), {}
+        for h, a, ty, _, ci, _ in c.generic_layout:
+            if h in switch_hashes and ty == 1 and a == ISACTIVE:
+                state[by_hash[h]] = values[ci] > 0.5
+        return {tid for tid, on in state.items() if not on}
+
+    def under(tid, off):
+        while tid is not None:
+            if tid in off:
+                return True
+            tid = T[tid]["parent"] if tid in T else None
+        return False
     import contextlib
     with (open(os.path.join(OUT, "anim.bin"), "wb") if vertex_frames else contextlib.nullcontext()) as f:
         off = 0
@@ -1163,13 +1295,19 @@ def main():
             for k in range(nframes):
                 t = c.start + k / FPS
                 W = world_mats_fast(c.pose(t), t)
+                dark = switched_off(c, t)
                 if af_attach:
                     for tid in attach:
+                        if dark and under(tid, dark):
+                            af_attach.write(np.zeros((3, 4), dtype=np.float32).tobytes())
+                            continue
                         af_attach.write(np.asarray(W[tid], dtype=np.float32)[:3, :4].tobytes())
                 if not vertex_frames:
                     mats = np.zeros((nslot, 3, 4), dtype=np.float64)
                     for r, used in remaps:
                         b0 = slot_base[id(r)]
+                        if dark and under(r["tid"], dark):
+                            continue
                         if r["skin"] is None:
                             mats[b0] = W[r["tid"]][:3, :4]
                         else:
@@ -1188,7 +1326,9 @@ def main():
             anims.append({"name": c.name, "frames": nframes, "fps": FPS, "loop": c.loop,
                           "duration": dur, "events": c.events, "offset": off})
             # (A clip that moves nothing leaves the pose as it was: the Mega Massive Munitions Factory's Ability2.)
-            if type(c) is Clip and not c.bindings:
+            # (Nor one made for another rig, whose paths name nothing here: Lifeguard Brickell's AttackIdle, real
+            # skin_AdmiralBrickell_LifeguardBrickell_l20 120 and 325: the last frame of Upgrade, then of Attack.)
+            if type(c) is Clip and not any(b["path"] in by_hash for b in c.bindings):
                 anims[-1]["empty"] = True
             if getattr(c, "role", None):
                 anims[-1]["role"] = c.role
@@ -1260,9 +1400,11 @@ def main():
             # outline.bin follows the outline pass (only SimpleUnlitOutline's; its vertex colour
             # rule), not _Outline (export_trophy_changes.export_pets re-exports pets made before).
             "vertex_outline": True,
-            "at_origin": 2,  # 2: with Unity's built-in meshes (export_model.mesh_object)
+            "at_origin": 2, **({"root_unscaled": True} if ROOT_UNSCALED else {}),  # 2: with Unity's built-in meshes (export_model.mesh_object)
             # attach.bin: per frame (the clips' frame order), per path, a 3 x 4 row-major f32 matrix.
             "attach": [path_of(tid) for tid in attach]}
+    if switch_hashes:
+        meta["switched"] = len(switch_hashes)
     if quant is not None:
         meta["quant"] = quant
     if timeline is not None:

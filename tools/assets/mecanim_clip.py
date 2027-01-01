@@ -67,6 +67,12 @@ class Clip:
                 self.pose_layout.append((b["path"], b["attribute"], ci, n))
             self.generic_layout.append((b["path"], b["attribute"], b["typeID"], False, ci, n))
             ci += n
+        # pose()'s shape: {path: ((attribute, first, end), ...)}, in the bindings' order.
+        paths = {}
+        for path, attribute, at, n in self.pose_layout:
+            paths.setdefault(path, {})[attribute] = (at, at + n)
+        self._pose_shape = [(path, [(a, x, y) for a, (x, y) in attrs.items()]) for path, attrs in paths.items()]
+        self._float_keys = list(zip(self.keys[:self.n_streamed], self.key_times[:self.n_streamed]))
 
     def _curve(self, keys, times, t):
         v = 0.0
@@ -87,7 +93,7 @@ class Clip:
 
     def values(self, t):
         out = []
-        for keys, times in zip(self.keys[:self.n_streamed], self.key_times[:self.n_streamed]):
+        for keys, times in self._float_keys:
             v = 0.0
             if times is not None and t == t:
                 index = bisect_right(times, t + KEY_MARGIN) - 1
@@ -117,8 +123,5 @@ class Clip:
 
     def pose(self, t):
         """{path_hash: {attr: value tuple}}"""
-        vals = self.values(t)
-        res = {}
-        for path, attribute, ci, n in self.pose_layout:
-            res.setdefault(path, {})[attribute] = tuple(vals[ci:ci + n])
-        return res
+        vals = tuple(self.values(t))
+        return {path: {attribute: vals[x:y] for attribute, x, y in attrs} for path, attrs in self._pose_shape}

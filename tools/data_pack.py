@@ -23,10 +23,17 @@ import time
 import urllib.request
 from pathlib import Path
 
-REPO = "blinkywink/rrbtd6"
+REPO = "blinkywink/RustTD6"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install_check
+
 CONFIG = Path(__file__).with_name("hosted_data.json")
 STATE = "hosted_data_applied.json"
 MANIFEST = "relink_manifest.json"
+# Left by assets/hosted_plans.py: models were planned while the pack couldn't be downloaded.
+NO_PLANS = ".extract_no_plans"
+# Every asset path of the BTD6 the pack was made from.
+KNOWN = "known_paths.json"
 RELINK_REPORT = "relink_report.json"
 DATA_EXT = (".json", ".jsonl", ".bytes", ".txt", ".xml", ".key")
 # Art kept out even when its extension says data: animation curves, and every file that describes one
@@ -42,13 +49,13 @@ DATA_DIRS = ("audio", "data", "decoded", "decoded_mk", "display_plans", "game", 
 # new setup output is added here by name. (Up to 0.876 the pack was filtered by exclusions and
 # shipped its maker's saved game, settings and XP backups, a co-op rejoin ticket and text dumps.)
 ALLOWED = re.compile("|".join((
-    r"relink_manifest\.json",
+    r"(relink_manifest|known_paths)\.json",
     r"audio/(clip_index|map_sounds|skin_swaps)\.json",
-    r"data/(bloon_mutator_data|income_sets|mapset|modes|round_sets)\.json",
+    r"data/(bloon_mutator_data|dark_temple|income_sets|mapset|modes|round_sets)\.json",
     r"decoded/((summary|values)\.json|records\.jsonl|named/(containers\.json|objects\.jsonl))",
     r"decoded_mk/(values\.json|named/objects\.jsonl)",
-    r"display_plans/[A-Za-z0-9]+\.json",
-    r"game/(anim_curves|boss_minions|bosses|coop_areas|emotes|game|game_mk|mk_items|powers|track_arrows"
+    r"display_plans/[A-Za-z0-9_]+\.json",
+    r"game/(anim_curves|boss_minions|bosses|coop_areas|effect_lives|effect_places|emotes|game|game_mk|hero_skins|mk_items|powers|track_arrows"
     r"|trophy_changes)\.json|game/game_mk\.key",
     r"game_model/(sim_guids|sim_model)\.bytes|game_model/mod_editor/(towers/)?[A-Za-z0-9]+\.json",
     r"map_editor/(map_editor|textures/sprites)\.json",
@@ -63,7 +70,7 @@ REPLAY_DATA = re.compile(r"game/mk/[0-9a-f_]+\.json")
 STRAYS = Path(__file__).with_name("shipped_strays.json")
 # The indexes of the player's own BTD6 files (which bundle holds what): setup's later steps and the
 # sprite lookup read them, so they describe this install, never ours.
-LOCAL_INDEX = ("catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
+LOCAL_INDEX = ("catalog_guids.json", "catalog_paths.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
                "catalog_sprite_paths.json", "cab_index.json", "all_container_paths.json", "asset_references_paths.json")
 # The player's own files and setup state (top level), never packed or overwritten.
 PRIVATE = ("cache", "online", "_bundle_cache", "instance.json", "link-registered.txt", "settings.json",
@@ -188,7 +195,9 @@ def build(root, out, like=None):
     root = Path(root)
     wanted = None
     if like:
-        wanted = {r[:-4] if r.endswith(".zst") else r for r in files(Path(like))}
+        # (And what setup wrote there but the pack of that day didn't hold yet: a new export would
+        # otherwise never get into any pack, 31 screens and lists on 2026-12-30.)
+        wanted = {r[:-4] if r.endswith(".zst") else r for r in files(Path(like))} | left_out(like)
     unknown = [r for r in unlisted(root) if wanted is None or plain(r) in every_file(Path(like))]
     if unknown:
         sys.exit(f"{len(unknown)} file(s) in the data folders aren't on the pack's list (data_pack.ALLOWED): "
@@ -205,10 +214,15 @@ def build(root, out, like=None):
                 tar.addfile(info, f)
             n += 1
         # The art list (relink): every art file a real install has, by path and content.
-        body = json.dumps(art_manifest(Path(like) if like else root), separators=(",", ":"), sort_keys=True).encode()
-        info = tarfile.TarInfo(MANIFEST)
-        info.size, info.mode = len(body), 0o644
-        tar.addfile(info, io.BytesIO(body))
+        lists = {MANIFEST: art_manifest(Path(like) if like else root)}
+        paths = Path(like or root) / "all_container_paths.json"
+        if paths.is_file():
+            lists[KNOWN] = sorted(json.loads(paths.read_text(encoding="utf-8")))
+        for name, content in lists.items():
+            body = json.dumps(content, separators=(",", ":"), sort_keys=True).encode()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(body), 0o644
+            tar.addfile(info, io.BytesIO(body))
     sha = hashlib.sha256(Path(out).read_bytes()).hexdigest()
     print(f"{n} files, {Path(out).stat().st_size / 1e6:.1f} MB, sha256 {sha}")
     return sha
@@ -276,13 +290,36 @@ def art_manifest(root):
     return {"files": files, "look": looks}
 
 
+# content_hash of nothing: many files are empty, so it says nothing about which one a missing file was.
+EMPTY = hashlib.blake2b(b"", digest_size=12).hexdigest()
+
+
 def link(src, dest):
+    """`dest` becomes `src`'s content: a hard link, or a copy where the system refuses one. Made under a name of its own
+    beside `dest` and moved in, so a file already there (maybe one content under many names) is never written into and
+    nothing half made stays. A moment where Windows refuses (antivirus, the indexer) is waited out."""
+    import shutil
     dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(src, dest)
-    except OSError:
-        import shutil
-        shutil.copy2(src, dest)
+    pending = dest.with_name(dest.name + ".part")
+    for attempt in range(6):
+        try:
+            if dest.exists() and os.path.samefile(src, dest):
+                return
+            pending.unlink(missing_ok=True)
+            try:
+                os.link(src, pending)
+            except OSError:
+                shutil.copy2(src, pending)
+            os.replace(pending, dest)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 183) or attempt == 5:
+                try:
+                    pending.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2 * 2 ** attempt)  # 6 s in all
 
 
 def group(rel):
@@ -291,104 +328,178 @@ def group(rel):
     return ("/".join(parts[:2]), "/".join(parts[2:])) if len(parts) > 2 else (None, rel)
 
 
-def relink(root, manifest):
-    """Art our data names but this install lacks (a newer BTD6 renamed or moved it): linked from the
-    install's art the pack doesn't name, first by identical content (a renamed or moved file), then a
-    whole asset folder by its files, then a single picture by its look (a renamed folder whose art changed a little: at least 80% of the
-    same files over both folders' lists, clearly the best candidate, each used once). What is still missing is listed in RELINK_REPORT."""
+# Folders that are one asset each (models/X, effects/X): used whole or not at all.
+WHOLE = ("models", "effects")
+
+
+def plain_name(rel):
+    """A file's own name for comparing: no folder, ending, case, spaces, dashes or underscores."""
+    return re.sub(r"[\s_-]+", "", rel.split("/")[-1].rsplit(".", 1)[0]).lower()
+
+
+def alike(a, b):
+    """Whether two pictures' names agree besides their look: the same name in another folder. (Not a part of a model
+    or effect: those are all called tex0. Not a similar name: StunEffect04 and 07, a boss's Standard and Elite.)"""
+    return a.split("/")[0] not in WHOLE and b.split("/")[0] not in WHOLE and plain_name(a) == plain_name(b)
+
+
+def describes(inner):
+    """The files that say what a model or effect is (its parts, shape and motion): all but its pictures."""
+    return not inner.endswith((".png", ".bct"))
+
+
+def same_folder(ours, theirs, common):
+    """Whether two asset folders are one, renamed, with some of its pictures redrawn: everything that describes it is
+    the same, content that no other folder of either list has (`common`) is part of that, and the file lists agree.
+    File names alone say nothing (every model has a meta.json and a skin.bin: they matched 1 in 10 removed folders to
+    another), nor does a share of the pictures (a boss's Standard and Elite effects)."""
+    says = {i: h for i, h in ours.items() if describes(i)}
+    return (bool(says.keys() - {i for i, h in says.items() if h in common}) and all(theirs.get(i) == h for i, h in says.items())
+            and len(ours.keys() & theirs.keys()) >= 0.8 * len(ours.keys() | theirs.keys()))
+
+
+def undo_relinks(root):
+    """Take back what an earlier list relinked (RELINK_REPORT's own record), so a new list decides afresh. The exact
+    content the list asked for stays when the file it came from is gone: it can be the one copy left, which a model uses
+    by now (Spike-O-Pult's shared texture, 2026-12-31)."""
+    try:
+        old = json.loads((root / RELINK_REPORT).read_text(encoding="utf-8"))
+        items = [(i["path"], i["content"], i["from"], i.get("confidence")) for i in old.get("used", [])]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return
+    def holds(rel, content):
+        return any(p.is_file() and content_hash(p) == content for p in (root / rel, root / (rel + ".zst")))
+
+    for rel, content, source, how in items:
+        path = (root / rel).resolve()
+        if root.resolve() in path.parents and is_art(rel) and (how != "exact" or holds(source, content)):
+            for p in (path, Path(str(path) + ".zst")):
+                # (Only what was linked: a file setup exported there since is the real one.)
+                if p.is_file() and content_hash(p) == content:
+                    p.unlink()
+
+
+def relink(root, manifest, compare=False):
+    """Art our data names but this install lacks (a newer BTD6 renamed or moved it), linked from the install's
+    art the pack doesn't name. Every item has a reason and a confidence in RELINK_REPORT:
+      exact   the same content under another name or in another folder;
+      strong  a redrawn picture of a renamed folder that is otherwise the same (same_folder), or a picture
+              that looks the same, clearly closer than any other, and has the same name (alike);
+      weak    a look alone: never used, listed with the place it was seen.
+    A model or effect gone as a whole comes back whole or not at all. `compare` (a BTD6 other than the pack's):
+    also list the art whose content changed under the same name."""
     root = Path(root)
+    undo_relinks(root)
     looks = manifest.get("look", {}) if "files" in manifest else {}
     manifest = manifest["files"] if "files" in manifest else manifest
     # (Art only: a list from another pack never creates a save, a preset or a ticket.)
     manifest = {k: v for k, v in manifest.items() if is_art(k)}
     base = lambda rel: rel[:-4] if rel.endswith(".zst") else rel
-    missing = [b for b in manifest if not (root / b).exists() and not (root / (b + ".zst")).exists()]
-    report = {"expected": len(manifest), "missing": len(missing), "by_content": 0, "by_folder": 0}
+    here = {base(rel): rel for rel in art_files(root)}
+    # (Capitals aside: Windows and macOS keep one file for effects/StompFx and effects/StompFX, so a list's older
+    # spelling is there already, and linking it would write onto another effect's file. The same on every system.)
+    there = {b.casefold() for b in here}
+    named = {b.casefold() for b in manifest}
+    missing = [b for b in manifest if b.casefold() not in there]
+    used, weak, left = [], [], []
+
+    def use(b, src, confidence, reason):
+        link(root / src, root / (b + (".zst" if src.endswith(".zst") else "")))
+        used.append({"path": b, "from": base(src), "content": prints[base(src)], "confidence": confidence, "reason": reason})
     if missing:
-        orphans = [rel for rel in art_files(root) if base(rel) not in manifest]
+        orphans = {b: rel for b, rel in here.items() if b.casefold() not in named}
+        prints = {b: content_hash(root / rel) for b, rel in orphans.items()}
         by_hash = {}
-        for rel in orphans:
-            by_hash.setdefault(content_hash(root / rel), rel)
-        left = []
+        for b, h in prints.items():
+            by_hash.setdefault(h, b)
         for b in missing:
-            src = by_hash.get(manifest[b])
+            src = by_hash.get(manifest[b]) if manifest[b] != EMPTY else None
             if src:
-                link(root / src, root / (b + (".zst" if src.endswith(".zst") else "")))
-                report["by_content"] += 1
+                use(b, orphans[src], "exact", "same content")
             else:
                 left.append(b)
         # Whole folders: a missing asset folder against the folders the pack doesn't name.
-        expected = {}
-        for b in manifest:
-            g, inner = group(b)
-            expected.setdefault(g, set()).add(inner)
-        known = set(expected)
-        cand = {}
-        for rel in orphans:
-            g, inner = group(rel)
-            if g and g not in known:
-                cand.setdefault(g, {})[base(inner)] = rel
-        want = {}
+        ours, theirs, owners = {}, {}, {}
+        for listed, into, tag in ((manifest, ours, "ours"), (prints, theirs, "theirs")):
+            for b, h in listed.items():
+                g, inner = group(b)
+                if g:
+                    into.setdefault(g, {})[inner] = h
+                    owners.setdefault((tag, h), set()).add(g)
+        common = {h for (_, h), gs in owners.items() if len(gs) > 1}
+        still, taken = [], {}
+        for g in sorted({group(b)[0] for b in left} - {None}):
+            fits = [c for c, files in theirs.items() if c not in ours and c.split("/")[0] == g.split("/")[0]
+                    and same_folder(ours[g], files, common)]
+            if len(fits) == 1:
+                taken.setdefault(fits[0], []).append(g)
+        renamed = {gs[0]: c for c, gs in taken.items() if len(gs) == 1}
         for b in left:
             g, inner = group(b)
-            if g:
-                want.setdefault(g, []).append(inner)
-        still = [b for b in left if not group(b)[0]]
-        used = set()
-        for g, inners in want.items():
-            top = g.split("/")[0]
-            names = expected[g]
-            # Both folders' whole file lists alike (shared / all names): one common file name between
-            # a small folder and a big one is no match.
-            scores = sorted(((len(names & set(files)) / len(names | set(files)), c) for c, files in cand.items()
-                             if c.split("/")[0] == top and c not in used), reverse=True)
-            if scores and scores[0][0] >= 0.8 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.1):
-                used.add(scores[0][1])
-                files = cand[scores[0][1]]
-                for inner in inners:
-                    src = files.get(inner)
-                    if src:
-                        link(root / src, root / g / (inner + (".zst" if src.endswith(".zst") else "")))
-                        report["by_folder"] += 1
-                    else:
-                        still.append(f"{g}/{inner}")
+            if g in renamed and inner in theirs[renamed[g]]:
+                use(b, orphans[f"{renamed[g]}/{inner}"], "strong", f"its folder is now {renamed[g]}: all that describes it is the same")
             else:
-                still += [f"{g}/{inner}" for inner in inners]
+                still.append(b)
         # Single pictures renamed and redrawn a little: by look (at most 6 of 64 bits apart, the same
-        # proportions, clearly closer than any other, each picture used once).
-        report["by_look"] = 0
-        wanted = [b for b in still if b in looks]
-        if wanted:
-            pics = {}
-            for rel in orphans:
-                if rel.endswith(".png"):
-                    lk = look(root / rel)
-                    if lk:
-                        pics[rel] = lk
-            used_pics = set()
-            for b in wanted:
-                h0, w0, ht0 = looks[b]
-                h0 = int(h0, 16)
-                scored = sorted((bin(h0 ^ int(lk[0], 16)).count("1"), rel) for rel, lk in pics.items()
-                                if rel not in used_pics and abs(lk[1] / lk[2] - w0 / ht0) <= 0.02 * (w0 / ht0))
-                if scored and scored[0][0] <= 6 and (len(scored) == 1 or scored[1][0] - scored[0][0] >= 4):
-                    used_pics.add(scored[0][1])
-                    link(root / scored[0][1], root / b)
-                    still.remove(b)
-                    report["by_look"] += 1
-        report["still_missing"] = len(still)
-        report["still_missing_files"] = sorted(still)[:500]
+        # proportions, clearly closer than any other, each picture for one name only).
+        left, pics, found = still, {}, {}
+        if any(b in looks for b in left):
+            for b, rel in orphans.items():
+                if rel.endswith(".png") and (lk := look(root / rel)):
+                    pics[b] = lk
+        for b in left:
+            if b not in looks:
+                continue
+            h0, w0, ht0 = looks[b]
+            h0 = int(h0, 16)
+            scored = sorted((bin(h0 ^ int(lk[0], 16)).count("1"), o) for o, lk in pics.items()
+                            if abs(lk[1] / lk[2] - w0 / ht0) <= 0.02 * (w0 / ht0))
+            if scored and scored[0][0] <= 6:
+                clear = len(scored) == 1 or scored[1][0] - scored[0][0] >= 4
+                found.setdefault(scored[0][1], []).append((b, scored[0][0], clear))
+        for o, wanting in found.items():
+            for b, bits, clear in wanting:
+                if clear and len(wanting) == 1 and alike(b, o):
+                    use(b, orphans[o], "strong", f"same look ({bits} of 64 bits apart) and the same name")
+                    left.remove(b)
+                else:
+                    weak.append({"path": b, "seen": o, "confidence": "weak",
+                                 "reason": f"looks alike ({bits} of 64 bits apart), nothing else says so" if clear and len(wanting) == 1
+                                 else f"looks alike ({bits} of 64 bits apart), but so does another"})
+        # A model or effect this install had nothing of, still not complete: its pieces go again.
+        had = {group(b)[0] for b in here}
+        broken = {group(b)[0] for b in left if b.split("/")[0] in WHOLE and manifest[b] != EMPTY} - had
+        for item in [i for i in used if group(i["path"])[0] in broken]:
+            for p in (root / item["path"], root / (item["path"] + ".zst")):
+                p.unlink(missing_ok=True)
+                folder = p.parent
+                while folder != root and folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+                    folder = folder.parent
+            used.remove(item)
+            left.append(item["path"])
+    changed = []
+    if compare:
+        from concurrent.futures import ThreadPoolExecutor
+        both = [b for b in manifest if b in here]
+        with ThreadPoolExecutor(4) as pool:
+            changed = [b for b, h in zip(both, pool.map(lambda b: content_hash(root / here[b]), both)) if h != manifest[b]]
+    count = lambda word: sum(word in i["reason"] for i in used)
+    report = {"expected": len(manifest), "missing": len(missing), "by_content": count("same content"), "by_folder": count("its folder is now"),
+              "by_look": count("same look"), "still_missing": len(left), "changed": len(changed), "used": used, "weak": weak,
+              "still_missing_files": sorted(left)[:500], "changed_files": sorted(changed)[:2000]}
     (root / RELINK_REPORT).write_text(json.dumps(report, indent=1), encoding="utf-8")
     if missing:
-        print(f"relink: {report['missing']} art files missing; {report['by_content']} found by content, "
-              f"{report['by_folder']} by folder, {report.get('by_look', 0)} by look, {report.get('still_missing', 0)} "
-              f"still missing ({RELINK_REPORT})")
+        print(f"relink: {report['missing']} art files missing; {report['by_content']} found by content, {report['by_folder']} by folder, "
+              f"{report['by_look']} by look and name, {len(weak)} uncertain (not used), {report['still_missing']} still missing ({RELINK_REPORT})")
+    if changed:
+        print(f"relink: {len(changed)} art files changed since the pack's BTD6 ({RELINK_REPORT})")
     return report
 
 
-def apply(pack, root):
-    """Each pack file replaces the player's copy (packed X.zst or plain X, whichever they have), and
-    the install's other data files go: its data is then exactly the pack's."""
+def lay(pack, root):
+    """Each pack file replaces the player's copy (packed X.zst or plain X, whichever they have):
+    (files written, the names the pack holds, its art list or None)."""
     import zstandard
     root = Path(root).resolve()
     n = 0
@@ -414,13 +525,84 @@ def apply(pack, root):
             if other.exists():
                 other.unlink()
             n += 1
+    return n, packed, manifest
+
+
+def drop_newcomers(index, known):
+    """The asset paths a newer BTD6 added under the name of one we know that is still there, left out of `index`
+    ({path: bundle}): exporters that look by name can then only find the one they mean. Returns them."""
+    name = lambda path: path.rsplit("/", 1)[-1].lower()
+    known = set(known)
+    kept = {name(p) for p in index if p in known}
+    new = sorted(p for p in index if p not in known and name(p) in kept)
+    for p in new:
+        del index[p]
+    return new
+
+
+def keep_known(root):
+    """drop_newcomers on the install's index, when the pack has its list."""
+    pack = ensure_pack(root)
+    known = members(pack, KNOWN).get(KNOWN) if pack else None
+    if not known:
+        return []
+    path = Path(root) / "all_container_paths.json"
+    index = json.loads(path.read_text(encoding="utf-8"))
+    new = drop_newcomers(index, json.loads(known))
+    if new:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(index), encoding="utf-8")
+        os.replace(tmp, path)
+        print(f"== {len(new)} new assets share a name with ones RustTD6 knows and are left aside: {', '.join(new[:5])}", flush=True)
+    return new
+
+
+def newer_than_pack(root):
+    """The install's BTD6 version when it isn't the pack's (local_extracted/game_version.json), else None."""
+    try:
+        theirs = json.loads((Path(root) / "game_version.json").read_text(encoding="utf-8"))["version"]
+        ours = json.loads(CONFIG.read_text(encoding="utf-8"))["btd6"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return theirs if theirs != ours else None
+
+
+def missing_line(version, report):
+    """One plain line for the player: what a newer BTD6 has that this RustTD6 can't find (None: nothing)."""
+    names = {}
+    for rel in report.get("still_missing_files", []):
+        kind = {"models": "models", "effects": "effects", "audio": "sounds"}.get(rel.split("/")[0], "pictures")
+        names.setdefault(kind, set()).add((group(rel)[0] or rel) if kind in ("models", "effects") else rel)
+    if not names:
+        return None
+    parts = [f"{len(v)} {k[:-1] if len(v) == 1 else k}" for k, v in sorted(names.items())]
+    listed = " and ".join([", ".join(parts[:-1]), parts[-1]] if len(parts) > 1 else parts)
+    return f"BTD6 {version} moved or removed {listed}; RustTD6 plays without them until its next update"
+
+
+def left_out(root):
+    """The data files this install's setup wrote and an older pack removed again (fetch notes them)."""
+    return install_check.left_out(root) or set()
+
+
+def apply(pack, root, gone=None):
+    """The pack's files over the install's (lay), and the install's other data files go (their names are
+    added to `gone`): its data is then exactly the pack's."""
+    root = Path(root).resolve()
+    n, packed, manifest = lay(pack, root)
     # Exactly the pack's data: the data files this install's own BTD6 build added go (co-op and the
     # simulation see the same files on every install).
     for rel in list(files(root)):
-        if (rel[:-4] if rel.endswith(".zst") else rel) not in packed:
+        name = rel[:-4] if rel.endswith(".zst") else rel
+        if name not in packed:
             (root / rel).unlink()
+            if gone is not None:
+                gone.add(name)
     if manifest is not None:
-        relink(root, manifest)
+        version = newer_than_pack(root)
+        report = relink(root, manifest, compare=version is not None)
+        if version and (line := missing_line(version, report)):
+            print(line)
     return n
 
 
@@ -446,10 +628,13 @@ def test(pack, like, source, work):
                     pass
             if rel != RELINK_REPORT:
                 shutil.copyfile(src, dest)
-    apply(pack, work)
-    problems = []
+    gone = set()
+    apply(pack, work, gone)
+    # (An export the pack lacks: every player's setup would make it and then lose it.)
+    gone |= {name for name in left_out(like) if not any((work / (name + end)).is_file() for end in ("", ".zst"))}
+    problems = [f"setup makes it, the pack lacks it: {name}" for name in sorted(gone)]
     for rel in files(work):
-        if rel == MANIFEST:
+        if rel in (MANIFEST, KNOWN):  # (made for the pack while it is built)
             continue
         a, b = work / rel, source / rel
         if not b.is_file():
@@ -527,11 +712,16 @@ def download_pack(url, sha256, pack, tries=3, pause=2.0, opener=urllib.request.u
     return why
 
 
+def expected():
+    """Whether this install gets a pack at all (one is named, and it isn't a dev checkout)."""
+    return CONFIG.is_file() and (not (CONFIG.parent.parent / ".git").exists() or bool(os.environ.get("RRBTD6_HOSTED_IN_DEV")))
+
+
 def ensure_pack(root):
     """The pack named in tools/hosted_data.json, kept as <root>/.hosted_data.tar.zst (downloaded once,
     verified); None when none is configured, in a dev checkout, or the download fails."""
     root = Path(root)
-    if not CONFIG.is_file() or ((CONFIG.parent.parent / ".git").exists() and not os.environ.get("RRBTD6_HOSTED_IN_DEV")):
+    if not expected():
         return None
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     pack = root / ".hosted_data.tar.zst"
@@ -540,7 +730,10 @@ def ensure_pack(root):
     url = f"https://github.com/{REPO}/releases/download/{cfg['tag']}/{cfg['name']}"
     try:
         root.mkdir(parents=True, exist_ok=True)
+        import time
+        began = time.time()
         why = download_pack(url, cfg["sha256"], pack)
+        log_download(root, cfg["name"], time.time() - began, pack.stat().st_size if pack.is_file() else 0)
     except OSError as e:
         why = f"can't write to {root} ({e})"
     if why:
@@ -559,6 +752,71 @@ def members(pack, prefix):
     return out
 
 
+def pack_number(sha256):
+    """A pack as extract_all.py's STEP_VERSIONS["hosted_data"]."""
+    return int(sha256[:12], 16)
+
+
+def plans_changed(root, done):
+    """Whether today's pack names other models in its display plans than the pack this install was made
+    with (`done`: the version its hosted_data step finished at, None when it didn't). The exporters follow
+    the pack's plans (assets/hosted_plans.py) and keep a model that is there, so laying a new pack's data
+    alone would leave the old pack's models. False for a setup that never finished, the same pack, or when
+    there is no pack to compare."""
+    root = Path(root)
+    try:
+        now = pack_number(json.loads(CONFIG.read_text(encoding="utf-8"))["sha256"])
+    except (OSError, ValueError, KeyError):
+        return False
+    try:
+        state = json.loads((root / STATE).read_text(encoding="utf-8"))
+        if state.get("late"):  # (fetch: this pack came after the models were made)
+            return True
+        before = pack_number(state["sha256"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        before = done  # (An update's staged copy has the state, not that note.)
+    if before is None or before == now:
+        return False
+    pack = ensure_pack(root)
+    if pack is None:
+        return False
+
+    def bare(plan):  # (Where a prefab is packed is this install's own: hosted_plans looks it up.)
+        if isinstance(plan, dict):
+            return {k: bare(v) for k, v in plan.items() if k != "bundle"}
+        return [bare(v) for v in plan] if isinstance(plan, list) else plan
+
+    def read(files):
+        try:
+            return {name: bare(json.loads(text)) for name, text in files.items()}
+        except ValueError:
+            return None
+    ours = read({p.name: p.read_bytes() for p in (root / "display_plans").glob("*.json") if is_data(f"display_plans/{p.name}")})
+    return ours != read({name.split("/")[-1]: text for name, text in members(pack, "display_plans/").items()})
+
+
+def log_download(root, name, seconds, size):
+    """The download's own time beside the exporters' (extract_all.py's .extract_profile.jsonl)."""
+    try:
+        with open(Path(root) / ".extract_profile.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps({"download": name, "seconds": round(seconds, 2), "bytes": size}) + "\n")
+    except OSError:
+        pass
+
+
+def came_late(pack, root):
+    """Models were planned without the pack (NO_PLANS) and it names others, or an earlier fetch found so:
+    the next setup makes them again (plans_changed)."""
+    if not (root / NO_PLANS).is_file():
+        try:
+            return bool(json.loads((root / STATE).read_text(encoding="utf-8")).get("late"))
+        except (OSError, ValueError, AttributeError):
+            return False
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "assets"))
+    import hosted_plans
+    return hosted_plans.late(root, {Path(k).stem: json.loads(v) for k, v in members(pack, "display_plans/").items()})
+
+
 def fetch(root):
     """Setup's last step: the pack applied again on every run, since earlier steps that re-ran
     rewrote their files. Any failure keeps the player's own extraction (logged, not fatal)."""
@@ -569,8 +827,29 @@ def fetch(root):
     pack = ensure_pack(root)
     if pack is None:
         return
-    n = apply(pack, root)
-    (root / STATE).write_text(json.dumps({"sha256": cfg["sha256"], "btd6": cfg.get("btd6"), "files": n}), encoding="utf-8")
+    record_file = root / install_check.RECORD
+    record = install_check.load(record_file)
+    folders = {name.split("/")[0] for name in record if "/" in name}
+    before = install_check.scan(root, folders, []) if record else {}
+    # (A step that didn't run again leaves no trace of its files: the earlier note stays, but for what
+    # this pack brings.)
+    gone = set()
+    late = came_late(pack, root)
+    n = apply(pack, root, gone)
+    gone |= {name for name in left_out(root) if not any((root / (name + end)).is_file() for end in ("", ".zst"))}
+    if gone:
+        print(f"hosted data: {len(gone)} data file(s) of this setup aren't in the pack: {', '.join(sorted(gone)[:5])}")
+    if record:
+        after = install_check.scan(root, folders, [])
+        install_check.rewritten(record, before, after)
+        record_file.write_text(json.dumps(record), encoding="utf-8")
+        if (root / install_check.SUMS).is_file():
+            # (The files outside the folders keep their lines.)
+            top = {n: v for n in record if "/" not in n and (v := install_check.scan(root, [], [n]).get(n))}
+            install_check.write_sums(root, {**after, **top}, record, [n for n, v in after.items() if before.get(n) != v])
+    (root / STATE).write_text(json.dumps({"sha256": cfg["sha256"], "btd6": cfg.get("btd6"), "files": n,
+                                          "left_out": sorted(gone), **({"late": True} if late else {})}), encoding="utf-8")
+    (root / NO_PLANS).unlink(missing_ok=True)
     print(f"hosted data: {n} files from {cfg['name']} (BTD6 {cfg.get('btd6')})")
 
 
@@ -592,9 +871,17 @@ if __name__ == "__main__":
         sys.exit(1 if found else 0)
     elif cmd == "check-install":
         stale = install_current(sys.argv[2])
+        if install_check.left_out(sys.argv[2]) is None:
+            sys.exit("the install doesn't say which of its files the last pack removed (made by tools from before "
+                     "2026-12-31): make a clean one with these tools, then publish again")
         if stale:
             sys.exit("the installed RustTD6 isn't up to date with these tools (steps " + ", ".join(stale)
                      + "): update it (open RustTD6 or run its setup), then publish again")
+    elif cmd == "check-source":
+        stale = install_current(sys.argv[2])
+        if stale:
+            sys.exit(f"the numbers in {sys.argv[2]} are from other export steps than these tools' (" + ", ".join(stale)
+                     + "): export them again, or name the right ones with DATA=")
     elif cmd == "tools":
         print(tools_fingerprint())
     elif cmd == "fetch":

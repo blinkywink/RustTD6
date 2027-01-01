@@ -32,6 +32,8 @@ mod boss_screen;
 mod boss_world;
 #[path = "profile_browser.rs"]
 mod profile_browser;
+#[path = "mailbox_ui.rs"]
+mod mailbox_ui;
 #[path = "jukebox.rs"]
 pub(crate) mod jukebox;
 #[path = "mod_browser.rs"]
@@ -121,6 +123,8 @@ pub struct SoloCustom {
     mods: Vec<String>,
     /// The map's directory key (a custom map's `custommap:<code>` key).
     map: String,
+    /// Its difficulty and mode, as game.json names them.
+    mode: String,
 }
 /// The overwrite popup's map for a Custom match (a token, not a map: save_warning's Play outcome).
 const CUSTOM_OVERWRITE: &str = "\u{1}custom-match";
@@ -331,13 +335,14 @@ const ADV_PANEL_W: f32 = 3815.0;
 const ADV_ROW_H: f32 = 150.0;
 /// The sections, each with its options (by title) in order. The game's own rows (Accessibility)
 /// are the first section's; titles not listed here go to it too.
-const ADV_LAYOUT: [(&str,&[&str]);8] = [
+const ADV_LAYOUT: [(&str,&[&str]);9] = [
     ("Accessibility",&[]),
     ("Display",&["Fullscreen","Window Size","VSync","FPS Limit","Limit FPS In Background","Mute in Background","Pause When Unfocused","Show FPS"]),
     ("Graphics",&["Render Scale","Sharpening","Anti-aliasing"]),
     ("Visuals",&["Bloon Size","Boss Size","Monkey Size","Map Decorations"]),
     ("Interface",&["Show Performance Stats","Show Hotkeys On Shop","Scroll Maps with Mouse Wheel","Hide Double Cash Button","Hide Fast Track Button","Show Other Players' Custom Pictures"]),
     ("Main Menu",&["Skip Startup Screen","Hide Mailbox Button","Hide Boss Button","Custom Match Button"]),
+    ("Help",&["Open Logs Folder"]),
     ("Mods",&["Show Mods Button","Auto-update Mods"]),
     ("Controller",&crate::controller::rows::TITLES),
 ];
@@ -471,8 +476,12 @@ const EXTRAS_CONTENT: &str = "Canvas/ExtraSettingsScreen/Panel/Viewport/Content"
 /// unless Advanced hides them), its switch showing ProfileModel's ...Active flag, a click
 /// flipping it. The Toggle controller's ToggleOn / ToggleOff ends (the label dims when off).
 /// Returns whether a setting changed.
-fn extras_update(m: &mut Node, adv: &mut crate::advanced::Advanced, scroll: &mut f32, s: f32) -> bool {
+fn extras_update(m: &mut Node, adv: &mut crate::advanced::Advanced, lists: &mut crate::list_scroll::Lists, s: f32) -> bool {
     let mut changed = false;
+    // ScrollRect: a drag or the wheel moves the panels (sensitivity as Advanced's).
+    let list = crate::list_scroll::List { view: EXTRAS_VIEW.to_owned(), content: EXTRAS_CONTENT.to_owned(), axis: 1, sensitivity: 150.0, start: 0.0, length: None };
+    let click = lists.update(m, &[list], crate::list_scroll::Pointer::now(), s, false);
+    crate::uitree::list_clicks(Some(click));
     for (name, hidden, on) in [("DoubleCashPanel", adv.hide_double_cash, adv.double_cash_enabled),
         ("FastTrackPanel", adv.hide_fast_track, adv.fast_track_enabled)] {
         let p = format!("{EXTRAS_CONTENT}/{name}");
@@ -494,12 +503,7 @@ fn extras_update(m: &mut Node, adv: &mut crate::advanced::Advanced, scroll: &mut
         }
         extras_toggle(m, &anim, on[k] ^ clicked);
     }
-    // ScrollRect: the wheel moves the panels (sensitivity as Advanced's).
-    let limit = scroll_limit(m, EXTRAS_VIEW, EXTRAS_CONTENT, s);
-    *scroll = (*scroll - crate::hud::wheel_notches() * 150.0).clamp(0.0, limit);
-    if let Some(cn) = m.find_mut(EXTRAS_CONTENT) {
-        cn.rt.pos.y = *scroll;
-    }
+    crate::uitree::list_clicks(None);
     changed
 }
 
@@ -656,6 +660,10 @@ pub struct FrontEnd {
     map_animators: std::collections::HashMap<String, serde_json::Value>,
     diff: Option<Node>,
     save_warning:save_warning::Warning,
+    /// A menu's info popup (the Trophy Store's), while it shows.
+    info_popup:Option<crate::mode_popup::ModePopup>,
+    /// The mailbox's opened letter.
+    letter:Option<mailbox_ui::LetterPopup>,
     modes: Option<Node>,
     /// The Content Browser's custom map being chosen for: its entry (last in `list`) while Difficulty / Modes show.
     custom_map:Option<usize>,
@@ -735,7 +743,7 @@ pub struct FrontEnd {
     drag: Option<usize>,
     advanced: Option<Node>,
     pub adv: crate::advanced::Advanced,
-    adv_scroll: f32,
+    adv_lists: crate::list_scroll::Lists,
     /// Advanced Options' selected section (kept while the game runs).
     adv_section: usize,
     /// The dropdown row (of `adv.rows()`) whose list is open.
@@ -745,13 +753,17 @@ pub struct FrontEnd {
     language: Option<Node>,
     /// ExtraSettingsUI and its rows' scroll.
     extras: Option<Node>,
-    extras_scroll: f32,
+    extras_lists: crate::list_scroll::Lists,
     hotkeys_runtime: serde_json::Value,
     hotkey_msg: Option<f64>,
     pub binds: crate::keybinds::Keybinds,
     /// The hotkey row waiting for a key press.
     rebinding: Option<String>,
-    hk_scroll: f32,
+    /// What that row has been given so far.
+    rebind_keys: crate::keybinds::Waiting,
+    /// The keys as saved, while Hotkeys is open (HotkeysScreenField.initialHotkey).
+    hk_saved: Option<crate::keybinds::Keybinds>,
+    hk_lists: crate::list_scroll::Lists,
     /// Advanced Hotkeys expanded.
     hk_advanced: bool,
     /// The hand cursor's size in logical pixels (CURSOR_RANGE).
@@ -813,8 +825,9 @@ fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_js
     for player in &room.players{
         let path=format!("Canvas/CoopLobbyScreen/CoopPlayerInfo/PlayerSlot{}/OccupiedState",player.slot+1);
         let pr=&player.profile;
-        let none=std::collections::HashMap::new();
-        let skins=if net.slot==Some(player.slot){hero_skins}else{&none};
+        let none=std::collections::HashMap::<String,String>::new();
+        let theirs:std::collections::HashMap<String,String>=if pr.skin.is_empty(){Default::default()}else{[(pr.hero.clone(),pr.skin.clone())].into()};
+        let skins=if net.slot==Some(player.slot){hero_skins}else{&theirs};
         let icon=(!pr.hero.is_empty()).then(||selected_skin(hero_data,skins,&pr.hero)["icon"].as_str()).flatten().map(|s|s.strip_suffix(".png").unwrap_or(s).to_owned());
         // A hero the room's Custom rules leave out: the no-hero mark (ours, the owner's choice;
         // Room::hero_blocked, alike on every peer). Their hero stays picked; it can't be placed.
@@ -991,7 +1004,7 @@ pub(crate) fn apply_animation(root: &mut Node, data: &serde_json::Value, control
 /// A UnityEngine.UI.Slider at `path` being dragged: pressing on it claims `slot`; while held the
 /// value follows the cursor across the handle slide area. Returns the new value while dragging.
 fn drag_slider(m: &Node, path: &str, slot: usize, drag: &mut Option<usize>) -> Option<f32> {
-    if m.clicked(path) {
+    if m.grabbed(path) {
         *drag = Some(slot);
     }
     if *drag != Some(slot) {
@@ -1064,7 +1077,7 @@ impl FrontEnd {
     }
     pub fn preview_custom_match(&mut self) {
         let map = self.list.first().map(|(_, k)| k.clone()).unwrap_or_default();
-        self.solo_custom = Some(SoloCustom { rules: rrbtd6_coop::Challenge::default(), mods: Vec::new(), map });
+        self.solo_custom = Some(SoloCustom { rules: rrbtd6_coop::Challenge::default(), mods: Vec::new(), map, mode: "Medium".into() });
         self.screen = Screen::Difficulty;
         // RRBTD6_CHALLENGE_EDITOR=1: straight into its rules editor (screenshots).
         if std::env::var_os("RRBTD6_CHALLENGE_EDITOR").is_some() { self.solo_open = true; }
@@ -1084,10 +1097,18 @@ impl FrontEnd {
     pub fn coop_host(&self)->bool{self.net.host}
     /// In a co-op room (a client is connected), match or lobby.
     pub fn coop_in_room(&self)->bool{self.net.active()}
+    /// The players in this player's co-op room.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    pub fn coop_players(&self)->Option<usize>{self.net.active().then(||self.net.room.as_ref().map(|r|r.players.len())).flatten()}
+    /// The game's own id of a map (its texts go by it), from its key.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    pub fn map_id(&self,key:&str)->Option<&str>{self.list.iter().find(|(_,k)|k==key).map(|(e,_)|e.id.as_str())}
     pub fn coop_slot(&self)->u8{self.net.slot.unwrap_or(0)}
     pub fn coop_status(&self)->&str{&self.net.status}
     /// The co-op link's last measured round trip (ms), for the performance overlay.
     pub fn coop_ping(&self)->Option<u32>{self.net.latency}
+    /// Seconds since a round trip last took longer than BTD6 allows (coop_hud.rs LowConnection).
+    pub fn coop_slow_for(&self)->Option<f32>{self.net.slow_at.map(|t|t.elapsed().as_secs_f32())}
     /// Rejoining after a dropped connection; another player is, and the match waits.
     pub fn coop_reconnecting(&self)->bool{self.net.reconnecting}
     /// Rejoining an already-running co-op match (Rejoin Co-op).
@@ -1097,10 +1118,12 @@ impl FrontEnd {
     /// Who hosts the match now.
     pub fn coop_host_slot(&self)->u8{self.net.host_slot}
     /// A co-op player's name (the room's).
-    /// A co-op player's hero icon: their chosen skin's for this player, the hero's own for others.
+    /// A co-op player's hero icon: their chosen skin's.
     pub fn coop_hero_icon(&self,slot:u8,hero:&str)->Option<String>{
-        let none=std::collections::HashMap::new();
-        let skins=if self.net.slot==Some(slot){&self.hero_skins}else{&none};
+        let none=std::collections::HashMap::<String,String>::new();
+        let theirs=self.net.room.as_ref().and_then(|r|r.players.iter().find(|p|p.slot==slot&&p.profile.hero==hero&&!p.profile.skin.is_empty()))
+            .map(|p|std::collections::HashMap::from([(hero.to_owned(),p.profile.skin.clone())]));
+        let skins=if self.net.slot==Some(slot){&self.hero_skins}else{theirs.as_ref().unwrap_or(&none)};
         selected_skin(&self.hero_data,skins,hero)["icon"].as_str().map(|s|s.strip_suffix(".png").unwrap_or(s).to_owned())
     }
     pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref().and_then(|r|r.players.iter().find(|p|p.slot==slot)).map(|p|p.name.clone()).or_else(||self.net.names.get(&slot).cloned())}
@@ -1111,6 +1134,8 @@ impl FrontEnd {
     /// Out of sync with the host: the frame it was found at, once (the game is then rebuilt as the
     /// match began and every frame so far, already queued, replayed).
     pub fn coop_take_resync(&mut self)->Option<u64>{self.net.take_resync()}
+    /// Whose match this player's game follows now instead of what it played on its own; once, when it has caught up.
+    pub fn coop_take_followed(&mut self)->Option<u8>{std::mem::take(&mut self.net.followed).then_some(self.net.host_slot)}
     /// Players asking for this game's state (coop_game::States).
     pub fn coop_states_wanted(&mut self)->Vec<(u8,[u8;32])>{std::mem::take(&mut self.net.states_wanted)}
     /// The host's state, once, with the frame it was made after.
@@ -1242,9 +1267,7 @@ impl FrontEnd {
                 .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default(),
             hero_data: std::fs::read_to_string(root.join("ui/runtime/hero_data.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
-            selected_hero: std::fs::read_to_string(crate::settings_path(&root)).ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .and_then(|v| v["hero"].as_str().map(str::to_owned)),
+            selected_hero: crate::chosen_hero(&root),
             maps: None,
             map_pip: crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")).pips.children.into_iter().next()
                 .unwrap_or_else(|| crate::welcome_popup::Carousel::built().pips.children.into_iter().next().unwrap()),
@@ -1254,6 +1277,8 @@ impl FrontEnd {
                     serde_json::json!({"animators":[a]})))).collect()).unwrap_or_default(),
             diff: None,
             save_warning:Default::default(),
+            info_popup:None,
+            letter:None,
             modes: None,
             boss_door:None,boss_scene:None,boss_no_scene:String::new(),boss_challenge:true,challenge:boss_challenge::BossChallenge::new(),boss_available:None,boss_room:None,custom_map:None,coop_custom_pick:false,solo_custom:None,solo_open:false,solo_pending:None,boss_pending:None,custom_dl:None,custom_dl_failed:None,mods_entry:0,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,boss_elite:std::env::var("RRBTD6_BOSS_ELITE").is_ok_and(|v|v=="1"),boss_detail:None,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
@@ -1280,19 +1305,21 @@ impl FrontEnd {
             drag: None,
             advanced: None,
             adv: crate::advanced::Advanced::default(),
-            adv_scroll: 0.0,
+            adv_lists: Default::default(),
             adv_section: 0,
             adv_dropdown: None,
             hotkeys: None,
             language: None,
             extras: None,
-            extras_scroll: 0.0,
+            extras_lists: Default::default(),
             hotkeys_runtime: std::fs::read_to_string(root.join("ui/runtime/HotkeysUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hotkey_msg: None,
             binds: crate::keybinds::Keybinds::defaults(),
             rebinding: None,
-            hk_scroll: 0.0,
+            rebind_keys: Default::default(),
+            hk_saved: None,
+            hk_lists: Default::default(),
             hk_advanced: false,
             cursor_px: CURSOR_PRESETS[0],
         }
@@ -1572,7 +1599,7 @@ impl FrontEnd {
                         ("TopGroup/MonkeyContent", monkeys),
                         ("TopGroup/GameplayContent", ids(&crate::keybinds::GAMEPLAY)),
                         ("TopGroup/SandboxContent", ids(&crate::keybinds::SANDBOX)),
-                        ("AdvancedHotkeys/MonkeysAdvanced", Vec::new()),
+                        ("AdvancedHotkeys/MonkeysAdvanced", ids(&crate::keybinds::MONKEYS_ADVANCED)),
                         ("AdvancedHotkeys/GameplayAdvanced", ids(&crate::keybinds::GAMEPLAY_ADVANCED)),
                         ("AdvancedHotkeys/SandboxAdvanced", ids(&crate::keybinds::SANDBOX_ADVANCED)),
                     ];
@@ -1619,6 +1646,9 @@ impl FrontEnd {
         if self.loading.is_none() { self.loading = loading::LoadingScreen::load(&self.root); }
         if let Some(screen) = &mut self.loading { screen.draw(hud); }
     }
+
+    /// The options are open over a running match, which goes on after them.
+    pub fn over_match(&self) -> bool { self.game_options_root.is_some() }
 
     pub fn open_game_options(&mut self,screen:Screen,backdrop:crate::menus::Backdrop) {
         self.game_options_root=Some(screen);self.screen=screen;self.back_requested=false;
@@ -1689,9 +1719,10 @@ impl FrontEnd {
         self.motion_screen=Some(self.screen);self.motion_began=None;self.motion_pending=true;
         if self.screen==Screen::Maps && !map_entrance{self.motion_pending=false;self.motion_snap=true;}
         
-        if self.screen==Screen::Extras{self.extras_scroll=0.0;}
+        if self.screen==Screen::Extras{self.extras_lists.reset();}
+        if self.screen==Screen::Hotkeys{self.hk_lists.reset();}
         if self.screen==Screen::Advanced {
-            self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
+            self.adv_lists.reset();self.drag=None;self.adv_dropdown=None;
             // Screenshot previews never change the saved settings.
             if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
                 if let Ok(groups)=std::env::var("RRBTD6_ADVANCED_SECTIONS")
@@ -1848,6 +1879,7 @@ impl Hud {
             return None;
         }
         fe.net.poll();
+        if !fe.net.host&&fe.net.room.is_some(){let map_here=fe.coop_custom_ready();fe.net.guest_ready(map_here);}
         if let Some(setup)=fe.net.prepared.take(){return Some(FrontAction::Coop(setup));}
         // A profile opened from the co-op lobby: the profile page made afresh for it.
         if std::mem::take(&mut fe.drop_profile){fe.pages.remove(&MenuPage::Profile);}
@@ -1865,7 +1897,9 @@ impl Hud {
                     .or_else(||fe.list.get(fe.map).map(|(m,_)|m.id.clone())).unwrap_or_else(||"Tutorial".into());
                 // (RRBTD6_COOP_CUSTOM: Custom rules, as the lobby shows them: coop_menu::autotest_challenge.)
                 let challenge=coop_menu::autotest_challenge();
-                fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,challenge,powers:coop_menu::autotest_powers_rule(),..coop_menu::autotest_mode().map_or_else(Default::default,|(difficulty,mode)|rrbtd6_coop::Settings{difficulty,mode,..Default::default()})});
+                // (RRBTD6_COOP_DIVISION: the lobby's division by number, DIVISIONS; Free For All without it.)
+                let division=playtest_value("RRBTD6_COOP_DIVISION").and_then(|d|d.parse().ok()).filter(|d|coop_menu::division_name(*d).is_some()).unwrap_or(rrbtd6_coop::Settings::default().division);
+                fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,challenge,division,powers:coop_menu::autotest_powers_rule(),..coop_menu::autotest_mode().map_or_else(Default::default,|(difficulty,mode)|rrbtd6_coop::Settings{difficulty,mode,..Default::default()})});
             }
             if !fe.net.active()&&!fe.net.error&& let Some(code)=playtest_value("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}
         }
@@ -1979,6 +2013,8 @@ impl Hud {
         }else{fe.net.clear_offer();false};
         let support = self.support_open()
             || fe.save_warning.is_open()
+            || fe.info_popup.is_some()
+            || fe.letter.is_some()
             || self.welcome.is_open()
             || self.coop_mods.is_open()
             || self.rejoin.is_open()
@@ -2010,8 +2046,13 @@ impl Hud {
                     // (The game shows it on computers only; the prefab has it off.)
                     m.set_active(&format!("{MAIN}/ExitButton/Button"),cfg!(not(any(target_os="ios",target_os="android"))));
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
-                    // The Mailbox stays, empty for now: no new-mail glow or pip.
-                    for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
+                    // MailboxButton: its glow and pip while a letter is new (the first menu frame of a
+                    // game start asks for the letters, in the background).
+                    crate::mailbox::update(&fe.root);
+                    let mail=crate::mailbox::has_new(&fe.root)&&!fe.adv.hide_mailbox;
+                    for n in ["NewGlow","NewPip"]{m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton/{n}"),mail);}
+                    if mail{apply_animation(m,&fe.main_runtime,"GlowPulse","Glowpulse",Some(get_time().rem_euclid(1.0) as f32));}
+                    for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewPurchase",
                         "TopGroup/SocialSeasonsGoalPanel","BottomButtonGroup/CoOp/CoopAnim/Button/SocialBtnPip"] {m.set_active(&format!("{MAIN}/{path}"),false);}
                     let trophy_y = m.find(&format!("{MAIN}/Achievements")).map(|n| n.rt.pos.y);
                     if let (Some(trophy_y), Some(trophy)) = (trophy_y, m.find_mut(&format!("{MAIN}/TrophyStore"))) {trophy.rt.pos.y = trophy_y;}
@@ -2088,8 +2129,16 @@ impl Hud {
                     }
                     else if let Some(settings)=menu.mods.as_mut().and_then(|m|m.pending_settings.take()){out=Some(FrontAction::ModSettings(settings));}
                     if let Some(change)=menu.jukebox.as_mut().and_then(|j|j.pending.take()){out=Some(FrontAction::Jukebox(change));}
+                    // (TrophyStoreScreen.ShowInfoPanel @0x180873be0.)
+                    if page==MenuPage::TrophyStore&&!support&&menu.node.clicked("Canvas/TrophyStoreScreen/Container/TopInfo/InfoButton/InfoButton"){
+                        let t=|k:&str,or:&str|loc.get(k).cloned().unwrap_or_else(||or.to_owned());
+                        fe.save_warning.open_note(&fe.root,&t("TrophyStoreInfoHeader","Trophy Store Info"),&t("TrophyStoreInfoBody",""));
+                    }
                     if back && menu.dismiss_search() {back=false;}
                     menu.animate();
+                    if let Some(letter)=menu.inbox.as_mut().and_then(|i|i.opened.take()){
+                        fe.letter=mailbox_ui::LetterPopup::open(&fe.root,&letter,loc.get("OpenButton").map_or("Open",String::as_str));
+                    }
                     menu.update_scroll(ScrollInput { pointer:mouse_position().into(),pressed:!support&&is_mouse_button_pressed(MouseButton::Left),
                         held:!support&&is_mouse_button_down(MouseButton::Left),released:!support&&is_mouse_button_released(MouseButton::Left),
                         wheel:if support {0.0} else {crate::hud::wheel_notches()},dt:get_frame_time(),scale:s });
@@ -2158,6 +2207,11 @@ impl Hud {
                         }
                         if menu.coop_changed(){fe.net.send(rrbtd6_coop::Command::Settings(menu.coop_settings(lobby_map.clone())));}
                         menu.bind_coop(&fe.net);
+                    }
+                    if std::mem::take(&mut menu.trophy_info) {
+                        let mut p=crate::mode_popup::ModePopup::load(&fe.root.join("ui/prefabs"),&self.menus.loc);
+                        p.trophy_info();
+                        fe.info_popup=Some(p);
                     }
                     let join_submit=menu.take_join_submit();
                     let join_text=menu.join_text().map(str::to_owned);
@@ -2294,11 +2348,16 @@ impl Hud {
                             if m.clicked(&format!("{base}/BossModeButtons/ChallengeBtn")) && let Some(d)=&mut fe.boss_door{d.change_mode(true);}
                             // ToggleEventSpecificUI(true): the event's timer, buttons and information.
                             for path in ["EventTimer","BottomBar/StartBossEventBtn","TopInfo/IntroPanelButton"]{m.set_active(&format!("{base}/{path}"),true);}
+                            // (No leaderboards and no ranked bosses here, DEVIATIONS "Bosses": no buttons that do nothing.)
+                            for path in ["RankedMode","Leaderboards"]{m.set_active(&format!("{base}/BottomBar/{path}"),false);}
                             m.set_active(&format!("{base}/BossModeButtons"),true);
                             m.set_active(&format!("{base}/TopInfo/IntroPanelButtonChallenge"),false);
                         }
-                        if m.clicked(&format!("{base}/BottomBar/DifficultyTabs/Normal")){fe.boss_elite=false;}
-                        if m.clicked(&format!("{base}/BottomBar/DifficultyTabs/Elite")){fe.boss_elite=true;}
+                        for (tab,elite) in [("Normal",false),("Elite",true)]{
+                            if m.clicked(&format!("{base}/BottomBar/DifficultyTabs/{tab}"))&&fe.boss_elite!=elite{
+                                fe.boss_elite=elite;crate::ui_sound::play("BossEventScreen.click2Sound",1.0,"BossEventScreen.OnEliteModeToggled");
+                            }
+                        }
                         for (tab,on) in [("Normal",!fe.boss_elite),("Elite",fe.boss_elite)] {
                             m.set_active(&format!("{base}/BottomBar/DifficultyTabs/{tab}/BgSelected"),on);
                         }
@@ -2319,14 +2378,12 @@ impl Hud {
                         }
                         if !fe.boss_challenge&&m.clicked(&format!("{base}/BottomBar/StartBossEventBtn")){next=Some(Screen::Menu(MenuPage::BossPlay));}
                         // BossEventScreen.Update (@0x180d23ee0): timeRemainingTxt =
-                        // ToEventTimeRemainingDisplay(TimeRemainingOnline(bossEvent end), true). (It also takes
-                        // off a span read at bossEvent+0x28 +0x20 when positive; that field isn't mapped:
-                        // the main menu's boss row shows the same end.)
+                        // ToEventTimeRemainingDisplay(TimeRemainingOnline(bossEvent end), true).
                         if let Some(d)=home_events::detail(&fe.root,"bossBloon"){fe.boss_detail=Some(("bossBloon",d));}
                         // bossInfoOpenBtn / bossChallengeInfoOpenBtn; the event's panel names its boss
                         // (OpenBossInfo: bossInfoIconImg <- elitePortrait).
                         for (path,challenge) in [("IntroPanelButton",false),("IntroPanelButtonChallenge",true)]{
-                            if m.clicked(&format!("{base}/TopInfo/{path}"))&&let Some(d)=&mut fe.boss_door{d.open_info(challenge);}
+                            if m.clicked(&format!("{base}/TopInfo/{path}"))&&let Some(d)=&mut fe.boss_door{d.open_info(challenge);crate::ui_sound::play("BossEventScreen.click2Sound",1.0,"BossEventScreen.BossInfoOpenClicked");}
                         }
                         if fe.boss_challenge&&let Some(d)=&mut fe.boss_door&&!d.busy()&&fe.challenge.first_time(&fe.root){d.open_info(true);}
                         if !fe.boss_challenge{
@@ -2343,8 +2400,7 @@ impl Hud {
                             if challenge&&let Some(elite)=fe.challenge.open(&root,&available,event_boss){fe.boss_elite=elite;}
                             fe.boss_challenge=challenge;
                         }
-                        if let Some(end)=fe.boss_detail.as_ref().and_then(|(_,d)|d["event"]["end"].as_u64()) {
-                            let left=end.saturating_sub(home_events::now_ms())/1000;
+                        if let Some(left)=fe.boss_detail.as_ref().and_then(|(_,d)|home_events::boss_time_left(d,home_events::now_ms())) {
                             let (day,days)=(loc.get("day").cloned().unwrap_or_else(||"day".into()),loc.get("days").cloned().unwrap_or_else(||"days".into()));
                             m.set_text(&format!("{base}/EventTimer/CountdownTxt"),&home_events::event_time_remaining(left,&day,&days));
                         }
@@ -2417,7 +2473,7 @@ impl Hud {
                                     if fe.save_warning.open_overwrite(&fe.root,BOSS_OVERWRITE.into(),String::new(),&t("Overwrite save heading","Overwrite save?"),
                                         "Starting will erase your saved game of this boss event. Are you sure?",&t("Ok","Ok"),&t("Cancel","Cancel")){fe.boss_pending=Some(start);}
                                 }
-                                Ok(start)=>out=Some(FrontAction::PlayBoss(start)),
+                                Ok(start)=>{crate::ui_sound::play("BossEventScreenPlayPanel.startGameSound",1.0,"BossEventScreenPlayPanel.StartNewSinglePlayerGame");out=Some(FrontAction::PlayBoss(start));}
                                 // SECTION: other pages: knowledge, collections, profile
                                 Err(e)=>self.welcome.show("",&e),
                             }
@@ -2484,10 +2540,12 @@ impl Hud {
                         if m.clicked(&format!("{base}/TitleBox/PageLeftBtn")) || crate::controller::page_turned() < 0 {
                             fe.knowledge_page = if fe.knowledge_category == 0 {(pos,6.0+pos,0.0)} else {(pos,pos,0.0)};
                             fe.knowledge_category = (fe.knowledge_category+5)%6;
+                            crate::ui_sound::play("KnowledgeSkillTree.return1Sound",1.0,"KnowledgeSkillTree.PageLeft");
                         }
                         if m.clicked(&format!("{base}/TitleBox/PageRightBtn")) || crate::controller::page_turned() > 0 {
                             fe.knowledge_page = if fe.knowledge_category == 5 {(pos,pos-6.0,0.0)} else {(pos,pos,0.0)};
                             fe.knowledge_category = (fe.knowledge_category+1)%6;
+                            crate::ui_sound::play("KnowledgeSkillTree.return1Sound",1.0,"KnowledgeSkillTree.PageRight");
                         }
                         // KnowledgeSkillTree.Update: smoothstep over pageTurnTime (0.3 s), then
                         // PositionPages puts page i at -pageWidth * (pagePos - i), wrapped to +-3 pages.
@@ -2522,7 +2580,12 @@ impl Hud {
                     MenuPage::Jukebox=>Screen::Settings,
                     MenuPage::BossPlay=>Screen::Menu(MenuPage::BossEvent),
                     MenuPage::BossRules|MenuPage::BossEliteRules=>Screen::Menu(MenuPage::BossPlay),
-                    MenuPage::Mods=>fe.mods_from.take().unwrap_or(Screen::Main),
+                    MenuPage::Mods=>{
+                        let from=fe.mods_from.take().unwrap_or(Screen::Main);
+                        // (No custom map picked for the Custom match after all: back to its rules.)
+                        if from==Screen::Maps&&fe.solo_custom.is_some(){fe.solo_open=true;}
+                        from
+                    }
                     _=>Screen::Main,
                 }); }
             }
@@ -2533,13 +2596,15 @@ impl Hud {
                     const SETS: [&str; 4] = ["Primary", "Military", "Magic", "Support"];
                     for (i, set) in SETS.iter().enumerate() {
                         let p = format!("{MONKEYS}/TowerSetButtons/{set}");
-                        if m.clicked(&p) { fe.monkey_set = i; }
+                        if m.clicked(&p) { fe.monkey_set = i; crate::ui_sound::play("MonkeySelectMenu.tickSound",0.5,"MonkeySelectMenu.SwitchTowerSet"); }
                     }
                     if m.clicked(&format!("{MONKEYS}/PageLeftBtn/Button")) || is_key_pressed(KeyCode::Left) {
                         fe.monkey_set = (fe.monkey_set + 3) % 4;
+                        crate::ui_sound::play("MonkeySelectMenu.pageSound",0.5,"MonkeySelectMenu.SwipeGesture");
                     }
                     if m.clicked(&format!("{MONKEYS}/PageRightBtn/Button")) || is_key_pressed(KeyCode::Right) {
                         fe.monkey_set = (fe.monkey_set + 1) % 4;
+                        crate::ui_sound::play("MonkeySelectMenu.pageSound",0.5,"MonkeySelectMenu.SwipeGesture");
                     }
                     for (i, set) in SETS.iter().enumerate() {
                         m.set_active(&format!("{MONKEYS}/TowerSetButtons/{set}/BgSelectedGlow"), i == fe.monkey_set);
@@ -2627,6 +2692,7 @@ impl Hud {
                                 m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), false);
                             }
                             fe.hero_index = i; fe.hero_level = 1; fe.hero_scrolls[1] = ScrollState::default();
+                            crate::ui_sound::play("HeroUpgradeDetails.tickSound",0.5,"HeroUpgradeDetails.UpdateHeroButtons");
                         }
                         let skin = selected_skin(&fe.hero_data, &fe.hero_skins, &h.id);
                         let icon = skin["icon_square"].as_str().and_then(|s| s.strip_suffix(".png"));
@@ -2691,6 +2757,7 @@ impl Hud {
                         let panel = format!("{HERO}/UpgradeDescriptions/UpgradesScrollExpand");
                         if m.clicked(&format!("{panel}/SwapInfo/Button")) || m.clicked(&format!("{panel}/SwapInfo/Button (1)")) {
                             fe.hero_levels_expanded = !fe.hero_levels_expanded;
+                            crate::ui_sound::play("HeroUpgradeDetails.click1Sound",1.0,"HeroUpgradeDetails.SwapInfoClicked");
                             fe.hero_scrolls[1].offset = 0.0;
                             fe.hero_panel_animation = Some((
                                 if fe.hero_levels_expanded { "UpgradesListExpanded" } else { "UpgradesListExpandDown" }, get_time()));
@@ -2743,6 +2810,7 @@ impl Hud {
                         if !selected && m.clicked(&format!("{HERO}/HeroSelectCosts/SelectHero")) {
                             fe.selected_hero = Some(h.id.clone());
                             fe.hero_select_fx = Some(get_time());
+                            crate::ui_sound::play("HeroUpgradeDetails.selectSound",1.0,"HeroUpgradeDetails.SetAndSaveHero");
                             m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), true);
                             out = Some(FrontAction::SelectHero(h.id.clone()));
                         }
@@ -2800,7 +2868,7 @@ impl Hud {
                         }
                         if shown&&m.clicked(&format!("{MAPS}/{CUSTOM_BTN}")){
                             let map=fe.list.get(fe.map).map(|(_,key)|key.clone()).unwrap_or_default();
-                            fe.solo_custom=Some(SoloCustom{rules:rrbtd6_coop::Challenge::default(),mods:Vec::new(),map});
+                            fe.solo_custom=Some(SoloCustom{rules:rrbtd6_coop::Challenge::default(),mods:Vec::new(),map,mode:"Medium".into()});
                             next=Some(Screen::Difficulty);
                         }
                     }
@@ -2849,6 +2917,7 @@ impl Hud {
                         m.set_active(&format!("{p}/BgSelectedGlow"), t == fe.tier);
                         if m.clicked(&p) {
                             fe.tier = t;
+                            crate::ui_sound::play("MapSelectTransition.returnSound",1.0,"MapSelectTransition.SetDifficultyIndex");
                             fe.page = 0;
                         }
                     }
@@ -2928,6 +2997,7 @@ impl Hud {
                     // MapSelectTransition.NextPage @0x18086a960 / PrevPage @0x18086ac50: on into the next
                     // difficulty and round from the last to the first; a search's pages by themselves.
                     if right||left {
+                        crate::ui_sound::play("MapSelectTransition.returnSound",1.0,"MapSelectTransition.NextPage");
                         let counts=if filtering{vec![maps.len()]}else{tier_counts.clone()};
                         (fe.tier,fe.page)=turn_map_page(&counts,if filtering{0}else{fe.tier},fe.page,right);
                     }
@@ -2955,6 +3025,7 @@ impl Hud {
                     }
                     for i in 0..all_pages {
                         if m.clicked(&format!("{pips_path}/Pip{i}")) {
+                            crate::ui_sound::play("MapSelectTransition.returnSound",1.0,"MapSelectTransition.ShowPage");
                             let mut rest=i;
                             for (t,&n) in tier_pages.iter().enumerate(){
                                 if rest<n{fe.tier=t;fe.page=rest;break;}
@@ -3005,8 +3076,7 @@ impl Hud {
                     }
                     if m.clicked(&format!("{DIFF}/EditMatch")){fe.solo_open=true;}
                     if m.clicked(&format!("{DIFF}/StartMatch")){
-                        let mode=crate::community_index::mode_name("Medium","Standard").unwrap_or_else(||"Medium".into());
-                        let planned=crate::community_index::Planned{map:sc.map.clone(),mode,challenge:sc.rules.clone(),mods:sc.mods.clone()};
+                        let planned=crate::community_index::Planned{map:sc.map.clone(),mode:sc.mode.clone(),challenge:sc.rules.clone(),mods:sc.mods.clone()};
                         match start_custom(saved.is_some(),planned){
                             CustomStart::Play(p)=>{out=Some(FrontAction::PlayCustom(p));fe.solo_custom=None;}
                             CustomStart::Confirm(p)=>{
@@ -3082,6 +3152,7 @@ impl Hud {
                 if let Some(m) = fe.settings.as_mut() {
                     // Sliders: press on one and drag (UnityEngine.UI.Slider, left to right).
                     let (mx, _) = mouse_position();
+                    let held = fe.drag;
                     if !is_mouse_button_down(MouseButton::Left) {
                         fe.drag = None;
                     }
@@ -3103,6 +3174,7 @@ impl Hud {
                         let icon = if pct.round() == 0.0 { ["SoundOffIcon", "VolumeOffIcon", "HeroVolumeOffIcon"][k] } else { ["SoundIcon", "VolumeIcon", "HeroVolumeOnIcon"][k] };
                         m.set_sprite(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/Icon/Image"), Some(icon));
                     }
+                    crate::audio::drag_slider(held, fe.drag);
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
                     }
@@ -3135,18 +3207,27 @@ impl Hud {
             Screen::Hotkeys => {
                 let mut back = back;
                 if let Some(m) = fe.hotkeys.as_mut() {
-                    // Waiting for a key: the next one pressed is bound; Escape cancels.
+                    let saved = fe.hk_saved.get_or_insert_with(|| fe.binds.clone()).keys.clone();
+                    // Waiting for a key: the next one pressed is bound; Escape cancels, and so does Back, which leads
+                    // back at once (HotkeysScreen.OverrideClose).
                     if let Some(a) = fe.rebinding.clone() {
-                        back = false;
                         if is_key_pressed(KeyCode::Escape) {
+                            back = false;
                             fe.rebinding = None;
-                        } else if let Some(k) = crate::keybinds::any_pressed() {
+                        } else if back {
+                            fe.rebinding = None;
+                        } else if let Some(k) = fe.rebind_keys.step(crate::keybinds::any_pressed(), get_time()) {
                             fe.binds.set(&a, k);
                             fe.rebinding = None;
                             fe.hotkey_msg = Some(get_time());
-                            out = Some(FrontAction::Hotkeys(fe.binds.clone()));
                         }
                     }
+                    if fe.rebinding.is_none() { fe.rebind_keys = Default::default(); }
+                    // ScrollRect: a drag or the wheel moves the rows, a press let go without one is a click.
+                    let list = crate::list_scroll::List { view: format!("{HOTKEYS}/Scroll/Viewport"), content: HK_CONTENT.to_owned(), axis: 1, sensitivity: 150.0, start: 0.0,
+                        length: crate::list_scroll::reach(m, HK_CONTENT, s).map(|l| l + 60.0) };
+                    let click = fe.hk_lists.update(m, &[list], crate::list_scroll::Pointer::now(), s, fe.drag.is_some());
+                    crate::uitree::list_clicks(Some(click));
                     use crate::keybinds as kb;
                     let mut rows: Vec<(String, String, &str)> = kb::TOWER_DEFAULTS
                         .iter()
@@ -3156,23 +3237,28 @@ impl Hud {
                         (&kb::MONKEYS_EXTRA[..], "TopGroup/MonkeyContent"),
                         (&kb::GAMEPLAY[..], "TopGroup/GameplayContent"),
                         (&kb::SANDBOX[..], "TopGroup/SandboxContent"),
+                        (&kb::MONKEYS_ADVANCED[..], "AdvancedHotkeys/MonkeysAdvanced"),
                         (&kb::GAMEPLAY_ADVANCED[..], "AdvancedHotkeys/GameplayAdvanced"),
                         (&kb::SANDBOX_ADVANCED[..], "AdvancedHotkeys/SandboxAdvanced"),
                     ] {
-                        rows.extend(list.iter().map(|(a, l, _)| (a.to_string(), loc.get(*l).cloned().unwrap_or_else(|| l.to_string()), col)));
+                        rows.extend(list.iter().map(|(a, l, _)| (a.to_string(), kb::label(loc, l), col)));
                     }
                     for (a, label, col) in rows {
                         let r = format!("{HK_CONTENT}/{col}/{a}");
                         m.set_text(&format!("{r}/Text"), &label);
                         let waiting = fe.rebinding.as_deref() == Some(a.as_str());
                         let key = fe.binds.keys.get(&a).map_or(String::new(), |k| kb::chord_label(*k));
-                        m.set_text(&format!("{r}/Button/Text"), if waiting { "..." } else { &key });
+                        m.set_text(&format!("{r}/Button/Text"), &if waiting { fe.rebind_keys.text() } else { key.clone() });
                         // HotkeysScreenField.UpdateUi: AnimationIndex 1 for an unbound key, the
                         // HotkeysToggle animator's On state (m_Sprite swapped, RedBtnLong's colour
                         // is the real frame's); 0 (Off) keeps GreenBtnLong.
                         m.set_sprite(&format!("{r}/Button"), Some(if key.is_empty() { "RedBtnLong" } else { "GreenBtnLong" }));
-                        m.set_active(&format!("{r}/BgSelected"), waiting);
-                        if fe.rebinding.is_none() && m.clicked(&format!("{r}/Button")) {
+                        // (HotkeysScreenField.changedHighlight: another key than the saved one.)
+                        m.set_active(&format!("{r}/BgSelected"), fe.binds.keys.get(&a) != saved.get(&a));
+                        // (OnStartChangingHotkey: a row that waits already gives up its turn.)
+                        if m.clicked(&format!("{r}/Button")) {
+                            if let (Some(before), Some(k)) = (&fe.rebinding, fe.rebind_keys.so_far()) { fe.binds.set(before, k); }
+                            fe.rebind_keys = Default::default();
                             fe.rebinding = Some(a.clone());
                         }
                     }
@@ -3212,16 +3298,10 @@ impl Hud {
                     }
                     crate::menus::set_slider(m, &format!("{sl}/Slider"), (fe.cursor_px - lo) / (hi - lo));
                     m.set_text(&format!("{sl}/PercentText"), &format!("{}%", (fe.cursor_px / CURSOR_PRESETS[0] * 100.0).round()));
+                    crate::uitree::list_clicks(None);
                     if m.clicked(&format!("{HOTKEYS}/RestoreBtn")) {
                         fe.binds = kb::Keybinds::defaults();
-                        out = Some(FrontAction::Hotkeys(fe.binds.clone()));
-                    }
-                    let wheel = crate::hud::wheel_notches();
-                    if wheel != 0.0 {
-                        fe.hk_scroll = (fe.hk_scroll - wheel * 150.0).clamp(0.0, if fe.hk_advanced { 7000.0 } else { 4200.0 });
-                    }
-                    if let Some(c) = m.find_mut(HK_CONTENT) {
-                        c.rt.pos.y = fe.hk_scroll;
+                        fe.rebinding = None;
                     }
                     let msg_panel = format!("{HOTKEYS}/MessagePanel");
                     if let Some(began) = fe.hotkey_msg {
@@ -3236,7 +3316,11 @@ impl Hud {
                 }
                 if back {
                     fe.hotkey_msg = None;
-                    next = Some(Screen::Settings);
+                    let t = |k: &str, or: &str| loc.get(k).cloned().unwrap_or_else(|| or.to_owned());
+                    let changed = fe.hk_saved.as_ref().is_some_and(|b| b.keys != fe.binds.keys);
+                    if !changed || !fe.save_warning.open_keys(&fe.root, &t("Save", "Save"), &t("SaveHotkeyChanges", "Save hotkey changes?"), &t("Revert", "Revert")) {
+                        next = Some(Screen::Settings);
+                    }
                 }
             }
             // SECTION: Screen::Language and accessibility
@@ -3262,7 +3346,7 @@ impl Hud {
             }
             Screen::Extras => {
                 if let Some(m) = fe.extras.as_mut()
-                    && extras_update(m, &mut fe.adv, &mut fe.extras_scroll, s) {
+                    && extras_update(m, &mut fe.adv, &mut fe.extras_lists, s) {
                         out = Some(FrontAction::Advanced(fe.adv.clone()));
                     }
                 if back {
@@ -3300,12 +3384,21 @@ impl Hud {
                     let mut sections_changed=list_click;
                     for i in 0..ADV_LAYOUT.len(){
                         if !list_click && m.clicked(&format!("{ADV_BOX}/Section{i}")){
-                            if i!=fe.adv_section{fe.adv_scroll=0.0;}
+                            if i!=fe.adv_section{fe.adv_lists.reset();}
                             fe.adv_section=i;
                             fe.drag=None;sections_changed=true;fe.adv_dropdown=None;
                         }
                     }
+                    // ScrollRect: a drag or the wheel moves the rows (scrollSensitivity 150), and a press let go
+                    // without one is a click. (An open list's blocker keeps both from the rows.)
+                    // (Screenshots: RRBTD6_ADVANCED_SCROLL=<units> scrolls the rows down.)
+                    if let Some(to) = std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_ADVANCED_SCROLL").ok()).and_then(|v| v.parse::<f32>().ok()) { fe.adv_lists.set_offset(ACC_CONTENT, to); }
+                    let mut pointer = crate::list_scroll::Pointer::now();
+                    if fe.adv_dropdown.is_some() || sections_changed { pointer.pressed = false; pointer.wheel = 0.0; fe.adv_lists.drop_press(); }
+                    let list = crate::list_scroll::List { view: ACC_VIEW.to_owned(), content: ACC_CONTENT.to_owned(), axis: 1, sensitivity: 150.0, start: 0.0, length: None };
+                    let click = fe.adv_lists.update(m, &[list], pointer, s, fe.drag.is_some());
                     advanced_sections(m,fe.adv_section,&fe.adv.rows());
+                    crate::uitree::list_clicks(Some(click));
                     // Skip row input on the layout-changing click: its old bounds belong to
                     // the previous arrangement, and must not receive the same click.
                     // The original's options.
@@ -3324,7 +3417,7 @@ impl Hud {
                         }
                         let v = fe.adv.effects_scale;
                         crate::menus::set_slider(m, &sl, v);
-                        m.set_text(&format!("{r}/PercentText"), &format!("{}%", (v * 100.0).round()));
+                        m.set_text(&format!("{r}/PercentText"), &if v > 0.0 { format!("{}%", (v * 100.0).round()) } else { crate::lang::ours("Off") });
                     }
                     m.set_text(&format!("{c}/RangeCircles/Textures/Title"), &l("AccessibilityRangeCircle", "Tower Range Circle"));
                     for (k, (name, key)) in RANGE_CIRCLES.iter().enumerate() {
@@ -3359,6 +3452,10 @@ impl Hud {
                                 m.set_text(&format!("{anim}/TxtOn"), &crate::lang::ours(label));
                                 m.set_text(&format!("{r}/Description/Text"), &crate::lang::ours(desc));
                                 let clicked=!sections_changed && m.clicked(&format!("{anim}/HitBox"));
+                                if clicked&&i==crate::advanced::OPEN_LOGS {
+                                    if let Err(e)=mod_browser::open_folder(&crate::crash_report::shown_dir(&crate::root())){eprintln!("logs folder: {e}");}
+                                    advanced_toggle(m,&anim,false);continue;
+                                }
                                 if clicked {fe.adv.toggle(i);changed=true;}
                                 advanced_toggle(m,&anim,*on ^ clicked);
                             }
@@ -3388,21 +3485,16 @@ impl Hud {
                             }
                         }
                     }
-                    // ScrollRect: the mouse wheel moves the rows (scrollSensitivity 150), with
-                    // the scrollbar's handle following.
+                    crate::uitree::list_clicks(None);
+                    // The scrollbar's handle follows.
                     let limit = scroll_limit(m, ACC_VIEW, ACC_CONTENT, s);
-                    // (An open list's blocker keeps the wheel from the rows.)
-                    let wheel = if fe.adv_dropdown.is_some() { 0.0 } else { crate::hud::wheel_notches() };
-                    // (Screenshots: RRBTD6_ADVANCED_SCROLL=<units> scrolls the rows down.)
-                    let test_scroll = std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_ADVANCED_SCROLL").ok()).and_then(|v| v.parse::<f32>().ok());
-                    fe.adv_scroll = test_scroll.unwrap_or(fe.adv_scroll - wheel * 150.0).clamp(0.0, limit);
-                    if let Some(cn) = m.find_mut(ACC_CONTENT) {
-                        cn.rt.pos.y = fe.adv_scroll;
-                    }
                     let view_h = m.rect(ACC_VIEW).map_or(1.0, |r| r.h / s);
-                    scroll_bar(m, &format!("{ACC}/Panel/Scroll/Scrollbar"), fe.adv_scroll, limit, view_h);
+                    scroll_bar(m, &format!("{ACC}/Panel/Scroll/Scrollbar"), fe.adv_lists.offset(ACC_CONTENT), limit, view_h);
                     advanced_dropdown_list(m, &fe.adv.rows(), fe.adv_dropdown.filter(|i| advanced_row_section(&format!("Ours{i}"),&fe.adv.rows()).0==fe.adv_section));
-                    if !sections_changed && m.clicked(&format!("{ACC}/Panel/OkBtn")) {
+                    // (A click beside the panel closes it too: the prefab's Close, under the panel, calls OkClicked.)
+                    let on = |r: Option<Rect>| r.is_some_and(|r| r.contains(mouse_position().into()));
+                    let beside = !on(m.rect(&format!("{ACC}/Panel"))) && !on(m.rect(ADV_BOX));
+                    if !sections_changed && (m.clicked(&format!("{ACC}/Panel/OkBtn")) || beside && fe.drag.is_none() && m.clicked(&format!("{ACC}/Close"))) {
                         fe.back_requested = true;
                     }
                     if changed {
@@ -3558,17 +3650,21 @@ impl Hud {
             // (The Custom rules editor's map pick: the maps screen only chooses a map, no hero,
             // Double Cash / Fast Track or Mod Manager.)
             let editing=self.challenge_editor.is_open()||self.mod_editor.is_open()||(fe.screen==Screen::Maps&&fe.solo_custom.is_some());
+            // (That one has its Back too: to the rules.)
+            let picking_map=fe.screen==Screen::Maps&&!self.challenge_editor.is_open()&&!self.mod_editor.is_open();
             // (ShowHideHeroButton: Boss Challenge's own, away while its panels are up.)
             let boss_hero=fe.screen!=Screen::Menu(MenuPage::BossEvent)||(fe.boss_challenge&&fe.boss_door.as_ref().is_none_or(|d|!d.parts_out()));
+            // (ShowHideMonkeyMoney: away while a Pro power's upgrades are up.)
+            let pro_upgrades=fe.screen==Screen::Menu(MenuPage::Powers)&&n.find("Canvas/PowersSelectScreen/ProUpgradesPopup").is_some_and(|p|p.active);
             if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
                 // CommonForegroundScreen: Monkey Money (showMonkeyMoney) and, under it, the Monkey
                 // Knowledge points (showKnowledge: the Knowledge screens). No buying more with real
                 // money (DEVIATIONS.md).
-                for (path,on) in [("CashInfo",panel.money),("CashInfo/MoreBtn",false),
+                for (path,on) in [("CashInfo",panel.money&&!pro_upgrades),("CashInfo/MoreBtn",false),
                     ("Knowledge",panel.knowledge),("Knowledge/MorePointsBtn",false),
                     // (The Custom rules editor covers the lobby: its own Done / Reset, no lobby Back
                     // or Change Hero over it.)
-                    ("Back",panel.back&&!editing),("ButtonsLayoutGroup/ChangeHeroButton",panel.change_hero&&!editing&&boss_hero),("Friends",false),
+                    ("Back",panel.back&&(!editing||picking_map)),("ButtonsLayoutGroup/ChangeHeroButton",panel.change_hero&&!editing&&boss_hero),("Friends",false),
                     // 58.0's Mod Manager (showModManagerButton; the game also needs mods visible,
                     // Btd6Player.CanSeeMods): RustTD6's Mods page.
                     ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&!editing),
@@ -3579,7 +3675,8 @@ impl Hud {
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
                 // Our Advanced screen is titled "Advanced Options", not "Accessibility and Advanced Options".
-                let heading=if panel.heading=="AccessibilityAdvancedOptions"{"Advanced Options"}else{self.menus.loc.get(&panel.heading).map(String::as_str).unwrap_or(&panel.heading)};
+                let ours=crate::lang::ours("Advanced Options");
+                let heading=if panel.heading=="AccessibilityAdvancedOptions"{ours.as_str()}else{self.menus.loc.get(&panel.heading).map(String::as_str).unwrap_or(&panel.heading)};
                 fore.set_text(&format!("{FORE}/Heading/Title"),heading);
                 // ForegroundAnimations' HeadingActive: the shown Heading at (0, -105), not the
                 // scene's (-13.4, -72.95). (Only for a shown Heading: the pose also sets it active,
@@ -3645,11 +3742,20 @@ impl Hud {
                         fe.save_warning.open(&fe.root,fe.list.get(fe.map).map(|(_,key)|key.clone()).unwrap_or_default(),"Medium".into(),&saved);
                     }
         }
+        if let Some(p)=&mut fe.info_popup {
+            p.draw(full,&mut ctx);
+            if !p.is_open(){fe.info_popup=None;}
+        }
+        if fe.letter.as_mut().is_some_and(|l|l.draw(full,&mut ctx)){fe.letter=None;}
         match fe.save_warning.draw(full,&mut ctx){
             Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>{fe.solo_custom=None;out=fe.solo_pending.take().map(FrontAction::PlayCustom)}
             Some(save_warning::Outcome::Play(map,_)) if map==BOSS_OVERWRITE=>out=fe.boss_pending.take().map(FrontAction::PlayBoss),
             Some(save_warning::Outcome::Play(map,mode))=>out=Some(FrontAction::Play{map,mode}),
             Some(save_warning::Outcome::ContinueMods(map,saved))=>out=Some(FrontAction::Continue{map,mods:Some(saved)}),
+            Some(save_warning::Outcome::Keys(save))=>{
+                if save{fe.hk_saved=None;out=Some(FrontAction::Hotkeys(fe.binds.clone()));}
+                next=Some(Screen::Settings);
+            }
             Some(save_warning::Outcome::StartFresh(key))=>{crate::saved_games::set_aside(&fe.root,&key);}
             None=>{}
         }
@@ -3678,6 +3784,7 @@ impl Hud {
                 self.challenge_editor.set_map_sprite(fe.list.iter().find(|(_, key)| *key == sc.map).and_then(|(e, _)| e.sprite.as_deref()));
                 let mods = crate::challenge_editor::mod_entries(&fe.root, None);
                 self.challenge_editor.open(sc.rules.clone(), false, "Medium", "Standard", self.challenge_towers.clone(), mods, sc.mods.clone());
+                self.challenge_editor.choose_mode(&sc.mode);
             }
         if self.challenge_editor.is_open() { self.challenge_editor.set_backdrop(fe.backdrop.as_ref().map(|b| b.2.clone())); }
         let editor_closed = self.challenge_editor.draw(full, &mut ctx);
@@ -3703,11 +3810,11 @@ impl Hud {
         match editor_closed {
             Some(crate::challenge_editor::Closed::Done(rules, mods)) if fe.solo_custom.is_some() => {
                 // Done: back to the Custom Match screen with the setup kept.
-                if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; }
+                if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; if let Some(m) = self.challenge_editor.chosen_mode() { sc.mode = m.into(); } }
                 next = Some(Screen::Difficulty);
             }
             Some(crate::challenge_editor::Closed::Map { rules, mods, custom }) if fe.solo_custom.is_some() => {
-                if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; }
+                if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; if let Some(m) = self.challenge_editor.chosen_mode() { sc.mode = m.into(); } }
                 // (Custom Map: the Content Browser's Maps tab; else the maps screen itself picks.)
                 if custom { fe.mods_entry = 1; fe.mods_from = Some(Screen::Maps); next = Some(Screen::Menu(MenuPage::Mods)); } else { next = Some(Screen::Maps); }
             }
@@ -3760,6 +3867,7 @@ impl Hud {
         // The lobby's host left and another player hosts the room now (an intended difference:
         // DEVIATIONS.md; the game's lobby closes).
         if let Some(text) = fe.net.notice.take() { self.welcome.show("New host", &text); }
+        if let Some(text) = fe.net.room_note.take() { self.welcome.show("", &text); }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
@@ -3771,7 +3879,7 @@ impl Hud {
             }
         }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(crate::shader_guard::dialog_open()||self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open()||self.challenge_editor.is_open()||self.mod_editor.is_open());
+        crate::uitree::block_input(crate::shader_guard::dialog_open()||self.support_open()||fe.save_warning.is_open()||fe.info_popup.is_some()||fe.letter.is_some()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open()||self.challenge_editor.is_open()||self.mod_editor.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {
@@ -3817,6 +3925,8 @@ impl Hud {
             fe.drag = None;
             fe.hero_drag = None;
             fe.rebinding = None;
+            // (Left without Save: the keys as they were.)
+            if let Some(b) = fe.hk_saved.take() { fe.binds = b; }
             fe.screen = n;
         }
         if std::env::var_os("RRBTD6_AUTOTEST").is_some() && fe.screen==Screen::Settings && std::env::var_os("RRBTD6_SETTINGS_ACCOUNT").is_some() && self.account_ui.backdrop.is_none(){self.account_ui.open(&fe.root);}

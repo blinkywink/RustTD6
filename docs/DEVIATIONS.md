@@ -24,7 +24,11 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
   Achievements slot.
 - **Removed from the island:** Bloons TV, daily chest, quest monkey, tower gift box, event and
   co-op event monkeys, race and Contested Territory props, Odyssey and boss event props.
-- **Mailbox** is kept but empty ("Mailbox Empty", no glow or pip). Patch notes go there later.
+- **Mailbox** shows RustTD6's own letters (docs/dev/MAILBOX.md) instead of Ninja Kiwi's; "Mailbox
+  Empty" until there are any. List, order, pip, glow and deleting work as in BTD6. No gifts, codes or claims.
+  Letters dated before a player's first start count as read. Patch notes open in the same popup as
+  other letters (BTD6 has a screen of its own for them). A letter's link shows its address and has a
+  button beside OK.
 - **Boss button always there** (2026-12-23, owner's decision): the event slot on the right of the
   menu, where BTD6 shows a live boss event's button (`<Boss>EventPanelBtn`), keeps one boss button
   when no event is live (offline too): the first boss the install has. It opens the boss screen in
@@ -100,6 +104,7 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
 | Hide Mailbox Button | off | |
 | Hide Boss Button | off | Hides the boss button on the right of the main menu |
 | Custom Match Button | shown | The Custom Match button on map select |
+| Open Logs Folder | | Opens the folder with game.log and the crash reports; the game makes the log itself when started without the launcher |
 | Show Mods Button | off | The home Mods button (the Mod Manager); hiding doesn't switch mods off. The map select's Mod Manager always shows |
 | Auto-update Mods | on | Updates downloaded mods in the background (2026-12-16, owner's decision) |
 
@@ -128,14 +133,15 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
   shows it on hover).
 - **Continue** after a defeat is always free: the popup has no price and none of BTD6's words for the first
   one, only "Play this round again with all your lives?".
-- **Larger maps** (a mod's world, as Army War's): the mouse wheel zooms towards the pointer, the right or
+- **Larger maps** (a mod's world, as Too Many Monkeys'): the mouse wheel zooms towards the pointer, the right or
   middle button drags the map. Ordinary maps keep BTD6's fixed view.
 - **Named Monkeys** and the Mod Editor's rename box have no profanity filter; Enter confirms.
 
 ## Maps, modes, custom match and bosses
 
 - **Custom Match** (single player, ours): button on map select. The co-op Custom Rules editor for a
-  solo game: rules, towers, modifiers, mods, any map or community map. No medals or Monkey Money.
+  solo game: difficulty and mode (each difficulty's own modes; BTD6's editor mixes them freely), rules,
+  towers, modifiers, mods, any map or community map. No medals or Monkey Money.
   One save of its own (2026-12-17).
 - **Custom Rules editor extras:** **Presets** and **Save** (shared by solo and co-op), a **Custom
   Map** button, per-match mod settings (gear on each mod), and modded round sets in the Round Set list.
@@ -161,6 +167,8 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
 - **Host leaves:** the lobby passes to the next player (2026-12-21); a running match goes on after
   a short pause while another player takes over.
 - **Rejoin:** answering No keeps a **Rejoin Co-op** card on the Social screen.
+- **Connection lost on the Defeat or Victory screen:** Disconnected with Rejoin shows there too (BTD6 says nothing
+  once the match is lost; ours needs the line for Continue).
 - **Waiting for a returning player:** while the match stands still for one, the others read "Waiting for
   <name> to catch up..." (our own text). Too slow, and the match goes on without them until they keep up.
 - **Lobby rows:** Difficulty, Game Mode, **Powers** and **Monkey Knowledge** (All, None). Powers is
@@ -170,7 +178,8 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
 - **Freeplay after a win** doesn't wait for a player whose game is gone (a won match can't be rejoined).
 - **Custom Rules** (the lobby's Mods button): the host uses the game's Challenge Editor; guests
   view it (2026-11-30, 2026-12-22 layout kept).
-- **Room mods:** the host picks them and they apply to everyone. Guests are asked to Download or
+- **Room mods:** the host picks them and they apply to everyone. While they are put together the lobby says so; if
+  they can't be used, a popup says why and the room stays open. Guests are asked to Download or
   Leave; reviewed mods download without asking. Same RustTD6 version needed.
 - **Players button and panel** (2026-12-25, owner): they slide away while the tower upgrade panel is open
   where they are (the right side; on the left too when the window is too narrow for both) and come back
@@ -186,7 +195,7 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
 - **Everything is unlocked:** all towers, upgrades, heroes, maps, Trophy Store items, Knowledge,
   Double Cash and Fast Track. No tutorial required. Monkey XP only shows how much you use a tower
   (2026-10-31, owner's decision), so the Monkeys screen keeps it green (BTD6 greys it until it can buy an upgrade).
-- **Monkey Money** is earned as in the game's amounts, but **never spent**: prices show "Free". You
+- **Monkey Money** is earned as in the game's amounts, but **never spent**: prices show "Free" (also the button that recharges an ability). You
   start with 0. No trophies.
 - **Monkey Knowledge:** all of it, each item can be switched off with its tick. It applies in
   single player except CHIMPS (2026-12-18). The RustTD6 Utility cheats mod is gone.
@@ -215,9 +224,9 @@ Mods are data and scripts; no injected DLLs.
 - **Mod Editor:** BTD6's editor screens, partly built, no Monkey Money unlock.
 - **Content Browser:** no voting, reports, avatars or Preview. Add by share code. The gear beside the search
   (advanced search filters) is hidden until it is built.
-- **Group towers in the shop:** a tower a mod makes out of several monkeys (Army War's groups) has a collage of
+- **Group towers in the shop:** a tower a mod makes out of several monkeys (Too Many Monkeys' groups) has a collage of
   them as its shop icon.
-- **Ultimate Crosspathing** ships with the game, not installed by default (2026-12-11).
+- **Another Crosspath Mod** (crosspathing up to 5-5-5) ships with the game, not installed by default (2026-12-11).
 
 ## Language and branding
 
@@ -244,10 +253,25 @@ Friends, Twitch, Legends modes (Rogue and Frontier), quests and daily reward, Ac
 (2026-10-29). Boss events, boss bloons and co-op are kept.
 The map search has no event words for them (GoldenBloons, MonkeyTeams, CollectionEvent, Events).
 
+## Discord status
+
+- **Discord status** (2026-12-29; an added setting, on by default, not on iOS): while Discord is
+  open on the same computer, the player's profile shows the RustTD6 logo, what they are doing and a
+  timer of that activity. In the menus the wording is BTD6's own status's where it has one ("Browsing
+  Powers"), with more screens added. In a match it is ours (owner, 2026-12-31): "Easy on Monkey Meadow •
+  Round 9", just the mode's name outside standard games, and the co-op players and mods under it. Sent only to the Discord app over its local connection; the
+  game opens no internet connection for it. Never room codes, names or file paths, and no Join
+  button. Off takes it away at once (`renderer/src/discord_status.rs`, `discord_ipc.rs`).
+
 ## BTD6 bugs fixed on purpose
 
-None so far. The owner's scope (2026-12-21): only big, obvious BTD6 bugs may be fixed, after
+The owner's scope (2026-12-21): only big, obvious BTD6 bugs may be fixed, after
 matching them first, and each gets a line here. Small quirks stay.
+
+- A boss's minions that spawn "somewhere along the track" (Lych souls, Bloonarius and Diamondback
+  spawns) far along a map whose paths join and split: BTD6's code draws a spot again until one is in
+  reach, and there none is, so it would never end. We take one draw and clamp it
+  (`spawn_track_dist`, P-SPAWNTRACKLOOP). Read in BTD6's code, not seen in the real game.
 
 ## Known gaps, not decisions
 

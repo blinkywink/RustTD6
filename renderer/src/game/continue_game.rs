@@ -26,7 +26,9 @@ impl Game{
         let cash=cost*if self.mode_name=="HalfCash"{5.0}else{10.0};
         if self.coop_wallets.is_some(){
             self.coop_save_actor();
+            let had=self.wallets_now();
             if let Some(w)=&mut self.coop_wallets{w.shared(cash);}
+            self.life_paid(had);
             self.coop_restore_cash();
         }else{
             // (Simulation.AddCash: the IMF loan takes its share of any income first.)
@@ -46,6 +48,12 @@ impl Game{
         self.game_over=false;
         self.projectiles.clear(End::Removed);
     }
+
+    /// For the copy Review Map draws from (review.rs): no bloons, no shots. Never for the match itself.
+    pub fn clear_for_picture(&mut self){
+        self.clear_bloons();
+        self.projectiles.clear(End::Removed);
+    }
 }
 
 #[cfg(test)]mod tests{
@@ -53,6 +61,14 @@ impl Game{
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn continue_prices_follow_the_round(){
         let mut g=tests_support::game();
         for (r,c) in [(1,100),(21,100),(22,200),(41,200),(42,300),(62,400),(81,400),(82,500),(140,500)]{g.round=r-1;assert_eq!(g.continue_cost(),c,"round {r}");}
+    }
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn review_map_draws_from_a_copy_without_bloons_and_leaves_the_match(){
+        let mut g=tests_support::game();g.round=30;g.start_round();
+        for _ in 0..400{g.step();if !g.bloons.is_empty(){break;}}
+        let had=g.bloons.len();assert!(had>0);
+        let mut review=crate::review::Review::default();review.enter();
+        for _ in 0..2{review.swap_picture(&mut g);assert!(g.bloons.is_empty()&&g.projectiles.is_empty());review.swap_picture(&mut g);assert_eq!(g.bloons.len(),had);}
+        review.opened();review.swap_picture(&mut g);assert_eq!(g.bloons.len(),had);review.swap_picture(&mut g);
     }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn continue_refills_lives_and_replays_the_round(){
         let mut g=tests_support::game();g.round=40;g.round_active=true;g.lives=0.0;g.game_over=true;g.cash=10.0;

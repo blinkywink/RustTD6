@@ -31,6 +31,8 @@ struct Inner{seed:u64,weather:Weather,
     sent:HashMap<(usize,usize),u64>,
     /// Players whose network is out.
     out:Vec<usize>,
+    /// The network in pieces: who is on the first one's side (packets between the sides are lost, each side is online).
+    split:Option<Vec<usize>>,
     waiting:BinaryHeap<Reverse<(Instant,u64)>>,packets:HashMap<u64,Packet>,next:u64}
 struct Shared{inner:Mutex<Inner>,due:Condvar}
 #[derive(Clone)]
@@ -46,7 +48,7 @@ fn mix(a:u64,b:u64,c:u64)->u64{
 }
 impl Net{
     pub(super) fn new(seed:u64,weather:Weather)->Self{
-        let shared=Arc::new(Shared{inner:Mutex::new(Inner{seed,weather,ends:HashMap::new(),sent:HashMap::new(),out:Vec::new(),waiting:BinaryHeap::new(),packets:HashMap::new(),next:0}),due:Condvar::new()});
+        let shared=Arc::new(Shared{inner:Mutex::new(Inner{seed,weather,ends:HashMap::new(),sent:HashMap::new(),out:Vec::new(),split:None,waiting:BinaryHeap::new(),packets:HashMap::new(),next:0}),due:Condvar::new()});
         let weak=Arc::downgrade(&shared);
         std::thread::spawn(move||deliver(weak));
         Self(shared)
@@ -55,6 +57,8 @@ impl Net{
     pub(super) fn weather(&self,weather:Weather){self.lock().weather=weather;}
     /// Player `n`'s network goes out, or comes back.
     pub(super) fn out(&self,n:usize,out:bool){let mut i=self.lock();i.out.retain(|p|*p!=n);if out{i.out.push(n);}}
+    /// Only `side` reach each other, and the others each other; None: all of them again.
+    pub(super) fn split(&self,side:Option<&[usize]>){self.lock().split=side.map(<[usize]>::to_vec);}
     /// Options for player `n`, playing over this network.
     pub(super) fn options(&self,n:usize,name:&str)->Options{let mut o=super::tests::options(name);o.net=Some(Plug{net:self.clone(),player:n});o}
 }
@@ -82,6 +86,9 @@ fn plug_of(id:EndpointId)->Option<Plug>{
 pub(super) fn fresh(id:EndpointId,builder:iroh::endpoint::Builder)->(iroh::endpoint::Builder,bool){
     match plug_of(id){Some(plug)=>(plug.join(builder,None),!plug.is_out()),None=>(builder,true)}
 }
+
+/// Whether endpoint `id`'s network is up (own_network_out).
+pub(super) fn is_up(id:EndpointId)->bool{plug_of(id).is_none_or(|p|!p.is_out())}
 
 /// Hands packets over when their time comes, until the network is dropped.
 fn deliver(shared:Weak<Shared>){
@@ -122,7 +129,7 @@ impl CustomSender for Out{
         let mut guard=self.net.lock();let i=&mut *guard;
         for data in transmit.contents.chunks(transmit.segment_size.unwrap_or(transmit.contents.len()).max(1)){
             let (Some(&(a,_)),Some(&(b,_)))=(i.ends.get(&self.id),i.ends.get(&to)) else{continue};
-            if i.out.contains(&a)||i.out.contains(&b){continue;}
+            if i.out.contains(&a)||i.out.contains(&b)||i.split.as_ref().is_some_and(|s|s.contains(&a)!=s.contains(&b)){continue;}
             let n=i.sent.entry((a,b)).or_default();*n+=1;
             let link=mix(i.seed,a as u64+1,b as u64+1);let n= *n;let w=i.weather;
             // (One roll a question, all from the packet's number.)

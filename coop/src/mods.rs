@@ -95,6 +95,8 @@ fn windows_device(segment:&str)->bool{
     matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$")
         ||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&stem.as_bytes()[3].is_ascii_digit())
 }
+/// The newest mod.json api_version this build runs.
+pub const API_VERSION:u32=3;
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
     if mods.len()>16{return Err("A room takes at most 16 mods".into());}
     if mods.iter().any(|m|m.manifest.len()>MAX_MANIFEST)||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>MAX_MANIFESTS{
@@ -116,7 +118,9 @@ pub fn validate(mods:&[ModPackage])->Result<(),String>{
             ||m.version.is_empty()||m.version.len()>32||!ids.insert(&m.id){return Err("Invalid or duplicate room mod".into());}
         if blake3::hash(m.manifest.as_bytes()).to_hex().as_str()!=m.digest{return Err("Room mod hash mismatch".into());}
         let v:serde_json::Value=serde_json::from_str(&m.manifest).map_err(|_|"Invalid room mod JSON")?;
-        if v["id"]!=m.id||v["version"]!=m.version||!matches!(v["api_version"].as_u64(),Some(1|2)){return Err("Room mod metadata mismatch or unsupported API".into());}
+        if v["id"]!=m.id||v["version"]!=m.version{return Err(format!("The mod {} doesn't match its own mod.json. Remove it and get it again.",m.id));}
+        if !v["api_version"].as_u64().is_some_and(|a|(1..=u64::from(API_VERSION)).contains(&a)){
+            return Err(format!("{} can't be used in co-op with this version of RustTD6. Update RustTD6 and try again.",v["name"].as_str().filter(|n|n.len()<=80).unwrap_or(&m.id)));}
     }
     if wire_size(mods)>MAX_ENCODED{return Err("Encoded room mod set is too large".into());}
     Ok(())
@@ -132,6 +136,13 @@ pub fn mode_ids(mods:&[ModPackage])->Vec<String>{
 mod tests{
     use super::*;
     fn package()->ModPackage{ModPackage::new(r#"{"api_version":1,"id":"example","name":"Example","version":"1"}"#.into()).unwrap()}
+    #[test]
+    fn a_room_takes_every_mod_api_the_game_runs(){
+        let with=|api:u32|ModPackage::new(format!(r#"{{"api_version":{api},"id":"example","name":"Example","version":"1"}}"#));
+        for api in 1..=API_VERSION{assert!(validate(&[with(api).unwrap()]).is_ok(),"api {api}");}
+        for api in [0,API_VERSION+1]{assert!(with(api).map_or(true,|m|validate(&[m]).is_err()),"api {api}");}
+        assert_eq!(with(API_VERSION+1).err().unwrap(),"Example can't be used in co-op with this version of RustTD6. Update RustTD6 and try again.");
+    }
     #[test]
     fn packages_are_hashed_bounded_and_unique(){
         let p=package();validate(std::slice::from_ref(&p)).unwrap();

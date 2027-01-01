@@ -13,11 +13,11 @@ paths, bytes after decoding and what is drawn stay identical. The marker file .p
 tells the extraction driver to unpack first, because exporters read and overwrite the originals.
 """
 import argparse
-import hashlib
 import json
 import os
 import shutil
-from concurrent.futures import ThreadPoolExecutor
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 PROGRESS_PREFIX = "@@RRBTD6_PROGRESS "
@@ -87,6 +87,17 @@ def link_or_copy(src, dst):
     os.replace(tmp, dst)
 
 
+def unpacks_to(packed, data):
+    """Whether `packed` holds exactly `data`, unpacked a piece at a time (never a second copy of a big file)."""
+    at, view = 0, memoryview(data)
+    with zstandard.ZstdDecompressor().stream_reader(packed) as reader:
+        while piece := reader.read(1 << 20):
+            if view[at:at + len(piece)] != piece:
+                return False
+            at += len(piece)
+    return at == len(data)
+
+
 def pack_one(paths):
     first = paths[0]
     data = first.read_bytes()
@@ -95,7 +106,7 @@ def pack_one(paths):
     packed = zstandard.ZstdCompressor(level=LEVEL, write_checksum=True, write_content_size=True).compress(data)
     if len(packed) >= len(data):
         return 0, 0
-    if hashlib.blake2b(zstandard.ZstdDecompressor().decompress(packed, max_output_size=len(data))).digest() != hashlib.blake2b(data).digest():
+    if not unpacks_to(packed, data):
         raise ValueError(f"packed copy of {first} did not verify")
     target = first.with_name(first.name + ".zst")
     tmp = target.with_name(target.name + ".tmp")
@@ -153,9 +164,14 @@ def drop_png(paths):
     Returns bytes freed (0: kept)."""
     import numpy as np
     from PIL import Image
+    # (The renderer reads a shadow's PNG: those names stay, whichever of them the disk lists first. On Linux the map editor pets'
+    # are one file with a shared texture, and that name goes as it does on Windows.)
+    shadows, paths = [p for p in paths if p.name.startswith("shadow")], [p for p in paths if not p.name.startswith("shadow")]
+    if not paths:
+        return 0
     png = paths[0]
     dims = bct_dims(png)
-    if dims is None or png.name.startswith("shadow"):
+    if dims is None:
         return 0
     with png.open("rb") as f:
         head = f.read(26)
@@ -184,7 +200,7 @@ def drop_png(paths):
         freed -= target.stat().st_size * len(paths)
     for p in paths:
         p.unlink()
-    return freed
+    return 0 if shadows else freed
 
 
 def drop_pngs(root, threads, report=False):
@@ -208,13 +224,58 @@ def drop_pngs(root, threads, report=False):
     return n, freed
 
 
+def hard_disk(path):
+    """Whether `path` is on a spinning disk (False when the system doesn't say; Macs setup runs on have SSDs)."""
+    path = os.path.abspath(path)
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateFileW.restype = wintypes.HANDLE
+            k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            k.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                          ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            disk = k.CreateFileW("\\\\.\\" + os.path.splitdrive(path)[0], 0, 3, None, 3, 0, None)
+            if disk in (None, wintypes.HANDLE(-1).value):
+                return False
+            try:
+                # IOCTL_STORAGE_QUERY_PROPERTY, StorageDeviceSeekPenaltyProperty: needs no rights.
+                ask, answer, got = (ctypes.c_uint32 * 3)(7, 0, 0), (ctypes.c_uint8 * 12)(), wintypes.DWORD()
+                ok = k.DeviceIoControl(disk, 0x2D1400, ask, 12, answer, 12, ctypes.byref(got), None)
+                return bool(ok and got.value >= 9 and answer[8])
+            finally:
+                k.CloseHandle(disk)
+        if sys.platform.startswith("linux"):
+            dev = os.stat(path).st_dev
+            block = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}").resolve()
+            for folder in (block, block.parent):      # (a partition: its disk's)
+                if (folder / "queue/rotational").is_file():
+                    return (folder / "queue/rotational").read_text().strip() == "1"
+    except (OSError, AttributeError, ValueError):
+        pass
+    return False
+
+
+def default_threads(root):
+    """zstd compresses outside Python's lock, so every thread counts, up to one core left free; each needs up to
+    ~160 MB (level 19). A spinning disk keeps the 4 it always had: more would only make it seek."""
+    if hard_disk(root):
+        return 4
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from model_batch import available_memory
+    return max(4, min(12, (os.cpu_count() or 4) - 1, (available_memory() - (2 << 30)) // (160 << 20)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("--unpack", action="store_true")
-    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--threads", type=int, default=0, help="0: as many as the processor and the free memory allow")
     ap.add_argument("--sub", action="append", help="only these folders under root (decoded, game); the marker stays as it is")
     args = ap.parse_args()
+    args.threads = args.threads or default_threads(args.root)
     root = Path(args.root)
     bases = [root / b for b in args.sub] if args.sub else [root]
     if args.unpack:
@@ -237,11 +298,21 @@ def main():
         # Rebuilt from decoded/ by every Monkey Knowledge build (build_mk.py) and read by nothing else.
         shutil.rmtree(root / "decoded_mk_engine", ignore_errors=True)
     gs = groups(p for b in bases for p in walk(root, b, wanted))
+    # The few big files on threads of their own from the start: few at once (each is held whole, with its
+    # packed copy), and none left to run alone at the end.
+    big = [paths[0].stat().st_size >= 16 << 20 for paths in gs]
     raw = packed = n = 0
     scale = 1000 if args.sub else 900
     step = max(1, len(gs) // 100)
-    with ThreadPoolExecutor(args.threads) as ex:
-        for idx, (r, p) in enumerate(ex.map(pack_one, gs), 1):
+    with ThreadPoolExecutor(args.threads) as ex, ThreadPoolExecutor(max(1, args.threads // 4)) as few:
+        jobs = [(few if b else ex).submit(pack_one, paths) for paths, b in zip(gs, big)]
+        for idx, job in enumerate(as_completed(jobs), 1):
+            try:
+                r, p = job.result()
+            except BaseException:
+                for other in jobs:      # (a full disk: stop at once, not after every other file)
+                    other.cancel()
+                raise
             if r:
                 n += 1
                 raw += r

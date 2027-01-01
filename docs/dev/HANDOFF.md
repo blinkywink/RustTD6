@@ -14,6 +14,7 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Content mods can add tiers 6-9 with add_tier. The animated Upgrades rows keep their original width. Versus Lanes passed two-client Windows checks through frame 180 on Twin Lanes and Party Parade (P1 left, P2 right).
 - Social and Home only offer a host-confirmed co-op seat. Versus Lanes shows per-lane lives, a central wave countdown and eight rotating sends in a local co-op tray opened from the bloon button. Party Parade leak coverage uses the local map in both script runtimes.
+- Buff icons: all the game shows (game_data 217); every_buff_icon_shows names each with its case. Details: research/owner-requests.md.
 - Discovery reuses listing data and installed previews. Eight public Mods packages imported and launched locally. See COMMUNITY_MODS.md for card metadata limits.
 
 ## Workflow (owner rules)
@@ -68,6 +69,8 @@ Message the other session before editing its files.
 - **P-CLAMPSEG, P-SEEKNTTIE (2026-12-23, sim-types):** entrance clamp and seekers read frame-start segments; 18 full games newly match. Next, unreplayed: P-RANDPOSSIGHT, P-AREASELLSENTRY, P-UNFILTERPLANE, P-PLANEZONEEND, P-COMANCHEBEST; see sim-fixes-done.
 - **P-SUBFROZEN, P-TURNSPOTS, P-SUBSPINORDER, P-PLANESPINORDER, P-SWARMLEVEL, P-HACKNEWSUBS and more (2026-12-24, sim-types):** Geared's turns, sub-towers, Biohack; 6 newly match, none newly differ. See the end of sim-fixes-done.
 - **P-STRONGPATHS2, P-SEEKPREVZ, P-ENDNOFRAC, P-SENTRYPLACEZ, P-SUBMAKER, P-SENTRYPLACEFRAC, P-TADBRACKET (2026-12-24, sim-types):** from the Paragon recordings (cov_paragons) and full games; See the end of sim-fixes-done.
+- **GAP HUNT (2026-12-30, claude/gap-hunt):** the one count of what a player can notice missing: 27 found, 18 fixed, 9 open (research/gap-hunt.md; `tools/assets/audit_unhandled.py` lists names in the game's data nothing of ours handles).
+- **OVERALL STATS (2026-12-30, claude/proof-hunt-stats):** every row of the profile's statistics and the top towers / heroes count as in 58.2, each match added once (lifetime.rs; research/overall-stats.md).
 - **SIM-TYPES HAND-OVER (2026-12-24, claude/sim-types-next, heroes-hand merged in):** 13 of its 14 recording-only rules now read in the 58.2 code and on; only P-CDREFRACBEFORE off. Last lines of sim-fixes-done; open leads in research/sim/open-issues.md.
 - **P-VISFILED, P-MORPHSPOTS, P-VIGCLIP, HYPOTHESIS P-LINEKIDS (2026-12-22):** Desperado / Engineer; fresh children in target and line lists, spots redrawn after Total Transformation; five recordings newly match; see sim-fixes-done "Third batch".
 - **TYPES, fourth batch (2026-12-23, branch claude/sim-types-d20d1e, partly replayed on f37b839ce: 12 leads match, no wide off/on yet):** P-LIGHTNINGSTEPS (Neva-Miss, Adora, Silas, Corvus, Rosalia shots weren't stepped while a lightning bolt was out), P-SEEKGRID, P-AIMTRANCEEND / WINDEND, P-WINDCOPYPATH, P-WRAPBLOCKER, P-INSTANTBOLT, P-TRACKERCARRY, P-LTOFFTRACK, P-ELITEORIGKIDS, P-NEGLIVES (the 30 full140 freeplay games' last difference) and others, each with its RRBTD6_NO_ switch; see sim-fixes-done "Third batch".
@@ -77,6 +80,7 @@ Message the other session before editing its files.
 - **MORE_MK (2026-12-14):** more_mk 525 -> 537/708, mkt_support 110 -> 114 after P-CLEANSETOWER / P-SENTRYSPAWNS (engineer); failures group by tower, not by knowledge (same in mk_off / t62); leads in research/modes-and-knowledge.md "MORE_MK SET".
 - **UNPROVEN RULES READ (2026-12-24, claude/proof-hunt-9a9b28):** 33 rules that were off for want of evidence are proven in the 58.2 decompile and on, 13 more HYPOTHESIS ones settled; new P-WORTHBUFF, P-OBYNBUFF, P-DESPERADOCAMO, P-ELITESUPPORT (game_data 163). Table, and why the rest stay off: research/sim/unproven-rules.md. Off/on (1c7033269, all 38 switches): 5,742 recordings, none newly differ, 8 newly match. Second round 2026-12-25 (P-MOABPLAINPAY, P-SYPHONDDT, 5 more on; game_data 166) with P-GRIDRADIUS, P-SQUEEZEYOUNGSEEK, P-BARRIERCAP: 9,514 recordings, none newly differ, 12 newly match.
 - **MODES BATCH 10 (2026-12-24, branch claude/sim-modes-later):** Bloonscrapper, Paragon, Apopalypse, bounce and target rules, P-MOABCANCELFILTERS to P-SHREDSAME; five without a decompile proof are off; counts in sim-fixes-done "MODES BATCH 10", open leads in open-issues "SIM-MODES HAND-OVER". Then P-LASTREADLIFT, P-DRONEOFFTRACK, P-SHAREDTOWERPOS, P-ROSAUNFILED, P-DRONEWEAPONKEEP (on), P-COPYLAYERS (off). Then batch 10's five proven and on, P-ARTILLERYCMD on, P-FREEZERADIUS, P-CTAMUTHELD, P-OFFTRACKNOW, P-WINDLISTED.
+- **BOSSES (2026-12-30):** cov_bosses 45/54, _bosses_vortex 111/114, gaps_boss 591/594 (build 6718a5d5f, data 201), Diamondback 23/27 (7f1a01473); newest rules P-ROCKSOUTLIVE to P-OWNERCASH in sim-fixes-done. The recorder records couch co-op; first two-player boss games in pending/coop_bosses on the Mac: Diamondback agrees in all but the list order, Bloonarius to rt 665 (open-issues.md, end).
 - **COV_BOSSES (2026-12-25):** 22/53 on d60c80529 (data 161b), newest rules in sim-fixes-done (P-ZONEDEGREE, P-DOTDRAW, P-INSIGHTRATENOW, P-CHILLSHARDSPAWN, P-PARACDFIRST); first difference and suspected owner per recording in research/sim/cov-bosses-first-differences.md. New: P-PIERCELIST, P-BLASTZONEFRAME, P-TOTEMZONEFIRST, P-HEROSET, P-DIPLISTS, P-BOSSROUNDPILES, P-WRATHOFFPAY, P-BOUNTYEVENTS (needs data step 149), P-SPIRITAFTERBOSS, P-DASHLOSTTGT on, P-TOTEMOWNRANGE off.
 - **BOSS BATCH (2026-12-24):** cov_bosses, Spike Factory and Paragon rules; eleven without a decompile address are off by default, listed in sim-fixes-done "BOSS BATCH, RULES BY EVIDENCE".
 - **HEROES / MAPS BATCH (2026-12-24, wip/heroes-next):** off/on on data 148: cov_maps 10 -> 17/24, cov_economy 5 -> 6/12, cov_shop 4 -> 10/14, _toplevel 1221 -> 1230/1666; the recordings it first lost match again on 905ac1af0 (sim-fixes-done, last entries). Open leads: research/sim/open-issues.md "Hand-over of the heroes / maps".
@@ -149,9 +153,12 @@ Message the other session before editing its files.
   (`hosted_data`, tools/data_pack.py: other data files removed; co-op reports the pack's BTD6 version; a failed
   download keeps the install's own data; skipped in a git checkout).
   Newer BTD6 builds: the pack's relink_manifest.json (every art file of a 58.1 install: path + content hash) lets
-  setup relink art a newer build renamed or moved (identical content first, then a whole renamed folder whose file
-  lists are >= 80% alike, clearly best, each used once; then a single PNG by look: dHash <= 6/64 bits, same
-  proportions, unambiguous); still missing -> local_extracted/relink_report.json. Every display plan writer passes
+  setup relink art a newer build renamed or moved: "exact" (same content) or "strong" (two signs agree, one candidate);
+  anything weaker is left out and listed with old and new place in local_extracted/relink_report.json, decided afresh
+  with every new pack. An id means its exact path (P-CATALOGPATH, tools/assets/catalog_bin.py -> catalog_paths.json);
+  a new asset under a known one's name is left aside (known_paths.json in the pack); a step that can't read something
+  new is left out, setup goes on (extract_all.go_on_without). Update day: docs/dev/UPDATE_DAY.md step 4, one command.
+  Every display plan writer passes
   its plan through tools/assets/hosted_plans.prefer(): our 58.1 prefab wins wherever the install still has it, so
   a newer BTD6 exports the art our data names. publish_data.sh refuses an install older than the tools, and
   test_data_pack fails when STEP_VERSIONS moved on without republishing (hosted_data.json "tools").
@@ -217,7 +224,7 @@ erec581.log; old ones to
   timers, entrance invulnerability, spawn cash, round end with a boss out, leak = game over, boss aim order, skull damage cap, round limit, spawn walk to track, spawn curves from game/anim_curves.json with Unity's exact AnimationCurve.Evaluate), BossUI health bar;
   both boss recordings (dart_204, super_300) match exactly; what's left, numbered, in BOSSES.md "What's left".
 - **Diamondback** (2026-12-28, the seventh boss): built from the decompile with its looks (seen in our own game, tier 1 and elite 5), sounds and bars (game_data 184, bloon_models 22,
-  particles 41); no recording of the real game yet: `research/diamondback.md`, scenarios `tools/mod/scenarios/diamondback/`.
+  particles 41); 27 recordings of the real game (2026-12-29), 20 match on 1284e9b3c, the rest in open-issues.md: `research/diamondback.md`, scenarios `tools/mod/scenarios/diamondback/`.
 - **Community custom maps** (2026-12-09, merged to master): RE in `research/custom-maps.md` + `research/custom-maps-render.md`; `custom_maps.rs` builds the sim map for `custommap-<code>`, `custom_map_render.rs` bakes its picture (mean 1.8-3.9/255 vs the game's bakes; corner sprites/borders open) and draws props live; challenges load their referenced map and mods (type 3, instead of the player's, OFFICIAL_MODS.md "Mods in a challenge"); all 6 custommap_* recordings MATCH (`--root custommap`). Left: the owner's signed-in `--index maps --show-fields` probe (tools/indexer/README.md); solo challenge Restart drops its rules/mods (pre-existing).
 - **Bloonscrapper** (58.0's new tower): port in progress, see `research/towers/bloonscrapper.md`.
 - **Mods (2026-12-29):** BTD6 Mod Editor mods import as RustTD6 mods. Of the 100 most upvoted, all import; table and what
@@ -464,3 +471,4 @@ Find before reading: `grep -n "<name or P-NAME>" -r docs/dev` and open only the 
 - Mac game window (Claude, 2026-12-14): `apply_window_size` in `renderer/src/main.rs` sizes the window in points on macOS; Windows and Linux take the old path unchanged. Not run on a Mac.
 
 - Crash reports (2026-12-21): launcher runs the game under `--supervise` (launcher/src/crash_session.rs); a non-zero exit/signal shows "Looks like RustTD6 crashed..." (Send box on, What's included, Close/Reopen). Receiver = rooms Worker `POST /crash`, list at `/crashes?key=` (web/rooms/src/crash.js, deploy steps in web/rooms/README.md). macOS exec path and non-Windows next-start notice are unchanged (no live dialog on the exec path).
+- Memory in the menu (2026-12-30): 3 s after a match its models, projectiles and effects go, one a picture (main.rs "a finished match's models ... go", `match_warm` stays; `RRBTD6_KEEP_MATCH=1` keeps all, to compare). Windows, 1080p, menu after round 100: 1460 -> 1205 MB private, twice through 1560 -> 1390 MB; pictures identical, loads as fast. Not given back: graphics memory (driver, about 650 MB) and about 230 MB the allocator keeps (`mi_collect` untested).

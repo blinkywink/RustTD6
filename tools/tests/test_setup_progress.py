@@ -18,7 +18,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "assets"))
 from extraction_progress import Progress, PREFIX, load_history
-from model_batch import chunks, run as run_models, worker_count
+from model_batch import chunks, run as run_models, setup_cores, worker_count
 from prune_achievements import prune
 import export_animated_batch as batch
 
@@ -115,6 +115,15 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(worker_count(cpu=16,free=15 << 30,per_worker=2 << 30,max_workers=8),6)
         self.assertEqual(worker_count(cpu=32,free=32 << 30,per_worker=2 << 30,max_workers=8),8)
         self.assertEqual(worker_count(cpu=2,free=32 << 30,per_worker=2 << 30,max_workers=8),1)
+
+    def test_workers_on_usual_pcs(self):
+        # One core stays free; hyperthreading's second threads are that room already.
+        self.assertEqual([setup_cores(4, 4), setup_cores(8, 8), setup_cores(8, 4), setup_cores(16, 8), setup_cores(1, 1)],
+                         [3, 7, 4, 8, 1])
+        # An 8 GB PC has about 5 GB free, a 16 GB one about 12; the exporters' budget is 1.5 GB each.
+        for physical, logical, free, expected in ((4, 4, 5, 2), (8, 8, 5, 2), (4, 4, 12, 3), (4, 8, 12, 4), (8, 8, 12, 6), (8, 16, 12, 6)):
+            with patch("model_batch.cores", return_value=physical), patch("model_batch.os.cpu_count", return_value=logical):
+                self.assertEqual(worker_count(free=free << 30, per_worker=3 << 29, max_workers=12), expected, (physical, logical, free))
 
     def test_parallel_batches_have_monotonic_aggregate_progress(self):
         active, peak = 0, 0

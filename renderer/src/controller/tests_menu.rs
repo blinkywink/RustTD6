@@ -150,16 +150,17 @@ fn held_on_something_a_moves_it_freely() {
 }
 
 /// A list of rows in a frame with a button above and one below it, as the game scrolls one: so many
-/// pixels a notch, taking effect in the frame after or the one after that.
-struct List { rows: usize, notch: f32, late: usize, by: f32, coming: Vec<f32>, wheel: f32 }
+/// pixels a notch, taking effect in the frame after or the one after that. `deaf`: so far down from its top it takes no wheel.
+struct List { rows: usize, notch: f32, late: usize, by: f32, coming: Vec<f32>, wheel: f32, deaf: f32, pitch: f32 }
 const FRAME: Rect = Rect { x: 600.0, y: 200.0, w: 700.0, h: 600.0 };
 impl List {
-    fn new(rows: usize, notch: f32, late: usize) -> Self { Self { rows, notch, late, by: 0.0, coming: vec![0.0; late], wheel: 0.0 } }
-    fn row(&self, i: usize) -> Rect { Rect::new(FRAME.x + 20.0, FRAME.y + 10.0 + 110.0 * i as f32 - self.by, 660.0, 100.0) }
+    fn new(rows: usize, notch: f32, late: usize) -> Self { Self { rows, notch, late, by: 0.0, coming: vec![0.0; late], wheel: 0.0, deaf: 0.0, pitch: 110.0 } }
+    fn row(&self, i: usize) -> Rect { Rect::new(FRAME.x + 20.0, FRAME.y + 10.0 + self.pitch * i as f32 - self.by, 660.0, self.pitch - 10.0) }
     fn show(&mut self, d: &mut Desk) {
-        self.coming.push(d.wheel - self.wheel);
+        let hears = d.pointer.y < FRAME.y || d.pointer.y >= FRAME.y + self.deaf;
+        self.coming.push(if hears { d.wheel - self.wheel } else { 0.0 });
         self.wheel = d.wheel;
-        let room = (10.0 + 110.0 * self.rows as f32 - FRAME.h).max(0.0);
+        let room = (10.0 + self.pitch * self.rows as f32 - FRAME.h).max(0.0);
         self.by = (self.by - self.coming.remove(0) * self.notch).clamp(0.0, room);
         let above = Rect::new(600.0, 60.0, 200.0, 80.0);
         let below = Rect::new(800.0, 900.0, 300.0, 100.0);
@@ -207,6 +208,26 @@ fn a_long_list_scrolls_along_under_the_hand() {
         assert_eq!(on(&d).map(|i| d.core.targets[i].rect.y), Some(60.0), "{notch} {late}");
         assert_eq!(l.by, 0.0);
         assert_eq!(d.did(), []);
+    }
+}
+
+/// The rules' monkeys: a banner lies over the list's top, and up there it takes no wheel. All the way up again it still scrolls.
+#[test]
+fn a_list_that_takes_no_wheel_at_its_edge_scrolls_on() {
+    for (notch, late) in [(75.0, 0), (75.0, 1), (150.0, 1)] {
+        let (mut d, mut l) = (Desk::new(Place::Front), List::new(30, notch, late));
+        (l.deaf, l.pitch) = (33.0, 54.0);
+        d.pointer = l.row(0).center();
+        l.run(&mut d, 40);
+        for (way, rows) in [(-1.0, (1..30).collect::<Vec<_>>()), (1.0, (0..29).rev().collect())] {
+            for i in rows {
+                d.axis(Axis::LeftY, way);
+                l.run(&mut d, 4);
+                d.axis(Axis::LeftY, 0.0);
+                l.run(&mut d, 45);
+                assert_eq!(l.under(d.pointer), Some(i), "{notch} a notch, {late} late, way {way}");
+            }
+        }
     }
 }
 

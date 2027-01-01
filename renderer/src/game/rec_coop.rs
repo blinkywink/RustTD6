@@ -61,6 +61,7 @@ impl Rec {
             return None;
         }
         let slots: Vec<u8> = (0..self.players).collect();
+        g.boss_health_for(self.players as usize);
         let mut why = Vec::new();
         let total: f64 = self.split.iter().sum();
         if let Ok(w) = rrbtd6_coop::economy::Wallets::new(total as f32, slots.clone())
@@ -75,6 +76,8 @@ impl Rec {
         });
         match areas {
             Some(a) => g.coop_areas = Some(a),
+            // (A boss game's DailyChallengeModel says DEFAULT: the map's own, which the file doesn't name. The areas only decide where one may place.)
+            None if self.division == "DEFAULT" => {}
             None => why.push(format!("no co-op areas for division '{}'", self.division)),
         }
         if let Some(a) = &g.coop_areas {

@@ -68,7 +68,9 @@ models/pets (export_trophy_changes.py export_pets), the place / sell effects in 
 
 INFERRED: the random stream (the game's unsynced one differs per player anyway), the rotation lerp
 (Mathf.LerpAngle with EaseRotation), the map areas as map.json has them (a map
-event switching one doesn't move them). Sounds: PetCreateSoundOnPlace (@0x180c23830) and PetCreateSoundOnIdle (@0x180c23590: Next(0, 6), 0..3 sound1..4, 4 and 5 sound1; INFERRED a new delay after each). Not done: isFlying heights.
+event switching one doesn't move them). Sounds: PetCreateSoundOnPlace (@0x180c23830) and PetCreateSoundOnIdle (@0x180c23590: Next(0, 6), 0..3 sound1..4, 4 and 5 sound1; INFERRED a new delay after each). It faces the player until its first walk (pictures of 22 pets, trophy_1_looks_*).
+isFlying (bat, hummingbird, dragonfly...) needs nothing here: on the pictures the bat and the hummingbird stand innerRadius from their tower on the ground
+plane, not lifted, the height is the model's own.
 
 ## Look
 

@@ -20,7 +20,9 @@ import sys
 # The launcher uses isolated Python; resolve this script's shader helpers explicitly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from animator_switches import animated_roots
 from export_cache import TextureCopies
+from sprite_resolver import SpriteImages
 
 _png_copies = TextureCopies()
 
@@ -162,6 +164,9 @@ def trs(tr):
 # turned 90 degrees about x (which drew the Prince's undead MOAB off its projectile, nose down);
 # Moab3D's root is plain.
 PREFAB_ROOT_AT_ORIGIN = False
+# A tower's or shot's display (Assets/Monkeys): the root's scale is dropped too, the game sets it to the entity's own (UnityDisplayNode.set_Scale
+# 58.2 @0x181880c30, for every display). Real skin_AdmiralBrickell_LifeguardBrickell_l20: her first buoy, saved at 0.7, stands at 1.
+PREFAB_ROOT_UNSCALED = False
 # Prefab exports whose Animator switches whole objects on (the boss screen's worlds:
 # export_boss_worlds.py): the GameObjects (path ids) a clip can switch on; what is only inactive
 # because of those is exported too, marked "inactive".
@@ -176,17 +181,25 @@ SETTLE_ANIMATORS = True
 
 
 # Prefab exports: each transform an Animator drives, posed where its clips leave it (settled_pose):
-# {Transform path id: local matrix}.
+# {Transform path id: local matrix}. A scene's (rect_places) go by (file, path id): the menu's bundle holds several
+# scenes, and each numbers its objects from 1.
 POSED = {}
+
+
+def posed(af, tid):
+    """The transform's place in POSED, or None."""
+    return POSED.get((af.name, tid), POSED.get(tid))
 
 
 def world_matrix(af, tr_pid, stop=None):
     m = np.eye(4)
     while tr_pid and tr_pid != stop:
         t = af.objects[tr_pid].read_typetree()
-        tm = POSED[tr_pid] if tr_pid in POSED else trs(t)
+        tm = posed(af, tr_pid)
+        if tm is None:
+            tm = trs(t)
         if PREFAB_ROOT_AT_ORIGIN and not t["m_Father"]["m_PathID"]:
-            sc = t["m_LocalScale"]
+            sc = dict.fromkeys("xyz", 1.0) if PREFAB_ROOT_UNSCALED else t["m_LocalScale"]
             tm = np.diag([sc["x"], sc["y"], sc["z"], 1.0])
         m = tm @ m
         tr_pid = t["m_Father"]["m_PathID"]
@@ -426,6 +439,8 @@ def finite(o):
 # Shaders drawn by translating the game's own bytecode (dxbc_glsl.py): their look comes from the
 # shader (animated water, waterfalls, god rays), not from a texture. The GLSL goes to
 # local_extracted/shaders/<name>.json, the material's properties into the part.
+# (Those that move their vertices from the object's own origin: a scene's part keeps its object's matrix, `fx::Fx::home`.)
+MOVES_VERTICES = {"unlit/Flag", "Shader Graphs/Waterfall", "Shader Graphs/WaterfallSulfur"}
 TRANSLATED = {
     "Shader Graphs/WaterRipples", "Shader Graphs/WaterPanning", "Shader Graphs/Waterfall",
     "Shader Graphs/WaterfallSulfur", "Shader Graphs/WaterSplash", "NinjaKiwi/BTD6/Pool",
@@ -436,6 +451,14 @@ TRANSLATED = {
     "Shader Graphs/Aurora", "NinjaKiwi/BTD6/UnlitScrolling",
     # Midnight Mansion's portals.
     "Shader Graphs/Swirl",
+    # Two textures and the share of the second (AdjustShaderAction: Adora's Temple, #ouch's skulls, Spa Pits).
+    "Shader Graphs/UnlitWithDiffuseLerp",
+    # The ground of The Cabin (the moon in its lake), Ancient Portal and Erosion.
+    "NinjaKiwi/BTD6/MoonDistort",
+    # Mushroom Grotto's light: multiplies the picture's own alpha down, which the night goes by (render3d::draw_night).
+    "NinjaKiwi/BTD6/FogOfWarInfluence",
+    # Sanctuary's moving platforms, Geared's cogs, Mesa's saucer light, Flooded Valley's two buttons.
+    "Shader Graphs/WPOShadow", "Shader Graphs/FakeLit", "Unlit/DroneLight", "Unlit/ColorSwap",
     # Covered Garden's pond fish wiggle (vertex animation).
     "unlit/Flag",
     # Projectile meshes with no texture: the Wizard Lord Phoenix's lava ball, the Plasma Accelerator beam.
@@ -704,6 +727,251 @@ def event_visibility(af, tr_pid, root_tr=None):
 # shows after a delay, by (scene file, path id). Their renderers are exported with "inactive":
 # hidden until that sale (map_motion.rs, main.rs `show_pending`).
 SOLD_ROOTS = set()
+# Scene mode: inactive GameObjects an Animator can switch on (animator_switches.py), exported "inactive" too; one can be under another.
+ANIMATED_ROOTS = set()
+
+
+def hidden_by_animator(af, tr_pid, stop=None, sold=False):
+    """Whether the transform is off only for the objects an Animator can switch on, at or above it (at least one). `sold`: or a
+    removeable's or a map event's script (SOLD_ROOTS)."""
+    off = False
+    while tr_pid and tr_pid != stop:
+        t = af.objects[tr_pid].read_typetree()
+        g = t["m_GameObject"]["m_PathID"]
+        if not af.objects[g].read_typetree().get("m_IsActive", 1):
+            if (af.name, g) not in ANIMATED_ROOTS and not (sold and (af.name, g) in SOLD_ROOTS):
+                return False
+            off = True
+        tr_pid = t["m_Father"]["m_PathID"]
+    return off
+
+
+def rect_places(env):
+    """POSED for a scene's RectTransforms: a scene saves their anchored place, and Unity works out localPosition.xy from it (the parent's
+    size and pivot, the anchors)."""
+    out, sizes = {}, {}
+
+    def size(af, tid):
+        if (af.name, tid) not in sizes:
+            t = af.objects[tid].read_typetree()
+            father = t["m_Father"]["m_PathID"]
+            rect = father and af.objects[father].type.name == "RectTransform"
+            up = size(af, father) if rect else (0.0, 0.0)
+            pivot = af.objects[father].read_typetree()["m_Pivot"] if rect else {"x": 0.5, "y": 0.5}
+            lo, hi, pv, at, own = (t[k] for k in ("m_AnchorMin", "m_AnchorMax", "m_Pivot", "m_AnchoredPosition", "m_SizeDelta"))
+            sizes[af.name, tid] = tuple(own[a] + (hi[a] - lo[a]) * u for a, u in zip("xy", up))
+            m = trs(t)
+            m[:2, 3] = [at[a] + (lo[a] + (hi[a] - lo[a]) * pv[a] - pivot[a]) * u for a, u in zip("xy", up)]
+            out[af.name, tid] = m
+        return sizes[af.name, tid]
+
+    for o in env.objects:
+        if o.type.name == "RectTransform" and not o.assets_file.name.endswith(".sharedAssets"):
+            size(o.assets_file, o.path_id)
+    return out
+
+
+def rect_size(af, tid):
+    """A RectTransform's width and height."""
+    t = af.objects[tid].read_typetree()
+    father = t["m_Father"]["m_PathID"]
+    up = rect_size(af, father) if father and af.objects[father].type.name == "RectTransform" else (0.0, 0.0)
+    return tuple(t["m_SizeDelta"][a] + (t["m_AnchorMax"][a] - t["m_AnchorMin"][a]) * u for a, u in zip("xy", up))
+
+
+SPRITES = SpriteImages(AA)
+
+
+def sprite_file(sprite):
+    """The sprite's whole rectangle as tex/sprite_<name>_<id>.png."""
+    t = sprite.read_typetree()
+    key = ("sprite", sprite.assets_file.name, sprite.path_id)
+    if key not in tex_cache:
+        from PIL import Image
+        # (One packed in an atlas: the atlas bundle's copy.)
+        own = SPRITES.source(sprite.read())
+        img = own.image.convert("RGBA")
+        w, h = round(own.m_Rect.width), round(own.m_Rect.height)
+        if img.size != (w, h):
+            # (Cut to what isn't empty when it was packed.)
+            off, whole = own.m_RD.textureRectOffset, Image.new("RGBA", (w, h))
+            whole.paste(img, (round(off.x), round(h - off.y - img.size[1])))
+            img = whole
+        name = "".join(c if c.isalnum() else "_" for c in t["m_Name"])
+        os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
+        tex_cache[key] = f"tex/sprite_{name}_{sprite.path_id & 0xFFFFFFFF}.png"
+        img.save(os.path.join(OUT, tex_cache[key]))
+    return tex_cache[key], t
+
+
+# How far an OffsetTowardsCamera's flat pictures come toward the map's camera (60 degrees down, orthographic: only the depth changes).
+TOWARD_CAMERA = 60.0
+
+
+def add_flat(af, tr_pid, mat_obj, color, sprite, box, sliced, order, flip=(False, False)):
+    """A scene's picture (a SpriteRenderer, or an Image on a canvas in the world) as a part: `box` its rectangle in its own space, `sliced`
+    the size of its fixed corners there (left, bottom, right, top) or None, `order` its place among its canvas's pictures. Materials
+    "Sprite:alpha" and "Sprite:add" are the renderer's own names for how it is blended."""
+    names, t, near = [], tr_pid, 0.0
+    while t:
+        tt = af.objects[t].read_typetree()
+        go = af.objects[tt["m_GameObject"]["m_PathID"]].read_typetree()
+        names.append(go["m_Name"])
+        for c in go["m_Component"]:
+            mb = af.objects.get(c["component"]["m_PathID"])
+            s = mb.read_typetree() if mb is not None and mb.type.name == "MonoBehaviour" else {}
+            if set(s) - {"m_GameObject", "m_Enabled", "m_Script", "m_Name"} == {"offset"}:
+                near = TOWARD_CAMERA
+        t = tt["m_Father"]["m_PathID"]
+    events = event_visibility(af, tr_pid) if EVENTS else None
+    if events is not None and not events:
+        return
+    # (Encrypted's coloured rings, one lit by each opened coffin.)
+    inactive = events is None and hidden_by_animator(af, tr_pid, sold=True)
+    if events is None and not inactive:
+        t = tr_pid
+        while t:
+            tt = af.objects[t].read_typetree()
+            if not af.objects[tt["m_GameObject"]["m_PathID"]].read_typetree().get("m_IsActive", 1):
+                return
+            t = tt["m_Father"]["m_PathID"]
+    tex, st = sprite_file(sprite)
+    w, h = st["m_Rect"]["width"], st["m_Rect"]["height"]
+    x0, y0, x1, y1 = box
+    xs, ys, us, vs = [x0, x1], [y0, y1], [0.0, 1.0], [0.0, 1.0]
+    if sliced:
+        b = st["m_Border"]
+        xs, ys = [x0, x0 + sliced[0], x1 - sliced[2], x1], [y0, y0 + sliced[1], y1 - sliced[3], y1]
+        us, vs = [0.0, b["x"] / w, 1.0 - b["z"] / w, 1.0], [0.0, b["y"] / h, 1.0 - b["w"] / h, 1.0]
+    if flip[0]:
+        us = us[::-1]
+    if flip[1]:
+        vs = vs[::-1]
+    m = world_matrix(af, tr_pid)
+    v = np.array([[x, y, 0.0, 1.0] for y in ys for x in xs]) @ m.T
+    toward = np.array([0.0, 3 ** 0.5 / 2, -0.5]) * (near + 0.02 * order)
+    uv = np.array([[u, z] for z in vs for u in us])
+    n = len(xs)
+    ind = [i for r in range(len(ys) - 1) for c in range(n - 1) for k in [r * n + c] for i in (k, k + n, k + 1, k + 1, k + n, k + n + 1)]
+    mt = mat_obj.read_typetree() if mat_obj is not None and mat_obj.type.name == "Material" else None
+    add = mt is not None and (dict(mt["m_SavedProperties"].get("m_Floats", [])).get("_DstBlend") == 1.0 or "Additive" in (shader_name(mat_obj, mt) or ""))
+    voff, ioff = sum(len(x) for x in verts), sum(len(x) for x in idxs)
+    verts.append(np.c_[v[:, :3] + toward, uv].astype(np.float32))
+    idxs.append(np.array(ind, dtype=np.uint32))
+    parts.append({"name": names[0], "path": "/".join(reversed(names)), "material": "Sprite:add" if add else "Sprite:alpha", "texture": tex,
+                  "tint": [[color[k] for k in "rgba"]], "cull": 0, "vcount": len(v), "icount": len(ind), "voff": voff, "ioff": ioff, "skinned": False,
+                  **({"inactive": True} if inactive else {}), **({"events": events} if events and len(events) != len(EVENT_SETTINGS) else {})})
+
+
+def add_sprite(o):
+    """A SpriteRenderer standing in the scene."""
+    r, af = o.read_typetree(), o.assets_file
+    sprite = resolve(af, r["m_Sprite"]) if r["m_Sprite"]["m_PathID"] else None
+    if sprite is None or not r.get("m_Enabled", 1):
+        return
+    go = af.objects[r["m_GameObject"]["m_PathID"]].read_typetree()
+    tr_pid = next(c["component"]["m_PathID"] for c in go["m_Component"] if af.objects[c["component"]["m_PathID"]].type.name in ("Transform", "RectTransform"))
+    s = sprite.read_typetree()
+    ppu, piv, b = s["m_PixelsToUnits"], s["m_Pivot"], s["m_Border"]
+    w, h, sliced = s["m_Rect"]["width"] / ppu, s["m_Rect"]["height"] / ppu, None
+    if r.get("m_DrawMode", 0):
+        w, h = r["m_Size"]["x"], r["m_Size"]["y"]
+        sliced = [b[k] / ppu for k in "xyzw"] if r["m_DrawMode"] == 1 and any(b.values()) else None
+    mat = resolve(af, r["m_Materials"][0]) if r["m_Materials"] and r["m_Materials"][0]["m_PathID"] else None
+    add_flat(af, tr_pid, mat, r["m_Color"], sprite, (-piv["x"] * w, -piv["y"] * h, (1 - piv["x"]) * w, (1 - piv["y"]) * h), sliced,
+             r.get("m_SortingOrder", 0), (bool(r.get("m_FlipX")), bool(r.get("m_FlipY"))))
+
+
+def add_images(canvas):
+    """The Images of a canvas standing in the world, in the order they are drawn."""
+    af, c = canvas.assets_file, canvas.read_typetree()
+    if c.get("m_RenderMode") != 2 or not c.get("m_Enabled", 1):
+        return
+    go = af.objects[c["m_GameObject"]["m_PathID"]].read_typetree()
+    comps = [af.objects[x["component"]["m_PathID"]] for x in go["m_Component"]]
+    unit = next((s["m_ReferencePixelsPerUnit"] for s in (x.read_typetree() for x in comps if x.type.name == "MonoBehaviour") if "m_ReferencePixelsPerUnit" in s), 100.0)
+    order, stack = 0, [next(x.path_id for x in comps if x.type.name == "RectTransform")]
+    while stack:
+        tid = stack.pop()
+        t = af.objects[tid].read_typetree()
+        stack.extend(x["m_PathID"] for x in reversed(t["m_Children"]))
+        for x in af.objects[t["m_GameObject"]["m_PathID"]].read_typetree()["m_Component"]:
+            o = af.objects[x["component"]["m_PathID"]]
+            s = o.read_typetree() if o.type.name == "MonoBehaviour" else {}
+            if "m_Sprite" not in s or "m_PreserveAspect" not in s or not s.get("m_Enabled", 1):
+                continue
+            sprite = resolve(af, s["m_Sprite"]) if s["m_Sprite"]["m_PathID"] else None
+            if sprite is None:
+                continue
+            order += 1
+            q, (w, h), pv = sprite.read_typetree(), rect_size(af, tid), t["m_Pivot"]
+            border, sliced = q["m_Border"], None
+            if s["m_Type"] == 1 and any(border.values()):
+                k = unit / (q["m_PixelsToUnits"] * s.get("m_PixelsPerUnitMultiplier", 1.0))
+                sliced = [border[a] * k for a in "xyzw"]
+                for i, whole in ((0, w), (1, h)):
+                    both = sliced[i] + sliced[i + 2]
+                    if both > whole > 0:
+                        sliced[i], sliced[i + 2] = (v * whole / both for v in (sliced[i], sliced[i + 2]))
+            x0, y0 = -pv["x"] * w, -pv["y"] * h
+            if s["m_PreserveAspect"] and s["m_Type"] != 1 and w and h:
+                # (Image.PreserveSpriteAspectRatio: the side too long shortened, about the pivot.)
+                ratio = q["m_Rect"]["width"] / q["m_Rect"]["height"]
+                if ratio > w / h:
+                    y0, h = y0 + (h - w / ratio) * pv["y"], w / ratio
+                else:
+                    x0, w = x0 + (w - h * ratio) * pv["x"], h * ratio
+            mat = resolve(af, s["m_Material"]) if s["m_Material"]["m_PathID"] else None
+            add_flat(af, tid, mat, s["m_Color"], sprite, (x0, y0, x0 + w, y0 + h), sliced, order)
+
+
+def scene_texts(env):
+    """The TextMeshPro texts standing in the scene, for texts.json (map_texts.rs): a clock's text is its DigitalClockFaceAnimator's, a
+    machine's time left ("gizmo": the MapGizmo's id) the GizmoTimeDisplay's the machine names."""
+    out, scripts = [], [o for o in env.objects if o.type.name == "MonoBehaviour" and not o.assets_file.name.endswith(".sharedAssets")]
+    seen = []
+    for o in scripts:
+        try:
+            seen.append((o, o.read_typetree()))
+        except Exception:
+            continue
+    clocks, shows = {}, {}
+    for o, s in seen:
+        if set(s) - {"m_GameObject", "m_Enabled", "m_Script", "m_Name"} == {"text"}:
+            cls = resolve(o.assets_file, s["m_Script"]).read_typetree()["m_ClassName"]
+            clocks[o.assets_file.name, s["text"]["m_PathID"]] = (cls, o.path_id)
+    for o, s in seen:
+        for v in s.values():
+            if isinstance(v, dict) and set(v) == {"m_FileID", "m_PathID"} and not v["m_FileID"]:
+                shows.setdefault((o.assets_file.name, v["m_PathID"]), o.path_id)
+    for o, s in seen:
+        if "m_text" not in s or "m_fontSize" not in s or not s.get("m_Enabled", 1):
+            continue
+        af = o.assets_file
+        comps = [af.objects[c["component"]["m_PathID"]] for c in af.objects[s["m_GameObject"]["m_PathID"]].read_typetree()["m_Component"]]
+        rect = next((c for c in comps if c.type.name == "RectTransform"), None)
+        if rect is None or not any(c.type.name == "MeshRenderer" and c.read_typetree()["m_Enabled"] for c in comps):
+            continue
+        t, on = rect.read_typetree(), True
+        while t:
+            on = on and af.objects[t["m_GameObject"]["m_PathID"]].read_typetree().get("m_IsActive", 1)
+            t = af.objects[t["m_Father"]["m_PathID"]].read_typetree() if t["m_Father"]["m_PathID"] else None
+        if not on:
+            continue
+        mt, font = resolve(af, s["m_sharedMaterial"]).read_typetree(), resolve(af, s["m_fontAsset"]).read_typetree()["m_Name"]
+        fl, co = dict(mt["m_SavedProperties"]["m_Floats"]), dict(mt["m_SavedProperties"]["m_Colors"])
+        keys, rgba = mt.get("m_ValidKeywords") or [], lambda c: [c[k] for k in "rgba"]
+        under = [rgba(co["_UnderlayColor"]), [fl["_UnderlayOffsetX"], fl["_UnderlayOffsetY"]], fl["_UnderlayDilate"], fl["_UnderlaySoftness"]] if "UNDERLAY_ON" in keys else None
+        cls, clock = clocks.get((af.name, o.path_id), (None, None))
+        pivot = rect.read_typetree()["m_Pivot"]
+        out.append({"text": s["m_text"], "font": font, "size": s["m_fontSize"], "color": rgba(s["m_fontColor"]),
+                    "h_align": s["m_HorizontalAlignment"], "v_align": s["m_VerticalAlignment"], "rect": list(rect_size(af, rect.path_id)),
+                    "pivot": [pivot["x"], pivot["y"]], "matrix": world_matrix(af, rect.path_id).T.flatten().tolist(),
+                    "style": {"color": rgba(co["_OutlineColor"]), "width": fl["_OutlineWidth"], "dilate": fl["_FaceDilate"],
+                              "ratio_a": fl["_ScaleRatioA"], "ratio_c": fl["_ScaleRatioC"], "underlay": under},
+                    **({"clock": True} if cls == "DigitalClockFaceAnimator" else {}),
+                    **({"gizmo": shows.get((af.name, clock))} if cls == "GizmoTimeDisplay" else {})})
+    return out
 
 
 def sold_roots(env):
@@ -777,6 +1045,10 @@ def created_roots(env, classes=("CreateObjectOnRemoveableSold", STARTED)):
     return roots
 
 
+# What takes a scene's SpriteRenderers that are shown (export_map_sprites.py).
+SPRITE = None
+
+
 def add_renderer(r_obj, root_tr=None):
     af = r_obj.assets_file
     r = r_obj.read_typetree()
@@ -812,6 +1084,9 @@ def add_renderer(r_obj, root_tr=None):
             inactive_below = True
             if INCLUDE_INACTIVE and g_pid not in INCLUDE_INACTIVE:
                 return
+        if (af.name, g_pid) in ANIMATED_ROOTS and hidden_by_animator(af, tr_pid, root_tr):
+            inactive_below = True
+            break
         if (af.name, g_pid) in SOLD_ROOTS:
             # (Its own ancestors must still be active.)
             sold, inactive_below = inactive_below, False
@@ -829,6 +1104,8 @@ def add_renderer(r_obj, root_tr=None):
     else:
         if inactive_below and not INCLUDE_INACTIVE:
             return
+    if r_obj.type.name == "SpriteRenderer":
+        return SPRITE(r_obj, r, go, tr_pid, hierarchy, events, inactive_below) if SPRITE else None
     # SwapEventTexture on this renderer: one copy of the part per material set, each with the
     # settings that show it.
     # OnSkin also gives every MeshRenderer under the script's GameObject its materials
@@ -856,8 +1133,8 @@ def add_renderer(r_obj, root_tr=None):
         mf = next((af.objects[c["component"]["m_PathID"]] for c in go["m_Component"]
                    if af.objects[c["component"]["m_PathID"]].type.name == "MeshFilter"), None)
         # (A map's built-in meshes under Map/Data are its track's marker balls, which the game hides; the others it shows: Lost Crevasse's
-        # and Erosion's auroras, Adora's Temple's foam, Castle Revenge's ground. Mushroom Grotto's fog of war draws into a mask, not the picture.)
-        find = resolve if "map_" in os.path.basename(os.path.abspath(OUT)) and ("/Data/" in hierarchy + "/" or "/FogOfWarAreas/" in hierarchy) else mesh_object
+        # and Erosion's auroras, Adora's Temple's foam, Castle Revenge's ground.)
+        find = resolve if "map_" in os.path.basename(os.path.abspath(OUT)) and "/Data/" in hierarchy + "/" else mesh_object
         mesh_obj = find(af, mf.read_typetree()["m_Mesh"]) if mf else None
     if mesh_obj is None:
         return
@@ -934,6 +1211,8 @@ def add_renderer(r_obj, root_tr=None):
             # Gradient_3Color ramps along UV v with the kink at _Middle (see render3d::Grad).
             extra["middle"] = dict(mt["m_SavedProperties"].get("m_Floats", [])).get("_Middle", 0.5)
             extra["shader"] = shader_name(mat_obj, mt)
+            if extra["shader"] == "NinjaKiwi/BTD6/UnlitWithDiffuse":
+                tint = [[base[k] for k in "rgba"]]  # its one colour; the three are left from an earlier shader (the bunting)
         sh = shader_name(mat_obj, mt)
         if sh is None:
             so = resolve(mat_obj.assets_file, mt["m_Shader"])
@@ -958,6 +1237,10 @@ def add_renderer(r_obj, root_tr=None):
                               "colors": {k: [c["r"], c["g"], c["b"], c["a"]] for k, c in sp.get("m_Colors", [])},
                               "textures": texs}
             extra["queue"] = mt.get("m_CustomRenderQueue", -1)
+            if MODE == "scene" and sh in MOVES_VERTICES and (skinned or not sbi.get("subMeshCount")):
+                # (A skinned one is drawn from its root bone.)
+                bone = (r.get("m_RootBone") or {}).get("m_PathID") if skinned else 0
+                extra["object"] = world_matrix(af, bone or tr_pid, root_tr).T.flatten().tolist()
             if h.m_Colors:
                 cols_v = np.clip(np.array(h.m_Colors, dtype=np.float64).reshape(-1, 4)[used] * 255.0 + 0.5, 0, 255)
                 extra["coff"] = sum(len(x) for x in vcolors)
@@ -971,7 +1254,8 @@ def add_renderer(r_obj, root_tr=None):
                 nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
                 extra["noff"] = sum(len(x) for x in vnormals)
                 vnormals.append(nrm[used].astype(np.float32))
-        if MODE == "prefab" and h.m_Normals and ("shader_file" not in extra or SHADED_HULLS):
+        # (The monkeys and vehicles that stand on a map too: Bloody Puddles' helicopter, Chutes', the Halloween chest monkeys.)
+        if (MODE == "prefab" or MODE == "scene" and BUNDLE.startswith("map_")) and h.m_Normals and ("shader_file" not in extra or SHADED_HULLS):
             vc = np.array(h.m_Colors, dtype=np.float64).reshape(-1, 4)[used] if h.m_Colors else np.ones((len(used), 4))
             past = [resolve(af, x) for x in r["m_Materials"][len(tris):]] if sub is tris[-1] else []
             hl = hull(mt, sh, vc, [x for x in past if x is not None and x.type.name == "Material"], af)
@@ -1024,13 +1308,16 @@ def main(env=None):
         # updates move prefabs between bundles (58.0: DartMonkey.prefab to asset_library).
         import bundle_index
         name = bundle_index.bundle_stem(sys.argv[5], BUNDLE)
+    if MODE == "scene" and name.startswith("map_") and "_scenes_all" not in name:
+        name += "_scenes_all_"  # (map_scrapyard alone also finds map_scrapyardderby: it got that map's model, 2026-12-31)
     bundle = (glob.glob(os.path.join(AA, name + "*.bundle")) or glob.glob(os.path.join(os.path.dirname(AA), "Half", name + "*.bundle")))[0]
     if env is None:
         env = UnityPy.load(bundle)
     _envs[os.path.basename(bundle)] = env
     os.makedirs(OUT, exist_ok=True)
-    global PREFAB_ROOT_AT_ORIGIN
+    global PREFAB_ROOT_AT_ORIGIN, PREFAB_ROOT_UNSCALED
     PREFAB_ROOT_AT_ORIGIN = MODE == "prefab"
+    PREFAB_ROOT_UNSCALED = MODE == "prefab" and "/Monkeys/" in sys.argv[5]
     POSED.clear()
     if MODE == "prefab":
         path = sys.argv[5]
@@ -1075,6 +1362,9 @@ def main(env=None):
         only = sys.argv[5][4:].lower() if len(sys.argv) > 5 and sys.argv[5].startswith("cab:") else None
         SOLD_ROOTS.clear()
         SOLD_ROOTS.update(sold_roots(env) | created_roots(env) | switched_roots(env))
+        ANIMATED_ROOTS.clear()
+        ANIMATED_ROOTS.update(animated_roots(env, resolve) - SOLD_ROOTS)
+        POSED.update(rect_places(env))
         EVENTS.clear()
         EVENTS.update(event_rules(env))
         for o in env.objects:
@@ -1089,6 +1379,27 @@ def main(env=None):
                     add_renderer(o)
                 except Exception as e:
                     print("skip renderer", o.path_id, type(e).__name__, e)
+        for o in env.objects:
+            if o.type.name in ("SpriteRenderer", "Canvas") and not o.assets_file.name.endswith(".sharedAssets") \
+                    and not (only and o.assets_file.name.lower() != only):
+                try:
+                    (add_sprite if o.type.name == "SpriteRenderer" else add_images)(o)
+                except Exception as e:
+                    print("skip picture", o.path_id, type(e).__name__, e)
+        # The map's own night (NightModeSettings): intensity, tint, saturation.
+        for o in env.objects:
+            if o.type.name == "MonoBehaviour" and not o.assets_file.name.endswith(".sharedAssets"):
+                try:
+                    t = o.read_typetree()
+                except Exception:
+                    continue
+                if {"intensity", "saturation", "tint", "enabledInGameTypes"} <= set(t) and t["m_Enabled"]:
+                    with open(os.path.join(OUT, "night.json"), "w") as f:
+                        json.dump([t["intensity"], [t["tint"][k] for k in "rgb"], t["saturation"]], f)
+        texts = scene_texts(env)
+        if texts:
+            with open(os.path.join(OUT, "texts.json"), "w") as f:
+                json.dump(texts, f)
     with open(os.path.join(OUT, "verts.bin"), "wb") as f:
         for x in verts:
             f.write(x.tobytes())
@@ -1116,7 +1427,8 @@ def main(env=None):
     allv = np.concatenate(verts) if verts else np.zeros((0, 5))
     bbox = (allv[:, :3].min(0).tolist(), allv[:, :3].max(0).tolist()) if len(allv) else None
     with open(os.path.join(OUT, "meta.json.pending"), "w") as f:  # (meta.json marks a finished model)
-        json.dump(finite({"parts": parts, "bbox": bbox}), f, indent=1)
+        # ("pictures": a scene with its standing pictures and what its Animators switch on: extract_all.py map_mechanics.)
+        json.dump(finite({"parts": parts, "bbox": bbox, **({"pictures": 1} if MODE == "scene" else {})}), f, indent=1)
     os.replace(os.path.join(OUT, "meta.json.pending"), os.path.join(OUT, "meta.json"))
     print(f"{len(parts)} parts, {len(allv)} verts, {sum(len(x) for x in idxs) // 3} tris, bbox {bbox}")
     for p in parts[:40]:

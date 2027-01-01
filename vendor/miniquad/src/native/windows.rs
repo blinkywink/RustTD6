@@ -73,6 +73,11 @@ struct CANDIDATEFORM {
     rcArea: RECT,
 }
 
+/// How the window comes up: with the focus, or without it (RRBTD6_NO_FOCUS, picture runs: the owner works on the other screen).
+fn show_cmd() -> i32 {
+    if std::env::var_os("RRBTD6_NO_FOCUS").is_some() { 8 } else { SW_SHOW } // (8: SW_SHOWNA)
+}
+
 #[link(name = "user32")]
 extern "system" {
     fn IsWindowEnabled(hwnd: *mut std::ffi::c_void) -> i32;
@@ -110,7 +115,7 @@ pub(crate) fn show_main_window() {
     HIDE_UNTIL_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
     let hwnd = MAIN_HWND.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd != 0 {
-        unsafe { ShowWindow(hwnd as HWND, SW_SHOW); }
+        unsafe { ShowWindow(hwnd as HWND, show_cmd()); }
     }
 }
 
@@ -318,7 +323,7 @@ impl WindowsDisplay {
             let rect = if fullscreen { info.rcMonitor } else { self.windowed_rect.unwrap_or(info.rcWork) };
             SetWindowPos(self.wnd, HWND_TOP, rect.left, rect.top,
                 rect.right-rect.left, rect.bottom-rect.top, SWP_FRAMECHANGED);
-            if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(self.wnd, SW_SHOW); }
+            if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(self.wnd, show_cmd()); }
             self.changing_window_mode.store(false, std::sync::atomic::Ordering::SeqCst);
             // The main loop updates dimensions and emits the resize event together.
             eprintln!("fullscreen: applied {fullscreen}");
@@ -1328,7 +1333,7 @@ where
 
         // IMPORTANT: Show window AFTER WGL context is created
         // This ensures IME initializes correctly when window gains focus
-        if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(wnd, SW_SHOW); }
+        if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(wnd, show_cmd()); }
 
         // Register for raw mouse input (needed for raw_mouse_motion event)
         let mut rawinputdevice: RAWINPUTDEVICE = std::mem::zeroed();

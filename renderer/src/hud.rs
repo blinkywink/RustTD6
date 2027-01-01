@@ -154,9 +154,10 @@ pub enum Action {
     MonkeyName(String,String),
     ModDismiss,
     Coop(rrbtd6_coop::Action),
-    Buy(#[allow(dead_code)] usize),
-    /// A tower pulled sideways out of the shop: placed where the mouse is released.
-    Drag(usize),
+    /// A shop tower pressed: primed, in hand once the cursor is on the map (placing.rs).
+    Prime(usize),
+    /// The shop list moved (ShopMenu.MenuScrolled).
+    ShopScrolled,
     Go,
     /// The hero panel's upgrades button: this hero's (Tower.id) level screen.
     HeroLevels(u64),
@@ -170,7 +171,6 @@ pub enum Action {
     /// RemovablePanel's Cancel: the removeable is deselected.
     CancelRemoveable,
     /// The selected map machine's button.
-    BuyGizmo,
     /// The advanced stats' eye button: the panel shows Pops (true) or Damage (false); saved.
     ShowPops(bool),
     Target(TargetMode),
@@ -242,14 +242,6 @@ pub enum Action {
     ReviewReturn,
 }
 
-/// A press on the shop list: becomes a scroll drag once it moves past the drag threshold,
-/// otherwise a click when released (ScrollRectWithDragCancel).
-struct Press {
-    start: Vec2,
-    from: f32,
-    dragging: bool,
-}
-
 pub struct Hud {
     /// Advanced > Show Hotkeys On Shop: the bound keys (action -> key) while it's on, else None.
     pub(crate) shop_keys: Option<std::collections::HashMap<String, crate::keybinds::Chord>>,
@@ -265,20 +257,19 @@ pub struct Hud {
     right_runtime: serde_json::Value,
     sandbox_flip: Option<(bool, f64)>,
     pub(crate) tsm: Node,
-    /// TowerSelectionMenu with only its RemoveBtn: a selected map machine's button.
-    remove_menu: Node,
     /// The selected removeable's popup (RemovablePanel).
     pub(crate) removable_panel: crate::removable_panel::RemovablePanel,
-    /// The removeable's cost, whether the player can pay and its screen point, while one is selected.
-    pub removeable: Option<(i32, bool, Vec2)>,
+    /// The removeable's (or map machine's) cost, whether the player can pay and its place on the ground, while one is selected.
+    pub removeable: Option<(i32, bool, [f32; 2])>,
     /// The panel text's localisation key (Removeable.textKey, else "Removable Cost"), kept while
     /// the panel closes.
     pub removeable_text: String,
     /// A RoundRemoveable's rounds left, reward, and whether its removal runs.
     pub removeable_rounds: Option<(i32, i32, bool)>,
-    /// A selected map machine's button (MapGizmoToSimulation: GetButtonText, IsConfirmable): the
-    /// same TowerSelectionMenu RemoveBtn as a removeable's.
-    pub gizmo_button: Option<(String, bool)>,
+    /// The panel's text when a map machine was selected last (MapGizmoToSimulation.GetButtonText), kept while the panel closes.
+    pub gizmo_text: Option<String>,
+    /// The shop item or spell whose hotkey was pressed this frame ("Tower Panel Inventory", from 0).
+    pub(crate) inventory_key: Option<usize>,
     pub(crate) sprites: Sprites,
     pub(crate) fonts: Fonts,
     /// icon_key(upgrade name) -> sprite name.
@@ -290,12 +281,10 @@ pub struct Hud {
     shop_sel: usize,
     /// The placed tower the shop last took its title from (its id).
     shop_from: Option<u64>,
-    /// Shop list scroll offset (canvas units) and ScrollRect inertia (units/s).
-    scroll: f32,
+    /// Shop list scroll, its press and its inertia (placing.rs).
+    list: crate::placing::ShopList,
     /// The shop layout the scroll position belongs to (ShopMenu4:3 when true).
     shop_bottom: bool,
-    scroll_vel: f32,
-    press: Option<Press>,
     shop_tap: ShopTap,
     /// TSM "i" button: the InfoPanel (next upgrade descriptions, stats) is shown.
     info_open: bool,
@@ -341,6 +330,7 @@ pub struct Hud {
     /// The AbilityMenu's VisibleState 1: the abilities slid away by its arrow button.
     abilities_hidden: bool,
     ability_slide: AbilitySlide,
+    pub(crate) graveyard_pip: crate::tower_abilities::GraveyardPip,
     paragon_portraits: HashMap<String, String>,
     pub(crate) sandbox: crate::sandbox::SandboxUi,
     /// Named Monkeys: each tower's key, the panel's name banner and the SetNamePopup.
@@ -402,10 +392,6 @@ impl ShopTap {
     fn cancel(&mut self){self.last=None;}
 }
 
-/// EventSystem pixelDragThreshold (screen px).
-const DRAG_THRESHOLD: f32 = 10.0;
-/// ScrollRect decelerationRate (velocity kept per second).
-const DECELERATION: f32 = 0.135;
 /// Shop ScrollRect m_ScrollSensitivity (16:9 UITowers): canvas units per mouse-wheel notch.
 pub(crate) const WHEEL_STEP: f32 = 150.0;
 /// miniquad reports the raw Windows wheel delta (WHEEL_DELTA = 120 per notch); Unity's
@@ -569,6 +555,7 @@ impl Hud {
             lc.name = "LeastCashUsed".into();
             lc.active = false;
             panel.children.push(lc);
+            panel.children.push(coop_hud::low_connection_icon());
         }
         // TowerSelectionMenu.GetAdvancedStat: Damage, Pops, Round Placed, Current Value, Cash
         // Spent, Cash Earnt, Lives Gained, each a copy of the Stat row.
@@ -644,6 +631,8 @@ impl Hud {
                 };
                 b.set_sprite("Button", Some(container));
                 let icon = item.icon.clone().filter(|n| sprites.get(n).is_some()).unwrap_or_else(|| format!("{}Icon", item.id));
+                let worn = game.tower_defs.iter().position(|(n, _)| *n == item.id).and_then(|def| game.worn_in_hand(def));
+                let icon = worn.and_then(|w| w.swaps.sprites.get(&icon)).filter(|n| sprites.get(n).is_some()).cloned().unwrap_or(icon);
                 let icon = squad_picture(&mut sprites, game, &item.id).unwrap_or(icon);
                 b.set_sprite("Button/Icon", Some(&icon));
                 // The portraits aren't square (e.g. 201x259); the button keeps their shape.
@@ -802,11 +791,11 @@ impl Hud {
             insta_collection: crate::insta_collection::Collection::with_icons(game.tower_defs.iter().zip(game.tower_tiers.iter())
                 .filter_map(|((id, _), tt)| Some((id.clone(), tt.as_ref()?.tiers.iter()
                     .filter(|(_, t)| !t.insta_icon.is_empty()).map(|(k, t)| (k.clone(), t.insta_icon.clone())).collect()))).collect()),
-            // (The Challenge Editor's towers: the shop's towers, the player's chosen hero
-            // (ChosenPrimaryHero, SelectedHeroPrefab) and every hero.)
-            challenge_towers: game.shop.iter().filter(|s| !s.hero).map(|s| (s.id.clone(), s.icon.clone(), false))
-                .chain(std::iter::once((crate::community_index::CHOSEN_HERO.to_owned(), None, true)))
-                .chain(game.heroes.iter().map(|s| (s.id.clone(), s.icon.clone(), true))).collect(),
+            // (The Challenge Editor's towers in its order, DailyChallengeModel.towers (as in every challenge the game
+            // saves; SortInListOrder @0x180c86390): the player's chosen hero, every hero, the towers.)
+            challenge_towers: std::iter::once((crate::community_index::CHOSEN_HERO.to_owned(), None, true))
+                .chain(game.heroes.iter().map(|s| (s.id.clone(), s.icon.clone(), true)))
+                .chain(game.shop.iter().filter(|s| !s.hero).map(|s| (s.id.clone(), s.icon.clone(), false))).collect(),
             insta_towers: game.shop.iter().filter(|s| !s.modded).map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             powers: crate::powers_menu::PowersMenu::load(&dir, root).with_instas(game),
             helper: crate::helper_message::HelperMessage::load(&dir),
@@ -820,21 +809,12 @@ impl Hud {
             shop,
             right_runtime,
             sandbox_flip: None,
-            remove_menu: {
-                let mut menu = tsm.clone();
-                menu.active = true;
-                for child in ["SelectedTowerInformation", "SelectedTowerOptions", "SelectedTowerWorth", "GeraldoShopContainer", "FrontierTraitsTab", "FrontierTraits"] {
-                    menu.set_active(&format!("Ratio/Scaler/TowerElements/{child}"), false);
-                }
-                menu.set_active("Ratio/Scaler/BG1", false);
-                menu.set_active("Ratio/Scaler/TowerElements/RemoveTower", true);
-                menu
-            },
             removeable: None,
             removeable_text: "Removable Cost".into(),
             removeable_rounds: None,
             removable_panel: crate::removable_panel::RemovablePanel::load(root),
-            gizmo_button: None,
+            gizmo_text: None,
+            inventory_key: None,
             tsm,
             sprites,
             fonts,
@@ -843,10 +823,8 @@ impl Hud {
             scale: 1.0,
             shop_sel: 0,
             shop_from: None,
-            scroll: 0.0,
+            list: Default::default(),
             shop_bottom: false,
-            scroll_vel: 0.0,
-            press: None,
             shop_tap: ShopTap::default(),
             info_open: std::env::var("RRBTD6_INFO").is_ok(),
             tower_key: None,
@@ -876,6 +854,7 @@ impl Hud {
             ability_button: Node::load(&dir.join("StackedAbilityButton.json")),
             abilities_hidden: false,
             ability_slide: AbilitySlide::load(&dir),
+            graveyard_pip: crate::tower_abilities::GraveyardPip::default(),
             paragon_portraits,
             sandbox,temple,support,geraldo,spellbook,
         })
@@ -986,9 +965,6 @@ impl Hud {
         if self.removable_panel.blocks(p) {
             return true;
         }
-        if self.gizmo_button.is_some() && self.remove_menu.rect("Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn").is_some_and(|r| r.contains(p)) {
-            return true;
-        }
         let l = Self::layout();
         self.mod_ui.blocks(p) || l.shop.contains(p) || !l.ui.contains(p) || self.powers.covers(p)
             || self.tsm.find("Ratio/Scaler/BG1").is_some_and(|n| self.tsm.active && n.screen.contains(p))
@@ -1003,11 +979,29 @@ impl Hud {
             || self.mode_popup.is_open()
             || self.sandbox.typing()
             || self.named.editing()
+            // (Any button, wherever it stands: Corvus's Spells, Geraldo's Shop and more lie outside the panel's background. Selecting on
+            // the release, the map took the click on Spells too and closed the book again.)
+            || self.tsm.press_at(p) || self.right.press_at(p) || self.left.press_at(p)
             || self.geraldo_blocks(p)
             || self.tsm.active && self.tsm.active_node("Ratio/Scaler/TowerElements/GeraldoShopContainer/CloseButtonContainer/CloseButtonAnimation/CloseButton").is_some_and(|n| n.screen.contains(p))
             || self.spellbook_blocks(p)
             || self.coop.blocks(p)
             || self.placement_button_blocks(p)
+    }
+
+    /// RRBTD6_AUTOTEST_STOPS: every button of the match's interface over the map, its place, and whether a click there is kept from the map.
+    pub fn tell_presses(&self) {
+        let mut all = Vec::new();
+        for n in [&self.tsm, &self.right, &self.left] { n.presses("", &mut all); }
+        self.coop.presses(&mut all);
+        let l = Self::layout();
+        for (path, r) in all {
+            let p = r.center();
+            if l.map.contains(p) && !l.shop.contains(p) { eprintln!("press {} {:.0} {:.0} {:.0} {:.0} {path}", if self.blocks(p) { "ui" } else { "MAP" }, p.x, p.y, r.w, r.h); }
+        }
+        // (And how much of the map takes clicks at all.)
+        let grid = (0..40 * 24).map(|i| vec2(l.map.x + l.map.w * (0.5 + (i % 40) as f32) / 40.0, l.map.y + l.map.h * (0.5 + (i / 40) as f32) / 24.0));
+        eprintln!("presses: {} of 960 points of the map free", grid.filter(|p| !self.blocks(*p)).count());
     }
 
     /// The settings the HUD shows by (Advanced > Default).
@@ -1095,11 +1089,10 @@ impl Hud {
                 img.fill_amount = if ready || g.off { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
             }
             b.set_interactable("", ready);
-            // ActiveEffect follows AbilityToSimulation.IsActive, the MaxGraveyardPip the Wizard
-            // paragon's ShowWizardParagonMaxGraveyardPip, GlowPulse OnTriggerHighlight (tutorial).
-            for n in ["ActiveEffect", "MaxGraveyardPip", "GlowPulse"] {
-                b.set_active(n, false);
-            }
+            // GlowPulse: OnTriggerHighlight (tutorial).
+            b.set_active("GlowPulse", false);
+            let pip = self.graveyard_pip.at(game, g);
+            crate::tower_abilities::button_marks(&mut b, "", g, pip);
             b.set_active("StackCountIcon", g.stack >= 2 && !g.no_count);
             b.set_text("StackCountIcon/StackCount", &g.stack.to_string());
             const TIMER: &str = "TimerCountContainer/TimerCount";
@@ -1184,7 +1177,11 @@ impl Hud {
         let s = Self::canvas_scale();
         let (cell, sx, sy) = (100.0 * s, 12.0 * s, 30.0 * s);
         let per_row = 4;
-        let style = TmpStyle::default();
+        // (BuffPrefab's Text: the title font's own material, dark outline and drop shadow.)
+        static STYLE: std::sync::OnceLock<TmpStyle> = std::sync::OnceLock::new();
+        let style = STYLE.get_or_init(|| TmpStyle::from_json(&serde_json::json!({"name": "Btd6FontTitleSDF Material", "_FaceDilate": 0.2, "_GradientScale": 6.0,
+            "_OutlineWidth": 0.25, "_ScaleRatioA": 0.8333333, "_ScaleRatioC": 0.5104167, "_UnderlayDilate": 0.4, "_UnderlayOffsetY": -0.4,
+            "_OutlineColor": [0.1255, 0.0784, 0.0588, 1.0], "_UnderlayColor": [0.1255, 0.0784, 0.0588, 1.0], "keywords": ["OUTLINE_ON", "UNDERLAY_ON"]})));
         for (i, (icon, n, active, rounds)) in buffs.iter().enumerate() {
             let (row, col) = (i / per_row, i % per_row);
             let in_row = (buffs.len() - row * per_row).min(per_row) as f32;
@@ -1204,14 +1201,19 @@ impl Hud {
             // BuffIcon.Show (@0x180a41020): "x" + availableBuffCount when it's 1 or more, else
             // the timed mutator's roundsRemaining when above 0 (just the number), else nothing.
             if *n > 0 || *rounds > 0 {
+                let text = if *n > 0 { format!("x{n}") } else { rounds.to_string() };
+                // (Auto-sized, 18 to 60, in the icon's width.)
+                let wide = self.fonts.fit_size("Btd6FontTitleSDF", &text, 60.0, 0.0).x;
                 self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
-                    text: &if *n > 0 { format!("x{n}") } else { rounds.to_string() },
-                    rect: Rect::new(x, y - 11.7 * s, cell, 132.1 * s),
-                    size: 60.0 * s,
-                    color: WHITE,
+                    text: &text,
+                    // (100 x 132.1, its centre 11.7 under the icon's.)
+                    rect: Rect::new(x, y - 4.35 * s, cell, 132.1 * s),
+                    size: 60.0 * s * (100.0 / wide.max(1.0)).clamp(0.3, 1.0),
+                    // (TextMaxReached, red: only copies it can't get now.)
+                    color: if *active || *n == 0 { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) },
                     h_align: 2,
                     v_align: 1024,
-                    style: &style,
+                    style,
                     bold: false,
                     spacing: 0.0,
                 });
@@ -1257,29 +1259,49 @@ impl Hud {
     }
 
     /// An effect's world-space TextMeshPro (particles::WorldText) projected to `rect` (screen),
-    /// `px` per em, in its gradient (or face colour) and TMP alignment, with the title font's
-    /// black outline.
+    /// `px` per em, in its gradient (or face colour) and TMP alignment, with the outline and drop shadow of
+    /// Btd6FontTitleSDFOutline*_WorldSpace in this colour (alpha 0: the body font, plain).
     pub fn effect_text(&self, text: &str, rect: Rect, px: f32, gradient: [Color; 4], h_align: u32, v_align: u32, outline: [f32; 4]) {
         // (The letters' own alpha is on the outline too, in the shader: here as well it faded twice as fast as they did.)
-        let style = TmpStyle {
-            outline: Color::new(outline[0], outline[1], outline[2], 1.0),
+        let (color, plain) = (Color::new(outline[0], outline[1], outline[2], 1.0), TmpStyle::default());
+        let outlined = TmpStyle {
+            outline: color,
+            underlay: Some((color, vec2(0.0, -0.4), 0.4, 0.0)),
             outline_width: 0.25,
             face_dilate: 0.2,
             ratio_a: 0.8333,
             ratio_c: 0.5104,
             ..Default::default()
         };
-        self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: Some(gradient),
+        let (font, style) = if outline[3] > 0.0 { ("Btd6FontTitleSDF", &outlined) } else { ("Btd6FontBodySDF", &plain) };
+        self.fonts.draw(font, &TextBox { gradient: Some(gradient),
             text,
             rect,
             size: px,
             color: WHITE,
             h_align: h_align as i64,
             v_align: v_align as i64,
-            style: &style,
+            style,
             bold: false,
             spacing: 0.0,
         });
+    }
+
+    /// The pictures the tower panel opens with for tower type `def` at `tiers` (its portrait first), to be read before they are shown: a
+    /// portrait takes 8 ms. One left out here is read when it is drawn.
+    pub fn panel_art(&self, game: &Game, def: usize, tiers: [u8; 3]) -> Vec<String> {
+        let Some(tt) = game.tower_tiers.get(def).and_then(|t| t.as_ref()) else { return Vec::new() };
+        let name = &game.tower_defs[def].0;
+        let mut out: Vec<String> = tt.by_tiers(tiers).map(|t| t.portrait.clone()).filter(|p| !p.is_empty())
+            .into_iter()
+            .chain(game.hero_def(def).into_iter().flat_map(|_| (1..=tiers[0]).rev().map(|l| format!("{name}PortraitLvl{l}")).chain([format!("{name}Portrait")])))
+            .find(|n| self.sprites.has(n)).into_iter().collect();
+        for u in &tt.upgrades {
+            if game.hero_def(def).is_none() && u.path < 3 && u.tier == tiers[u.path] as usize {
+                out.extend(u.icon.clone().or_else(|| self.icon(&u.name, name, u.path, u.tier)));
+            }
+        }
+        out
     }
 
     fn icon(&self, name: &str, tower: &str, path: usize, tier: usize) -> Option<String> {
@@ -1455,9 +1477,7 @@ impl Hud {
         if self.shop_bottom != l.bottom {
             self.shop_bottom = l.bottom;
             self.shop_tap.cancel();
-            self.scroll = 0.0;
-            self.scroll_vel = 0.0;
-            self.press = None;
+            self.list.reset();
         }
         // Sandbox: the ToggleBloons button opens the bloon menu.
         let tb = format!("{shop_root}/ToggleBloons");
@@ -1476,12 +1496,11 @@ impl Hud {
         // RightMenu.SetPowersInteractable (@0x180e34460): powers off (ArePowersAllowed is false in
         // CHIMPS, mode_name "CHIMPS") makes the button non-interactable and shows its strikethrough.
         let powers_off = !game.sandbox && game.chimps();
-        self.shop.set_active(&format!("{shop_root}/PowersButton/Strikethrough"), powers_off);
-        self.shop.set_interactable(&format!("{shop_root}/PowersButton"), !powers_off);
+        review_shop(&mut self.shop, &shop_root, self.review, powers_off);
         if let Some(began)=self.powers.changed.filter(|_|tray){
             self.sandbox_flip=Some((self.powers.open,began));
         }
-        if game.sandbox && self.shop.clicked(&tb) {
+        if game.sandbox && !self.review && self.shop.clicked(&tb) {
             self.toggle_sandbox(&mut selected);
             self.sandbox_flip = Some((self.sandbox.open, get_time()));
             if self.sandbox.open {
@@ -1507,14 +1526,6 @@ impl Hud {
         self.shop.set_active(&format!("{go}/Go"), !running);
         self.shop.set_active(&format!("{go}/FastForwardOff"), running && speed == 1);
         self.shop.set_active(&format!("{go}/FastForwardOn"), running && speed > 1);
-        // Review Map (isReviewMapMode): the shop's tower list, Go, Powers, Upgrades and bloon toggle
-        // give way to the ReviewMapReturn panel (RightPanel prefab, inactive otherwise).
-        for p in ["UITowers", "TowerSelected", "PowersButton", "ToggleBloons", "UpgradeTreeButton", "FastFoward-Go"] {
-            if self.review {
-                self.shop.set_active(&format!("{shop_root}/{p}"), false);
-            }
-        }
-        self.shop.set_active(&format!("{shop_root}/ReviewMapReturn"), self.review);
         if self.review && self.shop.clicked(&format!("{shop_root}/ReviewMapReturn/ReviewMapBtn")) {
             out.push(Action::ReviewReturn);
         }
@@ -1523,8 +1534,7 @@ impl Hud {
         let list = format!("{shop_root}/UITowers/Mask");
         let m: Vec2 = mouse_position().into();
         let dt = get_frame_time().min(0.1);
-        let mut tap: Option<Vec2> = None;
-        let mut pull: Option<Vec2> = None;
+        let mut step = crate::placing::ShopStep::default();
         if let (Some(view), Some(sorter)) = (self.shop.find(&list), self.shop.find(&format!("{list}/Sorter"))) {
             // ScrollRect: vertical in ShopMenu16:9, horizontal in ShopMenu4:3 (OnScroll turns the
             // wheel into x there: wheel up moves the content left).
@@ -1532,64 +1542,25 @@ impl Hud {
             let max = if horizontal { sorter.rt.size.x - view.screen.w / s } else { sorter.rt.size.y - view.screen.h / s }.max(0.0);
             // The sandbox bloon menu slides over the shop and takes its clicks: a double-click there
             // opened the Upgrades screen of the tile underneath.
-            let over = view.screen.contains(m) && !self.powers.covers(m) && !self.sandbox_blocks(m);
-            let wheel = wheel_notches();
+            let over = view.screen.contains(m) && !self.powers.covers(m) && !self.sandbox_blocks(m)
+                // (ReviewMapReturn's panel lies over the list's lower end and takes its clicks.)
+                && !(self.review && self.shop.rect(&format!("{shop_root}/ReviewMapReturn")).is_some_and(|r| r.contains(m)));
             if is_mouse_button_pressed(MouseButton::Left)&&!over{self.shop_tap.cancel();}
-            if over && wheel != 0.0 {
-                self.shop_tap.cancel();
-                self.scroll += if horizontal { 1.0 } else { -1.0 } * wheel * WHEEL_STEP;
-                self.scroll_vel = 0.0;
-            }
-            if over && is_mouse_button_pressed(MouseButton::Left) {
-                self.press = Some(Press { start: m, from: self.scroll, dragging: false });
-                self.scroll_vel = 0.0;
-            }
-            // SECTION: shop: pulling a tower to the map, scrolling
-            if let Some(p) = self.press.as_mut() {
-                if is_mouse_button_down(MouseButton::Left) {
-                    // (along, across) the scroll axis; pulling toward the map takes the tower.
-                    let (along, across) = if horizontal { (m.x - p.start.x, p.start.y - m.y) } else { (m.y - p.start.y, p.start.x - m.x) };
-                    if !p.dragging && across > DRAG_THRESHOLD && across > along.abs() {
-                        pull = Some(p.start);
-                    }
-                    p.dragging |= along.abs() > DRAG_THRESHOLD;
-                    if p.dragging||pull.is_some(){self.shop_tap.cancel();}
-                    if p.dragging {
-                        let to = (p.from - along / s).clamp(0.0, max);
-                        if dt > 0.0 {
-                            let v = (to - self.scroll) / dt;
-                            self.scroll_vel += (v - self.scroll_vel) * (dt * 10.0).min(1.0);
-                        }
-                        self.scroll = to;
-                    }
-                } else {
-                    if !p.dragging {
-                        tap = Some(p.start);
-                    }
-                    self.press = None;
-                }
-            } else if self.scroll_vel.abs() > 1.0 {
-                self.scroll += self.scroll_vel * dt;
-                self.scroll_vel *= DECELERATION.powf(dt);
-            } else {
-                self.scroll_vel = 0.0;
-            }
-            if pull.is_some() {
-                self.press = None;
-            }
-            let clamped = self.scroll.clamp(0.0, max);
-            if clamped != self.scroll {
-                self.scroll = clamped;
-                self.scroll_vel = 0.0;
-            }
+            // SECTION: shop: pressing a tower, scrolling (placing.rs)
+            step = self.list.step(crate::placing::ShopInput { mouse: m, pressed: is_mouse_button_pressed(MouseButton::Left),
+                down: is_mouse_button_down(MouseButton::Left), over, horizontal,
+                wheel: if horizontal { 1.0 } else { -1.0 } * wheel_notches() * WHEEL_STEP, scale: s, max, dt });
+            if step.not_a_tap { self.shop_tap.cancel(); }
+            if step.scrolled { out.push(Action::ShopScrolled); }
         }
+        let tap = step.tap;
         if let Some(sorter) = self.shop.find_mut(&format!("{list}/Sorter")) {
             if l.bottom {
-                sorter.rt.pos.x = -self.scroll;
+                sorter.rt.pos.x = -self.list.scroll;
                 sorter.rt.pos.y = 0.0;
             } else {
                 sorter.rt.pos.x = 0.0;
-                sorter.rt.pos.y = self.scroll;
+                sorter.rt.pos.y = self.list.scroll;
             }
         }
         // SECTION: shop: keys, clicks on a tower or power
@@ -1628,9 +1599,15 @@ impl Hud {
             // (Co-op: each player's own hero, UnityToSimulation.IsTowerPlaced(owner).)
             let hero_out = item.hero && (self.coop_pending_hero || game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id)));
             self.shop.set_active(&format!("{b}/Button/Locked"), locked);
-            self.shop.set_active(&format!("{b}/Button/Text"), !locked);
-            self.shop.set_img_gray(&format!("{b}/Button"), !afford || locked || hero_out);
-            self.shop.set_img_gray(&format!("{b}/Button/Icon"), !afford || locked || hero_out);
+            // P-SHOPUNAVAILABLE (VERIFIED-DECOMP TowerPurchaseButton.GetLockedState 58.2 @0x180e44820 ->
+            // TowerPurchaseButton2D.SetUnavailable @0x180e3f240): none of it left (UnityToSimulation.HasTowerInventory: the hero
+            // is out, a challenge's limit is reached): grey, no price, and it can't be taken. RRBTD6_NO_SHOPUNAVAILABLE.
+            // (Review Map: GetLockedState 1, the purchases are locked: the same look.)
+            let none_left = self.review || hero_out || def.is_some_and(|d| game.challenge_room(d) == Some(0));
+            let (none_left, price) = if std::env::var_os("RRBTD6_NO_SHOPUNAVAILABLE").is_some() { (hero_out, true) } else { (none_left, !none_left) };
+            self.shop.set_active(&format!("{b}/Button/Text"), !locked && price);
+            self.shop.set_img_gray(&format!("{b}/Button"), !afford || locked || none_left);
+            self.shop.set_img_gray(&format!("{b}/Button/Icon"), !afford || locked || none_left);
             self.shop.set_text_color(&format!("{b}/Button/Text"), if afford { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) });
             self.shop.set_active(&format!("{b}/Button/Selected"), self.shop_sel == i);
             let key = self.shop_keys.as_ref().and_then(|m| if item.hero { m.get("hero") } else { m.get(&format!("tower:{}", item.id)) }).copied();
@@ -1638,18 +1615,18 @@ impl Hud {
             if let Some(k) = key { self.shop.set_text(&format!("{b}/Button/Hotkey"), crate::keybinds::key_name(k.key)); }
             let hit = self.shop.rect(&format!("{b}/Button"));
             let tapped = tap.is_some_and(|p| hit.is_some_and(|r| r.contains(p) && r.contains(m))) && !self.powers.covers(m);
-            let pulled = pull.is_some_and(|p| hit.is_some_and(|r| r.contains(p))) && !self.powers.covers(m);
-            if tapped || pulled {
+            // TowerPurchaseButton.ButtonActivated @0x180e441d0 on the press: only a button that can be
+            // bought (GetLockedState 5) primes.
+            let pressed = step.press.is_some_and(|p| hit.is_some_and(|r| r.contains(p))) && !self.powers.covers(m);
+            if pressed && afford && !locked && !none_left && let Some(def) = def {
                 self.shop_sel = i;
-                if tapped&&self.shop_tap.tap(i,get_time())&&!item.hero {
+                out.push(Action::Prime(def));
+            }
+            if tapped {
+                self.shop_sel = i;
+                if self.shop_tap.tap(i,get_time())&&!item.hero {
                     out.push(Action::Upgrades(i));
-                    continue;
                 }
-                // Only towers with simulation data can be placed so far.
-                if let Some(def) = game.tower_defs.iter().position(|(n, _)| n == &item.id)
-                    && afford && !locked && !hero_out {
-                        out.push(if pulled { Action::Drag(def) } else { Action::Buy(def) });
-                    }
             }
         }
         let sel_name = game.shop.get(self.shop_sel).map(|it| self.menus.loc.get(&it.id).cloned().unwrap_or_else(|| crate::spaced(&it.id))).unwrap_or_default();
@@ -1660,7 +1637,7 @@ impl Hud {
         let powers_button=format!("{shop_root}/PowersButton");
         // While the Powers menu is out, the button shows the way back to the monkeys.
         self.shop.set_sprite(&powers_button, Some(if self.powers.open { "MonkeysBtn" } else { "PowersBtnSquare" }));
-        if !game.sandbox && !(game.chimps() && !tray) && self.shop.clicked(if tray { &tb } else { &powers_button }) {
+        if !game.sandbox && !self.review && !(game.chimps() && !tray) && self.shop.clicked(if tray { &tb } else { &powers_button }) {
             // RightMenu.TogglePowersMenu's clickSound.
             crate::ui_sound::play("RightMenu.clickSound", 1.0, "RightMenu.TogglePowersMenu");
             self.toggle_powers();
@@ -1672,7 +1649,7 @@ impl Hud {
         if self.right.clicked("Anim/RoundPanel/PauseButton") {
             out.push(Action::Pause);
         }
-        if self.shop.clicked(&format!("{shop_root}/UpgradeTreeButton")) {
+        if !self.review && self.shop.clicked(&format!("{shop_root}/UpgradeTreeButton")) {
             // Heroes have their own screen; show the first tower instead.
             let i = if game.shop.get(self.shop_sel).is_some_and(|it| !it.hero) {
                 self.shop_sel
@@ -2186,7 +2163,9 @@ impl Hud {
             // toggle with TargetDesperado*Model.canPrioritiseCamo, the bounty hunter one with
             // canTargetMarked.
             let attacks = game.tier(t).map_or(&[][..], |x| &x.attacks[..]);
-            let has_camo = if theme_id == "Desperado" { attacks.iter().any(|a| a.desperado_camo) } else { attacks.iter().any(|a| a.prio_camo) };
+            // VERIFIED-DECOMP P-SCRAPNOCAMOBUTTON: TargetCamo.GetTsmThemeInfo (58.2 @0x1811103f0) gives no info with cantPrioritiseCamoOverride,
+            // set on every Bloonscrapper's Target*PrioCamoModel, and TSMThemeBloonscrapper.UpdateFromSimInfo (@0x180ee54c0) then hides the button.
+            let has_camo = if theme_id == "Desperado" { attacks.iter().any(|a| a.desperado_camo) } else { !theme_id.starts_with("Bloonscrapper") && attacks.iter().any(|a| a.prio_camo) };
             if theme_id == "Desperado" {
                 let bounty = format!("{th}/BountyHunterToggle");
                 // (P-BOUNTYHUNTER: TargetDesperado's info, canTargetMarked and prioritiseMarked.)
@@ -2245,6 +2224,15 @@ impl Hud {
                     let state = game.pet_move_state(t, slot);
                     let b = format!("{g}/{key}");
                     self.tsm.set_active(&b, state.is_some());
+                    // UpdateMoveButtonVisibility 58.2 @0x180ee4d50: the button's empty picture gets its beast's
+                    // BeastHandlerPetModel.genericIcon (+0x78), one for each kind of beast at every tier.
+                    let icon = game.tier(t).and_then(|x| x.pets.get(slot)).and_then(|p| match p.id.as_str() {
+                        "Piranha" => Some("BhTargetIconFish"),
+                        "Microraptor" => Some("BhTargetIconDino"),
+                        "Gyrfalcon" => Some("BhTargetIconBird"),
+                        _ => None,
+                    });
+                    self.tsm.set_sprite(&format!("{b}/Image"), icon);
                     let fill = state.unwrap_or(0.0);
                     self.tsm.set_active(&format!("{b}/CooldownEffect"), fill > 0.0);
                     if let Some(i) = self.tsm.find_mut(&format!("{b}/CooldownEffect")).and_then(|n| n.img.as_mut()) {
@@ -2326,10 +2314,12 @@ impl Hud {
                 .chain(hero_portrait)
                 .chain([format!("{key}-{name}"), format!("{key}-{}{}", name.get(..1).unwrap_or(""), name.get(1..).unwrap_or("").to_lowercase())])
                 .find(|n| self.sprites.get(n).is_some());
+            if let Some(p) = &portrait { self.sprites.portrait_used(p); }
             self.tsm.set_sprite(&format!("{th}/MonkeyImage"), portrait.as_deref());
             // The portrait's frame follows the tower set (PortraitContainer<Set>), purple for a
             // Paragon.
-            let set = game.shop.iter().find(|it| it.id == *name).map_or(1, |it| it.set);
+            // (TowerModel.towerSet of the tier it is: a mod can put a Glue Gunner's copy among the Military ones.)
+            let set = game.tier_of(tw).map(|t| t.set).filter(|&s| s != 0).or_else(|| game.shop.iter().find(|it| it.id == *name).map(|it| it.set)).unwrap_or(1);
             let frame = match (tw.paragon.is_some(), game.hero_def(tw.def).is_some(), set) {
                 (true, _, _) => "PortraitContainerParagon",
                 (_, true, _) => "PortraitContainerHero",
@@ -2400,13 +2390,11 @@ impl Hud {
                 self.tsm.set_active(&format!("{hd}/Buttons/UnlockNextLevel"), has_next);
                 if let Some(c) = next_cost {
                     self.tsm.set_text(&format!("{hd}/Buttons/UnlockNextLevel/Cost"), &money(c));
-                    let afford = game.cash >= c;
-                    // Can't afford: the locked text material, like the upgrade buttons.
-                    let style = if afford { &self.green } else { &self.brown };
-                    if let Some(tx) = self.tsm.find_mut(&format!("{hd}/Buttons/UnlockNextLevel/Cost")).and_then(|x| x.txt.as_mut()) {
-                        tx.style = style.clone();
-                    }
-                    if afford && self.tsm.clicked(&format!("{hd}/Buttons/UnlockNextLevel")) {
+                    // UpdateUnlockCost (VERIFIED-DECOMP 58.2 @0x180ee0830): the button is interactable with the cash for it and on
+                    // one's own hero only; its text keeps its material.
+                    let can = !not_mine && game.cash >= c;
+                    self.tsm.set_interactable(&format!("{hd}/Buttons/UnlockNextLevel"), can);
+                    if can && self.tsm.clicked(&format!("{hd}/Buttons/UnlockNextLevel")) {
                         out.push(Action::Upgrade(0));
                     }
                 }
@@ -2546,7 +2534,7 @@ impl Hud {
                 }
                 // UpgradeObject.SetTier @0x180ab5620: past what the crosspath (CheckBlockedPath
                 // @0x180ef4780) or the rules still allow, a slot is TierObject.Inactive: faint.
-                let reach = reachable_tier(tw.tiers, path).max(cur).min((game.challenge_max_tier(tw.def, path) as usize).max(cur));
+                let reach = game.mod_reach(t, path).unwrap_or_else(|| reachable_tier(tw.tiers, path)).max(cur).min((game.challenge_max_tier(tw.def, path) as usize).max(cur));
                 for k in 1..=5 {
                     let tier = format!("{u}/TierIndicators/Tier {k}");
                     self.tsm.set_active(&format!("{tier}/TierOn"), k <= cur);
@@ -2563,9 +2551,11 @@ impl Hud {
             // UpdateTower @0x180edfb80: Sell greyed for a teammate's tower; UpdateTargetType @0x180ee7e70 and
             // the themes' UpdateFromSimInfo: their arrows, action and toggle buttons hidden.
             const SELL: &str = "Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell";
-            self.tsm.set_interactable(SELL, !not_mine);
-            self.tsm.set_img_gray(SELL, not_mine);
-            if self.tsm.clicked(SELL) && !not_mine {
+            // (And for one that can't be sold: blockSelling, CHIMPS. P-SELLGREY.)
+            let no_sale = not_mine || game.sell_blocked(t);
+            self.tsm.set_interactable(SELL, !no_sale);
+            self.tsm.set_img_gray(SELL, no_sale);
+            if self.tsm.clicked(SELL) && !no_sale {
                 out.push(Action::Sell);
             }
             if not_mine && !theme_id.is_empty()
@@ -2708,18 +2698,16 @@ impl Hud {
         if self.tsm.active {
             draw_tree(&mut self.tsm, map, &mut ctx);
         }
-        if let Some((label, ok)) = self.gizmo_button.clone() {
-            const BTN: &str = "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn";
-            self.remove_menu.set_text(&format!("{BTN}/Text"), &label);
-            self.remove_menu.set_text_color(&format!("{BTN}/Text"), if ok { WHITE } else { Color::new(1.0, 0.4, 0.4, 1.0) });
-            draw_tree(&mut self.remove_menu, map, &mut ctx);
-            if ok && self.remove_menu.clicked(BTN) {
-                out.push(Action::BuyGizmo);
-            }
-        }
         draw_tree(&mut self.left, map, &mut ctx);
         draw_tree(&mut self.right, map, &mut ctx);
-        self.boss.draw(game, placing.is_some(), map, &mut ctx);
+        // (A mod's round bosses, not a boss event: the bar steps down and away from an open tower panel, which moves the
+        // round or the cash under it.)
+        let mut bar = map;
+        if game.boss_event().is_none() && self.tsm.active {
+            bar.min.x += if self.right.rt.pos.x < -26.0 { -200.0 } else { 200.0 }; // (the round moved: the panel is on the right)
+            bar.min.y -= 110.0; // (canvas units, y up)
+        }
+        self.boss.draw(game, placing.is_some(), bar, &mut ctx);
         draw_tree(&mut self.shop, full, &mut ctx);
         self.draw_geraldo(game, selected, canvas.y, s, &mut out);
         self.draw_spellbook(game, selected, canvas.y, s, &mut out);
@@ -2769,13 +2757,17 @@ impl Hud {
             }
         // The selected removeable's RemovablePanel over the HUD (its Background tints the whole UIRect).
         {
-            let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at, rounds: self.removeable_rounds });
+            // Recordings popup_1_sale_*: the place is the obstacle's, not the tap's.
+            let want = self.removeable.map(|(cost, afford, p)| {
+                crate::removable_panel::Shown { cost, afford, at: map.min + map.size * ui_share(p), rounds: self.removeable_rounds }
+            });
             // costTxt: the localized Removeable.textKey, by default "Removable Cost" ("Remove for
             // ${0}"; High Finance's "Build Map Object" = "Build for ${0}"), the cost as N0.
             let cost = want.map(|w| w.cost).or(self.removable_panel.cost()).map(|c| money(c as f64)).unwrap_or_default();
             let label = self.menus.loc.get(&self.removeable_text)
                 .map(|t| t.replace("${0}", &cost).replace("{0}", cost.trim_start_matches('$')))
                 .unwrap_or_else(|| format!("Remove for {cost}"));
+            let label = self.gizmo_text.clone().unwrap_or(label);
             let (left, reward, _) = want.map_or(self.removable_panel.rounds(), |w| w.rounds).unwrap_or_default();
             let text = |k: &str, or: &str| self.menus.loc.get(k).cloned().unwrap_or_else(|| or.to_owned());
             let rounds = text("RemovesInXRounds", "Removes in {0} Rounds").replace("{0}", &left.to_string());
@@ -2806,6 +2798,41 @@ impl Hud {
 /// AdvancedStats and upgrade rows sit outside the panel's own rect.
 fn drawn_over(n: &crate::uitree::Node, p: Vec2) -> bool {
     n.active && ((n.img.is_some() && n.screen.contains(p)) || n.children.iter().any(|c| drawn_over(c, p)))
+}
+
+/// Review Map, VERIFIED-DECOMP (InGame.set_ReviewMapMode 58.2 @0x180de7df0, co-op too: for each PlayerContext): nothing of the shop is
+/// hidden. The purchases lock (TowerPurchaseButton.GetLockedState @0x180e44820 gives 1, so SetUnavailable: grey tiles without a price),
+/// upgradesButton isn't interactable, nor the Powers button, which gets its strikethrough (RightMenu.SetPowersInteractable
+/// @0x180e34460), nor Go (playBtnDisabled: GoFastForwardToggle.Update @0x180ebd5e0). ShopMenu.ShowHideSummaryScreenPanel @0x180e3b0a0
+/// shows ReviewMapReturn, the last child of the shop: its panel at the lower right lies over Powers, bloons and Go.
+fn review_shop(shop: &mut crate::uitree::Node, root: &str, review: bool, powers_off: bool) {
+    shop.set_active(&format!("{root}/PowersButton/Strikethrough"), powers_off || review);
+    shop.set_interactable(&format!("{root}/PowersButton"), !(powers_off || review));
+    for b in ["UpgradeTreeButton", "FastFoward-Go"] {
+        shop.set_interactable(&format!("{root}/{b}"), !review);
+    }
+    shop.set_active(&format!("{root}/ReviewMapReturn"), review);
+}
+
+#[cfg(test)]
+mod review_shop_tests {
+    use crate::uitree::Node;
+
+    #[test]
+    fn review_map_keeps_the_shop_and_shows_the_return_panel() {
+        let part = |name: &str, active: bool, children: Vec<serde_json::Value>| serde_json::json!({"name": name, "active": active, "comps": [], "children": children});
+        let names = ["UITowers", "TowerSelected", "PowersButton", "ToggleBloons", "UpgradeTreeButton", "FastFoward-Go"];
+        let mut parts: Vec<_> = names.iter().map(|n| part(n, true, if *n == "PowersButton" { vec![part("Strikethrough", false, vec![])] } else { vec![] })).collect();
+        parts.push(part("ReviewMapReturn", false, vec![]));
+        let mut shop = Node::from_json(&part("RightPanel", true, vec![part("Shop", true, parts)]));
+        let on = |n: &Node, p: &str| n.find(&format!("Shop/{p}")).unwrap().active;
+        for (review, chimps) in [(false, false), (true, false), (false, false), (true, true), (false, true)] {
+            super::review_shop(&mut shop, "Shop", review, chimps);
+            assert!(names.iter().all(|n| on(&shop, n)), "nothing hidden");
+            assert_eq!(on(&shop, "ReviewMapReturn"), review);
+            assert_eq!(on(&shop, "PowersButton/Strikethrough"), review || chimps);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2854,6 +2881,12 @@ mod shop_tap_tests {
 
 /// The shop picture of a mod's squad (game/squads.rs): one each of the three kinds it has most of, made
 /// from their own shop icons. None: no squad, or an icon isn't there.
+/// InGame.GetUIFromWorld (58.2 @0x180dd3540, its clamp on): a point on the ground as a share of the map's rectangle, the world
+/// being 300 by 232, kept between 0.2 and 0.8 across, 0.2 and 0.9 up.
+pub(crate) fn ui_share(p: [f32; 2]) -> Vec2 {
+    vec2((p[0] / 300.0 + 0.5).clamp(0.2, 0.8), (p[1] / 232.0 + 0.5).clamp(0.2, 0.9))
+}
+
 fn squad_picture(sprites: &mut Sprites, game: &Game, id: &str) -> Option<String> {
     let def = game.tower_defs.iter().position(|d| d.0 == id)?;
     let squad = game.tower_tiers[def].as_ref()?.squad.as_ref()?;

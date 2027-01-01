@@ -80,7 +80,7 @@ impl Ask for Field<'_> {
         let frame = self.layout().map;
         // (In co-op one's own: a teammate's can be looked at with the hand. To place beside, anyone's.)
         game.towers.iter().enumerate().filter(|(_, t)| self.placing.is_some() || game.is_mine(t.id)).filter_map(|(i, t)| {
-            // Where a click means this tower and not one it overlaps (`tower_at` takes the first),
+            // Where a click means this tower and not one it overlaps (`tower_at` takes the nearest),
             // clear of the HUD if it can be.
             let r = game.tower_defs[t.def].1.radius * 0.7;
             let spots = std::iter::once(t.pos).chain((0..8).map(|k| { let w = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r; [t.pos[0] + w.x, t.pos[1] + w.y] }));

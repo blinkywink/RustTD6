@@ -21,6 +21,7 @@ import hashlib
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 FOLDERS = ["models", "ui", "effects", "sprites", "audio", "maps", "bloon_displays", "screens"]
 MIN_SIZE = 4096
@@ -77,6 +78,48 @@ def split(root, folders):
     print(f"split {count} linked files into separate copies", flush=True)
 
 
+def link_size(size, paths):
+    """Link the identical files among these, all of `size` bytes: (linked, bytes saved, kept as copies)."""
+    linked = saved = kept = 0
+    if len(paths) < 2:
+        return 0, 0, 0
+    # Names of one file (already hard links of each other) are hashed once.
+    inodes = collections.defaultdict(list)
+    for path in paths:
+        st = os.stat(path)
+        inodes[(st.st_dev, st.st_ino)].append(path)
+    if len(inodes) < 2:
+        return 0, 0, 0
+    groups = collections.defaultdict(list)
+    for names in inodes.values():
+        groups[digest(names[0])].extend(names)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        group.sort()
+        keep = group[0]
+        keep_stat = os.stat(keep)
+        for path in group[1:]:
+            st = os.stat(path)
+            if (st.st_dev, st.st_ino) == (keep_stat.st_dev, keep_stat.st_ino):
+                continue
+            if not filecmp.cmp(keep, path, shallow=False):
+                continue
+            pending = path + ".link.pending"
+            try:
+                if os.path.exists(pending):
+                    os.remove(pending)
+                os.link(keep, pending)
+                replace(pending, path)
+                linked += 1
+                saved += size
+            except OSError:
+                kept += 1
+                if os.path.exists(pending):
+                    os.remove(pending)
+    return linked, saved, kept
+
+
 def main():
     args = sys.argv[1:]
     splitting = args[:1] == ["--split"]
@@ -92,44 +135,10 @@ def main():
         size = os.path.getsize(path)
         if size >= MIN_SIZE:
             by_size[size].append(path)
-    linked = saved = kept = 0
-    for size, paths in by_size.items():
-        if len(paths) < 2:
-            continue
-        # Names of one file (already hard links of each other) are hashed once.
-        inodes = collections.defaultdict(list)
-        for path in paths:
-            st = os.stat(path)
-            inodes[(st.st_dev, st.st_ino)].append(path)
-        if len(inodes) < 2:
-            continue
-        groups = collections.defaultdict(list)
-        for names in inodes.values():
-            groups[digest(names[0])].extend(names)
-        for group in groups.values():
-            if len(group) < 2:
-                continue
-            group.sort()
-            keep = group[0]
-            keep_stat = os.stat(keep)
-            for path in group[1:]:
-                st = os.stat(path)
-                if (st.st_dev, st.st_ino) == (keep_stat.st_dev, keep_stat.st_ino):
-                    continue
-                if not filecmp.cmp(keep, path, shallow=False):
-                    continue
-                pending = path + ".link.pending"
-                try:
-                    if os.path.exists(pending):
-                        os.remove(pending)
-                    os.link(keep, pending)
-                    replace(pending, path)
-                    linked += 1
-                    saved += size
-                except OSError:
-                    kept += 1
-                    if os.path.exists(pending):
-                        os.remove(pending)
+    # Each size on its own: reading and hashing run outside Python's lock.
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        counts = list(pool.map(lambda item: link_size(*item), by_size.items()))
+    linked, saved, kept = (sum(c[k] for c in counts) for k in range(3))
     print(f"linked {linked} duplicate files, {saved / 1e9:.3f} GB stored once"
           + (f"; {kept} kept as copies (links unsupported)" if kept else ""), flush=True)
 

@@ -66,7 +66,10 @@ case "$cmd" in
     pc_alive() { [ -f "$1" ] && grep -qa train.sh "/proc/$(cat "${1%.src}.pid" 2>/dev/null)/cmdline" 2>/dev/null; }
     # One build at a time, first come, first served: they share the folder, and a second one copying its
     # files in would end up under the first one's name. A ticket whose process has ended doesn't count.
-    Q="$HOME/.train_queue"; mkdir -p "$Q"; now=${TRAIN_NOW:-$(date +%s)}; echo "$*" > "$Q/$now-$$"
+    Q="$HOME/.train_queue"; mkdir -p "$Q"; now=${TRAIN_NOW:-$(date +%s)}
+    # (TRAIN_NOW=1 stands ahead of whatever has waited less than 40 minutes, not of everything: urgent builds one after another
+    # held a normal one for three hours, 2026-12-30.)
+    [ "$now" = 1 ] && now=$(($(date +%s) - 2400)); echo "$*" > "$Q/$now-$$"
     older() {
       for f in $(ls "$Q" | sort -t- -k1,1n -k2,2n); do
         [ "$f" = "$now-$$" ] && return 1
@@ -138,8 +141,8 @@ case "$cmd" in
            git -C "$W" add -u && git -C "$W" commit -q --no-edit; then in="$in $b"; echo "  (took it, without its clashing notes / scripts)"
       else echo "LEFT OUT (conflicts): $b: $(git -C "$W" diff --name-only --diff-filter=U | tr '\n' ' ')"; git -C "$W" reset -q --hard "$prev"; fi
       # Files that don't even parse (a bracket lost in a merge) would fail everyone's build.
-      bad=$(git -C "$W" diff --name-only pubsync HEAD -- 'renderer/src/*.rs' 'coop/src/*.rs' | while read f; do
-        (cd "$W" && rustfmt --edition 2024 --config skip_children=true --emit stdout "$f" 2>&1 >/dev/null | grep -A3 '^error' | head -4 | tr '\n' ' '); done)
+      # (All files in one rustfmt call, and only what this branch brought: one call a file took 11 minutes a branch, 2026-12-30.)
+      bad=$(cd "$W" && git diff --name-only --diff-filter=d "$prev" HEAD -- 'renderer/src/*.rs' 'coop/src/*.rs' | xargs -r -n 60 rustfmt --edition 2024 --config skip_children=true --emit stdout 2>&1 >/dev/null | grep -A3 '^error' | head -4 | tr '\n' ' ' || true)
       case "$in" in "$was") ;; *) [ -n "$bad" ] || src="$src $h";; esac
       if [ -n "$bad" ]; then echo "LEFT OUT (doesn't parse): $b: $bad"; git -C "$W" checkout -q --detach "$prev"; in="$was"; fi
     done

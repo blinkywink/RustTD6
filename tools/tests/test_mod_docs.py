@@ -38,7 +38,8 @@ class ModDocsTests(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_readme_describes_every_content_op(self):
-        listed = set(re.findall(r"^- `(\w+)`(?: / `(\w+)`)?:", README, re.M))
+        # (A note may stand before the colon: "- `raise` (`api_version: 3`): ...")
+        listed = set(re.findall(r"^- `(\w+)`(?: / `(\w+)`)?(?: \([^)\n]*\))?:", README, re.M))
         listed = {op for pair in listed for op in pair if op}
         self.assertEqual(sorted(content_ops() - listed), [])
 

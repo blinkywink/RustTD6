@@ -14,6 +14,7 @@ pub(super) struct Page {
     profile:Option<super::profile_browser::Browser>,
     pub(super) jukebox:Option<super::jukebox::Browser>,
     pub(super) mods:Option<super::mod_browser::Browser>,
+    pub(super) inbox:Option<super::mailbox_ui::Inbox>,
     event:Option<super::event_details::Detail>,
     coop:Option<super::coop_menu::Lobby>,
     scrolls: Vec<ScrollRegion>,
@@ -21,6 +22,8 @@ pub(super) struct Page {
     trophy_selected: Option<usize>,
     /// The item to select again once a purchase or tick has rebuilt the store.
     trophy_reselect: Option<usize>,
+    /// The Trophy Store's info button was clicked (frontend.rs shows its popup).
+    pub(super) trophy_info: bool,
     trophy: Option<TrophyState>,
     pointer_start: Option<Vec2>,
     pointer_dragged: bool,
@@ -65,6 +68,12 @@ struct PowerBrowser {
     shown:Vec<bool>,
     /// PowersInfoPopup (`SafeArea/TopInfo/InfoBtn`): (opening, began), animated with `CTFirstTimeInfoPopup`.
     info_popup: Option<(bool, f64)>,
+    /// ProUpgradesPopup: when it opened, and its chosen upgrade (path, tier; none: the base tier).
+    pro_popup:Option<(f64,Option<(usize,usize)>)>,
+    /// The upgrades' pictures are known to the sprite index.
+    pro_registered:bool,
+    /// PowersSelectUI's animators, for `PopupWithBgAnim`.
+    pro_runtime:serde_json::Value,
     info_runtime: serde_json::Value,
 }
 const POWER_TABS:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Tabs";
@@ -96,6 +105,36 @@ impl PowerBrowser {
     /// PowerSelectButton.UpdateNewRibbon: everything is already seen by every player.
     fn ribbon(&self,_index:usize)->bool {false}
 }
+/// A Pro power's nine upgrades (PowerProUpgradeModel).
+struct ProUpgrade {power:String,name:String,cost:i64,path:usize,tier:usize,icon:Option<String>}
+/// Read once, away from the drawing thread: only `power_towers` of the big game file is kept.
+static PRO_UPGRADES:std::sync::OnceLock<Vec<ProUpgrade>>=std::sync::OnceLock::new();
+fn read_pro_upgrades(root:&std::path::Path)->Vec<ProUpgrade> {
+    use serde::Deserialize;
+    #[derive(Deserialize)] struct Up {name:String,cost:f64,path:usize,tier:usize}
+    #[derive(Deserialize,Default)] struct Tiers {#[serde(default)] upgrades:Vec<Up>}
+    #[derive(Deserialize)] struct Power {#[serde(default)] tiers:Option<Tiers>}
+    #[derive(Deserialize)] struct File {#[serde(default)] power_towers:std::collections::BTreeMap<String,Power>}
+    let Some(file)=std::fs::read_to_string(root.join("game/game.json")).ok().and_then(|s|serde_json::from_str::<File>(&s).ok()) else {return Vec::new()};
+    let icons:HashMap<String,String>=std::fs::read_to_string(root.join("ui/runtime/upgrade_icons.json")).ok()
+        .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+    file.power_towers.into_iter().flat_map(|(power,p)|p.tiers.unwrap_or_default().upgrades.into_iter().map(|u|
+        // SelectUpgrade rounds the cost to 5.
+        ProUpgrade {power:power.clone(),icon:icons.get(&u.name).cloned(),cost:((u.cost/5.0).round()*5.0) as i64,name:u.name,path:u.path,tier:u.tier})
+        .collect::<Vec<_>>()).collect()
+}
+const PRO_POPUP:&str="Canvas/PowersSelectScreen/ProUpgradesPopup";
+/// The popup's toggle of `choice` (PowerProUpgrade300: the top path's third tier).
+fn pro_toggle(choice:Option<(usize,usize)>)->String {
+    match choice {
+        None=>format!("{PRO_POPUP}/Panel/Upgrades/BaseUpgrade"),
+        Some((path,tier))=>{let mut d=[0;3];d[path]=tier+1;
+            format!("{PRO_POPUP}/Panel/Upgrades/TiersLayout/PowerProUpgrade{}{}{}",d[0],d[1],d[2])}
+    }
+}
+fn pro_choices()->impl Iterator<Item=Option<(usize,usize)>> {
+    std::iter::once(None).chain((0..9).map(|i|Some((i/3,i%3))))
+}
 const POWER_GRID:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport/Powers";
 const POWER_SIDE:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/SideInfo";
 const POWER_TOP:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/SideInfo/TopContainer";
@@ -104,7 +143,11 @@ const TROPHY_BASE:&str="Canvas/TrophyStoreScreen/Container";
 const TROPHY_GRID:&str="Canvas/TrophyStoreScreen/Container/Panel/Scroll/LayoutGroup/Viewport/Content";
 /// TrophyStoreScreen state. tab: TrophyStoreFilter (0-4 categories, 5 Featured, 6 Owned), 7 = Favourites.
 struct TrophyState {
-    inventory:bool,tab:i64,live:Option<String>,account:Option<f64>,cards:Vec<TrophyCard>,day:String,days:String,
+    inventory:bool,tab:i64,
+    /// The tab's sub-filter (TrophyItemSubFilter; 0 = All), and every tab's own ones in the
+    /// screen's order (TrophyStoreScreen.trophyStoreFilterData).
+    sub:i64,filters:Vec<(i64,Vec<i64>)>,
+    live:Option<String>,account:Option<f64>,cards:Vec<TrophyCard>,day:String,days:String,
     loc:HashMap<String,String>,root:std::path::PathBuf,
 }
 /// TrophyItemBinding / TrophyItemPanel flags for one catalogue entry.
@@ -118,6 +161,20 @@ struct TrophyCard {
 const TROPHY_TAB_IDS:[(&str,i64);8]=[("Featured",5),("All",6),("Heroes",1),("Monkeys",0),("Bloons",2),("Co-Op",3),("GameAndUI",4),("Favourites",7)];
 const TROPHY_TABS:[(&str,Option<i64>);6]=[("All",None),("Heroes",Some(1)),("Monkeys",Some(0)),
     ("Bloons",Some(2)),("Co-Op",Some(3)),("GameAndUI",Some(4))];
+const TROPHY_FILTERS:&str="Canvas/TrophyStoreScreen/Container/Panel/Scroll/LayoutGroup/Filters";
+const TROPHY_RANDOM:&str="Canvas/TrophyStoreScreen/Container/Panel/Scroll/LayoutGroup/RandomToggle";
+/// TrophyItemSubFilter's names, each with its text "Filter<name>" (CreateSubFilterButton @0x18086e720).
+const TROPHY_SUBS:[&str;20]=["All","HeroPlacementUpgrades","HeroPets","TowerPlacementUpgrades","TowerPets","Projectiles",
+    "Flags","PopFX","AllBloonSkins","RegularSkins","MoabSkins","StandardEmotes","TextEmotes","SoundEmotes",
+    "FullScreenEmotes","MusicTracks","Avatars","PowerSkins","ProfileBanners","Misc"];
+/// Every tab's sub-filters from the screen's dump.
+fn trophy_filters(data:&serde_json::Value)->Vec<(i64,Vec<i64>)> {
+    if let Some(list)=data["comps"].as_array().into_iter().flatten().find_map(|c|c["trophyStoreFilterData"].as_array()) {
+        return list.iter().filter_map(|f|Some((f["trophyStoreTab"].as_i64()?,
+            f["trophyStoreFilters"].as_array()?.iter().filter_map(|n|n.as_i64()).collect()))).collect();
+    }
+    data["children"].as_array().into_iter().flatten().map(trophy_filters).find(|f|!f.is_empty()).unwrap_or_default()
+}
 struct ScrollRegion {
     view: String, content: String, origin: Vec2, axes: Vec2, offset: Vec2, velocity: Vec2,
     sensitivity: f32, drag: Option<Vec2>,
@@ -164,8 +221,17 @@ impl Page {
                 if let Some(content)=self.node.find_mut(&scroll.content){content.rt.pos=scroll.origin;}
             }
         }
+        // Autotest: RRBTD6_MODS_SCROLL=<units> shows a mod's details scrolled that far (screenshots).
+        if let Some(v)=std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_MODS_SCROLL").ok()).and_then(|v|v.parse::<f32>().ok()){
+            for scroll in self.scrolls.iter_mut().filter(|s|s.content=="Canvas/JukeboxScreen/Playlist/Scroll/Container/Content"){
+                scroll.offset=vec2(0.0,v);
+                if let Some(content)=self.node.find_mut(&scroll.content){content.rt.pos=scroll.origin+vec2(0.0,v);}
+            }
+        }
     }
     pub(super) fn dismiss_search(&mut self)->bool {
+        // PowersSelectScreen.OverrideClose (@0x180c10ff0): Back closes the upgrades first.
+        if self.powers.as_ref().is_some_and(|b|b.pro_popup.is_some()) {self.close_pro_popup();return true;}
         if let Some(browser) = &mut self.powers
             && let Some((true, _)) = browser.info_popup {
                 browser.info_popup = Some((false, get_time()));
@@ -179,6 +245,12 @@ impl Page {
         false
     }
     pub(super) fn warm(&mut self,sprites:&mut crate::ui::Sprites){
+        if let Some(browser)=&mut self.powers && !browser.pro_registered && let Some(ups)=PRO_UPGRADES.get() {
+            browser.pro_registered=true;
+            for icon in ups.iter().filter_map(|u|u.icon.as_ref()) {
+                sprites.register_file(icon,&browser.root.join(format!("ui/upgrades/{icon}.png")),icon);
+            }
+        }
         if let Some(mods)=&mut self.mods{mods.warm_icons(sprites);}
         if self.first_presentation{super::button_motion::warm_visible(&self.node,sprites);}
 
@@ -193,6 +265,7 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
     pub(super) fn reopen(&mut self) {
         if !self.first_presentation&& let Some(mods)=&mut self.mods{mods.reopen(&mut self.node);}
         self.first_presentation=true;
+        if let Some(inbox)=&mut self.inbox{inbox.reopen();}
         self.buttons.reset();
         if let Some(animation)=&mut self.animation {animation.began=Some(get_time());}
     }
@@ -228,6 +301,16 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 if let Some(b) = &mut self.powers { b.info_popup = None; }
             }
         }
+        if let Some((began,choice))=self.powers.as_ref().and_then(|b|b.pro_popup) {
+            let now=clock();
+            let runtime=&self.powers.as_ref().unwrap().pro_runtime;
+            if let Some(popup)=self.node.find_mut(PRO_POPUP) {
+                apply_animation(popup,runtime,"PopupWithBgAnim","PopupWithBgOpen",Some((now-began) as f32));
+            }
+            if let Some(glow)=self.node.find_mut(&format!("{}/SelectedGlow",pro_toggle(choice))) {
+                apply_animation(glow,runtime,"UpgradeSelectionPulse","UpgradeSelectionPulse",Some((now-began) as f32));
+            }
+        }
         if let Some(browser)=&self.powers {
             // Live launch packs have no image/product bound in an offline catalog.
             self.node.set_active("Canvas/PowersSelectScreen/SafeArea/IapPackButton",false);
@@ -247,6 +330,19 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
     }
     /// Dragging and wheel in a page's lists, and typing in its fields.
     pub(super) fn update_scroll(&mut self, input: ScrollInput) {
+        // The Pro upgrades cover the screen: only their own ten toggles take input.
+        if let Some((_,choice))=self.powers.as_ref().and_then(|b|b.pro_popup) {
+            if input.pressed {self.pointer_start=Some(input.pointer);}
+            // (Toggling to the Insta Monkeys hides the panel and with it the popup: HidePanel @0x180c0f410.)
+            if input.released && self.node.rect("Canvas/TopTabs/InstaTowerMenuBtn").is_some_and(|r|r.contains(input.pointer)) {
+                self.pointer_start=None;self.close_pro_popup();
+                return;
+            }
+            if input.released && self.pointer_start.take().is_some()
+                && let Some(c)=pro_choices().find(|&c|self.node.rect(&pro_toggle(c)).is_some_and(|r|r.contains(input.pointer)))
+                && c!=choice {self.select_pro_upgrade(c);}
+            return;
+        }
         if !crate::uitree::input_blocked()
             && let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
         self.reset_mod_scrolls();
@@ -260,8 +356,10 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 if cmd&&is_key_pressed(KeyCode::V)
                     && let Some(text)=macroquad::miniquad::window::clipboard_get(){code.text=text.trim().chars().filter(|c|!c.is_control()).take(code.limit).collect();}
                 if is_key_pressed(KeyCode::Enter){code.focused=false;code.submit=true;}
-                self.node.set_text(&format!("{JOIN_INPUT}/Text Area/Text"),&code.text);
             }
+            // (TMP_InputField's caret; it doesn't blink, as the text is centred and would jump.)
+            let caret=code.focused;
+            self.node.set_text(&format!("{JOIN_INPUT}/Text Area/Text"),&format!("{}{}",code.text,if caret{"|"}else{""}));
         }
         if input.pressed {self.pointer_start=Some(input.pointer);self.pointer_dragged=false;}
         if self.pointer_start.is_some_and(|p|p.distance(input.pointer)>5.0) {self.pointer_dragged=true;}
@@ -311,6 +409,10 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 super::scroll_bar(&mut self.node,&bar,bounded.y,limit.y,view.h/input.scale);
             }
         }
+        if let Some(inbox)=&mut self.inbox {
+            let start=if input.released&&!self.pointer_dragged{self.pointer_start}else{None};
+            inbox.frame(&mut self.node,start.map(|start|crate::list_scroll::Click{start,end:input.pointer}),!self.first_presentation);
+        }
         let page=crate::controller::page_turned();
         if page!=0 && self.mods.as_mut().is_some_and(|m|m.turn_page(&mut self.node,page)) {self.reset_mod_scrolls();}
         if input.released {
@@ -337,7 +439,10 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                     let ok = self.node.rect(&format!("{popup}/Panel/OKButton")).is_some_and(|r| r.contains(input.pointer));
                     let on_panel = self.node.rect(&format!("{popup}/Panel")).is_some_and(|r| r.contains(input.pointer));
                     if (ok || !on_panel)
-                        && let Some(b) = &mut self.powers { b.info_popup = Some((false, get_time())); }
+                        && let Some(b) = &mut self.powers {
+                            b.info_popup = Some((false, get_time()));
+                            crate::ui_sound::play("PowersSelectScreen.click1Sound",1.0,"PowersSelectScreen.HidePanel");
+                        }
                     return;
                 }
                 if self.node.rect("Canvas/PowersSelectScreen/SafeArea/TopInfo/InfoBtn").is_some_and(|r| r.contains(input.pointer)) {
@@ -345,15 +450,22 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                     self.node.set_active("Canvas/PowersSelectScreen/PowersInfoPopup", true);
                     return;
                 }
+                if self.node.find(&format!("{POWER_SIDE}/Info/ProUpgradesButton")).is_some_and(|n|n.active)
+                    && self.node.rect(&format!("{POWER_SIDE}/Info/ProUpgradesButton")).is_some_and(|r|r.contains(input.pointer)) {
+                        self.open_pro_popup();
+                        return;
+                    }
                 if let Some(tab)=[("AllTab",0),("Powers",1),("Pro",2)].iter().find(|(name,_)|
                     self.node.rect(&format!("{POWER_TABS}/{name}")).is_some_and(|r|r.contains(input.pointer))).map(|t|t.1) {
                     self.filter_powers(tab);
+                    crate::ui_sound::play("PowersSelectScreen.tabSound",0.5,"PowersSelectScreen.OnFilter");
                 }
                 let count=self.powers.as_ref().unwrap().items.len();
                 let in_viewport=self.node.in_view("Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport",input.pointer);
                 if in_viewport
                     && let Some(index)=(0..count).find(|i|self.node.rect(&format!("{POWER_GRID}/Power{i}")).is_some_and(|r|r.contains(input.pointer))) {
                         self.select_power(index);
+                        crate::ui_sound::play("PowersSelectScreen.tickSound",0.5,"PowersSelectScreen.PowerButton_OnSelect");
                     }
             }
             if clicked && self.toggle_selected_knowledge(input.pointer) {return;}
@@ -362,7 +474,11 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 let index=self.knowledge.as_ref().unwrap().items.iter().position(|item|
                     item["path"].as_str().and_then(|p|self.node.rect(p)).is_some_and(|r|r.contains(input.pointer)));
                 if index.is_some() || !self.node.rect(KNOWLEDGE_PANEL).is_some_and(|r|r.contains(input.pointer)) {
-                    self.select_knowledge(index);
+                    // KnowledgeSkillTree.BtnClicked (VERIFIED-DECOMP @0x180b44760): the selected one again closes
+                    // the panel; a node plays click3Sound either way.
+                    let again=index.is_some()&&self.knowledge.as_ref().is_some_and(|k|k.selected==index);
+                    self.select_knowledge(index.filter(|_|!again));
+                    if index.is_some() {crate::ui_sound::play("KnowledgeSkillTree.click3Sound",1.0,"KnowledgeSkillTree.BtnClicked");}
                 }
             }
         }
@@ -467,6 +583,7 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
             super::account_preview::refresh_local(&root);
             self.bind_powers();
             self.select_power(selected);
+            crate::ui_sound::play("PowersSelectScreen.unlockSound",1.0,"PowersSelectScreen.PurchaseSelectedPower");
         }
         true
     }
@@ -557,6 +674,50 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
     /// The CommonBackgroundScreen colour tint PowersSelectScreen.UpdateTheme animates.
     pub(super) fn background_tint(&self)->Option<Color> {self.powers.as_ref().map(PowerBrowser::tint_now)}
 
+    /// ProUpgradesButton (PopulateProUpgrades @0x180c110f0): the shown Pro power's upgrades.
+    /// Everything is unlocked, so no tier is locked and neither unlock bar shows.
+    fn open_pro_popup(&mut self) {
+        let Some(browser)=&mut self.powers else {return};
+        let id=browser.id(browser.selected).to_owned();
+        let Some(ups)=PRO_UPGRADES.get() else {return};
+        browser.pro_popup=Some((clock(),None));
+        let base=browser.items[browser.selected]["icon"].as_str().and_then(|s|s.strip_suffix(".png")).map(str::to_owned);
+        self.node.set_active(PRO_POPUP,true);
+        for choice in pro_choices() {
+            let icon=match choice {None=>base.clone(),
+                Some((path,tier))=>ups.iter().find(|u|u.power==id&&(u.path,u.tier)==(path,tier)).and_then(|u|u.icon.clone())};
+            self.node.set_sprite(&format!("{}/UpgradeIcon",pro_toggle(choice)),icon.as_deref());
+        }
+        for lock in ["Upgrades/Tier1Locked","Upgrades/Tier2Locked","Upgrades/Tier3Locked","LockedPowerBar","LockedTiersBar"] {
+            self.node.set_active(&format!("{PRO_POPUP}/Panel/{lock}"),false);
+        }
+        self.select_pro_upgrade(None);
+    }
+    fn close_pro_popup(&mut self) {
+        if let Some(browser)=&mut self.powers {browser.pro_popup=None;}
+        self.node.set_active(PRO_POPUP,false);
+    }
+    /// SelectUpgrade (@0x180c12b40).
+    fn select_pro_upgrade(&mut self,choice:Option<(usize,usize)>) {
+        let Some(browser)=&mut self.powers else {return};
+        if let Some(popup)=&mut browser.pro_popup {popup.1=choice;}
+        let item=&browser.items[browser.selected];
+        let id=browser.id(browser.selected);
+        let text=|k:&str|browser.loc.get(k).cloned().unwrap_or_else(||k.to_owned());
+        let up=choice.and_then(|c|PRO_UPGRADES.get()?.iter().find(|u|u.power==id&&(u.path,u.tier)==c));
+        let (title,sub,description)=match up {
+            Some(u)=>(text(&u.name),text("TierX").replace("{0}",&(u.tier+1).to_string()),text(&format!("{} Description",u.name))),
+            None=>(item["title"].as_str().unwrap_or("").to_owned(),text("Base Upgrade"),item["description"].as_str().unwrap_or("").to_owned()),
+        };
+        let cost=up.map(|u|format!("${}",super::account_preview::number(u.cost as f64)));
+        let info=format!("{PRO_POPUP}/Panel/Info");
+        self.node.set_text(&format!("{info}/Title"),&title);
+        self.node.set_text(&format!("{info}/SubHeader"),&sub);
+        self.node.set_text(&format!("{info}/Description"),&description);
+        self.node.set_active(&format!("{info}/InGameCost"),cost.is_some());
+        self.node.set_text(&format!("{info}/InGameCost/InGameCostText"),cost.as_deref().unwrap_or(""));
+        for c in pro_choices() {self.node.set_active(&format!("{}/SelectedGlow",pro_toggle(c)),c==choice);}
+    }
     fn select_power(&mut self,index:usize) {
         let Some(browser)=&mut self.powers else {return};
         let Some(item)=browser.items.get(index).cloned() else {return};
@@ -763,8 +924,8 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 content.children=order.iter().filter_map(|i|by_name.remove(&format!("Trophy{i}"))).collect();
                 content.children.extend(by_name.into_values());
             }
-            let (inventory,tab)=(state.inventory,state.tab);
-            self.show_trophy_tab(inventory,tab);
+            let (inventory,tab,sub)=(state.inventory,state.tab,state.sub);
+            self.show_trophy_items(inventory,tab,sub);
             if let Some(i)=self.trophy_reselect.take()
                 && self.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active) {self.select_trophy(i);}
         }
@@ -777,10 +938,29 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         }
     }
 
-    /// OnMainToggleChanged (store / inventory) and DisplayTabItems / DisplayFilteredSubs with IsActive.
-    fn show_trophy_tab(&mut self,inventory:bool,tab:i64) {
+    /// OnMainToggleChanged (store / inventory) and OnTabClicked (VERIFIED-DECOMP @0x180871f00): the
+    /// tab opens on its first sub-filter, All.
+    fn show_trophy_tab(&mut self,inventory:bool,tab:i64) {self.show_trophy_items(inventory,tab,0);}
+
+    /// DisplayTabItems / DisplayFilteredSubs with IsActive.
+    fn show_trophy_items(&mut self,inventory:bool,tab:i64,sub:i64) {
         let Some(state)=&mut self.trophy else {return};
-        state.inventory=inventory;state.tab=tab;
+        state.inventory=inventory;state.tab=tab;state.sub=sub;
+        // The sub-filters are hidden on Featured, All and Favourites, "Random selection" is on
+        // Favourites only (OnTabClicked, OnFavoritesTabClicked @0x180871870).
+        let subs=state.filters.iter().find(|(t,_)|*t==tab).map(|(_,s)|s.clone()).unwrap_or_default();
+        let random=crate::local_profile::get(&state.root).trophy_random;
+        if let Some(row)=self.node.find_mut(TROPHY_FILTERS) {
+            row.active=!(5..=7).contains(&tab)&&!subs.is_empty();
+            for button in &mut row.children {
+                let Some(id)=button.name.strip_prefix("Sub").and_then(|s|s.parse::<i64>().ok()) else {continue};
+                button.active=subs.contains(&id);
+                button.set_active("BgSelected",id==sub);
+            }
+        }
+        self.node.set_active(TROPHY_RANDOM,tab==7);
+        self.node.set_active(&format!("{TROPHY_RANDOM}/Tick"),random);
+        let Some(state)=&self.trophy else {return};
         let cards=state.cards.clone();
         let shows=|card:&TrophyCard,category:i64|card.visible&&match tab {
             5=>card.featured,
@@ -792,8 +972,10 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         if let Some(content)=self.node.find_mut(TROPHY_GRID) {
             for card_node in &mut content.children {
                 let Some(i)=card_node.name.strip_prefix("Trophy").and_then(|s|s.parse::<usize>().ok()) else {continue};
-                let category=self.trophy_items.get(i).and_then(|t|t["category"].as_i64()).unwrap_or(-1);
-                card_node.active=cards.get(i).is_some_and(|c|shows(c,category));
+                let item=self.trophy_items.get(i);
+                let category=item.and_then(|t|t["category"].as_i64()).unwrap_or(-1);
+                card_node.active=cards.get(i).is_some_and(|c|shows(c,category))
+                    &&(sub==0||item.and_then(|t|t["subfilter"].as_i64())==Some(sub));
                 card_node.set_active("Selected",false);
                 if card_node.active&&first.is_none(){first=Some(i);}
             }
@@ -847,14 +1029,36 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         if let Some(state)=&self.trophy {
             let (inventory,tab)=(state.inventory,state.tab);
             let top=format!("{TROPHY_BASE}/TopInfo/TopTabs");
-            if self.node.rect(&format!("{top}/TrophyStoreTab")).is_some_and(|r|r.contains(pointer)) {if inventory{self.show_trophy_tab(false,5);}return;}
-            if self.node.rect(&format!("{top}/InventoryTab")).is_some_and(|r|r.contains(pointer)) {if !inventory{self.show_trophy_tab(true,6);}return;}
+            if self.node.rect(&format!("{top}/TrophyStoreTab")).is_some_and(|r|r.contains(pointer)) {if inventory{self.show_trophy_tab(false,5);trophy_sound("openSound","OnMainToggleChanged");}return;}
+            if self.node.rect(&format!("{top}/InventoryTab")).is_some_and(|r|r.contains(pointer)) {if !inventory{self.show_trophy_tab(true,6);trophy_sound("openSound","OnMainToggleChanged");}return;}
+            if self.node.rect(&format!("{TROPHY_BASE}/TopInfo/InfoButton/InfoButton")).is_some_and(|r|r.contains(pointer)) {self.trophy_info=true;trophy_sound("clickSound","ShowInfoPanel");return;}
             for (name,id) in TROPHY_TAB_IDS {
                 let path=format!("{TROPHY_BASE}/Panel/TrophyStoreBg/Tabs/{name}");
                 if self.node.find(&path).is_some_and(|n|n.active)&&self.node.rect(&path).is_some_and(|r|r.contains(pointer)) {
-                    if id!=tab {self.show_trophy_tab(inventory,id);}
+                    // (OnFavoritesTabClicked plays none.)
+                    if id!=tab {self.show_trophy_tab(inventory,id);if id!=7 {trophy_sound("openSound","OnTabClicked");}}
                     return;
                 }
+            }
+            // SubFilterToggleClicked (VERIFIED-DECOMP @0x180874f60): a toggle group, so the one that
+            // is on already does nothing.
+            if self.node.find(TROPHY_FILTERS).is_some_and(|n|n.active) {
+                for id in 0..TROPHY_SUBS.len() as i64 {
+                    let path=format!("{TROPHY_FILTERS}/Sub{id}");
+                    if self.node.find(&path).is_some_and(|n|n.active)&&self.node.rect(&path).is_some_and(|r|r.contains(pointer)) {
+                        if self.trophy.as_ref().is_some_and(|t|t.sub!=id) {self.show_trophy_items(inventory,tab,id);trophy_sound("clickSound","SubFilterToggleClicked");}
+                        return;
+                    }
+                }
+            }
+            // RandomizeClicked (VERIFIED-DECOMP @0x180872770).
+            if self.node.find(TROPHY_RANDOM).is_some_and(|n|n.active)&&self.node.rect(TROPHY_RANDOM).is_some_and(|r|r.contains(pointer)) {
+                if let Some(root)=self.trophy.as_ref().map(|t|t.root.clone()) {
+                    let on=!crate::local_profile::get(&root).trophy_random;
+                    crate::local_profile::set_trophy_random(&root,on);
+                    self.node.set_active(&format!("{TROPHY_RANDOM}/Tick"),on);
+                }
+                return;
             }
             // The item's Enable / Favourite ticks (every item is owned, DEVIATIONS.md).
             if let Some(index)=self.trophy_selected {
@@ -879,7 +1083,17 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
             let clicked=in_view.then(||(0..self.trophy_items.len()).find(|i|
                 self.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active)&&
                 self.node.rect(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|r|r.contains(pointer)))).flatten();
-            if let Some(index)=clicked {self.select_trophy(index);}
+            // TrophyItemPanel.ToggleFavorited (@0x180852940): the heart on a tile you own; the
+            // toggle takes the click, so the item isn't selected.
+            if let (Some(index),Some(state))=(clicked,&self.trophy)
+                && let Some(card)=state.cards.get(index).filter(|c|c.purchased)
+                && self.node.rect(&format!("{TROPHY_GRID}/Trophy{index}/Purchased/FavouriteToggle")).is_some_and(|r|r.contains(pointer)) {
+                    crate::local_profile::set_trophy_item(&state.root,&card.id,None,Some(!card.favorite));
+                    super::account_preview::refresh_local(&state.root);
+                    self.trophy_reselect=self.trophy_selected;
+                    return;
+                }
+            if let Some(index)=clicked {self.select_trophy(index);trophy_sound("selectSound","TrophyStoreItemClicked");}
             return;
         }
         if self.node.rect(&format!("{TROPHY_BASE}/Panel/TrophyStoreBg/Tabs/Favourites")).is_some_and(|r|r.contains(pointer)) {
@@ -896,6 +1110,9 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         if let Some(index)=clicked {self.select_trophy(index);}
     }
 }
+
+/// TrophyStoreScreen's own sounds, volume 1 (VERIFIED-DECOMP: its handlers' PlaySoundFromUnity calls).
+fn trophy_sound(clip:&str,handler:&str) {crate::ui_sound::play(&format!("TrophyStoreScreen.{clip}"),1.0,&format!("TrophyStoreScreen.{handler}"));}
 
 fn scroll_regions(data: &serde_json::Value, node: &Node) -> Vec<ScrollRegion> {
     fn walk<'a>(n: &'a serde_json::Value, path: String, ids: &mut HashMap<i64,String>, refs: &mut Vec<(&'a serde_json::Value,String)>) {
@@ -1220,7 +1437,6 @@ impl MenuPage {
                     power_items=powers.as_array().cloned().unwrap_or_default();
                 }
             }
-            Self::Mailbox => empty_mailbox(&mut node),
             Self::TrophyStore => {
                 node.set_active("Canvas/SortBy", false);
                 let base="Canvas/TrophyStoreScreen/Container";
@@ -1263,6 +1479,14 @@ impl MenuPage {
                         node.set_text(&format!("{base}/BottomInfo/Description"),item["description"].as_str().unwrap_or(""));
                         node.set_text(&format!("{base}/BottomInfo/AddButton/TextCount"),"");
                     }
+                    // CreateSubFilterButtons: one button per sub-filter, shown by its tab.
+                    if let (Some(button),Some(row))=(Node::load(&dir.join("TrophyStoreSubFilter.json")),node.find_mut(TROPHY_FILTERS)) {
+                        row.children=TROPHY_SUBS.iter().enumerate().map(|(i,name)| {
+                            let mut b=button.clone();b.name=format!("Sub{i}");b.active=false;
+                            b.set_text("Text",loc.get(&format!("Filter{name}")).map(String::as_str).unwrap_or(name));
+                            b
+                        }).collect();
+                    }
                     trophy_loc=loc;
                     trophy_items=entries;
                 }
@@ -1272,18 +1496,25 @@ impl MenuPage {
         let coop=if self==Self::CoopLobby{
             let mut l = super::coop_menu::Lobby::new(&mut node);
             l.set_loc(&mut node, crate::menus::load_loc(&root.join("text/English.xml")));
+            l.load_divisions(root);
             Some(l)
         }else{None};
         let profile=if self==Self::Profile{super::profile_browser::Browser::load(root,&mut node)}else{None};
         let jukebox=if self==Self::Jukebox{super::jukebox::Browser::load(root,&mut node,crate::menus::load_loc(&root.join("text/English.xml")))}else{None};
+        let inbox=(self==Self::Mailbox).then(||super::mailbox_ui::Inbox::new(root,&mut node));
         let mods=if self==Self::Mods{super::mod_browser::Browser::load(root,&mut node)}else{None};
         let scrolls=scroll_regions(&data,&node);
+        if !power_items.is_empty() && PRO_UPGRADES.get().is_none() {
+            let root=root.to_owned();
+            std::thread::spawn(move||{let ups=read_pro_upgrades(&root);PRO_UPGRADES.get_or_init(||ups);});
+        }
         let powers=(!power_items.is_empty()).then(||PowerBrowser {root:root.to_owned(),loc:crate::menus::load_loc(&root.join("text/English.xml")),
             costs:vec![0;power_items.len()],shown:vec![false;power_items.len()],quantities:vec![None;power_items.len()],
             items:power_items,selected:0,began:clock(),dir:dir.to_path_buf(),
             runtime_dir:root.join("ui/runtime"),portraits:HashMap::new(),bound:false,seen:Default::default(),pro:HashMap::new(),
             // CommonBackgroundScreen starts from the MenuBackgrounds colour (white for InstaPowersCollectionUI).
-            tint:(WHITE,WHITE,clock()),info_popup:None,info_runtime:power_info_runtime});
+            tint:(WHITE,WHITE,clock()),info_popup:None,info_runtime:power_info_runtime,pro_popup:None,pro_registered:false,
+            pro_runtime:std::fs::read_to_string(root.join("ui/runtime/PowersSelectUI.json")).ok().and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default()});
         let knowledge=if self==Self::KnowledgeTree {read_catalog(root,"knowledge_items").map(|items|KnowledgeBrowser {
             root:root.to_owned(),states:vec![0;items.len()],arrow_fade:vec![None;items.len()],items,selected:None,panel_animation:knowledge_animation,
             owned:Default::default(),disabled:Default::default(),points:0,account:None,pulse:serde_json::Value::Null,
@@ -1305,9 +1536,9 @@ impl MenuPage {
         let trophy=(self==Self::TrophyStore&&!trophy_items.is_empty()).then(|| {
             let text=std::fs::read_to_string(root.join("text/English.xml")).unwrap_or_default();
             let entry=|id:&str|text.split(&format!("<T id=\"{id}\">")).nth(1).and_then(|s|s.split('<').next()).unwrap_or(id).to_owned();
-            TrophyState {inventory:false,tab:5,live:None,account:None,cards:Vec::new(),day:entry("day"),days:entry("days"),loc:trophy_loc,root:root.to_owned()}
+            TrophyState {inventory:false,tab:5,sub:0,filters:trophy_filters(&data),live:None,account:None,cards:Vec::new(),day:entry("day"),days:entry("days"),loc:trophy_loc,root:root.to_owned()}
         });
-        let mut page=Page {first_presentation:true,node,buttons,profile,jukebox,mods,event,coop,scrolls,trophy_items,trophy_selected:Some(0),trophy_reselect:None,trophy,pointer_start:None,pointer_dragged:false,animation,powers,knowledge,join_code,home_requested:false};
+        let mut page=Page {first_presentation:true,node,buttons,profile,jukebox,mods,inbox,event,coop,scrolls,trophy_items,trophy_selected:Some(0),trophy_reselect:None,trophy_info:false,trophy,pointer_start:None,pointer_dragged:false,animation,powers,knowledge,join_code,home_requested:false};
         if self==Self::KnowledgeTree {
             if let Some(browser)=&page.knowledge {
                 for item in &browser.items {
@@ -1352,18 +1583,6 @@ fn knowledge_state(browser:&KnowledgeBrowser,i:usize)->u8 {
     let invested=knowledge_category_learnt(browser,&item["category"])>=item["required"].as_i64().unwrap_or(0);
     // Learnable when its prerequisites are; the point (and any price) is checked on buying.
     if prerequisites&&invested {1} else {2}
-}
-
-/// No mail yet (DEVIATIONS.md): the letter templates go and the inbox shows its empty state, as
-/// MailboxScreen does with no messages. No code redeeming or deleting.
-fn empty_mailbox(node:&mut Node) {
-    let base="Canvas/Mailbox/Container";
-    if let Some(content)=node.find_mut(&format!("{base}/ScrollGroup/Viewport/Content")){content.children.clear();}
-    node.set_active(&format!("{base}/ScrollGroup/Viewport/NoMailItem"),true);
-    for path in ["CodeRedeemButton","BinToggle","ShowDeleteBtn","HideDeleteBtn","BinToggleInfoPopup"] {
-        node.set_active(&format!("{base}/{path}"),false);
-    }
-    node.set_active("Canvas/Mailbox/JewelBar",false);
 }
 
 /// KnowledgeSkillBtn.SetSelected: the selected glow, and the pulse only while available and not selected.
@@ -1489,19 +1708,6 @@ mod catalog_tests {
         assert_eq!(action.children[0].txt.as_ref().unwrap().text,"REJOIN CO-OP");
     }
     #[test]
-    fn mailbox_opens_empty() {
-        // Needs extracted data; skipped without it.
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
-        if !root.join("ui/prefabs/MailboxUI.json").exists() {return;}
-        let data:serde_json::Value=serde_json::from_slice(&std::fs::read(root.join("ui/prefabs/MailboxUI.json")).unwrap()).unwrap();
-        let mut node=scene_node(Node::from_json(&data));
-        empty_mailbox(&mut node);
-        let base="Canvas/Mailbox/Container";
-        assert!(node.find(&format!("{base}/ScrollGroup/Viewport/Content")).unwrap().children.is_empty());
-        assert!(node.find(&format!("{base}/ScrollGroup/Viewport/NoMailItem")).unwrap().active);
-        assert!(!node.find(&format!("{base}/CodeRedeemButton")).unwrap().active);
-    }
-    #[test]
     fn trophy_category_zero_filters_and_switching_selects_a_visible_item() {
         let mut tree=json!({"name":"Content","children":[
             {"name":"Trophy0","children":[{"name":"Selected"}]},
@@ -1512,7 +1718,7 @@ mod catalog_tests {
         let mut page=Page {first_presentation:true,node:Node::from_json(&json!({"name":"Scene","children":[tree]})),
             buttons:Default::default(),
             scrolls:Vec::new(),trophy_items:vec![json!({"category":1}),json!({"category":0}),json!({"category":2})],
-            profile:None,jukebox:None,mods:None,event:None,coop:None,trophy_selected:Some(0),trophy_reselect:None,trophy:None,pointer_start:None,pointer_dragged:false,animation:None,powers:None,knowledge:None,join_code:None,home_requested:false};
+            profile:None,jukebox:None,mods:None,inbox:None,event:None,coop:None,trophy_selected:Some(0),trophy_reselect:None,trophy_info:false,trophy:None,pointer_start:None,pointer_dragged:false,animation:None,powers:None,knowledge:None,join_code:None,home_requested:false};
         page.filter_trophies(Some(0));
         assert_eq!(page.trophy_selected,Some(1));
         let cards=&page.node.find(TROPHY_GRID).unwrap().children;
@@ -1550,6 +1756,26 @@ mod catalog_tests {
         assert!(!page.node.find(&format!("{info}/ProUpgradesButton/NewRibbon")).unwrap().active);
         assert!(page.node.find(&format!("{info}/ProUpgradesButton/JewelIcon")).and_then(|n|n.img.as_ref()).is_some_and(|i|!i.enabled));
 
+        if root.join("game/game.json").exists() {
+            // The Pro power's Upgrades button: base tier first, then any of its nine upgrades; Back closes it.
+            PRO_UPGRADES.get_or_init(||read_pro_upgrades(&root));
+            page.open_pro_popup();
+            assert!(page.node.find(PRO_POPUP).unwrap().active);
+            assert!(!page.node.find(&format!("{PRO_POPUP}/Panel/Info/InGameCost")).unwrap().active);
+            let id=page.powers.as_ref().unwrap().id(pro_index).to_owned();
+            let ups:Vec<_>=PRO_UPGRADES.get().unwrap().iter().filter(|u|u.power==id).collect();
+            assert_eq!(ups.len(),9);
+            for u in ups {
+                assert!(u.icon.is_some(),"{}",u.name);
+                page.select_pro_upgrade(Some((u.path,u.tier)));
+                let glows=pro_choices().filter(|&c|page.node.find(&format!("{}/SelectedGlow",pro_toggle(c))).unwrap().active).count();
+                assert_eq!(glows,1);
+                assert!(page.node.find(&format!("{PRO_POPUP}/Panel/Info/InGameCost")).unwrap().active);
+            }
+            assert!(page.dismiss_search());
+            assert!(!page.node.find(PRO_POPUP).unwrap().active);
+        }
+
         page.select_power(base_index);
         assert!(!page.node.find(&format!("{info}/ProUnlockRegular")).unwrap().active);
     }
@@ -1576,5 +1802,30 @@ mod catalog_tests {
         page.node.find_mut(&format!("{TROPHY_GRID}/Trophy{other_active}")).unwrap().screen=Rect::new(20.0,150.0,80.0,80.0);
         page.click_trophies(vec2(50.0,180.0));
         assert_eq!(page.trophy_selected,Some(other_active));
+    }
+    #[test]
+    fn trophy_store_sub_filters_and_random_selection_show_on_their_tabs() {
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir=root.join("ui/prefabs");
+        if !dir.join("TrophyStoreSubFilter.json").exists() || !root.join("ui/runtime/trophy_items.json").exists() {return;}
+        let mut page=MenuPage::TrophyStore.load(&dir,&root).unwrap();
+        if page.trophy.as_ref().unwrap().filters.is_empty() {return;}
+        let on=|page:&Page,p:&str|page.node.find(p).is_some_and(|n|n.active);
+        let row=|page:&Page|page.node.find(TROPHY_FILTERS).unwrap().children.iter().filter(|c|c.active).count();
+        assert!(!on(&page,TROPHY_FILTERS)&&!on(&page,TROPHY_RANDOM));
+        for (tab,count) in [(1,3),(0,5),(2,5),(3,5),(4,6)] {
+            page.show_trophy_tab(false,tab);
+            assert!(on(&page,TROPHY_FILTERS)&&!on(&page,TROPHY_RANDOM));
+            assert_eq!(row(&page),count,"tab {tab}");
+            let shown=|page:&Page|(0..page.trophy_items.len()).filter(|i|on(page,&format!("{TROPHY_GRID}/Trophy{i}"))).collect::<Vec<_>>();
+            let all=shown(&page);
+            let subs=page.trophy.as_ref().unwrap().filters.iter().find(|(t,_)|*t==tab).unwrap().1.clone();
+            // The sub-filters split the tab's items between them.
+            let mut parts=Vec::new();
+            for sub in subs.into_iter().filter(|s|*s!=0) {page.show_trophy_items(false,tab,sub);let s=shown(&page);assert!(!s.is_empty(),"{sub}");parts.extend(s);}
+            parts.sort();assert_eq!(parts,all,"tab {tab}");
+        }
+        page.show_trophy_tab(false,7);
+        assert!(!on(&page,TROPHY_FILTERS)&&on(&page,TROPHY_RANDOM));
     }
 }

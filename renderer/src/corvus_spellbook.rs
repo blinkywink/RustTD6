@@ -231,6 +231,13 @@ impl Hud {
             if in_view && n.clicked(&card) {
                 book.selected = Some(sp.id);
             }
+            // CorvusSpellbookSpellUi.ActivateFromHotkey (@0x180ecb080): selected, and cast (or ended, while it is on) when it can be.
+            if self.inventory_key == Some(i) {
+                book.selected = Some(sp.id);
+                if sp.castable {
+                    out.push(Action::CorvusSpell(sp.id));
+                }
+            }
         }
         // IsCorvusManaDraining: while a spell with an upkeep is on.
         n.set_active(&format!("{TOP}/ManaDraining"), spells.iter().any(|sp| sp.continuous && sp.state == SpellState::Active));

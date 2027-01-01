@@ -98,6 +98,7 @@ pub struct WorldSize {
     #[serde(default = "one")]
     pub boss_screens: u8,
 }
+fn none(v: &u8) -> bool { *v == 0 }
 fn one() -> u8 { 1 }
 
 /// The name of the ways the strays go: no spawner sends a bloon there in turn (`squads::Book::stray`).

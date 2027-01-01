@@ -80,6 +80,16 @@ def comp_id(field):
     return (field or {}).get("comp")
 
 
+def unity_refs(f, by, depth=0):
+    """A MapEvent's (or MapActions') unityActions, those its TriggerMapActionsActions run too (PerformAction, VERIFIED-DECOMP
+    58.2 @0x1812d1230: the wrapped MapActions' actions, then its unityActions)."""
+    out = []
+    for a in (by[i] for i in ids(f.get("actions")) if i in by):
+        if short(a) == "TriggerMapActionsAction" and depth < 8 and comp_id(a["fields"].get("mapActions")) in by:
+            out += unity_refs(by[comp_id(a["fields"]["mapActions"])]["fields"], by, depth + 1)
+    return out + ids(f.get("unityActions"))
+
+
 def under(go, root, nodes):
     while go in nodes:
         if go == root:
@@ -115,25 +125,10 @@ def off_for_good(go, toggled, nodes):
 
 
 def world_pos(nodes, go):
-    """A scene object's world position: its local position through its parents' scale and rotation
-    (quaternion x, y, z, w)."""
-    def rot(q, v):
-        x, y, z, w = q
-        tx, ty, tz = 2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])
-        return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]
-    get = lambda g: nodes.get(g, nodes.get(str(g)))
-    n = get(go)
-    if n is None:
-        return [0.0, 0.0, 0.0]
-    p = list(n["pos"])
-    k = n.get("parent")
-    while k is not None and get(k) is not None:
-        par = get(k)
-        p = [p[i] * par["scale"][i] for i in range(3)]
-        p = rot(par["rot"], p)
-        p = [p[i] + par["pos"][i] for i in range(3)]
-        k = par.get("parent")
-    return p
+    """A scene object's world position. (The nodes carry it. Until 2026-12-29 the parents were added once more: 17 tap effects on
+    Another Brick, Scrapyard, Sulfur Springs and Luminous Cove were off; what the simulation takes from here stood at a parent without a move.)"""
+    n = nodes.get(go, nodes.get(str(go)))
+    return list(n["pos"]) if n else [0.0, 0.0, 0.0]
 
 
 def euler_quat(e):
@@ -169,7 +164,7 @@ def sold_scripts(c, display, components, by, nodes):
         if not any(t in by and short(by[t]) == "RemoveableSoldTrigger" and comp_id(by[t]["fields"].get("removeable")) == c["id"]
                    for t in ids(e["fields"].get("triggers"))):
             continue
-        out += [by[a] for a in ids(e["fields"].get("unityActions")) if a in by and short(by[a]).endswith("OnRemoveableSold") and by[a] not in out]
+        out += [by[a] for a in unity_refs(e["fields"], by) if a in by and short(by[a]).endswith("OnRemoveableSold") and by[a] not in out]
     return out
 
 
@@ -261,20 +256,23 @@ def created(scripts, parts, nodes):
     return {"show": show, "show_delay": max(s["fields"].get("delay") or 0.0 for s in makers)} if show else {}
 
 
-def round_removeable(c, f, display, components, nodes, key):
+def round_removeable(c, f, display, components, nodes, key, parts=()):
     """RoundRemoveable (Three Mines Around's ore): the rounds it takes, what it pays then and the text that
     shows it at its removeableObject (RoundRemoveableModel.objectPosition, get_Def 58.2 @0x18182be40);
     "start_anims" / "start_sounds": what its activateWhileRemoving object's scripts show and play once bought
-    (ShowObjectOnRoundRemoveableStarted; objects inactive in the scene, export_model.py's "inactive" parts)."""
+    (ShowObjectOnRoundRemoveableStarted; objects inactive in the scene, export_model.py's "inactive" parts). "start_show": the map model's
+    parts of one the scene has on (the three miners of the largest vein): SetToOriginalState 58.2 @0x18182e3b0 turns it off as a match starts."""
     busy = (f.get("activateWhileRemoving") or {}).get("go")
     scripts = [s for s in components if busy is not None and under(s["go"], busy, nodes)]
     shown = [(s["fields"].get("obj") or {}).get("go") for s in scripts if short(s) == "ShowObjectOnRoundRemoveableStarted"]
+    placed = [g for g in shown if g in nodes and nodes[g].get("active", True)]
     shown = [g for g in shown if g in nodes and not nodes[g].get("active", True)]
+    start_show = [i for i, p in enumerate(parts) if p and any(under(p, g, nodes) for g in placed)]
     sounds = sold_display(c, scripts, components, nodes, key).get("sold_sounds") or []
     return {"rounds": f["durationRounds"], "reward": f["cashReward"], "reward_secs": f.get("cashTextLifespan", 0.0),
             "reward_pos": world_pose(display if display is not None else c["go"], nodes)[0],
             "start_anims": [{"path": scene_path(g, nodes), "pos": world_pose(g, nodes)[0], "rot": world_pose(g, nodes)[1]} for g in shown],
-            **({"start_sounds": sounds} if sounds else {})}
+            **({"start_show": start_show} if start_show else {}), **({"start_sounds": sounds} if sounds else {})}
 
 
 def map_logic(by, components, nodes, parts, key=""):
@@ -291,16 +289,8 @@ def map_logic(by, components, nodes, parts, key=""):
         hiders = [h for h in scripts if short(h) == "HideObjectOnRemoveableSold"]
         hide = [(h["fields"].get("obj") or {}).get("go") for h in hiders]
         roots = [g for g in hide if g] or ([display] if display else [])
-        # No display of its own: what its sold event animates away. STAND-IN until prop clips play:
-        # it just goes.
-        if not roots:
-            sold = [e for e in components if short(e) == "MapEvent" and any(
-                comp_id(by[t]["fields"].get("removeable")) == c["id"] for t in ids(e["fields"].get("triggers")) if t in by)]
-            for e in sold:
-                for a in ids(e["fields"].get("unityActions")):
-                    target = by[a]["fields"].get("anim") or by[a]["fields"].get("animator") if a in by else None
-                    if target and target.get("go"):
-                        roots.append(target["go"])
+        # (Without a display of its own nothing goes by itself: its sold event's animations take it away, Chutes' statue on its hook, or
+        # change it, Mushroom Grotto's lights grow.)
         removeables.append({"id": c["id"], "name": f.get("menuName") or nodes[c["go"]]["name"], "cost": f.get("removealCost", 0),
                             "active": bool(f.get("isActive")), "destroy_area": bool(f.get("destroyArea")),
                             "areas": [a["id"] for a in areas if under(a["go"], c["go"], nodes)],
@@ -316,8 +306,16 @@ def map_logic(by, components, nodes, parts, key=""):
                             # "inactive") shown `delay` s after the sale (High Finance's BuildingDone).
                             **created(scripts, parts, nodes),
                             **sold_display(c, scripts, components, nodes, key)})
+        # RemoveableModel.position (its GameObject's place): where the panel opens (RemovableToSimulation.GetDisplayPosition
+        # @0x1807f96c0). [x, z, height], the clone frame. Recordings popup_1_sale_*: "# mapitem removeable".
+        w = RAW_WORLD.get(c["go"], (nodes[c["go"]]["pos"],))[0]
+        removeables[-1]["at"] = [w[0], w[2], w[1]]
+        if f.get("useRemovealCostIncreaseModifier") and f.get("removealCostIncreaseModifier"):
+            removeables[-1]["cost_increase"] = f["removealCostIncreaseModifier"]
+        if f.get("denySellIfStackedTowers"):
+            removeables[-1]["deny_stacked"] = True
         if short(c) == "RoundRemoveable":
-            removeables[-1].update(round_removeable(c, f, display, components, nodes, key))
+            removeables[-1].update(round_removeable(c, f, display, components, nodes, key, parts))
         elif short(c) == "CustomMushroomGrottoRemoveable":
             removeables[-1]["after_others"] = True
 
@@ -372,6 +370,12 @@ def map_logic(by, components, nodes, parts, key=""):
             # collisionRadius, for projectiles whose ChipMapBasedObjectModel.chipTag is the tag.
             return {"kind": "ProjHit", "at": spot(f["collisionMarker"]), "radius": f.get("collisionRadius", 0.0),
                     "min": f.get("hitRangeMin", 0), "max": f.get("hitRangeMax", 0), "tag": f.get("projectileChipTag") or ""}
+        if k == "BloonsPoppedTrigger" and (f.get("position") or {}).get("go") is not None:
+            # Init / OnBloonPopped (VERIFIED-DECOMP 58.2 @0x1812b9f10 / @0x1812ba040): the pops within radius of the marker.
+            return {"kind": "Popped", "at": spot(f["position"]), "radius": f.get("radius", 0.0),
+                    "need": f.get("requiredBloons", 0), "cd": f.get("cooldown", 0.0)}
+        if k == "AdoraSunGodDarkMapTrigger":
+            return {"kind": "AdoraDark"}
         if k == "EncryptedTrigger":
             # areas / graves in the model's order: primary, military, magic, support.
             c_ = lambda n: comp_id(f.get(n)) or 0
@@ -413,7 +417,9 @@ def map_logic(by, components, nodes, parts, key=""):
                 area = by[comp_id(f["area"])]
                 pg = (area["fields"].get("pivotPoint") or {}).get("go")
                 wp = world_pos(nodes, pg if pg is not None else area["go"])
+                # (Process @0x180f8d720: startSound loops while it turns, stopSound as it ends.)
                 out.append({"kind": "RotateArea", "id": a["id"], "area": area["id"], "rotation": f["rotation"],
+                            "loop_sound": clip_list([f.get("startSound")]), "stop_sound": clip_list([f.get("stopSound")]),
                             "duration": f["duration"], "pivot": [wp[0], wp[2] + wp[1] / math.tan(math.radians(60.0))]})
             elif k == "CycleAreasAction":
                 # roundsPerRotate 0 in the scene; the model divides by it, so taken as 1.
@@ -504,7 +510,7 @@ def map_logic(by, components, nodes, parts, key=""):
                       for g in c["fields"].get("gameObjects") or [] if g and g.get("go") in nodes})
     starts = {g: bool(nodes[g].get("active", True)) for g in toggled}
     for e in (c for c in components if short(c) == "MapEvent"):
-        for a in (by[u]["fields"] for u in ids(e["fields"].get("unityActions")) if u in by and short(by[u]) == "EnableGameObjectAction"):
+        for a in (by[u]["fields"] for u in unity_refs(e["fields"], by) if u in by and short(by[u]) == "EnableGameObjectAction"):
             if a.get("bypassMapEventActive") or not e["fields"].get("inactiveByDefault"):
                 for g in (g["go"] for g in a.get("gameObjects") or [] if g and g.get("go") in starts):
                     starts[g] = bool(a["turnOff"]) if a.get("turnOn") or a.get("turnOff") else starts[g]
@@ -523,6 +529,11 @@ def map_logic(by, components, nodes, parts, key=""):
                 gos = [g["go"] for g in f.get("gameObjects") or [] if g and g.get("go") in nodes]
                 if gos:
                     out.append({"kind": "Show", "ids": gos, "on": bool(f.get("turnOn")), "delay": f.get("delay") or 0.0})
+            elif k == "AdjustShaderAction":
+                gos = [g["go"] for g in f.get("targets") or [] if g and g.get("go") in nodes]
+                if gos and f.get("propertyName"):
+                    out.append({"kind": "Shade", "prop": f["propertyName"], "paths": [scene_path(g, nodes) for g in gos],
+                                "under": bool(f.get("includeChildren")), "time": f.get("transitionTime") or 0.0})
             elif k == "PlayEffectAction":
                 gos = [g["go"] for g in f.get("particles") or [] if g and g.get("go") is not None]
                 if gos:
@@ -542,13 +553,13 @@ def map_logic(by, components, nodes, parts, key=""):
         acts = actions(ids(f.get("actions")))
         # PlayMusicUnityAction.PerformAction (VERIFIED-DECOMP @0x1814c2da0):
         # InGameMusicFactory.SwitchNewMusicTrack(newMusicTrack.id) (Skull Peak's eruption).
-        for u in ids(f.get("unityActions")):
+        for u in unity_refs(f, by):
             if u in by and short(by[u]) == "PlayMusicUnityAction" and (by[u]["fields"].get("newMusicTrack") or {}).get("music"):
                 acts.append({"kind": "Music", "id": by[u]["fields"]["newMusicTrack"]["music"]})
         # EnableGameObjectAction.PerformAction / ShowGameObjects (VERIFIED-DECOMP 58.2 @0x181824100,
         # @0x1818242c0): with delay 0, its gameObjects SetActive(turnOn) at once; a tappable prop
         # under one can then be tapped (SimRecorder taps only isActiveAndEnabled handlers).
-        for u in ids(f.get("unityActions")):
+        for u in unity_refs(f, by):
             for name in gated_on.get(u, []):
                 acts.append({"kind": "ClickActive", "name": name, "active": True})
         # PlayAnimationAction (VERIFIED-DECOMP 58.2): PerformAction (@0x181829480, from
@@ -556,7 +567,7 @@ def map_logic(by, components, nodes, parts, key=""):
         # GotoPostAction (@0x1818293f0, from MapEvent.PostTrigger -> GotoPostActions: CheckIfTriggered
         # at UnityToSimulation.MatchReady) is SetTrigger(postTriggerLabel); empty labels do nothing.
         # Only the renderer reads it (map_motion.rs Driver); the simulation does nothing with it.
-        for u in ids(f.get("unityActions")):
+        for u in unity_refs(f, by):
             a = by.get(u)
             if a is None or short(a) != "PlayAnimationAction":
                 continue
@@ -565,13 +576,14 @@ def map_logic(by, components, nodes, parts, key=""):
             if go is None or go not in nodes or not (af.get("triggerLabel") or af.get("postTriggerLabel")):
                 continue
             acts.append({"kind": "Anim", "id": a["id"], "path": scene_path(go, nodes),
-                         "trigger": af.get("triggerLabel") or "", "post": af.get("postTriggerLabel") or ""})
+                         "trigger": af.get("triggerLabel") or "", "post": (af.get("postTriggerLabel") if u in ids(f.get("unityActions")) else af.get("triggerLabel")) or ""})
+            # (A wrapped one has no GotoPostAction: TriggerMapActionsAction's is MapAction's @0x1812c4740, PerformAction.)
         # CycleAnimationsAction (VERIFIED-DECOMP 58.2 PerformAction @0x181823450 / GotoPostAction
         # @0x181823330): index (currentRound [- startRound] - 1) / Max(1, roundsPerRotate); a new
         # index SetTriggers triggerLabels[i % n] (post: postTriggerLabels) on animations[i % m];
         # currentRound from MapLoader.UpdateRound (map_logic.rs Action::CycleAnim). A null Animator
         # stays null (the game throws there: nothing plays).
-        for u in ids(f.get("unityActions")):
+        for u in unity_refs(f, by):
             a = by.get(u)
             if a is None or short(a) != "CycleAnimationsAction":
                 continue
@@ -581,7 +593,7 @@ def map_logic(by, components, nodes, parts, key=""):
             acts.append({"kind": "CycleAnim", "id": a["id"], "paths": paths, "triggers": af.get("triggerLabels") or [],
                          "posts": af.get("postTriggerLabels") or [], "from_start": bool(af.get("fromStartingRound")),
                          "per": int(af.get("roundsPerRotate") or 0)})
-        acts += display_actions(ids(f.get("unityActions")))
+        acts += display_actions(unity_refs(f, by))
         if triggers and acts:
             events.append({"id": c["id"], "once": bool(f["oneTimeEvent"]), "all": bool(f["allTriggersRequired"]),
                            "active": not f["inactiveByDefault"], "triggers": triggers, "actions": acts})
@@ -631,7 +643,9 @@ def map_logic(by, components, nodes, parts, key=""):
     def regen(c):
         f = c["fields"]
         r = {"id": c["id"], "name": nodes[c["go"]]["name"], "active": bool(f.get("isActive")),
-             "inactive_on_removed": bool(f.get("setInactiveOnRemoved"))}
+             "inactive_on_removed": bool(f.get("setInactiveOnRemoved")),
+             # The panel's text (RegenRemovableToSimulation.GetButtonText @0x1807f8f40), else "Removable Cost".
+             **({"text_key": f["popupTextLocKey"]} if f.get("popupTextLocKey") else {})}
         under_it = [a["id"] for a in areas if under(a["go"], c["go"], nodes)]
         if under_it:
             r["area"] = under_it[-1]
@@ -669,6 +683,10 @@ def map_logic(by, components, nodes, parts, key=""):
         if box:
             pos, rot, scale = RAW_WORLD.get(h["go"], (nodes[h["go"]]["pos"], nodes[h["go"]]["rot"], nodes[h["go"]]["scale"]))
             off = qrot(rot, [box["center"][i] * scale[i] for i in range(3)])
+            # (An animation may switch it: Flooded Valley's buttons under their hatches, the sword, the rocket. map_motion.rs `tappable`.)
+            hd["path"] = scene_path(h["go"], nodes)
+            if nodes[h["go"]].get("box_off"):
+                hd["shut"] = True
             hd["box"] = {"center": [pos[i] + off[i] for i in range(3)], "rot": list(rot),
                          "half": [abs(box["size"][i] * scale[i]) / 2 for i in range(3)]}
         hd["under"] = [g for g in toggled if under(h["go"], g, nodes)]
@@ -679,7 +697,8 @@ def map_logic(by, components, nodes, parts, key=""):
             hd.update(played_sounds(f, [f.get(f"soundClip{i}") for i in (1, 2, 3)], by))
         elif short(h) == "RotateObjectOnClick":
             # OnActivate (@0x1805272d0) / Process (@0x180527360): turned `angle` more each time, from where it is.
-            hd["turn"] = {"path": scene_path(h["go"], nodes), "axis": [f["axis"][a] for a in "xyz"], "angle": f.get("angle", 0.0),
+            pos, rot, _ = RAW_WORLD.get(h["go"], (nodes[h["go"]]["pos"], nodes[h["go"]]["rot"], None))
+            hd["turn"] = {"path": scene_path(h["go"], nodes), "pivot": list(pos), "rot": list(rot), "axis": [f["axis"][a] for a in "xyz"], "angle": f.get("angle", 0.0),
                           "speed": f.get("speed", 1.0), "curve": [[k["time"], k["value"], k["inSlope"], k["outSlope"]]
                                                                for k in (f.get("curve") or {}).get("m_Curve") or []]}
         return hd
@@ -716,6 +735,15 @@ def map_logic(by, components, nodes, parts, key=""):
     # MapGizmos (bought from their area's popup; UnityToSimulation.OnInteractWithGizmo): name (the
     # MapGizmoModel's, its GameObject's), the Area under it (the one named after it first) and its
     # behaviours' models (renderer/src/map_gizmos.rs).
+    def gizmo_looks(refs):
+        out = []
+        for a in (by[u] for u in refs if u in by):
+            f = a["fields"]
+            go = (f.get("anim") or {}).get("go")
+            if short(a) == "PlayAnimationAction" and go in nodes and (f.get("triggerLabel") or f.get("postTriggerLabel")):
+                out.append({"kind": "Anim", "id": a["id"], "path": scene_path(go, nodes), "trigger": f.get("triggerLabel") or "",
+                            "post": f.get("postTriggerLabel") or ""})
+        return out + display_actions(refs)
     gizmos = []
     for c in components:
         if short(c) != "MapGizmo":
@@ -760,7 +788,19 @@ def map_logic(by, components, nodes, parts, key=""):
                 # TrickyTracksTrainSender.get_Def (VERIFIED-DECOMP @0x18182fcf0): senderIndex and
                 # the track (Unity world points; see export()).
                 behaviors.append({"kind": "TrainSender", "index": f.get("senderIndex", 0), "track": b["track"]})
-        gizmos.append({"id": c["id"], "name": name, "area": area["id"] if area else 0, "behaviors": behaviors})
+        # What it shows and sounds: MapGizmo.OnActivate / OnDeactivate / OnRefreshCooldowns run these. The statue's own event
+        # (DarkDungeonsStatueActiveTrigger: both fires burn, DarkDungeonsStatue.OnFireActivated @0x1812a4170) is its "lit".
+        looks = {"on": gizmo_looks(ids(c["fields"].get("activateActions"))), "off": gizmo_looks(ids(c["fields"].get("deactivateActions"))),
+                 "ready": gizmo_looks(ids(c["fields"].get("refreshCooldownsActions")))}
+        if any(b["kind"] == "Statue" for b in behaviors):
+            looks["lit"] = [a for e in components if short(e) == "MapEvent"
+                            and any(short(by[t]) == "DarkDungeonsStatueActiveTrigger" for t in ids(e["fields"].get("triggers")) if t in by)
+                            for a in gizmo_looks(unity_refs(e["fields"], by))]
+        # Where its panel opens (get_Def -> GetCenterPoint, VERIFIED-DECOMP 58.2 @0x1818281d0): the mean of the area's first
+        # polygon as stored, without the area object's own place.
+        pts = ((area or {"fields": {}})["fields"].get("polygons") or [{}])[0].get("points") or []
+        at = {"at": [round(sum(p[k] for p in pts) / len(pts), 3) for k in "xz"]} if pts else {}
+        gizmos.append({"id": c["id"], "name": name, "area": area["id"] if area else 0, **at, "behaviors": behaviors, **{k: v for k, v in looks.items() if v}})
     if gizmos:
         out["gizmos"] = gizmos
     if regens:
@@ -775,7 +815,10 @@ def map_logic(by, components, nodes, parts, key=""):
         out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths")),
                                **{k + "_sounds": clip_names(ship["fields"].get(f)) for k, f in
                                   (("dock", "shipDockSounds"), ("planks", "planksDeployedSounds"),
-                                   ("depart", "shipDepartSounds"), ("break", "planksBreakSounds"))}}
+                                   ("depart", "shipDepartSounds"), ("break", "planksBreakSounds"))},
+                               # The Animators it drives (ShipAnimHandler), as scene paths.
+                               "anims": [scene_path((ship["fields"].get(f) or {}).get("go"), nodes) for f in
+                                         ("leftShipAnimator", "rightShipAnimator", "leftPlanksAnimator", "rightPlanksAnimator")]}
     # ApplyTowerFreeze (Glacial Trail): towers frozen stunDurationRounds every stunFrequencyRounds
     # (map_logic.rs tower_freeze; ignoreList the base ids it leaves alone).
     freeze = next((c for c in components if short(c) == "ApplyTowerFreeze" and c.get("enabled", True)), None)
@@ -785,7 +828,8 @@ def map_logic(by, components, nodes, parts, key=""):
                                "ignore": [x for x in (f.get("ignoreList") or "").split(",") if x],
                                # (FreezeTower @0x181259ec0: AudioManagerSim.PlaySound(freezeSound).)
                                "sound": clip_names([f.get("freezeSound")])}
-    return out if removeables or events or zones or ship or platforms or clicks or gizmos or freeze else None
+    # (Hedge has nothing but a statue to tap: it was left out until 2026-12-29.)
+    return out if any(out.values()) else None
 
 
 # TowerSet flags (TowerSetHelpers): the names filterInTowerSets lists.
@@ -1007,8 +1051,10 @@ def export(key, scripts):
             n["unity"] = kinds
         for c in go["m_Component"]:
             o = objs.get(c["component"]["m_PathID"])
-            if o is not None and o.type.name == "BoxCollider" and tt(o.path_id).get("m_Enabled", 1):
+            if o is not None and o.type.name == "BoxCollider":
                 b = tt(o.path_id)
+                if not b.get("m_Enabled", 1):
+                    n["box_off"] = True
                 n["box"] = {k: [b[m][a] for a in "xyz"] for k, m in (("center", "m_Center"), ("size", "m_Size"))}
         # Its MonoBehaviours in m_Component order (GetComponents' order: a map projectile's
         # behaviours run in it; "components" below is sorted by type).
@@ -1183,7 +1229,7 @@ def export(key, scripts):
 
     # Which scene object each model part of models/map_<key> is, by the scene path export_model.py writes
     # beside it. Objects that share a path are taken in the scene's order, a renderer's submeshes in a row,
-    # those it drops (switched off, or inactive while no part of the path is marked "inactive") left out.
+    # those it drops (switched off, or inactive while no part of the path is marked "inactive" or, a holiday's, has its "events") left out.
     # A NestedPrefab's renderers are in .sharedAssets: parts of no scene object (null). (P-MAPPARTS: until
     # 2026-12-28 the parts were matched by their order in the file, which export_model.py no longer keeps:
     # every list came out empty, and what a sold obstacle hides stayed.)
@@ -1196,13 +1242,13 @@ def export(key, scripts):
             by_path.setdefault(q.get("path"), []).append(i)
         owners = {}
         for pid, o in objs.items():
-            if o.type.name not in ("MeshRenderer", "SkinnedMeshRenderer"):
+            if o.type.name not in ("MeshRenderer", "SkinnedMeshRenderer", "SpriteRenderer"):
                 continue
             ref = tt(pid)["m_GameObject"]["m_PathID"]
             path = scene_path(ref)
             if path not in by_path or not tt(pid).get("m_Enabled", 1):
                 continue
-            if active_chain(ref) or any(metas[i].get("inactive") for i in by_path[path]):
+            if active_chain(ref) or any(metas[i].get("inactive") or metas[i].get("events") for i in by_path[path]):
                 owners.setdefault(path, []).append((ref, max(1, len(tt(pid)["m_Materials"]))))
         parts = [None] * len(metas)
         for path, found in owners.items():
@@ -1252,6 +1298,14 @@ def export(key, scripts):
         children = tt(transform_of[go])["m_Children"] if go in transform_of else []
         stack += [tt(ch["m_PathID"])["m_GameObject"]["m_PathID"] for ch in reversed(children) if ch["m_PathID"] in objs]
     write_spawner(d, components, nodes, scene_order, parts, first_spawner)
+    # What stands on the map and blinks (EyesBlink's eyeMeshRenderer: Midnight Mansion's portraits): each one's model parts, beside the model.
+    lids = [[i for i, p in enumerate(parts) if p == ((c["fields"].get("eyeMeshRenderer") or {}).get("go") or -1)] for c in components
+            if c["type"].endswith(".EyesBlink")]
+    blinks = os.path.join(os.path.dirname(meta), "blinks.json")
+    if any(lids):
+        json.dump([x for x in lids if x], open(blinks, "w"))
+    elif os.path.exists(blinks):
+        os.remove(blinks)
     print(key, len(components), "scripts", len(nodes), "nodes", unknown, "unknown", flush=True)
 
 

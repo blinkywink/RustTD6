@@ -579,7 +579,7 @@ classes, 65 effects in all, now in `effect.json` (`anims` kinds `move`, `spin`, 
   LegendOfTheNightFX, MatrixBenjaminPlacement, ParadropPlacementEffect, TheAntiBloonSacrificeFX,
   TrueSunGod555TransformationFx.
 
-Still not played: `ScrollTexture` (RiptideAura, RogueWaveFullScreenEffect), `MPB_LerpFloatOnEnable`
+Still not played: `ScrollTexture` on effects (RiptideAura, RogueWaveFullScreenEffect; the maps' own play), `MPB_LerpFloatOnEnable`
 (MatrixBenjaminPlacement), `FaceCamera` (MMMCarpetOfSpikes1-4), and which Diamondback parts
 `GameObjectEnabler` turns on. particles.rs draws no skinned mesh: the one-clip animators of
 AdoraLevel20SunGod(-Vengeful) and MatrixBenjaminPlacement move no part it draws, so they show nothing yet.
@@ -740,8 +740,9 @@ renderer's place: the quickest check of heights, layers and which effect plays.
 - **Mermonkey 5-x-x pools (CreateNearbyWater, 58.2):** every other water tower standing on land within 32 shows WaterPlatform's whirlpool, twice (0 and
   1 high: DisplayModel + ShowDisplayForTerrainModel). Missing before. Simulation note, not done: ZoneEnter also calls PlacementAreaTypeRangeBuff.ApplyBuff
   (@0x1810dc570) and the mutator adds areaType 6, so a Mermonkey on land in the pool gets its water range (RANGE x rangeMultiplier).
-- **Display root scale, open:** export_animated still keeps the prefab root's own scale for SmudgeCatt (Ezili skin, 0.9), HeMan_MagicBarrier and
-  LifeguardBrickellBuoylvl1; the game overwrites it (UnityDisplayNode.set_Scale).
+- **Display root scale (2026-12-30):** both model exporters now drop the root scale of every prefab under Assets/Monkeys (UnityDisplayNode.set_Scale).
+  Changed: Spike-o-pult shots (0.8), GreenGlueSplatter (1.2), Bomb paragon clusters 2 and 3 (0.8, 0.6), SmudgeCatt (0.9), LifeguardBrickellBuoylvl1
+  (0.7, proven on real skin_AdmiralBrickell_LifeguardBrickell_l20). PetChameleonDisplay (1.106; made again by the frontend step, meta.json root_unscaled).
 
 ### 2026-12-24 evening: layers, pops, outlines, facings
 - **Effects have sorting layers.** Unity's: 0 Default, 1 Ground, 2 Projectiles, 3 Bloons, 4 BossBloons, 5 ProjectilesOverBloons, 6 its second,
@@ -1177,7 +1178,7 @@ Each of v28's changes off, nine scenes on v29 (7.13): animation player 11.92, dr
 - **Eclipse of Fimbulwinter's night**: AbilityTriggerEclipse (Process @0x1811242a0) drives the render feature "Night" (URP renderer, event 550: over the
   world, under the UI; material NightTime, float `_NightIntensity`): `mix(c, mix(luminance, c, 0.3) * tint, intensity)`, up in 300 frames to 0.8, held 1200, off
   in 60 (`Game::night`, `render3d::draw_night`, `night` in game.json). The intensity is times the picture's own alpha: what blends its alpha
-  like its colour (`fx::own_alpha`: ParticleAlphaNoZTest, Mobile Alpha Blended, ...) lowers it, so the paragon's corner clouds stay pale over the night. The result is solid. Only Legends uses it besides.
+  like its colour (`fx::own_alpha`: ParticleAlphaNoZTest, Mobile Alpha Blended, ...) lowers it, so the paragon's corner clouds stay pale over the night. The result is solid. Legends uses it besides, and Mushroom Grotto (its own NightModeSettings; its light discs raise the picture's alpha, which the night goes by).
 - **URP Particles/Unlit's colour mode** is the material's keyword, not its `_ColorMode` number (WedgeSoftBig says 1 and multiplies): additive, overlay
   (Dark Magic hero effects, AuraBloonVFX) and colour (all SnowflakeQuad snow: hue and saturation of the particle at the texture's value), Particles.hlsl MixParticleColor.
 - **A billboard with sizes per axis (startSize3D) takes its place's scale per axis**, others only X: the bosses' death clouds are squashed by their clip.
@@ -1342,7 +1343,7 @@ Before the fixes below (v77 / v69 / v79): outside the interface the median pictu
 - The replay's real clock (`RRBTD6_REAL_CLOCK`): seven tenths of a picture's stall pass at the step after it. Only the check, not the game.
 
 Tier 5 bosses and deaths, 16 pictures by eye at equal steps: models, backdrops, bars and minions agree; vqd_Blastapopoulos 1695 to 1800 differ by the
-towers' shots (simulation). Missing real captures: everything of Diamondback; Dreadbloon's death.
+towers' shots (simulation). Missing real capture: Dreadbloon's death (Diamondback's are in pending/_vis_dia on the Mac, 10 scenes, compared in ac1eeceb3).
 
 **Drawn against simulated place, the real game** (VN against B lines at the same step, 71 `va` scenes, 9,624 bloon places): the same, 0.0000 steps
 apart. Nothing lags; between two steps a display runs ahead by speed x the time left over (rule above, glide.rs has it). The front page's real
@@ -1369,3 +1370,185 @@ position anew every frame, straight toward the camera, so it never shows. Such a
 settings and all cards 1 to 5 levels off at most, but for a few pixels (round 11, cash 28, the Ice Monkey's price 64 beside the locked Desperado). The lives text was 0.07 px off: TMP finds the size of a text that sizes itself by halving,
 rounded to a twentieth (uitree.rs auto_size); ours stopped within 0.5. The game's Half interface pictures are Lanczos (3 lobes), not the mean
 (render3d.rs half_lanczos); textures with sides of powers of two fit either.
+
+## Ability and Paragon scenes of Magic (without Super Monkey), Military and Support (2026-12-30, va_* / vi_*)
+
+Compared at the same step with pixdiff, plus two checks on the dumps: systems with live particles only on one side, and systems turned another way.
+- **Sorting layers:** Default is below Ground, so a sprite or model on Ground lies OVER an effect on Default. The Druid Paragon's vines and the Spirit
+  of the Forest's go to the very bottom of their layer (`set_lowest`), under every effect.
+- **A sub-tower put aside keeps its clock** (the Dark Phoenix during Arcane Metamorphosis): its clips and particles go on. Its smoke stops for good once
+  Unity has seen it leave the screen (looping world-space system, automatic culling), as our `off_screen` does.
+- **PointLineEffect** (Process 58.2 @0x1810dccc0) lasts effectDuration, 0.05 s for every Skywarden: 3 steps.
+- **Magus graveyard effect** (@0x181066830, @0x181065930): stars from the rate threshold, the glow once Phoenix Rebirth's mana for every ZOMG is there.
+  The same moment puts the tombstone on Phoenix Rebirth's button (@0x1807feca0). Display level 1 has a ground cloud and no joints.
+- **Every ability button glows from behind while its ability is under way** (activeEffect, StackedAbilityButton.UpdateButton @0x180ed6680). The button
+  stands for the first ready copy, else the one with the least cooldown left (GetAbility @0x180ed61c0).
+- **Paragon sacrifice orbs** fly by 2^((t - 1) x investmentEffectExponent), not e^: exact at all nine steps of vi_ParagonAce.
+- **Risen blimps:** each has a depth slice for its body and its outline (which lies 40 behind it along the view), so outlines lie on the next blimp.
+- **RotateToTargetAttackOffset** (Process @0x18110ca30) puts an attack back to its startRotation only with alwaysIgnore (the Mermonkey's tentacles). The
+  Navarch's guns stay with the ship until their first throw and then as thrown.
+- **Zone displays on towers** (Thunder's Decree) turn with their tower. The Druid Paragon's cyclone stands at yaw 180.
+- **Engineer Paragon:** its body turns with the hull until it aims again; a thrown sentry plays its idle from the throw's first step.
+- **Not faults:** an effect's or display's FIRST use in a match shows 1 to 2 steps late in the real game (it loads); the Heli's rotor phase; the
+  Bloonscrapper's second ability ring (the recorder's forced use restarts only the linked ability).
+
+Later the same day (committed, the first comparison by picture still open):
+- Attack displays with a height stand at the ship's or hero's height as they are: no extra shift by height / tan 60 (main.rs,
+  `with_ship` part). Real positions in va_MonkeyBuccaneer_paragon and va_AdmiralBrickell_l20: ship z -9, Brickell -13, height 18.2.
+- Phoenix Rebirth's button flashes white as the tombstone comes: Glow2 scale 1 -> 1.2 -> 1, alpha 16u^3 - 12u^2 + 1, 0.5 s
+  (tower_abilities.rs `button_marks`).
+- Eyelid meshes: of 891 meshes looked through, one was missed by the blink rule, the pet kangaroo's `closedeyemesh` (anim.rs `blink_only`).
+
+### First pictures, effect meshes' V, Carpet Bomb's heading (2026-12-30; from the d3 redraw's worst steps)
+- A model's CustomScaleAnimator has not run in a shot's first picture: a new display has the prefab's scale, a used one its last shot's end
+  (`Tween::matrix`, as `ProjLayer::scale_at` had it for sprites). Real va_WizardMonkey_paragon 840: 56 risen BFBs, whole; ours had size 0.
+- A sub-tower whose prefab is loaded already shows its Animator's first state in the picture of the step it is made, and its placement clip
+  starts in the next (`Particles::placed_for`). One case only: va_Druid_paragon's second tree, Idle at 0 at 750, placement 0.2333 at 765.
+- Translated shaders turn V themselves (`1.0 - texcoord.y`), so an effect's mesh gives them V down like every other mesh. It gave V up, with the
+  pictures turned over to hide it: right for a plain picture, wrong for what reads V (the Wrath flame's noise moved its base, not its tip).
+- Carpet Bomb's three dropped planes have one heading, bomberDropRotation, set as the sequence starts (58.2 @0x18114f620, used @0x18114edb0).
+- Blimps risen from a broken one, in their first picture (before TravelAlongPath.Process turns them, from 0): the ones of CreateProjectileOnExpire
+  with useRotation lie as the broken one did (270, 0, 78), the others as Emission.GetDirection says without an emitting tower, the way from the map's
+  middle to them (281.7, 276.7, 284.0, 313.7, 330.3 at five places; real va_WizardMonkey_paragon 840). `emit_at_path`, `Exhaust::src_turn`.
+
+## Pictures of a recording: what drives them, and two rules of screens and map effects (2026-12-29)
+- **The regression replay itself takes each step of the drawn game** (`rec_replay.rs` `Lent` / `Borrowed`, main.rs `rec_game`): the replay runs in its own thread and lends
+  its `Game` after every step. Before, the drawn run took only some of a recording's actions: automatic abilities (`# ability_auto`), Paragon degrees (`# degree`) and a
+  round start in the same frame were missing, so the main and elite Diamondback pictures showed another fight. Any older table of such a scene doesn't count.
+- **Our window in picture runs** opens on the second screen, disabled and without the focus (`visual_bench.py` `run_aside`, `RRBTD6_NO_FOCUS`).
+- **A screen clip's sprite channels take no number slot** (`export_ui_runtime.py` `curves_and_swaps`): Mecanim streams them behind the float curves. Read as one, they moved
+  every later channel by one: FortfiedBarIdle's m_Color.a came out empty, the brown shield bar of the Diamondback drew teal. 42 clips had it (BossUi, RightPanel, TowerUpgradesUI, ...).
+- **Particle noise and culling**: unity-particles.md.
+
+## Glows, blimps, reused displays, thrown bloons (2026-12-29, the ten Diamondback scenes)
+- **Legacy "Alpha Blended Premultiply" particles** (277 systems): the shader returns colour x texture x the particle's alpha, all four channels. Ours left the last factor
+  out for billboards: every fading glow too bright. Real vis_boss_diamondback_elite 990, runway at (1130, 935): real 169 167 146, formula 167 166 144, ours 255. This replaces the
+  "billboards keep their look" note above. Sprites/Default multiplies the colour only.
+- **Blimps** (corrects "Draw order"; materials read from asset_library 58.2): each blimp has three, 3DMoab (Ref 3, NotEqual, writes no mark), 3DMoabStencil
+  (the mark, over all its parts) and 3DMoabOutline (its own depth, marks too). So one blimp after the other, on top first: body, mark, outline
+  (`Instancer::flush_blimps`), each at its own depth, before the towers' and bosses' outlines, which show on none. (Marking part by part hid Fortified's bands.)
+- **Thrown bloons** (MoveWithAnimator): the display's size is one step behind its height (bloon 24827 rises 14.527 between frames 3 and 9, its size is the curve's at 2 and 8).
+- **Ace Paragon**: its plane is the display of the Paragon's level (`tops`; degree 100: GoliathDoomshipLvl5). Ours always flew level 1.
+- **A reused shot display** keeps its animated scale until its first Update; one seen in a single picture had none (Sun Temple blasts: 240 px, ours 310).
+- **Solid parts of effects** with NinjaKiwi/SimpleUnlitOutline have the towers' dark outline (0.7 x vertex alpha x _OutlineColor.a); 77 effects had none. export_particles.py `part_outline`.
+- **Diamondback's snake** in entrance and death: its Animator is two steps further than the effect.
+- **First loads in a recording**: the snake came 7 to 8 steps late in 9 of 10 scenes, a Phoenix 9: `visual_bench.py fires` reads that from the `VA` / `VS` clocks
+  (`snake:<name>`, `start:<name>` in waits.json).
+- **Clocks of shots' scripts** (CustomRotationAnimator without `resetOnEnable`, CustomRotationSimple, which has only Start and Update) go on when the display is used
+  for another shot: tweens.json `kept`, `ShotLoads::before`.
+- **Ace Paragon**: the Carpet Bomb planes carry effects/sub_AceParagonBomber (smoke, the purple StreakTrail); the plane's own smoke at level 4 and 5 is
+  effects/tier_MonkeyAce_GoliathDoomshipLvl<n>; its spotlights are see-through URP Unlit.
+- **Shots with one prefab name in several folders** (Ace / Dartling Gunner Dart, Quincy's Arrow, the Village's Shuriken): hosted_plans.py `OWN_NAMES`, else one tower drew another's shot.
+- Not fixed: the order of the Skywarden's rings (RadialBlast (2) to (6), all at one distance) differs between runs of the real game itself.
+
+- **Map props moved by the game's own scripts** (not by an Animator) stood still on about 48 maps: Town Centre's windmill, Cargo's boats,
+  Candy Falls' water mill, High Finance's fans and crane, hedge leaves and flowers everywhere. A script sets the rotation, it doesn't add to the scene's:
+  Spillway's barrel (CustomRotationAnimator, world coordinates) lay 136 degrees off all match long. export_map_motion.py `script_of` -> motion.json
+  "scripts", map_motion.rs `Script`; objects that share a path have "slots". Leaves and flowers have random speeds (and flowers a random angle), so
+  no exact picture of those; SimRecorder's `visual_restart` doesn't reset these clocks yet (needed for the boats and mills).
+- **A looping system of which nothing is on the picture stands still** counts its particles' trails as seen too: Diamondback's light bands (Sand_(1)) are
+  trails whose heads are often all beyond the edge; ours froze from step 70 on, the real one never does (real dia, sandr.py).
+- **Sprites in the map scenes were never exported**: about 40 maps lacked every SpriteRenderer (soft shadows under props, Encrypted's 34 candle rings,
+  OneTwoTree's and Quiet Street's fairy lights, lizards, sharks, bats). export_map_sprites.py adds them to the map's model as parts ("sprite", last).
+  Found with a signed difference picture (128 + 8 x (ours - real)): Spillway's ground 10 levels too light at both edges, in every picture.
+- **Trail colours go by the way along the trail**, not by the point's number: a prewarm lays points 0.2 s apart, the match one a step, so an old trail's
+  long part fell into its faded end for the first 2 s of a boss's map effect. In a steady trail both are the same.
+- **`ScrollTexture` on 16 maps** (rock ripples, waves, Sulfur Springs' lava, Workshop's belts, Tinkerton's pipes, Spillway's channel) stood still. Start
+  @0x18182d210: scroll = min; Update @0x18182d220: scroll += dt x rate, past max back to min (a negative rate just runs on), then the material's _ScrollX or
+  _ScrollY and _FlipX / _FlipY. Spillway's waves are flipped by it too. Not done: the reverse modes' ScrollTextureChangeAction.
+- **A procedural prewarm keeps its dead particles until its end**, so the system's maximum counts them: Spillway's ripples (50 a second, at most 30 and 10)
+  begin a match with the two left of the first 30 and 10 and fill up from there (real vis_boss_diamondback_elite, VP counts 4, 7, 15, 25, 30).
+- **Chance, proven:** a True Sun God's shot starts its ring at a random turn (its prefab's CustomRotationSimple: starting offset 0 to 360, 22 a second),
+  so that part of a picture cannot match without the recording naming the angle.
+- **Nothing to draw, although a renderer is there:** Downstream's (and 7 maps') WhiteFlower_Geo and Off the Coast's Ripple1..5 have no mesh in the game's
+  own scene; LineNode, Start, Leak Point and the like stand under Map/Data.
+
+## Why the picture checks passed the wrong shots (Ninja, Ace, Quincy; 2026-12-29)
+
+- `visual_bench.py table` gives a share of the whole picture. The Ace 0-0-5 scene with every dart wrong scored 98.98 % right.
+- `visual_objects.py` did flag the darts, but it lists places, and 4,043 of 4,047 pictures had something over its limit: buried.
+- The capture and our dump agreed on the names. Prefabs of different towers share them (Dart, Arrow, Shuriken), so an equal name proves nothing.
+- Before/after tables show what a change did. A fault that was always there never appears in them.
+- Quincy's base arrow had real pictures and no picture of ours beside them: nothing compares a capture that ours was never drawn for.
+
+`visual_shots.py` closes the first three: a median per tower and display name. Every display counts, so explosions, ground effects and sub-towers do too.
+Its cut of 32 pixels missed trails (Quincy's arrow without its fire: 0.07), so it now has `<name> around` (13.4 without the fire, 0.13 with it) and
+`<name>/<particle system>`. It still can't see: effects of the map and the camera, menus, things only ours draws (all only in its last line, the share of
+wrong pixels outside every place), a display with no capture, and one hidden in all of its pictures (the cluster bomb behind its explosions: 0.00 with the
+wrong art). A 0.00 is only worth something where the display shows.
+
+## Rules found while drawing Dark Adora's Temple and the bosses (2026-12-30)
+
+- **A clear only clears the stencil bits the last pipeline may write** (OpenGL). A marked shadow's pipeline writes none, so the marks stayed from
+  frame to frame and MOABs, whose drawing tests them, came out partly missing. `gl.rs clear()` opens the masks first.
+- **An effect that holds models also switches them off**: TrueSunGod555TransformFX hides the golden monkey and the golden base (`TrueSunGodMonkey`,
+  `TrueSunGodBase`) at 2.75 s, the effect itself stays 10 s. Ours kept the golden base over the dark temple for 7 s. `Instance::model_parts_off`; 12
+  other effects with models have such switches (Super Monkey Storm, Etienne's and Brickell's placement, the sacrifices).
+- **Adora's three buttons turn round as she turns dark**: her abilities are made anew in one step, and equal ages list last first, as a Paragon's do.
+- **Real pictures with Half textures**: the recorder read `full_textures` of a batch's first scene only. secret_adoras_temple_dark_r60 (2026-12-29) and the
+  eight shot_* sets were taken with the Half bundles: only 23 % of pixels equal ours at full size, all of it a faint grain (mean 0.5 of 255). Draw ours
+  with `VB_HALF=1`. The recorder now looks at the whole batch and writes `# textures Full` (or Half) into the .rec.
+- **A recording with only some Monkey Knowledge needs its own data** (`game/mk/<masks>.json`, tools/rec/mk_subset.py): without it the replay stopped and
+  pictures of an ordinary match came out. visual_bench.py now refuses those.
+- **The Desperado's 36 crosspath models had no states.json**: the prefab is "013-Desperado Variant", our folder "013-Desperado_Variant", and
+  export_anim_states.py looked for the folder's name. Without the list a throw played the clip called Attack, which hides the shotgun, where the game
+  plays Pistol005 and AttackShotgun. No comparison set had a Desperado crosspath. The dark temple's two models lacked it as well (made after that step).
+
+### The temple's change and what lies over the towers (2026-12-30)
+
+- **A sliced sprite keeps its edges** (SpriteRenderer.drawMode 1, the sprite's m_Border): SunGodBeamBig is a 256x128 picture (23.7 units wide, 11.4 of it
+  border on each side) shown 94.8 wide, so nearly all of it is the middle; ours stretched the whole picture, so the white core of the light columns was a few pixels
+  wide. Only the seven change effects of the Sun Gods have one. `sprite_cuts` in particles.rs; tiled sprites (mode 2) repeat.
+- **See-through parts of a map are drawn after everything solid**, towers included (render queue above 2500: Adora's Temple's light beam, godrays, tree
+  crowns, lamp glow). `Model::over` holds those that reach above y 15, and `queue_over` lets them wait as effects of queue > 2500 do.
+- **A tower's sprite display faces the camera at 180 degrees** (UnityDisplayNode of a sprite, root tag 20008): Adora's Ball of Light, 23 of 23 captures.
+- **UnityDisplayNode.set_SortingOrder numbers every Renderer below it**, trails too: prefab order + 20 x display id - 32767.
+- **Shader Graphs/BeamLight** (Adora's Ball of Light's beams, the Magus' draining beam) was never exported for effects: they came out as a dark tint. The
+  exporter also has to hand on the material's keywords: _SURFACE_TYPE_TRANSPARENT is another program (its alpha isn't 1).
+- **A trail with its particle's own ParticleGlow material glows as it does** (_Glow, _Tint, _pow; _TintColor is left over and never read): "Sparks", in 214
+  systems, all bosses' entrances and FxSparks.
+- **GoldenPlane555's smoke**: `air_<display>` was exported for the planes in the tower models, not for what the Dark Temple puts in their place.
+- **The game's own change comes 6 to 19 frames after ours** and its models up to 80 steps: files being read. Ours shows them at once and stays so.
+- Shaders effects still use without a program of their own (they fall back to texture x tint): ParticleOneOneMinusSrcAlpha (ArcticWind, WindVacuum),
+  Explosion (MountainCloud, TotemExhaustMountain), WaterRipples, DiscoBall, Swirl (FxPortal), UnlitWithDiffuseScrolling (RiptideAura),
+  LegacyAlphaBlendedParticles as a trail (HeMan's and MasquedMacaque's swords).
+- **Corvus's Spirit has Unity's own Animator** (controller Spirit), not a PlayableAnimator: a throw is one step at speed 100 ("Basic Attack"), then
+  AnimatorRandomIdleSelector picks SpiritAttack1 or SpiritAttack2, 1:1; its idle alternates with one of four variants. Ours had played the clip named
+  "...Attack" (the spear thrust). `AnimModel::spirit_pose`. The only controller with such a stop on the way among 892 (the 900 MB bundle
+  asset_references wasn't searched). In a comparison the real picks come from the .fx (RRBTD6_REAL_PICKS). Open: "Fly" while it moves (Spirit Walk).
+
+### 2026-12-30: Tier 5 attack scenes (vt_*, 57 of my 19 towers, 9 pictures each)
+
+Most pictures are at the background's 0.20 % (the real mouse pointer is 0.18 of it). Fixed:
+- **Sprites of one sorting order draw from the farthest to the nearest** (Unity's transparent sorting): an undead bloon's glow stands 2.3 behind
+  the bloon in the prefab (new sprite_depths.json, export_projectile_sorting.py; it decides the order in 4 displays, all undead bloons); ours covered it in white for its first 0.3 s (`far_first`; real vt_WizardMonkey_005 30, 120).
+- **A helicopter's display has states of its own**: AnimateAirUnitOnFire.ProjectilesCreated (VERIFIED-DECOMP 58.2 @0x180f8f2c0) sets
+  animationState on the air unit, below 1 none; the weapon's `animation` goes to the tower's display, the pad. Differs for the Heli 4-x-x / 5-x-x
+  (the missiles play MissileAttack, not the darts) and x-x-4 with its mini-helicopters. Data: weapons' `air_anim` (game_data 221). `Tower::air_log`.
+- **A thrown sentry** stands (legs, shadow, gun until it first aims) in its shot's rotation (useProjectileRotation: every Engineer sentry).
+Not faults: the Heli's rotor angle and BeastUpgradeFx / the Phoenix's MolotovExplosion at step 30 (the bench clears effects made before the
+restart), Mermonkey xx5 / x5x / 5xx in AttackIdle after a direct placement, a new Wall of Fire's or explosion's first step.
+
+### 2026-12-30: an Apache's guns
+
+SetTriggerOnAirUnitFire (VERIFIED-DECOMP 58.2 @0x180fb6350; Heli 4-x-x / 5-x-x) sets off the event trigger of a state of the helicopter's display:
+2 calls CustomMoveAnimator.Trigger on the wing guns, 3 SpinUpDisplayModel.SpinUp on the nose gun. Data: weapons' `air_trigger` (game_data 222),
+turns.json's turns with a `trigger` (anim_states 11); runtime `AnimModel::run_triggers`, one Update a step.
+- **SpinUp** (@0x1805278c0, Update @0x180527950): speed + 330 degrees/s2 while it spins up, - 330 after 0.5 s without a call, between 0 and 780; the angle
+  about z is their sum and replaces the rest rotation.
+- **The kick** (CustomMoveAnimator @0x18051c2a0): 2 (Prime) or 2.5 back along z in 0.3 s by the curve cut at 0 and 1. A new display kicks once by itself:
+  resetOnEnable calls Reset (@0x18051b9d0), which sets it playing.
+
+### 2026-12-31: risen blimps, Mortar shells, beasts, ability cash
+
+- **Blimps raised by the Wizard Paragon** are drawn as blimps are (first drawn keeps its pixels), oldest first by uid, not by the shots' key, which
+  wraps. The Dark Phoenix (`orbit_tower`) flies at 250 like every other Phoenix, so its wings lie over them (real va_WizardMonkey_paragon 840, 900).
+- **A sprite animation's frame** gives way only once its time is strictly past (VERIFIED-DECOMP CustomSpriteFrameAnimator.Update @0x18186b0c0).
+- **EffectModel.useTransfromRotation** (SpawnEffect @0x180bfa7e0) turns the effect with its shot: all 64 Mortar shell models set it, and the rule goes
+  by the effect's name (MortarShellProjectileDown). Open, the data doesn't carry the field: PatSlamFX, BloonSlapFX, TrustyPickaxeSlamFX,
+  RecreationalHorseSlamFX, Churchill's, Brickell's and the crate drop's effects.
+- **Beasts and birds play a clip "Placement" as they appear**, and their first bite or snatch ends it (real gap_2_tier_BeastHandler_b 40,
+  vt_BeastHandler_005 60). A tower's own placement clip plays over its first shots instead.
+- **An ability's or a bank's cash text** is a step older than one paid within the step (real shot_BananaFarm 243, va_Druid_050 255).
+- Not faults: beasts' and birds' clocks 2 to 9 steps off in gap_2_tier_BeastHandler_c (the real game loads their models one after the other);
+  SubmergeEffect's ring at step 40 of gap_2_tier_MonkeySub_a (a Sub placed at tier 3 by the script; an upgrade starts it here too).

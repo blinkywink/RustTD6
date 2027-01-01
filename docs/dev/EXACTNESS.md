@@ -182,7 +182,7 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - `P-SLOW` (renderer/src/game.rs:46)
 - `P-SLOWMOD` (renderer/src/game.rs:48)
 - `P-SLOWONPOPUNIQUE` (renderer/src/game.rs:30562)
-- `P-SOUNDGROUP` (renderer/src/audio.rs:5)
+- `P-SOUNDGROUP` (renderer/src/sounds.rs)
 - `P-SPAWNGRID` (renderer/src/game.rs:380)
 - `P-SPAWNPATHS` (renderer/src/game.rs:21176)
 - `P-SPIRITKEEP` (renderer/src/game.rs:15740)
@@ -224,7 +224,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 64 `TargetDesperadoLastModel`: Desperado
 - 64 `TargetDesperadoStrongModel`: Desperado
 - 64 `TargetDesperadoFirstModel`: Desperado
-- 64 `AnimateAirUnitOnFireModel`: HeliPilot
 - 64 `PatrolPointsSettingModel`: HeliPilot
 - 64 `ZephyrSenseToggleModel`: Skywarden
 - 64 `DamageModifierForBloonStateAndTypeModel`: Skywarden
@@ -255,7 +254,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - 10 `ZeroRotationOnAbilityModel`: Desperado
 - 10 `GroundZeroBombBuffModel`: MonkeyAce
 - 10 `PrioritiseRotationModel`: HeliPilot
-- 10 `SetTriggerOnAirUnitFireModel`: HeliPilot
 - 10 `KeepInBoundsModel`: HeliPilot
 - 10 `EjectAnimationModel`: DartlingGunner
 - 10 `KeepTowerZAtTerrainHeightModel`: SuperMonkey
@@ -475,11 +473,12 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - renderer/src/uitree.rs:360
 - renderer/src/game/geraldo.rs:212
 
-## Co-op: server data we don't have
+## Co-op: server data
 
 Boss health grows with the players in a co-op match (`BossSettings.coopHealthMultipliers[players]`,
-read in LoadGame). The values come from Ninja Kiwi's server settings, not the game's files, so our
-bosses keep their one-player health (docs/dev/research/coop-differences.md).
+read in LoadGame). The values come from Ninja Kiwi's server settings; ours are the ones in its live
+boss event of 2026-12 (1 / 1.2 / 1.4 / 1.6), fixed in `renderer/src/game/boss_health.rs`. If Ninja
+Kiwi changes them, ours has to be changed by hand.
 
 ## INFERRED notes
 

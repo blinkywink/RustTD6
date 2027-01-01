@@ -1805,10 +1805,13 @@ impl RenderingBackend for GlContext {
             }
         }
 
-        // (RustTD6: the stencil goes with the depth. Every pipeline here writes all of its bits, so the mask is open.)
+        // (RustTD6: the stencil goes with the depth. glClear clears only the bits the last pipeline could write: a marked shadow's none, and
+        // then the marks of the frame before hid the blimps' bodies.)
         if let Some(v) = stencil.or(depth.map(|_| 0)) {
             bits |= GL_STENCIL_BUFFER_BIT;
             unsafe {
+                glStencilMaskSeparate(GL_FRONT, !0);
+                glStencilMaskSeparate(GL_BACK, !0);
                 glClearStencil(v);
             }
         }
@@ -1816,6 +1819,12 @@ impl RenderingBackend for GlContext {
         if bits != 0 {
             unsafe {
                 glClear(bits);
+            }
+        }
+        if let Some(s) = self.cache.stencil.filter(|_| bits & GL_STENCIL_BUFFER_BIT != 0) {
+            unsafe {
+                glStencilMaskSeparate(GL_FRONT, s.front.write_mask);
+                glStencilMaskSeparate(GL_BACK, s.back.write_mask);
             }
         }
     }

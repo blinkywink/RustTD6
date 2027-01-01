@@ -3,7 +3,12 @@ MonkeyAnimationController.animationStatesByIndex, in order. Weapon.SetAnimation(
 @0x180c51220) picks state n; AlternateAnimation.ProjectilesCreated (@0x180c68ff0) sets
 emissionCount % states + originState + 1, Weapon.Process (@0x180c50670) weaponModel.animation.
 
-  python -I tools/assets/export_anim_states.py <game dir> [model folder filter]
+  python -I tools/assets/export_anim_states.py <game dir> [model folder filter | model folder...]
+  python -I tools/assets/export_anim_states.py <game dir> --new
+
+--new (setup's `finish`): only the models exported since. An update that writes a model again loses mark_bare's marks: they
+are put back from models/bare_parts.json, without the game's files. A model that isn't in it, or has other materials now,
+is done from its prefab.
 """
 import glob
 import json
@@ -16,7 +21,9 @@ import UnityPy  # noqa: E402
 from export_cache import PrefabIndex  # noqa: E402
 
 GAME = sys.argv[1]
-ONLY = sys.argv[2] if len(sys.argv) > 2 else None
+NEW = sys.argv[2:3] == ["--new"]
+ONLY = sys.argv[2] if len(sys.argv) == 3 and not NEW else None
+FOLDERS = {os.path.normpath(a) for a in sys.argv[2:]} if len(sys.argv) > 3 else None
 _argv = sys.argv
 sys.argv = [sys.argv[0], GAME, "local_extracted", "prefab", ""]  # export_model reads these on import
 import export_model as em  # noqa: E402
@@ -104,6 +111,28 @@ def states_of(root):
     return None
 
 
+def materials(meta):
+    return sorted({p["material"] for p in meta.get("parts", []) if isinstance(p.get("material"), str)})
+
+
+def mark(folder, meta, bare):
+    """meta.json "stencil": false on the parts of these materials."""
+    parts = [p for p in meta.get("parts", []) if p.get("material") in bare and p.get("stencil") is not False]
+    if parts:
+        for p in parts:
+            p["stencil"] = False
+        (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def mark_again(folder, known):
+    """Whether bare_parts.json's entry holds for this model; its marks are put back."""
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if not known or known["materials"] != materials(meta):
+        return False
+    mark(folder, meta, known["bare"])
+    return True
+
+
 def mark_bare(folder, root):
     """meta.json "stencil": false on the parts whose material writes no stencil, so outlines show over them: NinjaKiwi/SimpleUnlitOutline's
     outline pass (ref 1, GreaterEqual) stays off the 2 only that shader's body writes and the blimps' 3 (the Sniper Paragon's gun over its
@@ -126,13 +155,9 @@ def mark_bare(folder, root):
             for name, shader in worn:
                 names.setdefault(name, set()).add(not marks and shader is not None and shader != "NinjaKiwi/SimpleUnlitOutline")
     bare = {n for n, v in names.items() if v == {True}}
-    path = folder / "meta.json"
-    meta = json.loads(path.read_text(encoding="utf-8"))
-    parts = [p for p in meta.get("parts", []) if p.get("material") in bare and p.get("stencil") is not False]
-    if parts:
-        for p in parts:
-            p["stencil"] = False
-        path.write_text(json.dumps(meta), encoding="utf-8")
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    mark(folder, meta, bare)
+    return {"materials": materials(meta), "bare": sorted(bare & set(materials(meta)))}
 
 
 def animator_states(root):
@@ -180,13 +205,21 @@ def main():
     for p in paths:
         if p.endswith(".prefab"):
             by_name.setdefault(p.rsplit("/", 1)[-1][:-7].strip().lower(), []).append(p)
+    record = L / "models/bare_parts.json"
+    try:
+        known = json.loads(record.read_text(encoding="utf-8")) if NEW or ONLY or FOLDERS else {}
+    except (OSError, ValueError):
+        known = {}
+    done = dict(known)
     jobs = {}  # bundle -> [(folder, container path)]
     for meta in glob.glob(str(L / "models" / "**" / "meta.json"), recursive=True):
         folder = Path(meta).parent
-        if ONLY and ONLY not in str(folder):
+        if ONLY and ONLY not in str(folder) or FOLDERS and os.path.normpath(folder) not in FOLDERS:
             continue
-        cand = sorted(by_name.get(folder.name.strip().lower(), []))
-        if not cand:
+        # (A model folder has "_" for the prefab name's spaces: "013-Desperado Variant" and 35 more of the Desperado's had no states.)
+        name = folder.name.strip().lower()
+        cand = sorted(by_name.get(name) or by_name.get(name.replace("_", " ")) or [])
+        if not cand or NEW and mark_again(folder, known.get(folder.relative_to(L / "models").as_posix())):
             continue
         bundle = paths[cand[0]].rsplit("_", 1)[0]
         jobs.setdefault(bundle, []).append((folder, cand[0]))
@@ -208,10 +241,10 @@ def main():
         for folder, cpath in items:
             try:
                 root = pi.root(env, cpath)
-                mark_bare(folder, root)
+                done[folder.relative_to(L / "models").as_posix()] = mark_bare(folder, root)
                 st = states_of(root)
                 if st is None and ("Beast" in folder.name and "Projectile" not in folder.name and folder.parent.name in ("subtowers", "extra")
-                                   or folder.name in ("SpiritTower", "SpiritTowerAggression")):
+                                   or folder.name.startswith("SpiritTower") and folder.parent.name in ("air", "subtowers")):
                     beast = animator_states(root)
                     if beast is not None:
                         (folder / "states.json").write_text(json.dumps(beast), encoding="utf-8")
@@ -228,7 +261,8 @@ def main():
                 n += 1
         pi.bundles.clear()
         em._envs.clear()
-    print(n, "states.json written")
+    record.write_text(json.dumps(done, sort_keys=True), encoding="utf-8")
+    print(n, "states.json written;", sum(map(len, jobs.values())), "models read")
 
 
 if __name__ == "__main__":

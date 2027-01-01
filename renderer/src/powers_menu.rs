@@ -86,6 +86,18 @@ pub struct PowersMenu {
     pub armed_ok: bool,
 }
 
+impl Item {
+    /// Whether the player, holding `count`, can use it now (its icon is white).
+    fn usable(&self, game: &crate::game::Game, count: u64) -> bool {
+        count > 0 && !game.chimps() && game.power_allowed(&self.id) && (self.between_rounds || game.round_active)
+    }
+}
+
+/// PowersMenu.SelectBase (VERIFIED-DECOMP @0x180e539d0): click3Sound, volume 0.75, after the button's own tick.
+fn picked_sound() { crate::ui_sound::play("PowersMenu.click3Sound", 0.75, "PowersMenu.SelectBase"); }
+/// PowersMenu.ToggleFilterPowers / ToggleFilterPowersPro / ToggleFilterInstas (@0x180e54570 / @0x180e54340 / @0x180e54150).
+fn filter_sound() { crate::ui_sound::play("PowersMenu.tabSound", 1.0, "PowersMenu.ToggleFilter"); }
+
 impl PowersMenu {
     pub fn load(prefabs: &Path, root: &Path) -> Self {
         let mut runtime: Value = std::fs::read_to_string(prefabs.join("../runtime/PowersMenu.json")).ok()
@@ -140,11 +152,8 @@ impl PowersMenu {
                 b.set_active("Button/Selected", false);
                 buttons.push(b);
                 let between_rounds = rules[&id]["between_rounds"] == true;
-                let mut behaviors = rules[&id]["behaviors"].clone();
-                // An enabled Trophy Store Power skin: its effects (trophy_cosmetics::power_skins).
-                if let Some(skin) = crate::trophy_cosmetics::power_skins(root).get(&id) {
-                    crate::trophy_cosmetics::rename(&mut behaviors, &skin.swaps);
-                }
+                // (The same for every player: a skin's effects come from the user's items, game/owner_looks.rs.)
+                let behaviors = rules[&id]["behaviors"].clone();
                 let icon = p["icon"].as_str().and_then(|s| s.strip_suffix(".png")).map(str::to_owned);
                 items.push(Item { id, cost, store, pro, between_rounds, behaviors, icon });
             }
@@ -354,6 +363,19 @@ impl PowersMenu {
         self.items.iter().find(|i| i.id == id).map(|i| &i.behaviors)
     }
 
+    /// PowerButton.IsAvailable for `id`'s button, whether the menu is open or not: a Power's hotkey takes it exactly when its button
+    /// would (InGame.CheckShortcutKeys 58.2 @0x180dcad80 calls PowerButton.ButtonActivated @0x180e51740).
+    pub fn takes(&self, game: &crate::game::Game, id: &str) -> bool {
+        let Some(item) = self.items.iter().find(|i| i.id == id) else { return false };
+        let count = if game.coop_wallets.is_some() && !game.sandbox { 1 } else { crate::local_profile::get(&self.root).powers.get(id).copied().unwrap_or(0) };
+        count > 0 && !game.chimps() && game.power_allowed(id) && (item.between_rounds || game.round_active) && game.power_usable(id, &item.behaviors)
+    }
+
+    /// The tick of a Power's button, one that can't be used too (BasePowersMenu.buttonClickSound, volume 0.5).
+    pub fn tick() {
+        crate::ui_sound::play("PowersMenu.buttonClickSound", 0.5, "PowerButton.ButtonActivated");
+    }
+
     /// The point is on the open menu (its panel), so the shop and map under it don't take it.
     pub fn covers(&self, p: Vec2) -> bool {
         (self.open || self.changed.is_some())
@@ -400,6 +422,21 @@ impl Hud {
                 Some(panel)
             });
         }
+        // BasePowersMenu.StartPowerPlacement -> InGameObjects.IconStart / IconUpdate (VERIFIED-DECOMP
+        // @0x1815b72e0 / @0x1815b7330): the Power's icon at the cursor, colour (1, 1, 1, 1) where it can
+        // be used and (1, 0, 0, 1) where it can't (the same powerIcon Geraldo's shop items use). Over the open menu, and with
+        // it closed too (a hotkey's Power).
+        let armed = menu.armed.as_ref().and_then(|id| menu.items.iter().find(|i| &i.id == id)).and_then(|i| i.icon.clone());
+        let ok = menu.armed_ok;
+        let icon = |sprites: &mut crate::ui::Sprites| {
+            let Some(sp) = armed.as_ref().and_then(|name| sprites.get(name)) else { return };
+            let (mx, my) = mouse_position();
+            // (InGameObjects.prefab PowerIcon: a 200 x 200 Image, not aspect-preserved.)
+            let size = 200.0 * s;
+            let tint = if ok { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) };
+            draw_texture_ex(&sp.tex, mx - size / 2.0, my - size / 2.0, tint,
+                DrawTextureParams { dest_size: Some(vec2(size, size)), ..Default::default() });
+        };
         let Some(n) = (if menu.using_tray { &mut menu.tray } else { &mut menu.node }) else { return };
         if menu.changed.is_some_and(|_| menu.open) {
             menu.wide = bottom;
@@ -419,6 +456,7 @@ impl Hud {
             menu.changed = None;
         }
         if !menu.open && menu.changed.is_none() {
+            icon(&mut self.sprites);
             return;
         }
         if menu.using_tray {
@@ -441,13 +479,16 @@ impl Hud {
         if menu.open {
             if n.clicked(&format!("{UI}/Toggles/PowersOnlyToggle")) {
                 menu.filter = if menu.filter == 1 { 0 } else { 1 };
+                filter_sound();
                 menu.scroll = 0.0;
             } else if n.clicked(&format!("{UI}/Toggles/ProOnlyToggle")) {
                 menu.filter = if menu.filter == 2 { 0 } else { 2 };
+                filter_sound();
                 menu.scroll = 0.0;
             } else if n.clicked(INSTAS_ONLY) {
                 // PowersMenu.ToggleFilterInstas (58.2 @0x180e54150).
                 menu.filter = if menu.filter == 3 { 0 } else { 3 };
+                filter_sound();
                 menu.scroll = 0.0;
                 menu.scroll_to = None;
             }
@@ -458,7 +499,6 @@ impl Hud {
         // PowerButton.ModeDisabled (@0x180ae0130): ReadonlyInGameData.ArePowersAllowed is false in
         // CHIMPS (mode_name "CHIMPS"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
         // no round runs.
-        let mode_off = game.chimps();
         // A co-op match: every Power the room allows, infinite (apart from the profile).
         let infinite = game.sandbox || game.coop_wallets.is_some();
         let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into())
@@ -477,17 +517,22 @@ impl Hud {
             powers += 1;
             // StandardPowerButton.UpdatePowerDisplay (@0x180ae7280): the count badge when there
             // is one ("∞" in sandbox); the icon white when it can be used, else lockedColor.
-            // HYPOTHESIS P-SANDBOXCOUNT: the sandbox count is the profile's too.
+            // VERIFIED-DECOMP P-SANDBOXCOUNT: the sandbox count is the profile's too (GetUseCount 58.2 @0x180e5a690:
+            // Btd6Player.GetPowerUseCount), "∞" from one up (UpdatePowerDisplay @0x180e5aac0).
             n.set_active(&format!("{b}/Button/PowerCountIcon"), count > 0);
             n.set_text(&format!("{b}/Button/PowerCountIcon/Text"), &if infinite { "∞".to_owned() } else { n0(count) });
             // (A co-op room's Powers rule: off, or only the utility ones.)
-            let usable = count > 0 && !mode_off && game.power_allowed(&item.id) && (item.between_rounds || game.round_active);
+            let usable = item.usable(game, count);
             n.set_img_color(&format!("{b}/Button/Icon"), if usable { WHITE } else { LOCKED });
             // BasePowersMenu.Select: the picked Power's selectedHighlight. Only Powers the clone
             // can use yet are taken (powers.rs).
             n.set_active(&format!("{b}/Button/Selected"), menu.armed.as_deref() == Some(item.id.as_str()));
-            if usable && menu.open && in_mask && game.power_usable(&item.id, &item.behaviors) && n.clicked(&format!("{b}/Button")) {
-                out.push(crate::hud::Action::Power(item.id.clone()));
+            if menu.open && in_mask && n.clicked(&format!("{b}/Button")) {
+                PowersMenu::tick();
+                if usable && game.power_usable(&item.id, &item.behaviors) {
+                    out.push(crate::hud::Action::Power(item.id.clone()));
+                    picked_sound();
+                }
             }
         }
         menu.draw_instas(game, s, powers, out);
@@ -510,18 +555,7 @@ impl Hud {
         }
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
         draw_tree(n, full, &mut ctx);
-        // BasePowersMenu.StartPowerPlacement -> InGameObjects.IconStart / IconUpdate (VERIFIED-DECOMP
-        // @0x1815b72e0 / @0x1815b7330): the Power's icon at the cursor, colour (1, 1, 1, 1) where it can
-        // be used and (1, 0, 0, 1) where it can't (the same powerIcon Geraldo's shop items use).
-        let armed = menu.armed.as_ref().and_then(|id| menu.items.iter().find(|i| &i.id == id)).and_then(|i| i.icon.clone());
-        if let Some(sp) = armed.and_then(|name| self.sprites.get(&name)) {
-            let (mx, my) = mouse_position();
-            // (InGameObjects.prefab PowerIcon: a 200 x 200 Image, not aspect-preserved.)
-            let size = 200.0 * s;
-            let tint = if menu.armed_ok { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) };
-            draw_texture_ex(&sp.tex, mx - size / 2.0, my - size / 2.0, tint,
-                DrawTextureParams { dest_size: Some(vec2(size, size)), ..Default::default() });
-        }
+        icon(&mut self.sprites);
         if store {
             self.open_support();
             out.push(crate::hud::Action::Pause);

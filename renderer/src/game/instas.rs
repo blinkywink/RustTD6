@@ -51,12 +51,13 @@ impl Game {
     pub fn place_insta(&mut self, def: usize, tiers: [u8; 3], p: [f32; 2]) -> bool {
         let placed = self.insta_ok(def, tiers) && self.place_tiered(def, p, Some(tiers));
         self.stats.instas += placed as u32;
+        self.life_actor().n[crate::lifetime::INSTAS] += placed as u64;
         placed
     }
 
     /// Its spot is free and it may be placed now (the tower in hand's colour); `can_place_now` for one of these.
     pub fn can_place_insta(&self, def: usize, tiers: [u8; 3], p: [f32; 2]) -> bool {
-        self.insta_ok(def, tiers) && self.can_place_here(def, p)
+        self.insta_ok(def, tiers) && self.can_place_here(def, tiers, p)
     }
 
     /// As the tower is made: its tiers, before its attacks, abilities and pets start.
@@ -65,7 +66,7 @@ impl Game {
         self.towers[t].tiers = tiers;
         // (Made upgraded it shows no placement clip, as rec_replay.rs's towers.)
         if tiers.iter().any(|&x| x > 0) && !matches!(self.tower_defs[self.towers[t].def].0.as_str(), "BeastHandler" | "Mermonkey") {
-            self.towers[t].show = Some((crate::anim::UPGRADE_CLIP.into(), crate::anim::NEW_DISPLAY));
+            self.towers[t].show = Some((self.upgrade_show(t), crate::anim::NEW_DISPLAY));
         }
     }
 
@@ -155,7 +156,8 @@ mod tests {
         let mut g = game();
         g.cash = 1e7;
         let d = def(&g, "SuperMonkey");
-        let at = spot(&g, "SuperMonkey", 100.0);
+        // (P-TIERFOOT: it needs more room than a 0-0-0.)
+        let at = (0..60).flat_map(|x| (0..46).map(move |y| [x as f32 * 5.0 - 147.5, y as f32 * 5.0 - 112.5])).find(|&p| g.can_place_insta(d, [5, 0, 0], p)).unwrap();
         assert!(g.place_insta(d, [5, 0, 0], at));
         assert!(!g.insta_ok(d, [5, 2, 0]) && g.insta_ok(d, [4, 2, 0]) && g.insta_ok(d, [0, 5, 0]));
         // MonkeyTemple.OnInstaPlacement: the True Sun God has its sacrifices without taking any tower.

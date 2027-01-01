@@ -12,7 +12,9 @@ anything half-matched. If a newer build does stop setup, fix that first (a warni
 ## 0. Before an update is out
 
 - Keep a way to read the old game: `python tools/version_diff.py --snapshot <version>` and
-  `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <version>` after each release of ours.
+  `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <version>` after each release of ours. And the art:
+  `python -I tools/update/asset_snapshot.py snapshot "<BTD6 folder>" research/snapshots/assets-<version>.json` (every
+  asset's path, id and content). Steam keeps no old build: without it, moved and changed art can't be told apart later.
 - Keep a copy of `GameAssembly.dll` and `global-metadata.dat` outside Steam (both are needed to decompile the old build).
 - Refresh the small recording lists after big fixes (they should all match now):
   `python tools/rec/core_set.py --results <name, MATCH|DIFF per line>` (from the Mac's
@@ -50,6 +52,16 @@ Into a new scratch folder, never over the old data:
 
 ## 4. Compare the data and the code
 
+One command runs every comparison and writes one page (`research/dumps/update/update-<old>-<new>.md`): assets new,
+changed, moved, gone and uncertain (bold: setup reads it by name), the recordings that makes outdated, game data, model
+types, the code our rules cite, and what the extraction lost:
+
+    python tools/update/update_day.py <old> <scratch>/local_extracted --game "<BTD6 folder>" --code <old> <new> \
+      --assets research/snapshots/assets-<old>.json research/snapshots/assets-<new>.json
+
+"Uncertain" is for a person: nothing is guessed there, or in an install (`relink_report.json`). A part that couldn't run
+says NOT DONE. The tools by themselves:
+
 - `python tools/version_diff.py research/snapshots/<old> <scratch>/local_extracted/game`: towers, heroes, bloons,
   Powers, bosses, items new or changed (which tiers, how many values).
 - `python tools/update/model_types.py <old> <scratch>/local_extracted`: a new model type is a behaviour to decompile,
@@ -85,6 +97,7 @@ Into a new scratch folder, never over the old data:
 ## 7. Release
 
 - Set `BTD6_VERSION`; raise the steps of changed exporters (`sh tools/rec/next_step.sh`).
+- One whole setup to its end, and once more after a cut (SETUP_CASES.md, "When a change to setup or an exporter is done").
 - `docs/dev/RELEASE_CHECK.md`, then (owner / manager) `sh tools/publish_data.sh`, commit `tools/hosted_data.json`,
   bump `VERSION`, publish.
 - Test an update from the previous release: `sh tools/test_update_from.sh`; after the release read the installed app's

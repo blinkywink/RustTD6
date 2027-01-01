@@ -75,7 +75,7 @@ fn a_hero_zone_gives_a_quarter_more_xp() {
     let p = g.towers[t].pos;
     let corner = |x: f32, y: f32| [p[0] + x, p[1] + y];
     g.areas.insert(0, crate::data::Area { id: 77, kind: 0, points: vec![corner(-9.0, -9.0), corner(9.0, -9.0), corner(9.0, 9.0), corner(-9.0, 9.0)], holes: Vec::new(), height: 0.0,
-        render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, takes: None,
+        render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, does_not_highlight: false, takes: None,
         buffs: vec![crate::data::AreaBuff { kind: "HeroXp".into(), value: 1.25, sets: 16, id: "Area:Xp".into(), priority: 0 }] });
     let tid = g.towers[t].id;
     g.area_of.insert(tid, 77);

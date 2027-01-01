@@ -1,7 +1,7 @@
 {
   "api_version": 1,
   "id": "ultimate-crosspathing",
-  "name": "Ultimate Crosspathing",
+  "name": "Another Crosspath Mod",
   "version": "2.3.0",
   "description": "Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath combines its paths as doombubbles' BTD6 mod does: attacks, abilities and projectiles merge part by part, each new upgrade looks like the tower its main path comes from, and the mod's fixes apply (a 5-5-5 Spike Factory's Spike Storm throws Super Mines, MOAB Glue glues everything, Marketplace cash comes straight in, and more). Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.",
   "author": "RustTD6 (after doombubbles)",

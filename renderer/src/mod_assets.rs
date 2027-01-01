@@ -38,8 +38,18 @@ pub fn effect(key:&str)->Option<&str>{
 }
 /// A key that names its whole folder (a mod's asset or a borrowed model), not one inside its tower's or kind's.
 fn own(key:&str)->bool{key.starts_with("mod:")||key.starts_with("as:")}
+static EFFECT_BODY:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+/// Some tower or bloon has been asked for whose look is only an effect.
+pub(crate) fn any_effect_body()->bool{EFFECT_BODY.load(std::sync::atomic::Ordering::Relaxed)}
+/// The model folder of a borrowed tower or bloon look: an effect or a prop with one plays its own, and a look that is
+/// nothing else has the game's empty model for a body.
+pub(crate) fn body(root:&Path,key:&str)->PathBuf{
+    if effect(key).is_some(){EFFECT_BODY.store(true,std::sync::atomic::Ordering::Relaxed);}
+    if key.starts_with("as:effects/")&&borrowed(key).is_some(){return root.join("models/projectiles/Empty");}
+    model(root,key)
+}
 pub(crate) fn tier(root:&Path,base:&str,key:&str)->PathBuf{
-    if own(key){model(root,key)}else{model(root,base).join("tiers").join(key)}
+    if own(key){body(root,key)}else{model(root,base).join("tiers").join(key)}
 }
 pub(crate) fn projectile(root:&Path,key:&str)->PathBuf{
     if own(key){model(root,key)}else{root.join("models/projectiles").join(key)}
@@ -48,7 +58,7 @@ pub(crate) fn extra(root:&Path,key:&str)->PathBuf{
     if key.starts_with("mod:"){model(root,key)}else{root.join("models").join("extra").join(key)}
 }
 /// Index names only at load/reload. Meshes and PNGs retain the normal lazy caches.
-pub(crate) fn register(root:&Path,index:&mut HashMap<String,String>){
+pub(crate) fn register<S:std::hash::BuildHasher>(root:&Path,index:&mut HashMap<String,String,S>){
     index.retain(|k,_|!own(k));
     borrow_models(root,index);
     for owner in std::fs::read_dir(crate::modding::directory(root)).into_iter().flatten().flatten().take(256){
@@ -59,10 +69,10 @@ pub(crate) fn register(root:&Path,index:&mut HashMap<String,String>){
     }
 }
 /// The game's models a mod's shot may be shown as, indexed by their own key; only with a mod installed.
-fn borrow_models(root:&Path,index:&mut HashMap<String,String>){
+fn borrow_models<S:std::hash::BuildHasher>(root:&Path,index:&mut HashMap<String,String,S>){
     if std::fs::read_dir(crate::modding::directory(root)).into_iter().flatten().flatten().next().is_none(){return;}
     let models=root.join("models");
-    let mut groups:Vec<String>=["props","pets","air","bosses","bloons","subtowers","extra","map_editor"].map(String::from).to_vec();
+    let mut groups:Vec<String>=["props","pets","air","bosses","bloons","subtowers","extra","fans","map_editor"].map(String::from).to_vec();
     groups.extend(std::fs::read_dir(&models).into_iter().flatten().flatten().map(|d|format!("{}/tiers",d.file_name().to_string_lossy())));
     for group in groups{
         for d in std::fs::read_dir(models.join(&group)).into_iter().flatten().flatten(){
@@ -105,6 +115,8 @@ pub(crate) fn register_sprites(root:&Path,index:&mut HashMap<String,(PathBuf,[f3
         assert_eq!(at("as:map_editor/CritterPigeon"),"R/models/map_editor/CritterPigeon");
         for (k,e) in [("as:effects/SoulbindMarker",Some("SoulbindMarker")),("as:map_editor/FXFirePit",Some("FXFirePit")),("as:map_editor/CritterPigeon",None),("0123",None)]{assert_eq!(effect(k),e,"{k}");}
         assert_eq!(at("QuincyLevel10"),"R/models/Quincy/tiers/QuincyLevel10");
+        assert_eq!(super::tier(std::path::Path::new("R"),"SniperMonkey","as:effects/GraveGhost"),std::path::Path::new("R/models/projectiles/Empty"));
+        assert!(super::any_effect_body());
         for bad in ["as:../x","as:a/../b","as:a","as:a/b/c/d","as:a//b","as:C:/x","as:a\\b/c"]{assert_eq!(at(bad),"R/models/__invalid_mod_asset","{bad}");}
     }
     use super::*;

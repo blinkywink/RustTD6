@@ -14,6 +14,10 @@ const PANEL: &str = "AnimatedObject/Panel";
 const AMOUNTS: &str = "AnimatedObject/Panel/Layout/SacrificeAmounts";
 /// Popup.TransitionAnim.Scale: seconds the popup takes to scale in.
 const OPEN_SECS: f64 = 0.25;
+/// Whether a confirmation popup open for `age` seconds takes an answer yet.
+pub(crate) fn answerable(age: f64) -> bool {
+    age >= OPEN_SECS || std::env::var_os("RRBTD6_AUTOTEST").is_some()
+}
 
 pub struct TemplePopup {
     node: Option<Node>,

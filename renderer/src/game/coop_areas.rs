@@ -85,13 +85,23 @@ impl Game {
 
     /// What the placement preview shows for the local player: Game::can_place and, in co-op,
     /// their areas.
-    pub fn can_place_here(&self, def: usize, p: [f32; 2]) -> bool {
-        self.can_place(def, p) && self.coop_view.is_none_or(|me| self.coop_wallets.is_none() || self.coop_area_allows(me, p))
+    pub fn can_place_here(&self, def: usize, tiers: [u8; 3], p: [f32; 2]) -> bool {
+        self.can_place_tiered(def, tiers, p) && self.coop_view.is_none_or(|me| self.coop_wallets.is_none() || self.coop_area_allows(me, p))
     }
 
     /// Full UI placement readiness check matching `place_at_inner`: locks, per-player hero limit,
     /// challenge limits, affordability (accounting for queued co-op cash/free charges), and terrain.
     pub fn can_place_now(&self, def: usize, p: [f32; 2], extra_spent: f64, free_used: i32, hero_pending: bool) -> bool {
+        if !self.can_place_spot(def, p, hero_pending) {
+            return false;
+        }
+        let cost = self.place_cost_after(def, p, free_used);
+        (self.cash - extra_spent) >= cost && self.challenge_cash() >= cost
+    }
+
+    /// `can_place_now` without the cash: what the game's spot check looks at
+    /// (InputManager.TryPlace's CanPlaceTowerAt; a tower it can't pay for empties the hand).
+    pub fn can_place_spot(&self, def: usize, p: [f32; 2], hero_pending: bool) -> bool {
         if def >= self.tower_defs.len() || self.locked.iter().any(|x| *x == self.tower_defs[def].0) {
             return false;
         }
@@ -103,8 +113,7 @@ impl Game {
         if self.challenge_room(def) == Some(0) {
             return false;
         }
-        let cost = self.place_cost_after(def, p, free_used);
-        (self.cash - extra_spent) >= cost && self.challenge_cash() >= cost && self.can_place_here(def, p)
+        self.can_place_here(def, [0; 3], p)
     }
 }
 

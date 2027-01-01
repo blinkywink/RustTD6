@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where new issues are filed (the repository's bug report form).
-const NEW_ISSUE: &str = "https://github.com/blinkywink/rrbtd6/issues/new";
+const NEW_ISSUE: &str = "https://github.com/blinkywink/RustTD6/issues/new";
 /// Backtrace lines that go in the issue link.
 const FRAMES: usize = 10;
 /// The name of the newest report already offered.
@@ -67,7 +67,15 @@ pub fn offer(install: &Path) {
     }
     let Some(report) = unseen(install) else { return };
     mark_seen(&report);
-    let text = fs::read_to_string(&report).unwrap_or_default();
+    let mut text = fs::read_to_string(&report).unwrap_or_default();
+    if !text.contains("\ngame files:\n") {
+        // (The game's own report doesn't say it; the player sends the file.)
+        let differs = crate::crash_report::differs(install);
+        if !text.is_empty() && !differs.is_empty() {
+            text.push_str(&differs);
+            let _ = fs::write(&report, &text);
+        }
+    }
     let (version, _, _) = summary(&text);
     crate::log(&format!("Crash report from an earlier run: {}", report.display()));
     // (A report from the launcher itself, crash_report.rs, names the launcher.)
@@ -248,7 +256,7 @@ last 2 log lines:\nloading C:\\Users\\Jordan Smith\\RustTD6\nmap ready\n";
     #[test]
     fn the_issue_link_holds_no_path_or_log() {
         let url = issue_url(REPORT);
-        assert!(url.starts_with("https://github.com/blinkywink/rrbtd6/issues/new?template=bug_report.yml&title=Crash%20in%20"), "{url}");
+        assert!(url.starts_with("https://github.com/blinkywink/RustTD6/issues/new?template=bug_report.yml&title=Crash%20in%20"), "{url}");
         assert!(url.contains("&version=RustTD6%200.870&system=windows%20x86_64&"), "{url}");
         assert!(url.contains("btd6_game%3A%3Ahud%3A%3AHud%3A%3Adraw"), "{url}");
         for private in ["Jordan", "Users", "local_extracted", "map%20ready", "hud.rs", "rustc", "panicked", "NVIDIA"] {

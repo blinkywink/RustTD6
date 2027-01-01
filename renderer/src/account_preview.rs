@@ -22,6 +22,10 @@ pub(crate) fn view_other(other:Option<serde_json::Value>){
     if let Ok(mut v)=VIEWING.lock(){*v=other;}
     if let Some(state)=PREVIEW.get()&& let Ok(mut s)=state.lock(){s.bound.clear();}
 }
+/// How many stats are shown to others (PlayerStatsScreen.PopulateStats' sharedStats).
+pub(crate) fn sharing(n:usize)->String{
+    crate::uitree::game_text("PlayerStatsSharing").unwrap_or_else(||"Sharing {0}/7".into()).replace("{0}",&n.to_string())
+}
 pub(crate) fn viewing_other()->bool{VIEWING.lock().is_ok_and(|v|v.is_some())}
 /// What the others see of this player's profile: name, artwork, rank, medals, top towers and
 /// heroes, Named Monkeys, and only the stats chosen to be shared (visibleStats), as the game's
@@ -178,11 +182,11 @@ pub fn bind(root: &Path, node: &mut Node) {
                 list.children.clear();
                 // PlayerStatsScreen.PopulateStatList: one row per saved stat, labelled by its
                 // key's localization (Btd6PlayerStatPair.GetLocalizedText); GetSpecificPlayerStatIndex
-                // puts these six first. HYPOTHESIS P-STATORDER: the rest in the localization
-                // file's order (Btd6PlayerStats.savedStats' own order isn't reversed). Stats the
-                // local profile doesn't record show 0, as a fresh save has them.
-                for (key,stat,section,source) in OVERALL_STATS {
-                    let value=if source.is_empty(){0.0}else{data[section][source].as_f64().unwrap_or(0.0)};
+                // puts these six first. VERIFIED-DECOMP P-STATORDER: the rest in the order
+                // Btd6PlayerStats' constructor (58.2 @0x1817bf8b0) puts them into savedStats.
+                // What each counts, and when: lifetime.rs.
+                for (key,stat,_,_) in OVERALL_STATS {
+                    let value=overall_value(data,key);
                     let mut row=template.clone();row.name=format!("AccountStat_{key}");row.active=true;
                     let loc_key=format!("PlayerStats{stat}");
                     let name=if key=="lifetimeTrophies"{"Lifetime Monkey Money"}else{loc.get(&loc_key).map_or(loc_key.as_str(),String::as_str)};
@@ -196,7 +200,7 @@ pub fn bind(root: &Path, node: &mut Node) {
             let rows=node.find(&content).map(|n|n.children.clone()).unwrap_or_default();
             let visible:Vec<Node>=rows.iter().filter(|r|data["visibleStats"][r.name.trim_start_matches("AccountStat_")]==true).cloned().map(|mut r|{r.set_active("Toggle",false);r}).collect();
             node.set_active(&format!("{STATS}/OverallStats/SharedStats"),true);
-            node.set_text(&format!("{STATS}/OverallStats/SharedStats"),&format!("Shared {}/7",visible.len()));
+            node.set_text(&format!("{STATS}/OverallStats/SharedStats"),&sharing(visible.len()));
             if let Some(public)=node.find_mut(&format!("{STATS}/OverallStats/PublicStats/PlayerStats/Stats")){public.children=visible;}
         }
         for (group,path) in [("heroes","HeroContainer/HeroContent"),("towers","TowerContainer/TowerContent")] {
@@ -535,28 +539,38 @@ pub(super) fn difficulty_reward(map:&str,tier:u32,difficulty:&str,coop:bool)->(u
 /// The Overall Stats rows: (row id, PlayerStats<loc key>, section of the local profile's data,
 /// its key there; "" when it isn't recorded). Row ids are the profile's keys where it had them
 /// (its shared-stat selections use them).
-const OVERALL_STATS:[(&str,&str,&str,&str);34]=[
+/// The text file has a PlayerStatsMonkeysUpgraded too, but the game has no such row (neither the
+/// constructor nor GetPlayerStatValue @0x180f60bf0 knows it).
+const OVERALL_STATS:[(&str,&str,&str,&str);33]=[
     ("gamesPlayed","GamesPlayed","stats","gamesPlayed"),("completedGame","GamesWon","profile","completedGame"),
     ("highestSeenRound","HighestRound","profile","highestSeenRound"),
     ("highestSeenRoundCurrentVersion","HighestRoundCurrentVersion","profile","highestSeenRoundCurrentVersion"),
-    ("highestRoundCHIMPS","HighestRoundCHIMPS","",""),("highestRoundDeflation","HighestRoundDeflation","",""),
+    ("highestRoundCHIMPS","HighestRoundCHIMPS","stats","highestRoundCHIMPS"),("highestRoundDeflation","HighestRoundDeflation","stats","highestRoundDeflation"),
     ("totalTowersPlaced","MonkeysPlaced","stats","totalTowersPlaced"),("bloonsPopped","PopCount","stats","bloonsPopped"),
-    ("coopBloonsPopped","CoopPopCount","",""),("camosPopped","CamoPopped","stats","camosPopped"),
+    ("coopBloonsPopped","CoopPopCount","stats","coopBloonsPopped"),("camosPopped","CamoPopped","stats","camosPopped"),
     ("leadPopped","LeadPopped","stats","leadPopped"),("purplesPopped","PurplePopped","stats","purplesPopped"),
     ("regrowPopped","RegrowPopped","stats","regrowPopped"),("ceramicsPopped","CeramicPopped","stats","ceramicsPopped"),
     ("moabsPopped","MoabsPopped","stats","moabsPopped"),("bfbsPopped","BfbsPopped","stats","bfbsPopped"),
     ("zomgsPopped","ZomgsPopped","stats","zomgsPopped"),("ddtsPopped","DdtsPopped","stats","ddtsPopped"),
     ("badsPopped","BadsPopped","stats","badsPopped"),("bloonsLeaked","BloonsLeaked","stats","bloonsLeaked"),
-    ("cashEarned","CashGenerated","stats","cashEarned"),("cashGifted","CashGifted","",""),
+    ("cashEarned","CashGenerated","stats","cashEarned"),("cashGifted","CashGifted","stats","coopCashGiven"),
     ("totalAbilitiesActivated","AbilitiesUsed","stats","totalAbilitiesActivated"),
     ("totalPowersActivated","PowersUsed","stats","totalPowersActivated"),("instaMonkeysUsed","InstaMonkeysUsed","stats","instaMonkeysUsed"),
+    // (Daily rewards, daily challenges and Odysseys aren't in this game: 0, as for a player without any.)
     ("dailysOpened","DailysOpened","",""),("challengesCompleted","ChallengesCompleted","",""),
     ("totalCompletedOdysseys","OdysseysCompleted","profile","totalCompletedOdysseys"),
     // Wins pay Monkey Money, not trophies: this row is everything ever won (DEVIATIONS.md).
-    ("lifetimeTrophies","LifetimeTrophies","profile","lifetimeMonkeyMoney"),("necroBloons","NecroBloons","",""),
-    ("transformingTonics","TransformingTonics","",""),("bossesPopped","BossesPopped","stats","bossesPopped"),
-    ("damageDoneToBosses","DamageDoneToBosses","stats","damageDoneToBosses"),("monkeysUpgraded","MonkeysUpgraded","",""),
+    ("lifetimeTrophies","LifetimeTrophies","profile","lifetimeMonkeyMoney"),("necroBloons","NecroBloons","stats","necroBloonsReanimated"),
+    ("transformingTonics","TransformingTonics","stats","transformingTonics"),("bossesPopped","BossesPopped","stats","bossesPopped"),
+    ("damageDoneToBosses","DamageDoneToBosses","stats","damageDoneToBosses"),
 ];
+
+/// The value row `id` of the Overall Stats shows, from a profile's preview data.
+pub(crate) fn overall_value(data:&serde_json::Value,id:&str)->f64{
+    OVERALL_STATS.iter().find(|r|r.0==id).filter(|r|!r.3.is_empty()).and_then(|r|data[r.2][r.3].as_f64()).unwrap_or(0.0)
+}
+#[cfg(test)]
+pub(crate) fn overall_rows()->Vec<&'static str>{OVERALL_STATS.iter().map(|r|r.0).collect()}
 
 #[cfg(test)]
 mod tests {

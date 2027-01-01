@@ -16,6 +16,9 @@ pub struct Review {
     pub active: bool,
     /// ReviewMapReturn pressed: the end screen reopens (next frame).
     pub return_pending: bool,
+    /// The copy of the match the map is drawn from while reviewing: no bloons, no shots.
+    picture: Option<Box<crate::game::Game>>,
+    swapped: bool,
 }
 
 impl Review {
@@ -23,6 +26,25 @@ impl Review {
     pub fn enter(&mut self) {
         self.active = true;
         self.return_pending = false;
+    }
+    /// Called once before the map is drawn and once after: while reviewing, `game` is the picture's copy in between.
+    /// (RRBTD6_NO_REVIEWHIDE: bloons and shots stay in view.)
+    pub fn swap_picture(&mut self, game: &mut crate::game::Game) {
+        if !self.swapped {
+            if !self.active || std::env::var_os("RRBTD6_NO_REVIEWHIDE").is_some() {
+                self.picture = None;
+                return;
+            }
+            let copy = self.picture.get_or_insert_with(|| {
+                let mut g = Box::new(game.clone());
+                g.clear_for_picture();
+                g
+            });
+            std::mem::swap(game, &mut **copy);
+        } else if let Some(copy) = self.picture.as_mut() {
+            std::mem::swap(game, &mut **copy);
+        }
+        self.swapped = !self.swapped;
     }
     /// Drops what review refuses; notes the return button.
     pub fn filter(&mut self, actions: &mut Vec<Action>) {
@@ -52,11 +74,11 @@ mod tests {
 
     fn refused() -> Vec<Action> {
         vec![
-            Action::Buy(0), Action::Drag(0), Action::Go, Action::StartRounds, Action::Upgrade(1), Action::Sell,
+            Action::Prime(0), Action::ShopScrolled, Action::Go, Action::StartRounds, Action::Upgrade(1), Action::Sell,
             Action::SellRemoveable, Action::Target(TargetMode::First), Action::SetPoint, Action::MovePet(0),
             Action::MergeBeast(0), Action::DefaultPoint, Action::Upgrades(0), Action::Ability("x".into()), Action::TowerAbility(0, "x".into()),
             Action::TempleUpgrade(0, 0), Action::GeraldoItem(0), Action::Power("p".into()), Action::CamoPrio, Action::MarkedPrio,
-            Action::Hand(true), Action::Submerge, Action::Reverse, Action::Stance, Action::LeftTarget(TargetMode::First),
+            Action::Hand(true), Action::Submerge, Action::Recharge, Action::Reverse, Action::Stance, Action::LeftTarget(TargetMode::First),
             Action::BankCollect(true), Action::BankDeposit, Action::ModEvent("a".into(), "b".into()),
         ]
     }

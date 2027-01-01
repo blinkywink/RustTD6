@@ -277,6 +277,9 @@ def component(owner, t, cls):
                 # SpriteReference[] (ContentBrowser.createBtnIconSprites, one per tab).
                 out[k] = [sprite_ref(x) for x in v]
                 out.setdefault("sprite_refs", []).extend(out[k])
+            elif k == "trophyStoreFilterData":
+                # TrophyStoreScreen: every tab's sub-filters, in order.
+                out[k] = v
             elif isinstance(v, dict) and "m_Curve" in v:
                 # AnimationCurve: [time, value, inSlope, outSlope] keys (Hermite), wrap modes.
                 out[k] = {"keys": [[kf["time"], kf["value"], kf["inSlope"], kf["outSlope"]] for kf in v["m_Curve"]],

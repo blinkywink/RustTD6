@@ -177,7 +177,7 @@ impl Game {
             broken_at: -1,
             until: -1,
             damage_mult: 1.0,
-            // (SpawnDeathAnim.SetSpecialBloonsInvulnerable @0x181369250: SetInvulnerableOverride(true)
+            // (SpawnDeathAnim.SetSpecialBloonsInvulnerable @0x181363130: SetInvulnerableOverride(true)
             // for the core's entrance.)
             invulnerable: true,
             spacing: f("segmentSpacing"),
@@ -504,8 +504,13 @@ impl Game {
             b.effects.clear();
             // (Bloon.Degrade: PopEffect.PreDegrade, as the boss's own.)
             let (kind, at) = (b.kind, b.pos);
-            self.pop_sounds(kind);
-            self.pop_mark(at);
+            // P-DIAMONDSKULLEVENT (as P-BOUNTYBOSSKILL: Bloon.Degrade 58.2 @0x1812f0160 raises the popped-BAD event for the "Bad" tag): a segment
+            // that dies pays a Jungle's Bounty too. diamondback_defence_normal_t3 rt 1970: 2 x 850, the skull and the middle it breaks off.
+            if self.defs[kind].tags.iter().any(|t| t == "Bad") && !env_flag!("RRBTD6_NO_DIAMONDSKULLEVENT") {
+                self.bounty_event(true);
+            }
+            self.pop_sounds(kind, false, None);
+            self.pop_mark(at, kind, None);
         }
     }
 
@@ -575,6 +580,7 @@ impl Game {
     /// (VERIFIED-DECOMP @0x1812ee7a0), whose OnArmourAdded is OnTailShieldRestored (@0x181325d90:
     /// damageModifier = 1).
     fn diamond_add_shield(&mut self) {
+        let layer = self.boss_game.as_ref().map_or(1, |b| self.boss_layer_amount(b.diamond.shield));
         let Some(bg) = self.boss_game.as_mut() else { return };
         let Some(&s) = bg.diamond.all.last() else { return };
         let Some(m) = bg.minions.get(&bg.diamond.segs[s].model) else { return };
@@ -583,7 +589,7 @@ impl Game {
             serde_json::Value::String(t) => t.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
             t => t.as_array().map(|v| v.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
         };
-        let hp = bg.diamond.shield;
+        let hp = layer;
         bg.armour.push(super::bosses::ArmourLayer { model: ai, tags, hp, max: hp, props: 0 });
         bg.diamond.damage_mult = 1.0;
     }
@@ -760,6 +766,6 @@ impl Game {
     /// The tail's armour now and at most, for the HUD's tail bar; None without a Diamondback out.
     pub fn diamond_shield(&self) -> Option<(i32, i32)> {
         let d = self.diamond()?;
-        Some((self.boss_game.as_ref()?.armour.last().map_or(0, |l| l.hp), d.shield))
+        Some((self.boss_game.as_ref()?.armour.last().map_or(0, |l| l.hp), self.boss_layer_amount(d.shield)))
     }
 }

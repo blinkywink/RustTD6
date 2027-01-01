@@ -23,7 +23,7 @@ static CONTEXT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(
 pub fn note(key: &str, value: &str) {
     if let Ok(mut c) = CONTEXT.lock() {
         c.retain(|(k, _)| k != key);
-        c.push((key.to_owned(), value.chars().filter(|c| !c.is_control()).take(80).collect()));
+        c.push((key.to_owned(), value.chars().filter(|c| !c.is_control()).take(160).collect()));
     }
 }
 
@@ -47,6 +47,92 @@ pub fn log_dir(root: &Path) -> PathBuf {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => root.parent().unwrap_or(root).join("logs"),
     }
+}
+
+/// The menu shows: the launcher's "starting" note goes (its next start would check the files first), and
+/// its check of the files behind the game may begin.
+pub fn menu_reached(root: &Path) {
+    let _ = std::fs::remove_file(log_dir(root).join("starting"));
+}
+
+/// Every folder a log can go to, best first: `log_dir`, then one in the system's temporary folder
+/// (an install folder that can't be written).
+fn log_dirs(root: &Path) -> [PathBuf; 2] {
+    [log_dir(root), std::env::temp_dir().join("RustTD6-logs")]
+}
+
+/// The folder the player is shown: the first with a log in it.
+pub fn shown_dir(root: &Path) -> PathBuf {
+    let dirs = log_dirs(root);
+    dirs.iter().find(|d| d.join("game.log").is_file()).unwrap_or(&dirs[0]).clone()
+}
+
+/// A new game.log in the first of `dirs` that takes one; the last run's becomes game.prev.log.
+fn open_log(dirs: &[PathBuf]) -> Option<std::fs::File> {
+    dirs.iter().find_map(|dir| {
+        std::fs::create_dir_all(dir).ok()?;
+        let log = dir.join("game.log");
+        if log.is_file() {
+            let _ = std::fs::rename(&log, dir.join("game.prev.log"));
+        }
+        std::fs::File::create(log).ok()
+    })
+}
+
+/// Started without the launcher, or by one that couldn't make the log: the output, which would go
+/// nowhere, goes to game.log. A terminal, a file or a pipe stays as it is.
+pub fn start_log(root: &Path) {
+    if output_kept() {
+        return;
+    }
+    if let Some(file) = open_log(&log_dirs(root)) {
+        send_output_to(file);
+        eprintln!("RustTD6 {} on {}: log started by the game", env!("RRBTD6_VERSION"), os_line());
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn GetStdHandle(which: u32) -> isize;
+    fn SetStdHandle(which: u32, handle: isize) -> i32;
+    fn GetFileType(handle: isize) -> u32;
+}
+/// STD_OUTPUT_HANDLE and STD_ERROR_HANDLE.
+#[cfg(windows)]
+const STREAMS: [u32; 2] = [-11i32 as u32, -12i32 as u32];
+
+#[cfg(windows)]
+fn output_kept() -> bool {
+    use std::io::IsTerminal;
+    // SAFETY: plain queries; a missing handle is 0 or -1. FILE_TYPE_DISK 1, FILE_TYPE_PIPE 3 (NUL is a character device, 2).
+    let kind = unsafe { GetFileType(GetStdHandle(STREAMS[1])) };
+    kind == 1 || kind == 3 || std::io::stderr().is_terminal()
+}
+
+#[cfg(windows)]
+fn send_output_to(file: std::fs::File) {
+    use std::os::windows::io::IntoRawHandle;
+    let handle = file.into_raw_handle() as isize;
+    // SAFETY: the handle stays open for the whole run (into_raw_handle gives it up).
+    for s in STREAMS { unsafe { SetStdHandle(s, handle) }; }
+}
+
+#[cfg(unix)]
+fn output_kept() -> bool {
+    use std::io::IsTerminal;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::fs::FileTypeExt;
+    // SAFETY: descriptor 2 is only looked at; ManuallyDrop keeps it open.
+    let stderr = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(2) });
+    std::io::stderr().is_terminal() || stderr.metadata().is_ok_and(|m| !m.file_type().is_char_device())
+}
+
+#[cfg(unix)]
+fn send_output_to(file: std::fs::File) {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" { fn dup2(from: i32, to: i32) -> i32; }
+    // SAFETY: both are open descriptors; the copies outlive `file`.
+    for s in [1, 2] { unsafe { dup2(file.as_raw_fd(), s) }; }
 }
 
 /// Once the window exists (on the main thread): the graphics card and driver, for a later report.
@@ -92,8 +178,7 @@ pub fn os_line() -> String {
 /// The panic hook's part: writes the report and returns where (None when no folder took it).
 pub fn save(root: &Path, info: &std::panic::PanicHookInfo) -> Option<PathBuf> {
     let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
-    let dir = log_dir(root);
-    let log = tail(&dir.join("game.log"), LOG_LINES);
+    let log = tail(&shown_dir(root).join("game.log"), LOG_LINES);
     let context = CONTEXT.try_lock().map(|c| c.clone()).unwrap_or_default();
     let mods = mod_names(root);
     let text = report(&Report {
@@ -109,7 +194,8 @@ pub fn save(root: &Path, info: &std::panic::PanicHookInfo) -> Option<PathBuf> {
     });
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // (Without the player's name, home folder, addresses or tokens: coop/src/redact.rs.)
-    write(&dir, seconds, &rrbtd6_coop::redact::redact(&text)).ok()
+    let text = rrbtd6_coop::redact::redact(&text);
+    log_dirs(root).iter().find_map(|dir| write(dir, seconds, &text).ok())
 }
 
 pub struct Report<'a> {
@@ -215,6 +301,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rrbtd6-crash-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// An install folder that can't be written: the log goes to the next folder, and the last run's is kept.
+    #[test]
+    fn a_log_is_made_even_where_the_install_folder_cannot_be_written() {
+        let base = std::env::temp_dir().join(format!("rrbtd6-logs-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("file"), "x").unwrap();
+        let dirs = [base.join("file/logs"), base.join("other")];
+        for text in ["first", "second"] {
+            use std::io::Write;
+            write!(super::open_log(&dirs).unwrap(), "{text}").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(base.join("other/game.log")).unwrap(), "second");
+        assert_eq!(std::fs::read_to_string(base.join("other/game.prev.log")).unwrap(), "first");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

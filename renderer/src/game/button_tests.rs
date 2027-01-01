@@ -172,6 +172,64 @@ fn the_comanche_minis_patrol_with_their_heli() {
     assert!(minis.iter().all(|&m| g.towers[m].target == TargetMode::Pointer));
 }
 
+/// P-MINILOCK: the first mini gives a Heli never locked the map's middle as its spot; one locked before keeps its own.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn a_comanche_mini_sets_its_helis_lock_spot() {
+    let mut g = game();
+    let t = tower(&mut g, "HeliPilot", [0, 0, 5]);
+    assert_eq!(g.towers[t].point, None);
+    for _ in 0..10 {
+        g.step();
+    }
+    assert_eq!(g.heli_minis(t).len(), 3);
+    g.set_target(t, TargetMode::Point);
+    assert_eq!(g.towers[t].point, Some([0.0, 0.0]));
+
+    let mut g = game();
+    let t = tower(&mut g, "HeliPilot", [0, 0, 5]);
+    g.set_target(t, TargetMode::Point);
+    assert!(g.set_point(t, [10.0, 20.0]));
+    for _ in 0..10 {
+        g.step();
+    }
+    let minis = g.heli_minis(t);
+    assert_eq!(g.towers[t].point, Some([10.0, 20.0]));
+    let at: Vec<_> = minis.iter().map(|&m| (g.towers[m].target, g.towers[m].point.unwrap())).collect();
+    assert_eq!(at, [(TargetMode::Point, [25.0, 20.0]), (TargetMode::Point, [10.0, 5.0]), (TargetMode::Point, [-5.0, 20.0])]);
+}
+
+/// P-COMANCHEAFTERMOVE: an upgraded Heli calls its mini in on the frame the bloon comes to a quarter of the way, one that had
+/// Comanche Defense before the bloon was made a frame later.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn an_upgraded_heli_sees_a_bloon_after_its_move() {
+    for upgraded in [true, false] {
+        let mut g = game();
+        g.cash = 1e7;
+        let t = tower(&mut g, "HeliPilot", [0, 0, if upgraded { 3 } else { 4 }]);
+        g.step();
+        assert!(g.debug_spawn("Lead", 1, 0.0));
+        g.step();
+        if upgraded {
+            assert!(g.upgrade(t, 2));
+        }
+        g.step();
+        g.bloons[0].dist = 0.25 * g.tracks[g.bloons[0].path as usize].length() - 20.0;
+        let mut before = 0.0;
+        for _ in 0..200 {
+            before = g.perc_through_map(&g.bloons[0]);
+            g.step();
+            if !g.heli_minis(t).is_empty() {
+                break;
+            }
+        }
+        assert_eq!(g.heli_minis(t).len(), 1);
+        assert!(g.perc_through_map(&g.bloons[0]) >= 0.25);
+        assert_eq!(before < 0.25, upgraded, "{before}");
+    }
+}
+
 #[test]
 fn the_targeting_button_lists_what_the_towers_model_does() {
     use TargetMode::*;
@@ -290,12 +348,12 @@ fn rosalia_jumps_and_pursues() {
     let to = [home[0] + if home[0] > 0.0 { -30.0 } else { 30.0 }, home[1]];
     assert!(g.rosalia_jump(t, to));
     assert!(g.rosalia_jumping(t) && g.rosalia_menu(t).unwrap().1 == 1.0);
-    // Up for 60 frames, over at 120 a second, down for 60.
-    for _ in 0..60 {
+    // Off at once, 2 a frame (P-ROSAJUMP58): over the 30 in 15 frames.
+    for _ in 0..10 {
         g.step();
     }
-    assert_eq!(g.towers[t].air.as_ref().unwrap().pos, home);
-    for _ in 0..90 {
+    assert!(g.rosalia_jumping(t) && g.towers[t].air.as_ref().unwrap().pos != home);
+    for _ in 0..10 {
         g.step();
     }
     let there = |g: &Game, t: usize| { let p = g.towers[t].air.as_ref().unwrap().pos; (p[0] - to[0]).abs() + (p[1] - to[1]).abs() < 0.01 };
@@ -545,11 +603,33 @@ fn dan_teleports_the_tower_picked() {
     assert!(!g.redeploy_from(None, "Teleport", dart, from), "cooling down");
 }
 
-/// P-TEMPLEREACH, P-TEMPLETIMED: a temple takes what stands within its buffed range, and its timed mutators end first.
+/// P-PICKMARK, P-PICKREFUSED, P-LINKLINE: what a Tech Bot's Link marks, says about a tower it can't take, and draws once linked.
 #[test]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
-fn a_temple_reaches_as_far_as_its_villages_let_it() {
-    // Which of the Darts at 60, 69 and 75 are left (the range is 65, 71.5 with a Village).
+fn a_tech_bot_marks_and_refuses_towers() {
+    let mut g = game();
+    g.cash = 1e9;
+    let bot = tower(&mut g, "TechBot", [0, 0, 0]);
+    let sniper = tower(&mut g, "SniperMonkey", [0, 4, 0]);
+    let dart = tower(&mut g, "DartMonkey", [0, 0, 0]);
+    assert_eq!(g.ability_marker("Link").as_deref(), Some(crate::game::LINK_MARKER));
+    assert!(!g.ability_picks_on_press("Link"));
+    assert_eq!(g.ability_refused("Link", dart), "Tower must have an ability");
+    assert_eq!(g.ability_refused("Link", bot), "Cannot link to this tower");
+    assert!(g.link_marks(bot).0.is_empty());
+    assert!(g.test_tech_link(bot, sniper));
+    assert_eq!(g.ability_refused("Link", sniper), "Tower is already linked");
+    let (marks, dots) = g.link_marks(bot);
+    assert_eq!(marks, [g.towers[sniper].pos]);
+    assert_eq!(g.link_marks(sniper), (Vec::new(), dots));
+    assert_eq!(g.link_marks(dart), Default::default());
+}
+
+/// P-TEMPLEREACH, P-TEMPLETIMED: a temple takes what stands within its plain range (65: a Village adds nothing), and its timed mutators end first.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn a_temple_reaches_no_farther_with_a_village() {
+    // Which of the Darts at 60, 69 and 75 are left (the range is 65, with a Village too: ctl_temple_village).
     let left = |village: bool, overclocked: bool| {
         let mut g = game();
         g.cash = 1e9;
@@ -577,7 +657,7 @@ fn a_temple_reaches_as_far_as_its_villages_let_it() {
         darts.map(|d| g.towers.iter().any(|x| x.id == d))
     };
     assert_eq!(left(false, false), [false, true, true]);
-    assert_eq!(left(true, false), [false, false, true]);
+    assert_eq!(left(true, false), [false, true, true]);
     assert_eq!(left(false, true), [false, true, true]);
 }
 

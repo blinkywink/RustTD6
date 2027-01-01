@@ -51,6 +51,10 @@ pub struct Entry {
     /// The ground one of them takes (its tower's own radius, filled in when the mod is loaded).
     #[serde(default)]
     pub room: f32,
+    /// While its own path (`tiers_by`) is at 0 and another at 3 or more, it stands at its tier 1 state: those
+    /// beside a path's monkeys grow a little with them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helped: bool,
 }
 fn stronger() -> usize { 1 }
 fn one() -> f32 { 1.0 }
@@ -59,7 +63,9 @@ fn is_one(v: &f32) -> bool { *v == 1.0 }
 impl Entry {
     /// How many stand, and at which tiers, in tier state `t`.
     pub fn at(&self, t: [u8; 3]) -> (usize, &str) {
-        (self.count[t[self.count_by].min(5) as usize] as usize, &self.tiers[t[self.tiers_by].min(5) as usize])
+        let mut own = t[self.tiers_by].min(5);
+        if self.helped && own == 0 && (0..3).any(|p| p != self.tiers_by && t[p] >= 3) { own = 1; }
+        (self.count[t[self.count_by].min(5) as usize] as usize, &self.tiers[own as usize])
     }
 }
 
@@ -511,9 +517,20 @@ impl Game {
         if !was.is_empty() {
             let stood = |key: u32| was.iter().find(|w| w.0 == key);
             let mut taken: Vec<([f32; 2], f32)> = members.iter().filter_map(|m| stood(m.4).map(|w| (w.2, m.5))).collect();
+            // (Those the upgrade takes away leave their places to who comes: a promoted monkey stands where
+            // it stood. Its own kind's place first.)
+            let mut freed: Vec<([f32; 2], Option<&str>)> = was.iter().filter(|w| members.iter().all(|m| m.4 != w.0)).map(|w| {
+                (w.2, self.towers.iter().find(|x| x.id == w.1).map(|x| self.tower_defs[x.def].0.as_str()))
+            }).collect();
             for m in &mut members {
                 m.3 = match stood(m.4) {
                     Some(w) => w.2,
+                    None if !freed.is_empty() => {
+                        let k = freed.iter().position(|f| f.1 == Some(m.0.as_str())).unwrap_or(0);
+                        let p = freed.remove(k).0;
+                        taken.push((p, m.5));
+                        p
+                    }
                     None => {
                         let p = gap(&taken, m.5, radius - 4.0);
                         taken.push((p, m.5));
@@ -535,6 +552,7 @@ impl Game {
             }
         }
         let gone: std::collections::HashSet<u64> = standing.into_iter().collect();
+        for &id in &gone { self.unmerge_handler(id); }
         // (A member's own sub-towers, an Engineer's sentries, go with it.)
         for i in (0..self.towers.len()).rev() {
             let o = &self.towers[i];
@@ -581,7 +599,13 @@ impl Game {
         for (k, i) in all.into_iter().enumerate() {
             let modes = self.target_modes(i);
             let want = spread(mode, k);
-            if modes.contains(&want) {
+            // (A helicopter that can follows the bloons, and whoever would follow the mouse or wait for a
+            // point gets one on the crowd, `spot`.)
+            if !modes.contains(&want) && modes.contains(&TargetMode::Pursuit) {
+                self.set_target(i, TargetMode::Pursuit);
+            } else if !modes.contains(&want) && modes.contains(&TargetMode::Point) {
+                self.set_target(i, TargetMode::Point);
+            } else if modes.contains(&want) {
                 self.set_target(i, want);
             } else if modes.contains(&mode) {
                 self.set_target(i, mode);
@@ -594,14 +618,76 @@ impl Game {
         }
     }
 
+    /// A squad's Beast Handlers put their beasts together by themselves: the weaker ones go into the strongest
+    /// that still takes one, as far as the game's own merging allows (`merge_ok`), and the rest make the next.
+    fn merge_squad_beasts(&mut self) {
+        loop {
+            let handlers: Vec<usize> = (0..self.towers.len()).filter(|&i| {
+                self.towers[i].sub.as_ref().is_some_and(|s| s.spec.squad) && self.tower_defs[self.towers[i].def].0 == "BeastHandler"
+            }).collect();
+            if handlers.len() < 2 { return; }
+            let slots = |g: &Self, t: usize| g.tier(t).map_or(0, |x| x.pets.len());
+            let mut order: Vec<usize> = handlers.clone();
+            order.sort_by_key(|&i| {
+                let id = self.towers[i].id;
+                let power: i32 = self.tier(i).map_or(0, |x| x.pets.iter().map(|p| self.beast_power(id, &p.id)).sum());
+                (std::cmp::Reverse(self.towers[i].tiers.iter().copied().max()), std::cmp::Reverse(power), id)
+            });
+            let found = order.iter().find_map(|&dst| order.iter().rev().find_map(|&src| {
+                (0..slots(self, src)).find(|&slot| !self.gave_beast(src, slot) && self.merge_ok(src, slot, dst)).map(|slot| (src, slot, dst))
+            }));
+            match found {
+                Some((src, slot, dst)) if self.merge_beast(src, slot, dst) => {}
+                _ => return,
+            }
+        }
+    }
+
+    /// Whether handler `t` has already put slot `slot`'s beast into another (`merge_ok` alone still allows it, and
+    /// the merge itself then refuses).
+    pub(crate) fn gave_beast(&self, t: usize, slot: usize) -> bool {
+        self.tier(t).and_then(|x| x.pets.get(slot)).is_some_and(|p| self.beast_lost(self.towers[t].id, &p.id))
+    }
+
+    /// And each beast that can be moved goes where the crowd is, within its handler's reach.
+    fn walk_squad_beasts(&mut self) {
+        let mut crowd: Vec<(f32, usize, u64)> = self.bloons.iter().filter(|b| !b.off_track() && !self.bloon_nontarget(b)).map(|b| (b.dist, b.path as usize, b.id)).collect();
+        if crowd.is_empty() { return; }
+        crowd.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+        let (dist, path, _) = crowd[crowd.len() / 3];
+        let Some(want) = self.tracks.get(path).map(|t| t.pos(dist + 25.0)) else { return };
+        let handlers: Vec<usize> = (0..self.towers.len()).filter(|&i| {
+            self.towers[i].sub.as_ref().is_some_and(|s| s.spec.squad) && self.tower_defs[self.towers[i].def].0 == "BeastHandler"
+        }).collect();
+        for t in handlers {
+            for slot in 0..self.tier(t).map_or(0, |x| x.pets.len()) {
+                if self.pet_move_state(t, slot) != Some(0.0) { continue; }
+                let Some(pi) = self.leashed_pet(t, slot) else { continue };
+                let (h, at, r) = (self.towers[t].pos, self.towers[pi].pos, self.range(t) - 1.0);
+                let off = [want[0] - h[0], want[1] - h[1]];
+                let far = (off[0] * off[0] + off[1] * off[1]).sqrt();
+                // (As far toward it as the leash goes, and short of that where the beast may not stand.)
+                let spot = (0..8).map(|k| {
+                    let f = (r / far.max(1.0)).min(1.0) * (1.0 - k as f32 / 8.0);
+                    [h[0] + off[0] * f, h[1] + off[1] * f]
+                }).find(|&p| self.pet_move_ok(t, slot, p));
+                if let Some(p) = spot && (p[0] - at[0]).abs() + (p[1] - at[1]).abs() > 30.0 {
+                    self.move_pet(t, slot, p);
+                }
+            }
+        }
+    }
+
     /// Members that fire at a set point (mortars) get one on the crowd, each its own share of it, a
     /// little ahead of the bloon it was taken from. While the squad itself is on Point they all take
     /// the player's.
     fn spot(&mut self) {
         let aiming: Vec<usize> = (0..self.towers.len()).filter(|&i| {
             self.towers[i].sub.as_ref().is_some_and(|s| s.spec.squad && self.towers.iter().find(|a| a.id == s.parent).is_some_and(|a| a.point.is_none() || a.target != TargetMode::Point))
-                && self.has_point_attack(i)
+                && (self.has_point_attack(i) || self.target_modes(i).contains(&TargetMode::Point))
         }).collect();
+        self.merge_squad_beasts();
+        self.walk_squad_beasts();
         if aiming.is_empty() {
             return;
         }

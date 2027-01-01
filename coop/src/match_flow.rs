@@ -330,7 +330,8 @@ impl Flow{
         if self.start.is_some(){return Err("Match has already started".into());}
         if !room.valid()||room.players.len()<2||room.players.iter().any(|p|!p.ready||!p.connected){return Err("At least two connected players must be ready".into());}
         let mut bytes=[0;4];getrandom::fill(&mut bytes).map_err(|_|"Could not generate a shared simulation seed")?;
-        let seed=(u32::from_le_bytes(bytes)%2147483646) as i32+1;
+        // (Rules with a seed of their own: UI.LoadGame takes DailyChallengeModel.seed.)
+        let seed=room.settings.challenge.as_ref().and_then(|c|c.seed).unwrap_or((u32::from_le_bytes(bytes)%2147483646) as i32+1);
         let start=MatchStart{room:room.clone(),steps_per_frame:STEPS_PER_FRAME,seed};
         self.start=Some(start.clone());self.next=1;Ok(start)
     }
@@ -485,8 +486,10 @@ impl Flow{
     pub fn others_in_match(&self)->bool{self.slots().is_ok_and(|s|s.iter().any(|&s|s!=self.host as usize))}
     /// Another player's acknowledgements are awaited (in the match and connected).
     pub fn others_awaited(&self)->bool{self.awaited().is_ok_and(|s|s.iter().any(|&s|s!=self.host as usize))}
-    /// Player `slot`'s inputs not yet in a frame.
-    pub fn pending_of(&self,slot:u8)->Vec<(u64,Action)>{self.pending.iter().filter(|i|i.slot==slot).map(|i|(i.sequence,i.action.clone())).collect()}
+    /// Player `slot`'s inputs not yet in a frame: the next one's, then those waiting for a later one.
+    pub fn pending_of(&self,slot:u8)->Vec<(u64,Action)>{
+        self.pending.iter().filter(|i|i.slot==slot).map(|i|(i.sequence,i.action.clone())).chain(self.held[slot as usize].iter().map(|(n,a)|(*n,a.clone()))).collect()
+    }
     pub fn is_away(&self,slot:u8)->bool{self.away.get(slot as usize).copied().unwrap_or(false)}
     /// Whether `slot` left the match (or was never in it): it can't be rejoined.
     pub fn slots_left(&self,slot:u8)->bool{self.slots().map_or(true,|s|!s.contains(&(slot as usize)))}
@@ -1087,6 +1090,13 @@ name"));
         let _=f.ack(1,u64::MAX,[1;32]);
         let _=f.ack(0,u64::MAX,[1;32]);
         assert!(f.input(1,u64::MAX,Action::StartRound).is_err());
+    }
+    /// A host that joins the one who took over sends its own waiting inputs again: all of them, or the first one
+    /// missing is a gap, and nothing this player does gets into the match any more.
+    #[test]fn every_input_a_host_has_waiting_goes_with_it(){
+        let mut f=running();let made=2*INPUTS_PER_PLAYER as u64+3;
+        for n in 1..=made{f.input(0,n,Action::StartRound).unwrap();}
+        assert_eq!(f.pending_of(0).iter().map(|i|i.0).collect::<Vec<_>>(),(1..=made).collect::<Vec<_>>());
     }
     #[test]fn invalid_coordinates_and_per_player_input_cap(){let mut f=running();assert!(f.input(1,1,Action::Pointer{at:[f32::NAN,0.0]}).is_err());for n in 1..=INPUTS_PER_PLAYER+1{f.input(1,n as u64,Action::StartRound).unwrap();}
         // Past the cap: in the next frame, not refused (a refusal would leave a gap in the sequence).

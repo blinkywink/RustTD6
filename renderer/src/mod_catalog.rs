@@ -337,6 +337,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Before a release (network: run by hand with --ignored): no mod in the public list is one a
+    /// co-op room or this build's list would leave out without a word. Only the list is read.
+    #[test]
+    #[ignore]
+    fn every_public_mod_passes_the_rooms_check() {
+        let bytes = rrbtd6_coop::codes::https_get(INDEX_URL, MAX_INDEX).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let listed = parse_index(&bytes).unwrap();
+        for m in raw["mods"].as_array().unwrap() {
+            let id = m["id"].as_str().unwrap();
+            if id == crate::modding::OLD_UTILITY_ID {
+                continue;
+            }
+            let manifest = serde_json::json!({"api_version": m["api_version"], "id": id, "name": m["name"], "version": m["version"]});
+            let package = rrbtd6_coop::ModPackage::new(manifest.to_string()).unwrap();
+            assert_eq!(rrbtd6_coop::mods::validate(&[package]), Ok(()), "{id}");
+            assert!(listed.mods.iter().any(|e| e.id == id), "{id} is left out of the list");
+            println!("{id} api {}: ok", m["api_version"]);
+        }
+    }
+
     #[test]
     fn index_parses_and_bad_entries_are_left_out() {
         let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","description":"Line1\nLine2","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;

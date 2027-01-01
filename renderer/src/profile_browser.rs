@@ -185,7 +185,7 @@ impl Browser {
                 if visible{let mut shared=row.clone();shared.set_active("Toggle",false);shared_rows.push(shared);}
                 rows.push(row);
             }
-            node.set_text(&format!("{base}/SharedStats"),&format!("Shared {}/7",shared_rows.len()));
+            node.set_text(&format!("{base}/SharedStats"),&super::account_preview::sharing(shared_rows.len()));
             title=item["name"].as_str().unwrap_or("Monkey Stats").to_owned();self.named=Some(index-1);
         }
         if let Some(list)=node.find_mut(&private){list.children=rows;}
@@ -257,11 +257,11 @@ impl Browser {
         if !self.open && node.in_view(&format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll"),pointer){
             let path=format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll/Content");
             let selected=node.find(&path).and_then(|list|list.children.iter().enumerate().find(|(_,row)|hit(node,&format!("{path}/{}",row.name))).map(|(i,_)|i));
-            if let Some(index)=selected{self.select_named(node,index);return true;}
+            if let Some(index)=selected{self.select_named(node,index);crate::ui_sound::play("PlayerStatsScreen.selectSound",1.0,"PlayerStatsScreen.OnSelectNamedMonkey");return true;}
         }
         if super::account_preview::viewing_other(){return false;}
         if !self.open && hit(node,&format!("{BASE}/Stats/Own/PublicSwapButton")) {
-            self.public_stats= !self.public_stats;self.stats_view(node);return true;
+            self.public_stats= !self.public_stats;self.stats_view(node);crate::ui_sound::play("PlayerStatsScreen.clickSound",1.0,"PlayerStatsScreen.OnClickPreviewPublic");return true;
         }
         if !self.open && !self.public_stats && super::account_preview::is_local()
             && node.in_view(&format!("{BASE}/Stats/OverallStats/ConfigureStats"),pointer) {
@@ -284,7 +284,7 @@ impl Browser {
             let avatar=hit(node,&format!("{BASE}/Stats/TopInfo/PlayerAvatar/SettingsBtn"));
             let banner=hit(node,&format!("{BASE}/Stats/TopInfo/BannerSettingsBtn"));
             if !avatar&&!banner{return false;}
-            self.open=true;self.closing=false;self.began=None;node.set_active(MODAL,true);self.tab(node,banner);return true;
+            self.open=true;self.closing=false;self.began=None;node.set_active(MODAL,true);self.tab(node,banner);crate::ui_sound::play("PlayerStatsScreen.clickSound",1.0,"PlayerStatsScreen.OnClickUiSettings");return true;
         }
         if super::account_preview::is_local() && hit(node,&format!("{MODAL}/Panel/Confirm")) {
             let category=if self.banners{"banners"}else{"avatars"};
@@ -293,10 +293,11 @@ impl Browser {
             if let Some(icon)=icon.as_deref()
                 && crate::local_profile::update(&self.root,|p|if self.banners{p.banner=icon.to_owned();}else{p.avatar=icon.to_owned();}).is_ok(){
                     super::account_preview::refresh_local(&self.root);self.dismiss(node);
+                    crate::ui_sound::play("PlayerStatsScreen.returnSound",1.0,"PlayerStatsScreen.OnClickConfirmUi");
                 }
             return true;
         }
-        if hit(node,&format!("{MODAL}/Panel/Cancel")){self.dismiss(node);return true;}
+        if hit(node,&format!("{MODAL}/Panel/Cancel")){self.dismiss(node);crate::ui_sound::play("PlayerStatsScreen.returnSound",1.0,"PlayerStatsScreen.OnClickCancelUi");return true;}
         let local=super::account_preview::is_local();
         let custom_selected=self.selected.is_some_and(|j|j==self.catalog_len()&&!self.custom.digests[self.banners as usize].is_empty());
         for (name,banners) in [("Avatars",false),("Banners",true)]{
@@ -308,6 +309,7 @@ impl Browser {
             self.catalog[category].as_array().into_iter().flatten().enumerate().find_map(|(i,_)|hit(node,&format!("{path}/Cosmetic{i}")).then_some(i))).flatten();
         if let Some(i)=selected {
             self.custom.note=None;self.selected=Some(i);self.refresh_cards(node);
+            crate::ui_sound::play("PlayerStatsScreen.selectSound",1.0,"PlayerStatsScreen.ProfileItemClicked");
         }
         // The Custom slot: an empty one (or a selected one, to replace it) asks for a picture file;
         // one with a picture is selected like any other.

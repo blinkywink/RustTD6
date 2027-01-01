@@ -78,7 +78,7 @@ pub fn data_hash(bytes:&[u8],skip:&[&str])->Result<[u8;32],String>{
     Ok(hash.unwrap_or_else(||leaf(b"z",&[])))
 }
 
-const DAMAGED:&str="Your game data couldn't be read. Close RustTD6 and open it again; if it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC).";
+const DAMAGED:&str="Your game data couldn't be read. Close RustTD6 and open it again; if it keeps happening, ask for help on Discord (discord.gg/5QGNUVRWfX).";
 fn leaf(tag:&[u8],bytes:&[u8])->[u8;32]{let mut h=blake3::Hasher::new();h.update(tag);h.update(bytes);*h.finalize().as_bytes()}
 fn number(v:f64)->[u8;32]{leaf(b"n",&(if v==0.0{0.0f64}else{v}).to_bits().to_le_bytes())}
 
@@ -147,7 +147,7 @@ pub fn mismatch(host:&Build,guest:Option<&Build>)->String{
     if guest.btd6!=host.btd6{
         return format!("Your RustTD6 data is from BTD6 {}, the host's is from BTD6 {}. Both players need the same BTD6 version: update BTD6 in Steam or Epic, then open RustTD6 again so it reads the new version.",shown(&guest.btd6),shown(&host.btd6));
     }
-    format!("Your game data differs from the host's, though you're both on RustTD6 {} and BTD6 {}. Both of you: close RustTD6 and open it again. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC).",shown(&host.app),shown(&host.btd6))
+    format!("Your game data differs from the host's, though you're both on RustTD6 {} and BTD6 {}. Both of you: close RustTD6 and open it again. If it keeps happening, ask for help on Discord (discord.gg/5QGNUVRWfX).",shown(&host.app),shown(&host.btd6))
 }
 fn shown(v:&str)->&str{if v.is_empty(){"(unknown)"}else{v}}
 fn system(platform:&str)->String{

@@ -10,4 +10,4 @@ Difference from the Wasm original (a Rhai presentation module has 5,000 operatio
 24 bloons glow at a time (the 24 furthest along the track) where the Wasm one lights 256.
 
 Build (no Rust needed): `sh tools/mod_examples/build_all.sh status-glow-rhai`, put the `out` folder in
-the Mods folder. Enable this or `status-glow`, not both (the same shader hook).
+the Mods folder as `status-glow-rhai`. Enable this or `status-glow`, not both (the same shader hook).

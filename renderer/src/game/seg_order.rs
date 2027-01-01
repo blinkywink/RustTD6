@@ -2,8 +2,9 @@
 //! Last brackets are sorted in. It is the same for every tower, so it is sorted once and each attack takes the
 //! segments in its range out of it, instead of sorting them itself every step.
 
-use super::{FastMap, Shared, seg_rank::SegRank};
+use super::{FastMap, Shared, area_list::Stamp, seg_rank::SegRank};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Attacks remembered at most: past it they all start anew.
 const CAP: usize = 4096;
@@ -24,8 +25,33 @@ type Who = (u64, usize, bool);
 /// The map's segments and which of them can be targeted.
 type Map = (Shared<Vec<Vec<[f32; 2]>>>, Shared<Vec<Vec<bool>>>);
 
+/// Which segments an attack sees from where it stands past the areas in the way, as they are asked for (`Game::eye_clear`): by path
+/// and segment 0 not yet, 1 not, 2 seen.
+pub(crate) type Sight = Arc<Vec<Vec<AtomicU8>>>;
+/// `known`, or `work`ed out and kept.
+pub(crate) fn sees(sight: Option<&Sight>, pi: usize, k: usize, work: impl FnOnce() -> bool) -> bool {
+    let Some(slot) = sight.and_then(|s| s.get(pi)).and_then(|s| s.get(k)) else { return work() };
+    match slot.load(Relaxed) {
+        0 => {
+            let v = work();
+            slot.store(1 + v as u8, Relaxed);
+            v
+        }
+        v => v == 2,
+    }
+}
+
+#[derive(Default)]
+struct Sights {
+    /// What each attack looked from last (place, eye: bits), and what it sees from the second time on.
+    by: FastMap<Who, ([u32; 6], Option<Sight>)>,
+    /// The segments and areas they are of.
+    of: Option<(Shared<Vec<Vec<[f32; 2]>>>, Stamp)>,
+}
+
 #[derive(Default)]
 pub(crate) struct SegOrder {
+    sights: std::cell::RefCell<Sights>,
     /// What the order was made from, by path: the leak distance, the path's length, its segments.
     from: Vec<(Option<u32>, u32, usize)>,
     /// (path, segment, distance from the exit), nearest first; equal ones by path, then segment.
@@ -69,6 +95,28 @@ impl SegOrder {
         }
         // (Stable, as the attack's own sort was: what is left of it for some of the segments is their own order.)
         self.order.sort_by(|a, b| a.2.total_cmp(&b.2));
+    }
+
+    /// What `who` sees, looking from `from`; None the first time it looks from there: one that moves all the time keeps nothing.
+    pub(crate) fn sight(&self, who: Who, from: [u32; 6], segs: &Shared<Vec<Vec<[f32; 2]>>>, areas: Stamp) -> Option<Sight> {
+        let kept = &mut *self.sights.borrow_mut();
+        if !kept.of.as_ref().is_some_and(|(s, a)| s.same(segs) && *a == areas) {
+            kept.by.clear();
+            kept.of = Some((segs.clone(), areas));
+        }
+        if kept.by.len() >= CAP && !kept.by.contains_key(&who) {
+            kept.by.clear();
+        }
+        let Some(e) = kept.by.get_mut(&who).filter(|e| e.0 == from) else {
+            kept.by.insert(who, (from, None));
+            return None;
+        };
+        if e.1.is_none() {
+            // (The second time.)
+            let new: Vec<Vec<AtomicU8>> = segs.iter().map(|s| s.iter().map(|_| AtomicU8::new(0)).collect()).collect();
+            e.1 = Some(Arc::new(new));
+        }
+        e.1.clone()
     }
 
     /// The places `who` was given for the same question on the same map; else whether it asked the same the last time
@@ -135,6 +183,25 @@ mod tests {
         }
         o.refresh((0..1).map(|_| (Some(7.0), 7.0, 1)), |_, _| 3.5);
         assert_eq!(o.order, vec![(0, 0, 3.5)]);
+    }
+
+    #[test]
+    fn a_sight_is_of_one_place_and_one_map() {
+        let segs: Shared<Vec<Vec<[f32; 2]>>> = vec![vec![[0.0; 2]; 5]; 2].into();
+        let (o, areas) = (SegOrder::default(), Stamp::default());
+        let (a, b) = ([1u32; 6], [2u32; 6]);
+        let who = (7, 0, false);
+        assert!(o.sight(who, a, &segs, areas).is_none(), "nothing kept for a first look");
+        let s = o.sight(who, a, &segs, areas);
+        assert!(!sees(s.as_ref(), 1, 3, || false) && sees(s.as_ref(), 0, 3, || true));
+        let s = o.sight(who, a, &segs, areas);
+        assert!(!sees(s.as_ref(), 1, 3, || true) && sees(s.as_ref(), 0, 3, || false), "asked again");
+        assert!(sees(s.as_ref(), 1, 9, || true) && !sees(s.as_ref(), 9, 0, || false), "past the list: worked out");
+        assert!(o.sight(who, b, &segs, areas).is_none(), "another place");
+        assert!(o.sight(who, a, &segs, areas).is_none(), "and back");
+        assert!(o.sight(who, a, &segs, areas).is_some());
+        assert!(o.sight(who, a, &segs, Stamp::default()).is_none(), "the areas changed");
+        assert!(o.sight(who, a, &segs.to_vec().into(), areas).is_none(), "the segments changed");
     }
 
     #[test]

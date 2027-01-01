@@ -1685,8 +1685,10 @@ class ConflictTests(unittest.TestCase):
         segs = [{"member": "behaviors", "guid": g(21).upper()}, None, {"member": "weapons", "whereEquals": "Weapon", "dupIndex": 1},
                 {"whereEquals": "x"}, {"member": "emission", "whereIndex": 2}, {"member": "a", "guid": "0" * 32, "whereIndex": 0}]
         self.assertEqual(om.segments_text(segs, ""), "behaviors{%s}.weapons[Weapon#1].?[x].emission[2].a[0]." % g(21))
+        # A node a mod made is compared by its text; anything else that isn't a guid is refused.
+        self.assertEqual(om.segments_text([{"member": "x", "guid": "mod_1"}], ""), "x{mod_1}.")
         with self.assertRaises(om.Unsupported):
-            om.segments_text([{"member": "x", "guid": "mod_1"}], "")
+            om.segments_text([{"member": "x", "guid": "what"}], "")
         r = rule("Inc", "pierce", 1, filters={"ids": ["DartMonkey"]})
         r["patch"]["operations"][0]["segments"] = DART_SEGS
         pkg = {"manifest": {"id": "m"}, "modifiers": [{"enabled": False, "rules": [r, {"enabled": False}, rule("Add", "behaviors", {})]},
@@ -2421,13 +2423,15 @@ class FamilyGuidTests(unittest.TestCase):
         i = object.__new__(om.Importer)
         flat = [{"png": "Blue_0.png", "w": 1, "h": 2, "offset": [0, 0, 0]}]
         i._catalogs = {"bloon_displays/displays": {"Blue": flat, "CeramicDamageState1": flat}, "catalog_guids": {"cr": "CeramicDamageState1.prefab"}, "catalog_prefabs": {}}
-        i._base_bloons = {"Red": ("r", []), "Blue": ("b", []), "Ceramic": ("c", [("cr", 0.5)]), "Moab": ("m", []), "Lead": ("l", [])}
-        i.shown_as = {"tulip": "as:map_editor/TulipFlower", "m": "as:bloons/Moab3D"}.get
+        i._base_bloons = {"Red": ("r", []), "Blue": ("b", []), "Ceramic": ("c", [("cr", 0.5)]), "Moab": ("m", []), "Lead": ("l", []), "Pink": ("p", [])}
+        i.shown_shot = {"tulip": "as:map_editor/TulipFlower", "m": "as:bloons/Moab3D", "ray": "as:effects/GodRay01Prefab"}.get
+        i.shown_as = lambda g: s if (s := i.shown_shot(g)) and "/effects/" not in s.replace(":", "/") else None
         data = {"bloons": {k: {"model": "Moab3D" if k == "Moab" else None, "display": k, "damage_models": [], "damage_displays": ["cracks"]}
                            for k in i._base_bloons}}
-        i.show_bloons(data, {"Red": ("tulip", []), "Blue": ("b", []), "Ceramic": ("m", [("tulip", 0.5), ("cr", 0.2)]), "Moab": ("b", []), "Lead": ("gone", [])})
+        i.show_bloons(data, {"Red": ("tulip", []), "Blue": ("b", []), "Ceramic": ("m", [("tulip", 0.5), ("cr", 0.2)]), "Moab": ("b", []), "Lead": ("gone", []), "Pink": ("ray", [])})
         b = data["bloons"]
         self.assertEqual((b["Red"]["model"], b["Ceramic"]["model"], b["Moab"]["model"]), ("as:map_editor/TulipFlower", "Moab3D", None))
+        self.assertEqual(b["Pink"]["model"], "as:effects/GodRay01Prefab")
         self.assertEqual(b["Moab"]["display"][0]["png"], "bloon_displays/Blue_0.png")
         self.assertEqual(b["Ceramic"]["damage_models"], [{"model": "as:map_editor/TulipFlower", "health": 0.5}])
         self.assertEqual([x["health"] for x in b["Ceramic"]["damage_displays"]], [0.2])

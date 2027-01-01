@@ -1,0 +1,22 @@
+{
+ "name": "mortar_popawe_alone",
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "frames": 2400,
+ "quit": true,
+ "round": 100,
+ "cash": 10000000,
+ "seed": 778215,
+ "towers": [
+  {
+   "id": "MortarMonkey-040",
+   "x": -112.815414,
+   "y": -30.9,
+   "point": [
+    -130.0,
+    -22.9
+   ]
+  }
+ ]
+}

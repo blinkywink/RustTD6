@@ -3,7 +3,7 @@
     python -I tools/il2cpp/decompile.py <Type::Method | 0xVA> [...]
 
 Addresses come from the installed build (tools/il2cpp/live_methods.py). `Type` may be a suffix ("Weapons.Weapon::Process"); every overload matches. Output goes to
-research/dumps/decomp/<Type>/<Method>@<va>.c. Lines that use the method's `this` (param_1) get
+research/dumps/decomp/<Type>/<Method>@<va>.c (first line: the method, address and build). Lines that use the method's `this` (param_1) get
 a trailing comment naming the fields at the offsets they touch (from field_offsets.json).
 
 The first run imports GameAssembly.dll into a Ghidra project under tools/external/ghidra_proj
@@ -57,6 +57,19 @@ def same_build():
         print(f"decompile: GameAssembly.dll changed ({tag} -> {stamp}); rebuilding the method map and project", flush=True)
     os.makedirs(TMP, exist_ok=True)
     open(path, "w").write(stamp + "\n")
+
+
+def build_name():
+    """The installed game's version and GameAssembly.dll stamp, for the first line of every decompile: an address means
+    another method in another build (files of the builds before 58.2 are in research/dumps/decomp_old)."""
+    version = "?"
+    try:
+        ggm = open(os.path.join(game_dir(), "BloonsTD6_Data", "globalgamemanagers"), "rb").read()
+        run = re.findall(rb"[\x03-\x10]\x00\x00\x00(\d+\.\d+(?:\.\d+)*)", ggm[max(ggm.find(b"BloonsTD6"), 0):][:4096])
+        version = max((v.decode() for v in run), key=lambda v: tuple(map(int, v.split("."))), default="?")
+    except OSError:
+        pass
+    return f"BTD6 {version}, GameAssembly {open(os.path.join(TMP, 'build.txt')).read().strip()}"
 
 
 def methods():
@@ -120,6 +133,7 @@ def main():
     if r.returncode != 0:
         print(r.stdout[-3000:], r.stderr[-3000:])
         raise SystemExit("ghidra failed")
+    build = build_name()
     offsets = json.load(open(os.path.join(ROOT, "research", "dumps", "field_offsets.json")))
     for va, t, m in want:
         src = os.path.join(raw, f"{va:x}.c")
@@ -142,7 +156,7 @@ def main():
         d = os.path.join(OUT, re.sub(r"[<>:|?*]", "_", t.split(".")[-1]))
         os.makedirs(d, exist_ok=True)
         dst = os.path.join(d, f"{m}@{va:x}.c".replace("<", "_").replace(">", "_").replace("|", "_"))
-        open(dst, "w", encoding="utf-8").write(f"// {t}::{m} @ {va:#x}\n" + c)
+        open(dst, "w", encoding="utf-8").write(f"// {t}::{m} @ {va:#x} ({build})\n" + c)
         print(dst)
 
 

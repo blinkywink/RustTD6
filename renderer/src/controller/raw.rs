@@ -10,15 +10,15 @@ const NAMES: &str = "
     Back BackButton BannerSettingsBtn Banners BaseTowerButton BossCheck BossDropdown Browse CamoToggle Cancel CancelButton Card# Cat# CatalogAction
     ChallengesTog Choice# Clear ClearBtn CloseBtn CloseSlotBtn Code CodeInput CollectionViewToggle Confirm ConfirmButton
     ContentBrowserTab ContinueCard ContinueToggle Cosmetic# CosmeticCustom CreateBtn CreateModBtn Custom CustomMapBtn DefaultBtn
-    Delete DeleteBtn DoneDescriptionIcon Draft# E# EditBtn EditButton EditDownBtn EditMod EditModNameIcon EditNameBtn
+    Delete DeleteBtn DifficultyDropdown DoneDescriptionIcon Draft# E# EditBtn EditButton EditDownBtn EditMod EditModNameIcon EditNameBtn
     EditParameterBtn EditUpBtn EliteCheck EnableCheck EndRoundInput F# FavouriteCheck FavouriteToggle Favourites FlavorDropdown G#
-    GalleryNext GalleryPrev Gear Hero# HomeButton I# InfoBtn Input InputField InstaTowerMenuBtn InventoryTab L# LeftBtn LibraryTab
+    GalleryNext GalleryPrev GameModeDropdown Gear Hero# HomeButton I# InfoBtn Input InputField InstaTowerMenuBtn InventoryTab L# LeftBtn LibraryTab
     LikeToggle LinkBtn LinkTypeBtn Lst# M# MKToggle Manager MapMask MapsTog MaxLivesInput MaxTowersInput Minus MinusBtn Mod#
     ModDescription ModEnabledToggle ModListBtn ModNameInput ModOPBtn ModsTog MoreCell MoveDown MoveDownButton MoveUp MoveUpButton
     NameField New NewCellBtn NextPageBtn NextTrack NotificationPip OKButton OdysseysTog OkButton OpenFolderBtn OpenSlotBtn Option# P#
     ParagonButton ParameterAmount Pip# PlayBtn PlayButton PlayChallenge Plus PlusBtn Power# PowersTitle PowersToggle PresetsBtn
     PresetsSaveBtn PreviewContentBtn PreviousPageBtn PreviousTrack PublicSwapButton R# RailBloonBtn RailKnowledgeBtn RailMonkeyBtn
-    RailPowerBtn RailRoundBtn RefreshBtn RegenToggle RemoveAllBtn RemoveBtn RemoveButton RemoveCommunity Rename ResetAllButton
+    RailPowerBtn RailRoundBtn RandomToggle RefreshBtn RegenToggle RemoveAllBtn RemoveBtn RemoveButton RemoveCommunity Rename ResetAllButton
     ResetBtn ResetButton ResetSettings RightBtn RoundSetDropdown RoundsetDropdown Row# RustTD# Save SaveButton Search SearchBar SearchField
     SelectTrackButton SellingToggle SettingsBtn ShowMore Skin# SocialShareBtn SortNewest SortPlayed SortPopular
     SpecialConditionInput SpecialConditionsDropdown StartRoundInput StartingCashInput StartingLivesInput Sub# SwitchVisualButton
@@ -54,7 +54,9 @@ mod tests {
     /// place to go to (lists and panels, where a click beside them closes them; a closure's own argument; no node at all).
     /// "=": the game's own files have it as a button, toggle, dropdown or slider, which the hand finds by itself. That was
     /// not checked here: those files aren't in the repository.
-    const SAME: [(&str, &str, &str); 101] = [
+    const SAME: [(&str, &str, &str); 110] = [
+        // (A scrolling list's visible part: its rows are the buttons.)
+        ("list_scroll.rs", "l.view", ""),
         ("map_clicks.rs", "p", ""),
         ("map_clicks.rs", "p: [f32; 2]", ""),
         ("boss_screen.rs", "{p}", ""),
@@ -62,6 +64,8 @@ mod tests {
         ("challenge_editor.rs", "ExcludedBg", ""),
         ("challenge_editor.rs", "IncludedBg", ""),
         ("challenge_editor.rs", "MaxMonkeysBanner", ""),
+        ("challenge_editor.rs", "Path {}", "UpgradeButton"),
+        ("challenge_editor.rs", "{}", "="),
         ("challenge_editor.rs", "Paths", ""),
         ("challenge_editor.rs", "SPECIAL_INPUT", "SpecialConditionInput"),
         ("challenge_editor.rs", "ScrollRect", ""),
@@ -74,6 +78,7 @@ mod tests {
         ("challenge_editor.rs", "{CUSTOM_MAP_BTN}", "CustomMapBtn"),
         ("challenge_editor.rs", "{PRESETS_BTN}", "PresetsBtn"),
         ("challenge_editor.rs", "{PRESETS_SAVE_BTN}", "PresetsSaveBtn"),
+        ("challenge_editor.rs", "{}", "DifficultyDropdown GameModeDropdown"),
         ("challenge_editor.rs", "{b}", "Minus Plus"),
         ("challenge_editor.rs", "{m}", "MKToggle SellingToggle CamoToggle ContinueToggle RegenToggle PowersToggle"),
         ("challenge_editor.rs", "{p}", "StartingCashInput StartingLivesInput MaxLivesInput StartRoundInput EndRoundInput"),
@@ -98,6 +103,8 @@ mod tests {
         ("geraldo_shop.rs", "ROOT", ""),
         ("hud.rs", "PauseButton", ""),
         ("hud.rs", "PreviousUpgrade", ""),
+        // (A panel that takes the clicks on the list under it; its button is ReviewMapBtn.)
+        ("hud.rs", "ReviewMapReturn", ""),
         ("hud.rs", "{g}", ""),
         ("hero_in_game.rs", "card", "="),
         ("insta_collection.rs", "Button", "="),
@@ -107,11 +114,16 @@ mod tests {
         ("jukebox.rs", "Icon", "EditUpBtn EditDownBtn"),
         ("jukebox.rs", "{p}", ""),
         ("map_logic.rs", "t", ""),
+        ("menu_pages.rs", "InfoButton", "="),
         ("menu_pages.rs", "JOIN_INPUT", "CodeInput"),
         ("menu_pages.rs", "KNOWLEDGE_PANEL", ""),
         ("menu_pages.rs", "Panel", ""),
+        ("menu_pages.rs", "TROPHY_RANDOM", "RandomToggle"),
         ("menu_pages.rs", "button", "AddButton"),
         ("menu_pages.rs", "p", "="),
+        // (Powers, checked: a Button, and ten Toggles in the popup it opens.)
+        ("menu_pages.rs", "ProUpgradesButton", "="),
+        ("menu_pages.rs", "pro_toggle(c)", "="),
         ("menu_pages.rs", "path", "="),
         ("menu_pages.rs", "tick", "EnableCheck"),
         ("menu_pages.rs", "{name}", "="),

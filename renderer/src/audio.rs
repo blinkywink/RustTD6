@@ -112,6 +112,26 @@ mod vorbis_tests {
 
 pub const TOTAL_LIMIT: usize = 200;
 
+/// The sounds looping while their thing lasts (a turning area): which should, as the match last said, and which do.
+#[derive(Default)]
+struct Loops {
+    /// (map key, ids, its sim step, when that step was first seen).
+    said: (String, Vec<i64>, u64, f64),
+    playing: Vec<(i64, quad_snd::Playback)>,
+}
+
+/// A loop goes quiet this long after the match stops stepping (a pause, its end, a menu).
+const LOOP_STALL: f64 = 0.15;
+
+/// What `said` means for the sounds: (ids to loop now, ids whose stop clip plays). A stop is heard only when the thing itself
+/// ended as the match stepped on: not on a pause, a new match or another map.
+fn loop_changes(said: &(String, Vec<i64>, u64, f64), map: &str, ids: &[i64], step: u64) -> Vec<i64> {
+    if said.0 != map || step <= said.2 {
+        return Vec::new();
+    }
+    said.1.iter().copied().filter(|i| !ids.contains(i)).collect()
+}
+
 /// Clip and its length in seconds.
 struct Clip {
     sound: Sound,
@@ -133,8 +153,11 @@ pub struct Audio {
     clips: HashMap<String, Option<Clip>>,
     /// The sounds playing by group, the oldest first: when each ends, and its handle.
     playing: HashMap<u64, Vec<(f64, quad_snd::Playback)>>,
+    /// The map's sounds playing, by clip.
+    playing_alone: HashMap<String, (f64, quad_snd::Playback)>,
     all: Vec<f64>,
     music: Option<(usize, Clip, f64)>,
+    loops: Loops,
     playlist: Vec<(String, String)>,
     music_enabled:bool,
     music_account:Option<(bool,u64)>,
@@ -291,19 +314,14 @@ fn wav_secs(b: &[u8]) -> f64 {
 static MAP_SOUNDS: std::sync::OnceLock<std::collections::HashMap<String, Vec<(String, f32)>>> = std::sync::OnceLock::new();
 
 /// Queues a sold removeable's sounds (PlayInteractableAudio: each clip `delay` s after the sale, at
-/// the SFX volume).
-pub fn queue_removeable_sold(map_key: &str, removeable: i64) {
-    queue_map_sounds(&format!("{map_key}/{removeable}"));
+/// the SFX volume; `faster` as `queue_map_played`'s).
+pub fn queue_removeable_sold(map_key: &str, removeable: i64, faster: f32) {
+    queue_map_played(map_key, &removeable.to_string(), false, faster);
 }
 
 /// ... and as a removal over some rounds begins (Three Mines Around's ore).
-pub fn queue_removeable_started(map_key: &str, removeable: i64) {
-    queue_map_sounds(&format!("{map_key}/{removeable}/start"));
-}
-
-fn queue_map_sounds(id: &str) {
-    let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(id)) else { return };
-    for (clip, delay) in list { queue_ui_sound(clip, 1.0, *delay); }
+pub fn queue_removeable_started(map_key: &str, removeable: i64, faster: f32) {
+    queue_map_played(map_key, &format!("{removeable}/start"), false, faster);
 }
 
 /// A tapped prop's or an event's sounds: "<map key>/<id>", one at random of its "/any" list with `any`, their delays
@@ -313,7 +331,8 @@ pub fn queue_map_played(map_key: &str, id: &str, any: bool, faster: f32) {
     let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(&key)) else { return };
     let one = if any { macroquad::rand::gen_range(0, list.len().max(1) as i32) as usize } else { 0 };
     for (clip, delay) in list.iter().skip(one).take(if any { 1 } else { list.len() }) {
-        queue_ui_sound(clip, 1.0, if any { *delay } else { delay / faster });
+        let due = std::time::Instant::now() + std::time::Duration::from_secs_f32((if any { *delay } else { delay / faster }).max(0.0));
+        UI_QUEUE.lock().unwrap().push(UiSound { name: clip.clone(), volume: 1.0, due, alone: true, voice: false });
     }
 }
 
@@ -329,8 +348,10 @@ impl Audio {
             failed_music: Default::default(),
             clips: HashMap::new(),
             playing: HashMap::new(),
+            playing_alone: HashMap::new(),
             all: Vec::new(),
             music: None,
+            loops: Default::default(),
             playlist: Vec::new(),music_enabled:true,music_account:None,muted_seen:false,requested_track:None,
             jukebox: playlist(root),
             sfx_volume: DEFAULT_SFX,
@@ -388,7 +409,8 @@ impl Audio {
     /// Plays the queued sounds. `now`: seconds of real time.
     pub fn play(&mut self, sfx: &mut Vec<Sfx>, now: f64) {
         self.pump();
-        if self.sfx_volume>0.0{for s in sfx.iter().filter(|s|!s.name.is_empty()){self.request(&s.name,false);}}
+        let (effects, hero) = (self.sfx_volume, self.voice_volume);
+        for s in sfx.iter().filter(|s| !s.name.is_empty() && volume_of(s.voice, effects, hero) > 0.0) { self.request(&s.name, false); }
         self.all.retain(|&e| e > now);
         // (Sounds with a delay wait here; the due ones join this frame's.)
         for s in std::mem::take(&mut self.later) {
@@ -407,7 +429,8 @@ impl Audio {
                 }
                 continue;
             }
-            let volume = s.volume * if s.voice { self.voice_volume } else { self.sfx_volume };
+            crate::drive::sound(&s.name);
+            let volume = s.volume * volume_of(s.voice, self.sfx_volume, self.voice_volume);
             if volume <= 0.0 {
                 continue;
             }
@@ -430,17 +453,62 @@ impl Audio {
         }
     }
 
-    /// A UI clip (clicks: ui_sound.rs) at `volume` times the SFX slider's, within the overall limit.
-    fn play_ui(&mut self, name: &str, volume: f32, now: f64) {
+    /// A UI clip (clicks: ui_sound.rs) at `volume` times its slider's (the hero slider's for a `voice`), within the
+    /// overall limit. An `alone` clip stops the one before it, at no volume too.
+    fn play_ui(&mut self, name: &str, volume: f32, alone: bool, voice: bool, now: f64) {
         self.all.retain(|&e| e > now);
-        if self.sfx_volume <= 0.0 || volume <= 0.0 || self.all.len() >= TOTAL_LIMIT { return; }
+        if alone && let Some((end, sound)) = self.playing_alone.remove(name).filter(|x| x.0 > now) {
+            sound.stop(&self.context);
+            if let Some(i) = self.all.iter().position(|&e| e == end) { self.all.swap_remove(i); }
+        }
+        let volume = volume * volume_of(voice, self.sfx_volume, self.voice_volume);
+        if volume <= 0.0 || self.all.len() >= TOTAL_LIMIT { return; }
         if !self.clips.contains_key(name) {
             let clip = self.load_effect(name);
             self.clips.insert(name.to_owned(), clip);
         }
         let Some(clip) = self.clips.get(name).and_then(|c| c.as_ref()) else { return };
-        play_sound(&clip.sound, PlaySoundParams { looped: false, volume: self.sfx_volume * volume * gain() });
-        self.all.push(now + clip.secs.max(0.05));
+        let sound = play_sound(&clip.sound, PlaySoundParams { looped: false, volume: volume * gain() });
+        let end = now + clip.secs.max(0.05);
+        self.all.push(end);
+        if alone { self.playing_alone.insert(name.to_owned(), (end, sound)); }
+    }
+
+    /// Each frame of a match: the ids whose loop should be heard ("<map>/<id>/loop" and "/stop" of map_sounds.json).
+    pub fn set_loops(&mut self, map: &str, ids: &[i64], step: u64, over: bool, now: f64) {
+        for id in loop_changes(&self.loops.said, map, ids, step) {
+            queue_map_played(map, &format!("{id}/stop"), false, 1.0);
+        }
+        let at = if step == self.loops.said.2 && map == self.loops.said.0 { self.loops.said.3 } else { now };
+        self.loops.said = (map.to_owned(), if over { Vec::new() } else { ids.to_vec() }, step, at);
+    }
+
+    /// Starts and stops the looping clips as `set_loops` last said (from `music`, which runs on every screen).
+    fn run_loops(&mut self, now: f64) {
+        let live = now - self.loops.said.3 < LOOP_STALL && self.sfx_volume > 0.0;
+        let want: &[i64] = if live { &self.loops.said.1 } else { &[] };
+        let want = want.to_vec();
+        for (id, sound) in std::mem::take(&mut self.loops.playing) {
+            if want.contains(&id) {
+                self.loops.playing.push((id, sound));
+            } else {
+                sound.stop(&self.context);
+            }
+        }
+        for id in want {
+            if self.loops.playing.iter().any(|x| x.0 == id) {
+                continue;
+            }
+            let key = format!("{}/{id}/loop", self.loops.said.0);
+            let Some(name) = MAP_SOUNDS.get().and_then(|m| m.get(&key)).and_then(|l| l.first()).map(|c| c.0.clone()) else { continue };
+            if !self.clips.contains_key(&name) {
+                let clip = self.load_effect(&name);
+                self.clips.insert(name.clone(), clip);
+            }
+            let Some(clip) = self.clips.get(&name).and_then(|c| c.as_ref()) else { continue };
+            let sound = play_sound(&clip.sound, PlaySoundParams { looped: true, volume: self.sfx_volume * gain() });
+            self.loops.playing.push((id, sound));
+        }
     }
 
     /// Keeps the playlist going: the next track starts when the current one ends. Also plays the
@@ -450,9 +518,11 @@ impl Audio {
             self.muted_seen = !self.muted_seen;
             self.set_music_volume(self.music_volume);
         }
+        self.run_loops(now);
         let ui = due_ui(&mut UI_QUEUE.lock().unwrap(), std::time::Instant::now());
-        for (name, volume) in ui {
-            self.play_ui(&name, volume, now);
+        for s in &ui { crate::drive::sound(&s.0); }
+        for (name, volume, alone, voice) in ui {
+            self.play_ui(&name, volume, alone, voice, now);
         }
         // The account reader is asynchronous. Refresh once per new snapshot, without
         // polling files or cloning the inventory on ordinary frames.
@@ -740,7 +810,26 @@ mod music_tests {
 
 /// Menu sounds to play (a screen opening: the Level Up screen; clicks, ui_sound.rs): clip, volume
 /// (times the SFX slider's), when it's due.
-struct UiSound { name: String, volume: f32, due: std::time::Instant }
+/// `alone`: one of this clip at a time, the new one cuts it (a map's sounds: a group of their own by clip, limit 1).
+struct UiSound { name: String, volume: f32, due: std::time::Instant, alone: bool, voice: bool }
+/// Which slider a sound follows: the hero slider's volume for a hero's line, else the sound effects'.
+pub(crate) fn volume_of(voice: bool, sfx: f32, hero: f32) -> f32 {
+    if voice { hero } else { sfx }
+}
+/// A held volume slider's sound (BTD6's PlaySoundOnDrag: it starts when the slider is pressed and stops when it is let
+/// go). `row`: music, sound effects, hero.
+pub(crate) fn drag_preview(row: usize) -> Option<(&'static str, bool)> {
+    [None, Some(("UITick01", false)), Some(("SelectQuincy01", true))].get(row).copied().flatten()
+}
+/// The held slider changed: the sound of the one let go stops, the one of the newly held starts.
+pub fn drag_slider(was: Option<usize>, held: Option<usize>) {
+    if was == held { return; }
+    for (row, volume) in [(was, 0.0), (held, 1.0)] {
+        if let Some((name, voice)) = row.and_then(drag_preview) {
+            UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due: std::time::Instant::now(), alone: true, voice });
+        }
+    }
+}
 static UI_QUEUE: std::sync::Mutex<Vec<UiSound>> = std::sync::Mutex::new(Vec::new());
 pub fn queue_ui(name: &str) {
     queue_ui_sound(name, 1.0, 0.0);
@@ -749,14 +838,14 @@ pub fn queue_ui(name: &str) {
 /// `delay` seconds from now.
 pub fn queue_ui_sound(name: &str, volume: f32, delay: f32) {
     let due = std::time::Instant::now() + std::time::Duration::from_secs_f32(delay.max(0.0));
-    UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due });
+    UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due, alone: false, voice: false });
 }
 /// The queued UI sounds due by `now`, the same clip once (one click asked twice in a frame).
-fn due_ui(queue: &mut Vec<UiSound>, now: std::time::Instant) -> Vec<(String, f32)> {
-    let mut out: Vec<(String, f32)> = Vec::new();
+fn due_ui(queue: &mut Vec<UiSound>, now: std::time::Instant) -> Vec<(String, f32, bool, bool)> {
+    let mut out: Vec<(String, f32, bool, bool)> = Vec::new();
     queue.retain(|s| {
         if s.due > now { return true; }
-        if !out.iter().any(|(n, _)| *n == s.name) { out.push((s.name.clone(), s.volume)); }
+        if !out.iter().any(|(n, ..)| *n == s.name) { out.push((s.name.clone(), s.volume, s.alone, s.voice)); }
         false
     });
     out
@@ -764,13 +853,34 @@ fn due_ui(queue: &mut Vec<UiSound>, now: std::time::Instant) -> Vec<(String, f32
 #[cfg(test)]
 mod ui_queue_tests {
     #[test]
+    fn each_slider_alone_decides_its_own_sounds() {
+        // (Hero lines follow the hero slider only, everything else the effects slider only, muted or not.)
+        assert_eq!((super::volume_of(true, 0.0, 1.0), super::volume_of(true, 1.0, 0.0), super::volume_of(true, 0.3, 0.7)), (1.0, 0.0, 0.7));
+        assert_eq!((super::volume_of(false, 1.0, 0.0), super::volume_of(false, 0.0, 1.0), super::volume_of(false, 0.3, 0.7)), (1.0, 0.0, 0.3));
+        assert_eq!([0, 1, 2].map(super::drag_preview), [None, Some(("UITick01", false)), Some(("SelectQuincy01", true))]);
+    }
+
+    #[test]
     fn ui_sounds_wait_for_their_delay_and_play_once_a_frame() {
         let now = std::time::Instant::now();
-        let s = |name: &str, volume: f32, delay: f32| super::UiSound { name: name.into(), volume, due: now + std::time::Duration::from_secs_f32(delay) };
+        let s = |name: &str, volume: f32, delay: f32| super::UiSound { name: name.into(), volume, due: now + std::time::Duration::from_secs_f32(delay), alone: name.starts_with("Map"), voice: false };
         let mut q = vec![s("UIClick02", 1.0, 0.0), s("UIClick02", 1.0, 0.0), s("UIReturn02", 0.5, 0.0), s("UIReturn01", 1.0, 0.2)];
-        assert_eq!(super::due_ui(&mut q, now), vec![("UIClick02".to_string(), 1.0), ("UIReturn02".to_string(), 0.5)]);
+        assert_eq!(super::due_ui(&mut q, now), vec![("UIClick02".to_string(), 1.0, false, false), ("UIReturn02".to_string(), 0.5, false, false)]);
         assert_eq!(q.len(), 1);
         assert!(super::due_ui(&mut q, now + std::time::Duration::from_millis(100)).is_empty());
-        assert_eq!(super::due_ui(&mut q, now + std::time::Duration::from_millis(250)), vec![("UIReturn01".to_string(), 1.0)]);
+        assert_eq!(super::due_ui(&mut q, now + std::time::Duration::from_millis(250)), vec![("UIReturn01".to_string(), 1.0, false, false)]);
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::loop_changes;
+    #[test]
+    fn a_stop_is_heard_only_as_the_match_steps_on() {
+        let said = ("geared".to_string(), vec![5, 6], 100, 0.0);
+        assert_eq!(loop_changes(&said, "geared", &[6], 101), [5]);
+        assert!(loop_changes(&said, "geared", &[6], 100).is_empty(), "paused");
+        assert!(loop_changes(&said, "geared", &[], 0).is_empty(), "a new match");
+        assert!(loop_changes(&said, "tutorial", &[], 200).is_empty(), "another map");
     }
 }

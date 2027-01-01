@@ -10,7 +10,7 @@
 //! before it (254 of 28,339 pixels). Which of the two the game does isn't verified.
 //! Turned off with RRBTD6_NO_INSTANCED_BLOONS (or off the OpenGL backend).
 use macroquad::{miniquad as mq, miniquad::CullFace, prelude::*};
-use std::collections::HashMap;
+use crate::fast_map::{HashMap, HashSet};
 
 use crate::anim::{AnimModel, PosedMesh, Shaders};
 
@@ -84,7 +84,7 @@ struct Program {
 
 impl Program {
     /// `vertex`: the whole vertex program (`#version 100`, PLACE and the body).
-    fn new(vertex: &str, fragment: &str, outline: bool, cull: CullFace) -> Option<Self> {
+    fn new(vertex: &str, fragment: &str, outline: bool, cull: CullFace, mask: Option<(mq::StencilState, bool)>) -> Option<Self> {
         let mut uniforms = vec![mq::UniformDesc::new("Model", mq::UniformType::Mat4), mq::UniformDesc::new("Projection", mq::UniformType::Mat4)];
         if outline {
             uniforms.push(mq::UniformDesc::new("Forward", mq::UniformType::Float3));
@@ -95,7 +95,9 @@ impl Program {
             .map_err(|e| eprintln!("instanced bloon shader: {e:?}"))
             .ok()?;
         // As anim::Shaders: the body writes depth, the outline doesn't (the body covers it after).
-        let params = mq::PipelineParams { depth_test: mq::Comparison::LessOrEqual, depth_write: true, cull_face: cull, ..Default::default() };
+        // (`mask`: the stencil, and whether the pass draws anything but its mark.)
+        let shows = mask.is_none_or(|m| m.1);
+        let params = mq::PipelineParams { depth_test: mq::Comparison::LessOrEqual, depth_write: shows, color_write: (shows, shows, shows, shows), cull_face: cull, stencil_test: mask.map(|m| m.0), ..Default::default() };
         let pipeline = ctx.new_pipeline(
             &[mq::BufferLayout::default(), mq::BufferLayout { step_func: mq::VertexStep::PerInstance, ..Default::default() }],
             &[
@@ -139,9 +141,23 @@ fn stream<T>(pool: &mut Vec<Stream>, slot: usize, kind: mq::BufferType, data: &[
     pool[slot].id
 }
 
+/// Blimps of one draw, none over another (`Instancer::blimps`).
+struct Blimps {
+    /// Its model, posed at the origin; None: posed on its own (`own`), at its place.
+    model: Option<String>,
+    inst: Vec<[f32; 4]>,
+    own: Option<(Vec<PosedMesh>, Vec<PosedMesh>)>,
+}
+
 pub struct Instancer {
     /// Per cull (Nothing, Front, Back): body and outline.
     programs: Vec<(Program, Program)>,
+    /// Per cull, the three materials of a blimp (NinjaKiwi/BTD6/3DMoab, 3DMoabStencil, 3DMoabOutline; asset_library 58.2): all draw only where
+    /// the stencil isn't 3; the second marks the body's pixels with 3, the outline its own as well.
+    masked: Vec<[Program; 3]>,
+    /// Blimps in the order the game draws them, the one on top first (`push_blimp`).
+    blimps: Vec<Blimps>,
+    own_vbs: Vec<Stream>,
     /// Put before the projection: identity, or the press that keeps blimps under a boss (main.rs `blimp_press`).
     pub model: Mat4,
     vertices: Vec<Stream>,
@@ -153,7 +169,7 @@ pub struct Instancer {
     /// Instances already queued this run (model index, bits): an exact copy draws the same pixels
     /// again (same triangles, colours and depth), so it's skipped. A sandbox send with no spacing
     /// stacks thousands of identical MOABs on one spot.
-    seen: std::collections::HashSet<(usize, [u32; 4])>,
+    seen: HashSet<(usize, [u32; 4])>,
     /// Per model: the pose for (time, outline scale) bits and its parts' vertex buffers. A frame
     /// flushes many runs (regular bloons between MOABs end them); each model is posed and uploaded
     /// once for that time instead of once per run.
@@ -168,6 +184,27 @@ struct Posed {
     outline_vbs: Vec<Stream>,
 }
 
+/// The render pass the instances are drawn in, begun after what the batcher still holds.
+struct Pass { projection: [f32; 16] }
+impl Pass {
+    fn begin(viewport: Option<(i32, i32, i32, i32)>) -> Self {
+        let mut gl = unsafe { get_internal_gl() };
+        gl.flush();
+        let projection = gl.quad_gl.get_projection_matrix().to_cols_array();
+        let pass = gl.quad_gl.get_active_render_pass();
+        let ctx = &mut gl.quad_context;
+        let (w, h) = pass.map(|p| ctx.texture_size(ctx.render_pass_texture(p))).unwrap_or_else(|| {
+            let (w, h) = mq::window::screen_size();
+            (w as u32, h as u32)
+        });
+        let (x, y, vw, vh) = viewport.unwrap_or((0, 0, w as i32, h as i32));
+        ctx.begin_pass(pass, mq::PassAction::Nothing);
+        ctx.apply_viewport(x, y, vw, vh);
+        ctx.apply_scissor_rect(0, 0, w as i32, h as i32);
+        Self { projection }
+    }
+}
+
 const CULLS: [CullFace; 3] = [CullFace::Nothing, CullFace::Front, CullFace::Back];
 
 impl Instancer {
@@ -176,12 +213,50 @@ impl Instancer {
         if std::env::var_os("RRBTD6_NO_INSTANCED_BLOONS").is_some() || info.backend != mq::Backend::OpenGl || !info.features.instancing {
             return None;
         }
-        let mut programs = Vec::new();
+        let (mut programs, mut masked) = (Vec::new(), Vec::new());
         for cull in CULLS {
             let body = crate::mod_shaders::stock(&body_vs(), crate::mod_shaders::Stage::Vertex);
-            programs.push((Program::new(&body, crate::anim::toon_fs(), false, cull)?, Program::new(&format!("#version 100\n{PLACE}{OUTLINE_VS}"), crate::anim::OUTLINE_FS, true, cull)?));
+            programs.push((Program::new(&body, crate::anim::toon_fs(), false, cull, None)?, Program::new(&format!("#version 100\n{PLACE}{OUTLINE_VS}"), crate::anim::OUTLINE_FS, true, cull, None)?));
+            // (Its own depth: the mark keeps it off its body.)
+            let line = format!("#version 100\n{PLACE}{OUTLINE_VS}").replace(" * 40.0", " * 0.0");
+            masked.push([
+                Program::new(&body, crate::anim::toon_fs(), false, cull, Some((crate::anim::blimp_stencil(false), true)))?,
+                Program::new(&body, crate::anim::toon_fs(), false, cull, Some((crate::anim::blimp_stencil(true), false)))?,
+                Program::new(&line, crate::anim::OUTLINE_FS, true, cull, Some((crate::anim::blimp_stencil(true), true)))?,
+            ]);
         }
-        Some(Self { programs, model: Mat4::IDENTITY, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new() })
+        Some(Self { programs, masked, blimps: Vec::new(), own_vbs: Vec::new(), model: Mat4::IDENTITY, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::default(), run: Vec::new(), seen: Default::default(), posed: HashMap::default() })
+    }
+
+    /// Draws a triangle without an area with every program into a picture nobody sees: the driver finishes a program at its first draw,
+    /// which held up the frame with the first MOAB for 20 ms.
+    pub fn warm(&self) {
+        let target = render_target_ex(4, 4, RenderTargetParams { sample_count: 1, depth: true });
+        let mut gl = unsafe { get_internal_gl() };
+        gl.flush();
+        let ctx = gl.quad_context;
+        let vertices = [Vertex { position: Vec3::ZERO, uv: Vec2::ZERO, color: [0; 4], normal: Vec4::ZERO }; 3];
+        let vb = ctx.new_buffer(mq::BufferType::VertexBuffer, mq::BufferUsage::Immutable, mq::BufferSource::slice(&vertices));
+        let ib = ctx.new_buffer(mq::BufferType::IndexBuffer, mq::BufferUsage::Immutable, mq::BufferSource::slice(&[0u16, 1, 2]));
+        let inst = ctx.new_buffer(mq::BufferType::VertexBuffer, mq::BufferUsage::Immutable, mq::BufferSource::slice(&[[0.0f32; 4]]));
+        let blank = Texture2D::from_rgba8(1, 1, &[255; 4]);
+        let bindings = mq::Bindings { vertex_buffers: vec![vb, inst], index_buffer: ib, images: vec![blank.raw_miniquad_id()] };
+        let one = Mat4::IDENTITY.to_cols_array();
+        ctx.begin_pass(Some(target.render_pass.raw_miniquad_id()), mq::PassAction::Nothing);
+        for (body, outline) in &self.programs {
+            ctx.apply_pipeline(&outline.pipeline);
+            ctx.apply_bindings(&bindings);
+            ctx.apply_uniforms(mq::UniformsSource::table(&OutlineUniforms { model: one, projection: one, forward: [0.0, 0.0, 1.0] }));
+            ctx.draw(0, 3, 1);
+            ctx.apply_pipeline(&body.pipeline);
+            ctx.apply_bindings(&bindings);
+            ctx.apply_uniforms(mq::UniformsSource::table(&BodyUniforms { model: one, projection: one }));
+            ctx.draw(0, 3, 1);
+        }
+        ctx.end_render_pass();
+        for b in [vb, ib, inst] {
+            ctx.delete_buffer(b);
+        }
     }
 
     /// Queues a bloon drawn with `model` at `pos` (Unity world) turned by `yaw`.
@@ -199,8 +274,109 @@ impl Instancer {
         }
     }
 
+    /// Queues a blimp in the game's order. One that touches none of the last draw's joins it; so do all from the 400th draw on, whose
+    /// order among each other goes by depth.
+    pub fn push_blimp(&mut self, model: &str, pos: [f32; 3], yaw: f32) {
+        const APART: f32 = 90.0;
+        let inst = [pos[0], pos[1], pos[2], yaw];
+        // (The same blimp again in the same place: the same pixels.)
+        if self.blimps.iter().rev().take(4).any(|b| b.model.as_deref() == Some(model) && b.inst.contains(&inst)) { return; }
+        let many = self.blimps.len() >= 400;
+        let apart = |b: &Blimps| b.inst.len() < 64 && b.inst.iter().all(|i| (i[0] - inst[0]).abs().max((i[2] - inst[2]).abs()) > APART);
+        let k = if many { self.blimps.iter().skip(400).position(|b| b.model.as_deref() == Some(model)).map(|k| k + 400) }
+            else { self.blimps.len().checked_sub(1).filter(|&k| self.blimps[k].model.as_deref() == Some(model) && apart(&self.blimps[k])) };
+        match k {
+            Some(k) => self.blimps[k].inst.push(inst),
+            None => self.blimps.push(Blimps { model: Some(model.to_string()), inst: vec![inst], own: None }),
+        }
+    }
+
+    /// The same for one posed on its own (a size, a tint, parts of its own).
+    pub fn push_posed(&mut self, body: Vec<PosedMesh>, outlines: Vec<PosedMesh>) {
+        self.blimps.push(Blimps { model: None, inst: vec![[0.0; 4]], own: Some((body, outlines)) });
+    }
+
+    /// Draws the queued blimps: each its body, its mark, its outline, then the next.
+    pub fn flush_blimps(&mut self, models: &mut HashMap<String, Option<AnimModel>>, sh: &Shaders, time: f32, outline_scale: f32, viewport: Option<(i32, i32, i32, i32)>) {
+        let blimps = std::mem::take(&mut self.blimps);
+        if blimps.is_empty() { return; }
+        for name in blimps.iter().filter_map(|b| b.model.as_ref()) {
+            self.pose(name, models, time, outline_scale);
+        }
+        let start = Pass::begin(viewport);
+        let (projection, model) = (start.projection, self.model.to_cols_array());
+        let ctx = unsafe { get_internal_gl() }.quad_context;
+        let empty = Texture2D::empty();
+        // (A buffer per mesh posed on its own, filled before the draws: body meshes first, then the outlines.)
+        let mut slot = 0;
+        let mut slots = Vec::with_capacity(blimps.len());
+        for b in &blimps {
+            slots.push(slot);
+            if let Some((body, lines)) = &b.own {
+                for m in body.iter().chain(lines) {
+                    stream(&mut self.own_vbs, slot, mq::BufferType::VertexBuffer, &m.vertices);
+                    slot += 1;
+                }
+            }
+        }
+        let insts: Vec<mq::BufferId> = blimps.iter().enumerate().map(|(i, b)| stream(&mut self.instances, i, mq::BufferType::VertexBuffer, &b.inst)).collect();
+        for (i, b) in blimps.iter().enumerate() {
+            let posed = b.model.as_ref().and_then(|n| self.posed.get(n));
+            for pass in 0..3 {
+                let outline = pass == 2;
+                let (meshes, first): (&[PosedMesh], usize) = match (&b.own, posed) {
+                    (Some((body, lines)), _) => if outline { (lines, slots[i] + body.len()) } else { (body, slots[i]) },
+                    (None, Some(p)) => (if outline { &p.outlines } else { &p.body }, 0),
+                    _ => continue,
+                };
+                for (mi, m) in meshes.iter().enumerate() {
+                    let c = CULLS.iter().position(|c| *c == m.cull).unwrap_or(0);
+                    ctx.apply_pipeline(&self.masked[c][pass].pipeline);
+                    let vb = match posed { Some(p) if b.own.is_none() => if outline { p.outline_vbs[mi].id } else { p.body_vbs[mi].id }, _ => self.own_vbs[first + mi].id };
+                    let key = std::sync::Arc::as_ptr(&m.indices) as *const u16 as usize;
+                    let ib = self.indices.entry(key)
+                        .or_insert_with(|| (ctx.new_buffer(mq::BufferType::IndexBuffer, mq::BufferUsage::Immutable, mq::BufferSource::slice(&m.indices)), m.indices.clone())).0;
+                    let tex = m.texture.as_ref().unwrap_or(&empty).raw_miniquad_id();
+                    ctx.apply_bindings(&mq::Bindings { vertex_buffers: vec![vb, insts[i]], index_buffer: ib, images: vec![tex] });
+                    if outline {
+                        ctx.apply_uniforms(mq::UniformsSource::table(&OutlineUniforms { model, projection, forward: sh.forward.to_array() }));
+                    } else {
+                        ctx.apply_uniforms(mq::UniformsSource::table(&BodyUniforms { model, projection }));
+                    }
+                    ctx.draw(0, m.indices.len() as i32, b.inst.len() as i32);
+                }
+            }
+        }
+        ctx.end_render_pass();
+    }
+
     pub fn pending(&self) -> bool {
         !self.run.is_empty()
+    }
+
+    /// `name` posed at the origin and uploaded, once for this time.
+    fn pose(&mut self, name: &str, models: &mut HashMap<String, Option<AnimModel>>, time: f32, outline_scale: f32) -> bool {
+        let key = (time.to_bits(), outline_scale.to_bits());
+        let Some(m) = models.get_mut(name).and_then(|m| m.as_mut()) else { return false };
+        let entry = self.posed.entry(name.to_string()).or_insert_with(|| Posed { key: (u32::MAX, u32::MAX), body: Vec::new(), outlines: Vec::new(), body_vbs: Vec::new(), outline_vbs: Vec::new() });
+        if entry.key != key {
+            let idle = m.idle_clip();
+            // (Only unscaled bloons are instanced: posed at size 1 whatever the bloon drawn now has.)
+            let size = crate::anim::display_scale();
+            crate::anim::set_display_scale(1.0);
+            let (body, outlines) = m.meshes(idle, time, [0.0; 3], 0.0, outline_scale, false, None);
+            crate::anim::set_display_scale(size);
+            for (k, mesh) in body.iter().enumerate() {
+                stream(&mut entry.body_vbs, k, mq::BufferType::VertexBuffer, &mesh.vertices);
+            }
+            for (k, mesh) in outlines.iter().enumerate() {
+                stream(&mut entry.outline_vbs, k, mq::BufferType::VertexBuffer, &mesh.vertices);
+            }
+            entry.body = body;
+            entry.outlines = outlines;
+            entry.key = key;
+        }
+        true
     }
 
     /// Draws the queued run: posed once per model, every outline then every body.
@@ -211,43 +387,13 @@ impl Instancer {
         let run = std::mem::take(&mut self.run);
         self.seen.clear();
         // Each model of the run posed (and its vertices uploaded) once for this time.
-        let key = (time.to_bits(), outline_scale.to_bits());
         let mut order: Vec<(usize, String)> = Vec::new();
         for (i, (name, _)) in run.iter().enumerate() {
-            let Some(m) = models.get_mut(name).and_then(|m| m.as_mut()) else { continue };
-            let entry = self.posed.entry(name.clone()).or_insert_with(|| Posed { key: (u32::MAX, u32::MAX), body: Vec::new(), outlines: Vec::new(), body_vbs: Vec::new(), outline_vbs: Vec::new() });
-            if entry.key != key {
-                let idle = m.idle_clip();
-                // (Only unscaled bloons are instanced: posed at size 1 whatever the bloon drawn now has.)
-                let size = crate::anim::display_scale();
-                crate::anim::set_display_scale(1.0);
-                let (body, outlines) = m.meshes(idle, time, [0.0; 3], 0.0, outline_scale, false, None);
-                crate::anim::set_display_scale(size);
-                for (k, mesh) in body.iter().enumerate() {
-                    stream(&mut entry.body_vbs, k, mq::BufferType::VertexBuffer, &mesh.vertices);
-                }
-                for (k, mesh) in outlines.iter().enumerate() {
-                    stream(&mut entry.outline_vbs, k, mq::BufferType::VertexBuffer, &mesh.vertices);
-                }
-                entry.body = body;
-                entry.outlines = outlines;
-                entry.key = key;
-            }
+            if !self.pose(name, models, time, outline_scale) { continue; }
             order.push((i, name.clone()));
         }
-        let mut gl = unsafe { get_internal_gl() };
-        gl.flush();
-        let projection = gl.quad_gl.get_projection_matrix().to_cols_array();
-        let pass = gl.quad_gl.get_active_render_pass();
-        let ctx = gl.quad_context;
-        let (w, h) = pass.map(|p| ctx.texture_size(ctx.render_pass_texture(p))).unwrap_or_else(|| {
-            let (w, h) = mq::window::screen_size();
-            (w as u32, h as u32)
-        });
-        let (x, y, vw, vh) = viewport.unwrap_or((0, 0, w as i32, h as i32));
-        ctx.begin_pass(pass, mq::PassAction::Nothing);
-        ctx.apply_viewport(x, y, vw, vh);
-        ctx.apply_scissor_rect(0, 0, w as i32, h as i32);
+        let projection = Pass::begin(viewport).projection;
+        let ctx = unsafe { get_internal_gl() }.quad_context;
         let empty = Texture2D::empty();
         let model = self.model.to_cols_array();
         let inst_ids: Vec<mq::BufferId> = run.iter().enumerate().map(|(i, (_, inst))| stream(&mut self.instances, i, mq::BufferType::VertexBuffer, inst)).collect();
@@ -313,7 +459,7 @@ pub async fn verify(root: &std::path::Path) {
         return;
     };
     let sh = Shaders::new();
-    let mut models: HashMap<String, Option<AnimModel>> = HashMap::new();
+    let mut models: HashMap<String, Option<AnimModel>> = HashMap::default();
     let names = ["Moab3D", "Bfb3D", "Zomg3D", "Ddt3D"];
     for n in names {
         models.insert(n.to_string(), AnimModel::load(&root.join("models/bloons").join(n)).await);

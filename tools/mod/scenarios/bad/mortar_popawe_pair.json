@@ -1,0 +1,31 @@
+{
+ "name": "mortar_popawe_pair",
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "frames": 2400,
+ "quit": true,
+ "round": 100,
+ "cash": 10000000,
+ "seed": 778215,
+ "towers": [
+  {
+   "id": "MortarMonkey-040",
+   "x": -112.815414,
+   "y": -30.9,
+   "point": [
+    -130.0,
+    -22.9
+   ]
+  },
+  {
+   "id": "MortarMonkey-050",
+   "x": -116.0,
+   "y": 82.0,
+   "point": [
+    -300.0,
+    -150.0
+   ]
+  }
+ ]
+}

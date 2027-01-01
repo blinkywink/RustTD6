@@ -86,6 +86,19 @@ pub struct Writer<'a> {
     /// Where each field of a `#[snap(marks)]` type began.
     pub marks: Option<Vec<(&'static str, usize)>>,
     refused: Option<&'static str>,
+    /// `renamed`: what each text becomes.
+    names: Option<&'a HashMap<String, String>>,
+}
+
+/// A copy of `v` in which every text that is a key of `names` is its value, except in fields marked
+/// `#[snap(id)]` and map keys. `Arc`s inside are new ones, shared among themselves as before.
+pub fn renamed<T: Snap>(v: &T, names: &HashMap<String, String>) -> Result<T, Error> {
+    let mut w = Writer { names: Some(names), ..Writer::default() };
+    v.put(&mut w);
+    let (out, known) = (w.finish()?, Known::default());
+    let mut r = Reader::new(&out, &known);
+    let v = T::get(&mut r)?;
+    r.end().map(|()| v)
 }
 impl<'a> Writer<'a> {
     pub fn new(known: &'a Known) -> Self {
@@ -93,6 +106,12 @@ impl<'a> Writer<'a> {
     }
     pub fn tag(&mut self, t: u8) {
         self.out.push(t);
+    }
+    /// Writes ids: `renamed` changes nothing in them.
+    pub fn unrenamed(&mut self, put: impl FnOnce(&mut Self)) {
+        let names = self.names.take();
+        put(self);
+        self.names = names;
     }
     /// This state holds something that can't be saved: `pack` says so.
     pub fn refuse(&mut self, why: &'static str) {
@@ -309,6 +328,7 @@ impl Snap for () {
 }
 
 fn put_str(s: &str, w: &mut Writer) {
+    let s = w.names.and_then(|n| n.get(s)).map_or(s, |n| n.as_str());
     w.len(s.len());
     w.out.extend_from_slice(s.as_bytes());
 }

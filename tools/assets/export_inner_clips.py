@@ -51,27 +51,56 @@ print(len(todo), "models", flush=True)
 if not todo:
     sys.exit()
 
-# UnityPy keeps what it has read: over 300 models in one process ran out of memory. Each group gets a process of its own; one
-# that fails is done again in halves.
+PROGRESS = "@@RRBTD6_PROGRESS "
+# UnityPy keeps what it has read: over 300 models in one process ran out of memory. Each group gets a process of its own, as
+# many side by side as the free memory allows (every model writes only its own folder); one that fails is done again in
+# halves, alone, after the others.
 GROUP = 80
 if len(todo) > GROUP and "RRBTD6_INNER_GROUP" not in os.environ:
-    groups, bad, done = [todo[i:i + GROUP] for i in range(0, len(todo), GROUP)], [], 0
-    while groups:
-        g = groups.pop(0)
-        env = dict(os.environ, RRBTD6_INNER_GROUP=f"{done}/{len(todo)}")
-        if subprocess.run([sys.executable, "-I", os.path.abspath(__file__), GAME, *[d for d, _ in g]], env=env).returncode == 0:
-            done += len(g)
-        elif len(g) > 1:
-            groups[:0] = [g[:len(g) // 2], g[len(g) // 2:]]
-        else:
-            done += 1
-            bad.append(g[0][0])
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from model_batch import worker_count
+    for old in glob.glob("local_extracted/inner_work*"):
+        shutil.rmtree(old, ignore_errors=True)
+    bad, done, lock = [], {}, threading.Lock()
+
+    def run(g):
+        env = dict(os.environ, RRBTD6_INNER_GROUP="1", PYTHONIOENCODING="utf-8")
+        key = g[0][0]
+        with subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), GAME, *[d for d, _ in g]], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1) as child:
+            for line in child.stdout:
+                with lock:
+                    if line.startswith(PROGRESS):
+                        at = json.loads(line[len(PROGRESS):])
+                        done[key] = at["done"]
+                        print(PROGRESS + json.dumps({"done": sum(done.values()), "total": len(todo), "label": at["label"]}), flush=True)
+                    else:
+                        print(line, end="", flush=True)
+            code = child.wait()
+        with lock:
+            done[key] = len(g) if code == 0 else 0
+        return code == 0
+
+    groups = [todo[i:i + GROUP] for i in range(0, len(todo), GROUP)]
+    count = min(len(groups), worker_count(per_worker=3 << 29, max_workers=12), max(1, int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
+    print(f"inner clips: {count} parallel worker(s), {len(groups)} groups", flush=True)
+    with ThreadPoolExecutor(count) as pool:
+        again = [g for g, ok in zip(groups, pool.map(run, groups)) if not ok]
+    halves = lambda g: [h for h in (g[:len(g) // 2], g[len(g) // 2:]) if h]
+    again = [h for g in again for h in halves(g)]
+    while again:
+        g = again.pop(0)
+        if not run(g):
+            if len(g) > 1:
+                again[:0] = halves(g)
+            else:
+                bad.append(g[0][0])
     print(f"inner clips: all groups done, {len(bad)} models failed {bad[:20]}", flush=True)
     sys.exit(1 if len(bad) == len(todo) else 0)
-BASE, TOTAL = (int(x) for x in os.environ.get("RRBTD6_INNER_GROUP", f"0/{len(todo)}").split("/"))
 
 os.environ["RRBTD6_ANIM_INNER"] = "1"
-work = "local_extracted/inner_work"
+work = f"local_extracted/inner_work_{os.getpid()}"
 sys.argv = [sys.argv[0], GAME, work, paths[todo[0][1]].rsplit("_", 1)[0], todo[0][1]]
 import export_animated as ea  # noqa: E402  (its own arguments are read as it loads)
 
@@ -122,7 +151,7 @@ for i, (d, prefab) in enumerate(todo):
                 shutil.move(new, d + "/" + os.path.basename(new))
             turned.append(d)
     if i % 20 == 19 or i + 1 == len(todo):
-        print("@@RRBTD6_PROGRESS " + json.dumps({"done": BASE + i + 1, "total": TOTAL, "label": "Capes and hair: " + os.path.basename(d)}), flush=True)
+        print(PROGRESS + json.dumps({"done": i + 1, "total": len(todo), "label": "Capes and hair: " + os.path.basename(d)}), flush=True)
 shutil.rmtree(work, ignore_errors=True)
 print(f"inner clips: {len(made)} models, turning parts: {len(turned)}, {len(other)} of another export, {len(failed)} failed", flush=True)
 if failed and not made:

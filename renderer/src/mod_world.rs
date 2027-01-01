@@ -21,6 +21,15 @@ pub struct World {
     /// 0 (or a setting at 0): no boss effects that cover the whole map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss_screens: Option<Num>,
+    /// `weave` times this (0 to 3; left out: 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wander: Option<Num>,
+    /// 0 (or a setting at 0): nobody strays, whatever `strays` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcuts: Option<Num>,
+    /// Does nothing (there was a performance mode): kept so a manifest written with it still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Num>,
 }
 fn one_lane() -> u8 { 1 }
 
@@ -32,7 +41,9 @@ impl World {
     pub fn apply(&self, game: &mut Value) -> Result<(), String> {
         if !game["world"].is_null() { return Err("the world size is already set by another enabled mod".into()); }
         let boss_screens = match &self.boss_screens { Some(v) => u8::from(v.value()? != 0.0), None => 1 };
-        let size = WorldSize { scale: self.scale.value()? as f32, lanes: self.lanes, gap: self.gap, strays: self.strays, weave: self.weave, boss_screens };
+        let wander = match &self.wander { Some(v) => v.value()?.clamp(0.0, 3.0) as f32, None => 1.0 };
+        let strays = match &self.shortcuts { Some(v) if v.value()? == 0.0 => 0, _ => self.strays };
+        let size = WorldSize { scale: self.scale.value()? as f32, lanes: self.lanes, gap: self.gap, strays, weave: (self.weave * wander).min(40.0), boss_screens };
         size.validate()?;
         game["world"] = serde_json::to_value(size).map_err(|e| e.to_string())?;
         Ok(())

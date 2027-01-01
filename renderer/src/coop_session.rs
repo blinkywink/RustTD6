@@ -12,7 +12,9 @@ pub(super) struct Session{
     /// CopyLobbyCodeAsync), and the eye toggle's hidden code (saved in settings.json, as the game's
     /// profile flag; read once).
     pub copied_at:Option<f64>,code_hidden:Option<bool>,
-    pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
+    pub status:String,pub error:bool,pub host:bool,pub revision:u64,ready_revision:u64,pub latency:Option<u32>,
+    /// When a round trip last took longer than LOW_CONNECTION_MS.
+    pub slow_at:Option<std::time::Instant>,
     /// This player is rejoining after a dropped connection.
     pub reconnecting:bool,
     /// Hosting while the relay service hasn't answered (Event::Relay): the room is open, but no one
@@ -21,6 +23,11 @@ pub(super) struct Session{
     /// A lobby message for the player (an OK popup): the host left the room and another player
     /// hosts it now (an intended difference: the game's lobby closes). Taken by the menu.
     pub notice:Option<String>,
+    /// Said in a popup while the room stays open (a mod that can't come along, one still to download).
+    pub room_note:Option<String>,
+    /// Host: why the mods chosen for the room can't be used (none of them are in it; no start until others are chosen).
+    mods_failed:Option<String>,
+    mods_since:Option<std::time::Instant>,
     /// The lobby's host before a handover (name, network address, how many room mods), until the
     /// room after it arrives.
     handover:Option<(String,String,usize)>,
@@ -54,6 +61,8 @@ pub(super) struct Session{
     /// before the next frame is played (taken by `take_resync`); and whether its replay is still
     /// catching up (for the status line).
     resync:Option<u64>,resyncing:bool,
+    /// Both this player and another went on with the match, and the other's goes on: said once this game is rebuilt from it.
+    follows:bool,pub followed:bool,
     /// Players asking for this game's state, and the host's state for this one (coop_game::States).
     pub states_wanted:Vec<(u8,[u8;32])>,pub state:Option<(u64,Vec<u8>)>,
     /// Players who went out of the match for good, as their frames arrive (slot, removed by the
@@ -63,6 +72,8 @@ pub(super) struct Session{
 }
 /// The saved way back into the last co-op match (rrbtd6_coop::Ticket), in the data folder.
 const TICKET_FILE:&str="coop-rejoin.json";
+/// ConnectionConfig.Latency.MaxAllowed 58.2 (.ctor @0x1816ae610): a longer round trip raises LatencyWarningEvent (OnOwnLatencyUpdated @0x1816a9ed0).
+const LOW_CONNECTION_MS:u32=2000;
 #[derive(Default)]
 struct RejoinOffer{
     pending:Option<(Ticket,Client,std::sync::mpsc::Receiver<bool>)>,
@@ -235,7 +246,7 @@ impl Session{
         if self.running&& let Some(root)=&self.root{Self::forget_ticket(root);}
         self.ticket=None;self.away.clear();self.departures.clear();self.names.clear();self.public_profiles.clear();self.public_sent=None;self.public_checked=0.0;
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;self.relay_waiting=false;
-        self.error=false;self.status.clear();self.latency=None;self.revision+=1;self.notice=None;self.handover=None;
+        self.error=false;self.status.clear();self.latency=None;self.slow_at=None;self.revision+=1;self.notice=None;self.room_note=None;self.mods_failed=None;self.handover=None;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;self.rejoining=false;
         self.start_requested=false;self.test_readied=false;self.mod_job=None;self.mod_next=None;
         self.profile_sent=None;self.fetching=None;self.pics_known.clear();self.pics_asked=0.0;
@@ -266,11 +277,17 @@ impl Session{
         rrbtd6_coop::pictures::cache_prune(&root,&keep);
     }
     pub fn send(&mut self,command:Command){
-        if let Some(client)=&self.client&& let Err(e)=client.send(command){self.status=e;self.error=true;self.revision+=1;}
+        if let Some(client)=&self.client&& let Err(e)=client.send(command){let why=Self::why_closed(client,e);self.status=why;self.error=true;self.revision+=1;}
+    }
+    /// A send failed: the connection's last word, a moment after it closed, says why. "Connection is busy or closed" was all an
+    /// owner's log had of a match that broke for the other player (2026-12-29).
+    fn why_closed(client:&Client,error:String)->String{
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        client.poll().filter_map(|event|match event{Event::Error(e)|Event::Disconnected(e)=>Some(e),_=>None}).last().unwrap_or(error)
     }
     pub fn select_mods(&mut self,root:&Path,ids:Vec<String>){
         if !self.host||!self.active(){return;}
-        self.mod_next=Some((root.to_owned(),ids));self.status="Validating room mods...".into();self.error=false;self.revision+=1;
+        self.mod_next=Some((root.to_owned(),ids));self.status="Validating room mods...".into();self.error=false;self.mods_failed=None;self.mods_since=Some(std::time::Instant::now());self.revision+=1;
         self.start_mod_job();
     }
     fn start_mod_job(&mut self){
@@ -287,16 +304,19 @@ impl Session{
         match crate::coop_mods_popup::ModsPopup::download(&root,&room.mods){
             Ok(files) if !files.is_empty()=>{self.fetching=Some((0,files.iter().map(|f|f.size).sum()));self.send(Command::Fetch(files));},
             Ok(_)=>{},
-            Err(e)=>{self.status=e;self.error=true;self.revision+=1;},
+            Err(e)=>self.room_note=Some(e),
         }
     }
+    /// Host: the room's mods have been worked on for over a second (a big BTD6 mod with others takes a while).
+    pub fn preparing_mods(&self)->bool{self.mod_job.is_some()&&self.mods_since.is_some_and(|t|t.elapsed().as_secs_f32()>1.0)}
     pub fn ready(&mut self){
         if self.mod_job.is_some(){return;}
+        if self.mods_failed.is_some(){self.room_note=self.mods_failed.clone();return;}
         // A guest plays only with every room mod file in place.
         if !self.host
             && let (Some(root),Some(room))=(&self.root,&self.room)
                 && !crate::coop_mods_popup::ModsPopup::missing(root,&room.mods).is_empty(){
-                    self.status="Download the room's mods first".into();self.error=true;self.revision+=1;return;
+                    self.room_note=Some(crate::lang::ours("Download the room's mods first"));return;
                 }
         // Ready once, with someone to play with (the game's Ready button: inactive alone, and after
         // it's pressed); the match starts once everyone is (poll).
@@ -305,16 +325,23 @@ impl Session{
             if !ready&&room.players.len()>1{self.send(Command::Ready(true));}
         }
     }
+    /// A guest's part of Ready: in the game only the host presses it (CoopLobbyScreen.UpdateButtonStates @0x180d6f730 takes the
+    /// button from the others). Ours tells the host by itself, once this game has the room's mods and map.
+    pub fn guest_ready(&mut self,map_here:bool){
+        if self.host||self.error||self.running||self.prepared.is_some()||!map_here||self.ready_revision==self.revision{return;}
+        let Some((root,room))=self.root.as_ref().zip(self.room.as_ref()) else{return};
+        if room.players.len()<2||!crate::coop_mods_popup::ModsPopup::missing(root,&room.mods).is_empty(){return;}
+        self.ready_revision=self.revision;self.ready();
+    }
     pub fn sequence(&self)->u64{self.sequence}
     pub fn input(&mut self,action:Action){
         if !self.running||self.error{return;}
+        // (The host refuses an odd one, and every later press would wait behind its number for good.)
+        if !action.valid(){eprintln!("co-op: an action the match doesn't take, left out: {action:?}");return;}
         if let Some(client)=&self.client{
             let sequence=self.sequence+1;
             match client.send(Command::Input{sequence,action}){Ok(())=>self.sequence=sequence,Err(e)=>{
-                // (The connection's last word, a moment after it closed, says why.)
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                let why=client.poll().filter_map(|event|match event{Event::Error(e)|Event::Disconnected(e)=>Some(e),_=>None}).last();
-                self.status=why.unwrap_or(e);self.error=true;self.revision+=1;
+                self.status=Self::why_closed(client,e);self.error=true;self.revision+=1;
             }}
         }
     }
@@ -325,9 +352,17 @@ impl Session{
         if let Some(result)=self.mod_job.as_ref().and_then(|rx|match rx.try_recv(){Ok(v)=>Some(v),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Mod validation worker stopped".into())),Err(_)=>None}) {
             self.mod_job=None;
             if self.mod_next.is_some(){self.start_mod_job();}
-            else{match result{Ok((packages,store))=>{self.send(Command::Assets(store));self.send(Command::Mods(packages));},Err(error)=>{self.status=error;self.error=true;self.revision+=1;}}}
+            else{match result{Ok((packages,store))=>{self.send(Command::Assets(store));self.send(Command::Mods(packages));},Err(error)=>{
+                eprintln!("co-op room mods: {error}");
+                let error:String=error.chars().take(300).collect();
+                let text=format!("{}\n\n{error}",crate::lang::ours("These mods can't be used in this room. Choose others with the Mods button."));
+                // (A room without the mods the host asked for never starts.)
+                self.send(Command::Mods(Vec::new()));
+                self.status="Connected".into();self.room_note=Some(text.clone());self.mods_failed=Some(text);self.revision+=1;
+            }}}
         }
         let events:Vec<_>=self.client.as_ref().map(|c|c.poll().collect()).unwrap_or_default();
+        let events=test_lag(events);
         for event in events{
             match event{
                 Event::Hosting{invite}=>{
@@ -341,7 +376,9 @@ impl Session{
                     if let Some((old,endpoint,mods))=self.handover.take(){
                         if let Some(text)=handover_notice(&old,&endpoint,mods,&room,self.host){self.notice=Some(text);}
                     }
-                    for p in &room.players{self.names.insert(p.slot,p.name.clone());}self.room=Some(room);self.status="Connected".into();self.error=false;
+                    for p in &room.players{self.names.insert(p.slot,p.name.clone());}
+                    if let Some(sound)=self.room.as_ref().filter(|_|!self.running).and_then(|old|lobby_sound(old,&room)){crate::ui_sound::play(sound,1.0,"CoopLobbyScreen.Players");}
+                    self.room=Some(room);self.status="Connected".into();self.error=false;
                 },
                 Event::Error(e)=>{self.status=e;if !self.running{self.error=true;}},
                 Event::Disconnected(e)=>{
@@ -349,7 +386,7 @@ impl Session{
                     if e.contains("unable to rejoin")&& let Some(root)=&self.root{Self::forget_ticket(root);}
                     self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;self.reconnecting=false;self.away.clear();
                 },
-                Event::Latency(ms)=>{self.latency=Some(ms);continue;},
+                Event::Latency(ms)=>{self.latency=Some(ms);if ms>LOW_CONNECTION_MS{self.slow_at=Some(std::time::Instant::now());}continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
                 // (Before the match: the host left the room and it moves to another player.)
                 Event::Reconnecting(n)=>{
@@ -392,6 +429,8 @@ impl Session{
                 // Every frame of the match so far, to replay on a game rebuilt as it began (the
                 // frames queued are among them).
                 Event::Resync{frame,history}=>{
+                    // (Without frames: not out of sync, another player's match instead of this one's. transport.rs `rebase`.)
+                    self.follows|=history.is_empty();
                     self.frames=history.into();self.state=None;self.resync=Some(frame);self.resyncing=true;
                     self.status=crate::lang::ours_fmt("Out of sync with the host at frame {0}: catching up",&[&frame]);self.error=false;
                 },
@@ -400,7 +439,7 @@ impl Session{
                 Event::State{frame,bytes}=>{self.state=Some((frame,bytes));continue;},
                 Event::Asset{digest,bytes}=>{
                     if let (Some(root),Some(room))=(&self.root,&self.room)
-                        && let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.status=e;self.error=true;}
+                        && let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.room_note=Some(e);}
                 },
                 // Another player's custom picture (or this one's, came back): kept by hash, then a sprite.
                 Event::Picture{digest,bytes}=>{
@@ -416,6 +455,7 @@ impl Session{
         }
         if self.resyncing&&self.resync.is_none()&&self.frames.len()<=2*rrbtd6_coop::IN_FLIGHT{
             self.resyncing=false;self.status="Private co-op: individual wallets".into();self.revision+=1;
+            if std::mem::take(&mut self.follows)&&self.slot!=Some(self.host_slot){self.followed=true;}
         }
         // This player's lobby profile: the hero picked (settings.json "hero"), the local profile's
         // avatar, banner and rank.
@@ -426,17 +466,20 @@ impl Session{
             if let Some(root)=self.root.clone(){
                 let local=crate::local_profile::get(&root);
                 let settings=std::fs::read(crate::settings_path(&root)).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
-                let hero=settings["hero"].as_str().map(str::to_owned).unwrap_or_default();
+                let hero=crate::chosen_hero(&root).unwrap_or_default();
                 let adv=crate::advanced::Advanced::load(&settings);
                 let (medal,medals)=crate::local_profile::coop_medal(&local);
-                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:crate::local_profile::rank_display(&local,crate::local_profile::ranks_or_empty()).0,medal,medals,
-                    trophies:crate::trophy_cosmetics::tower_item_ids(&root),
+                let skin=settings["hero_skins"][&hero].as_str().map(str::to_owned).unwrap_or_default();
+                let mut profile=PlayerProfile{hero,skin,avatar:local.avatar.clone(),banner:local.banner.clone(),level:crate::local_profile::rank_display(&local,crate::local_profile::ranks_or_empty()).0,medal,medals,
+                    trophies:crate::trophy_cosmetics::shared_item_ids(&root),
                     // (PlayerInfo.requestedMods: the acquired knowledge, for the whole match.)
                     knowledge:local.knowledge.iter().cloned().collect(),
                     // (A custom avatar / banner in use: its hash, for the others to fetch.)
                     avatar_pic:own_picture(&local.avatar,&local.custom_avatar),banner_pic:own_picture(&local.banner,&local.custom_banner),
                     double_cash:adv.double_cash_enabled,fast_track:adv.fast_track_enabled};
+                let refused=profile.keep_valid();
                 if self.profile_sent.as_ref()!=Some(&profile){
+                    if !refused.is_empty(){eprintln!("co-op: left out of this player's profile: {refused:?}");}
                     self.share_pictures(&root,&[&profile.avatar_pic,&profile.banner_pic]);
                     self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);
                 }
@@ -521,6 +564,14 @@ mod tests{
     }
 }
 
+/// Someone came into the lobby or left it (VERIFIED-DECOMP CoopLobbyScreen.PlayerJoined 58.2 @0x180d6c510 / PlayerLeft @0x180d6cab0).
+fn lobby_sound(old:&rrbtd6_coop::Room,new:&rrbtd6_coop::Room)->Option<&'static str>{
+    let has=|r:&rrbtd6_coop::Room,p:&rrbtd6_coop::Player|r.players.iter().any(|q|q.slot==p.slot&&q.endpoint==p.endpoint);
+    if new.players.iter().any(|p|!has(old,p)){Some("CoopLobbyScreen.playerJoinedSound")}
+    else if old.players.iter().any(|p|!has(new,p)){Some("CoopLobbyScreen.playerLeftSound")}
+    else{None}
+}
+
 /// What a player is told when the lobby's host left and another player hosts the room now (none
 /// when the same host is still there: a dropped connection that came back). `hosting`: this player.
 fn handover_notice(old:&str,old_endpoint:&str,old_mods:usize,room:&rrbtd6_coop::Room,hosting:bool)->Option<String>{
@@ -533,11 +584,57 @@ fn handover_notice(old:&str,old_endpoint:&str,old_mods:usize,room:&rrbtd6_coop::
     Some(text)
 }
 
+/// Test: RRBTD6_AUTOTEST with RRBTD6_COOP_TEST_LAG=<ms>:<lost, %>: everything from the others arrives that much later, and what was
+/// lost three times as late with all that follows waiting behind it, as the connection delivers it. Otherwise nothing changes.
+fn test_lag(events:Vec<Event>)->Vec<Event>{
+    use std::time::{Duration,Instant};
+    static LAG:std::sync::LazyLock<Option<(u64,u64)>>=std::sync::LazyLock::new(||{std::env::var_os("RRBTD6_AUTOTEST")?;
+        let v=std::env::var("RRBTD6_COOP_TEST_LAG").ok()?;let (ms,lost)=v.split_once(':').unwrap_or((&v,"0"));Some((ms.parse().ok()?,lost.parse().ok()?))});
+    thread_local!(static LATE:std::cell::RefCell<(std::collections::VecDeque<(Instant,Event)>,u64)> =const{std::cell::RefCell::new((std::collections::VecDeque::new(),1))});
+    let Some((ms,lost))=*LAG else{return events;};
+    LATE.with_borrow_mut(|(late,luck)|{
+        let now=Instant::now();
+        for e in events{
+            *luck=luck.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            late.push_back((now+Duration::from_millis(if (*luck>>33)%100<lost{3*ms}else{ms}),e));
+        }
+        let mut out=Vec::new();
+        while late.front().is_some_and(|(due,_)|*due<=now){out.push(late.pop_front().unwrap().1);}
+        out
+    })
+}
+#[cfg(test)] mod name_tests{
+    /// Every hero, look, profile picture, banner, Trophy Store item and Monkey Knowledge of the game's data goes into a room as it is.
+    /// (BTD6's looks have spaces, "Wolfpack Quincy": the room refused that player's whole profile, 2026-12-30.)
+    #[test]
+    fn every_name_of_the_games_data_is_taken_in_a_profile(){
+        let ui=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/ui/runtime");
+        let read=|f:&str|->Option<serde_json::Value>{serde_json::from_slice(&std::fs::read(ui.join(f)).ok()?).ok()};
+        let Some(heroes)=read("hero_data.json")else{eprintln!("no local_extracted: nothing to check");return;};
+        let ids=|v:&serde_json::Value|->Vec<String>{v.as_array().unwrap().iter().map(|i|i["id"].as_str().unwrap().to_owned()).collect()};
+        let (cosmetics,trophies,knowledge)=(read("profile_cosmetics.json").unwrap(),ids(&read("trophy_items.json").unwrap()),ids(&read("knowledge_items.json").unwrap()));
+        let mut odd=Vec::new();let mut looks=0;
+        let mut check=|mut p:rrbtd6_coop::PlayerProfile|odd.extend(p.keep_valid());
+        for (hero,h) in heroes.as_object().unwrap(){for skin in ids(&h["skins"]){looks+=1;check(rrbtd6_coop::PlayerProfile{hero:hero.clone(),skin,..Default::default()});}}
+        for avatar in ids(&cosmetics["avatars"]){check(rrbtd6_coop::PlayerProfile{avatar,..Default::default()});}
+        for banner in ids(&cosmetics["banners"]){check(rrbtd6_coop::PlayerProfile{banner,..Default::default()});}
+        for t in trophies.chunks(256){check(rrbtd6_coop::PlayerProfile{trophies:t.to_vec(),..Default::default()});}
+        check(rrbtd6_coop::PlayerProfile{knowledge,..Default::default()});
+        assert!(looks>=52,"{looks} looks");assert!(odd.is_empty(),"refused: {odd:?}");
+    }
+}
 #[cfg(test)] mod handover_tests{
     use super::*;
     fn room(host:&str,endpoint:&str,mods:usize)->rrbtd6_coop::Room{
         let mut r:rrbtd6_coop::Room=serde_json::from_value(serde_json::json!({"revision":1,"settings":rrbtd6_coop::Settings::default(),"players":[{"slot":0,"name":host,"ready":false,"connected":true,"endpoint":endpoint}]})).unwrap();
         r.mods=Vec::new();let _=mods;r
+    }
+    #[test]fn the_lobby_sounds_when_someone_comes_or_goes(){
+        let one=room("Ann","a",0);let mut two=one.clone();
+        two.players.push(rrbtd6_coop::Player{slot:1,endpoint:"b".into(),..one.players[0].clone()});
+        assert_eq!(lobby_sound(&one,&two),Some("CoopLobbyScreen.playerJoinedSound"));
+        assert_eq!(lobby_sound(&two,&one),Some("CoopLobbyScreen.playerLeftSound"));
+        assert_eq!(lobby_sound(&two,&two),None);
     }
     #[test]fn a_new_host_is_named_and_the_same_host_coming_back_says_nothing(){
         assert_eq!(handover_notice("Ann","a",0,&room("Bob","b",0),false).as_deref(),Some("Ann left. Bob is the host now."));

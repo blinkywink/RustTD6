@@ -56,8 +56,9 @@ Corvus's shop, Corvus's spell end; pets on the effects slider's limits; swords t
 Checked against the code, nothing to do: menu clicks (ui_sound.rs), jukebox, map and boss music (audio.rs, jukebox.rs), skins' and trophies' own clips (trophy_cosmetics.rs).
 
 Left:
-- Heroes' MOAB lines count only the hero's own kills; BTD6 also Benjamin's Trojan's.
-- Snow Storm's alternatives (a random one per cast); Monkey Money recharge (Totem); co-op: a hero doesn't answer (nobody's skin is known in the simulation).
+- Nothing known but the next line. Done 2026-12-28: Benjamin's MOAB lines count his Trojan's kills; the recharge button sounds; heroes answer in co-op (a
+  player's hero skin goes with the profile). The five "AttackSnowStorm" clips are the Ice Paragon's Snowstorm shots (`fire_alt`: the exporter read a field that
+  doesn't exist until game_data 189, so it had the Ice sound); the Snow Storm ability itself has one sound only.
 - Ringleader's barrier (not in our version), Vengeful True Sun God's own (NOT_BUILT.md).
 
 ## Coverage by clip, 2026-12-29 (all 2698 clips of the game's catalogue)
@@ -112,7 +113,8 @@ Columns: `sim  frame  clip  volume  limit  limiter-frames  delay  slider  heard`
   behaviours no model holds. Nothing to add unless a recorder log hears one.
 - Map sounds: sales, taps, click sequences and PlaySoundUnityAction were there; added Ship Capture's dock / planks /
   depart / break (UpdateShips @0x180f8f160) and Glacial Trail's freeze (FreezeTower @0x181259ec0). The pick among a ship's
-  three clips and each group's limit are assumed (random, one). Open: the rotating areas' start loop and stop clip
-  (RotateAreaAction.Process @0x180f8d720, AudioFactory.PlaySoundFromUnity; we have no looping sounds).
+  three clips and each group's limit are assumed (random, one). The rotating areas' start loop and stop clip
+  (RotateAreaAction.Process @0x180f8d720, AudioFactory.PlaySoundFromUnity) play since 2026-12-29: `AudioEngine::set_loops`
+  (map_mechanics step 39, audio step 16). The loop holds while the match steps; not yet compared by ear or log, and no stop clip has been seen in an export.
 - Music: the factory's changes (jukebox, a map's switch, a boss coming and going) are built as the code has them; in the
   dumps only the boss handlers and PlayMusicUnityAction change tracks, none at victory or defeat. Not checked by ear.

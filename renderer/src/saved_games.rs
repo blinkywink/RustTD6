@@ -122,11 +122,18 @@ pub struct TowerSave {
     pub point: Option<[f32; 2]>,
     #[serde(default)]
     pub camo_prio: bool,
+    /// DamageUpPerAbilityActivate's activations (its own metaData).
+    #[serde(default)]
+    pub damage_uses: u32,
     /// (TargetDesperado's second flag; saves from before it have it off.)
     #[serde(default)]
     pub marked_prio: bool,
     #[serde(default)]
     pub left_hand: bool,
+    /// P-SAVESTAND: what it stands on (the ship or Power whose deck, its height, which deck) and its own height; none in older
+    /// saves, where the spot decides.
+    #[serde(default)]
+    pub stand: Option<(Option<(u64, f32, usize)>, Option<f32>)>,
     #[serde(default)]
     pub left_target: u8,
     #[serde(default)]
@@ -196,6 +203,22 @@ pub struct TowerSave {
     /// MonkeyTemple's metadata: the sacrifice groups a Sun Temple / True Sun God earned.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temple: Vec<crate::game::TempleSave>,
+    /// Its sacrifices each worth more than 50,000 (a Sun Temple); "DarkTemple", or Adora's isDark; Adora's isTransformed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temple_max: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vengeful: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sun_god: bool,
+    /// P-SAVEPOWER: what a Power tower's own behaviours keep (`Game::power_save`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<crate::game::PowerSave>,
+    /// TowerSaveDataModel's area it was placed on (Tower.areaPlacedOn; none: no area, or a save from before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<i64>,
+    /// What its other behaviours keep (`Game::behaviour_save`); none: nothing of theirs, or a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behaviours: Option<crate::game::BehaviourSave>,
 }
 
 /// A sub-tower (TowerSaveDataModel with parentTowerId: MapSaveLoader.LoadMapSaveData @0x1807b46a0
@@ -240,6 +263,17 @@ pub struct SubSave {
     pub remodeled: bool,
     #[serde(default)]
     pub path_remodeled: Option<bool>,
+    /// The tower that made it, where that isn't its parent (a Paragon sentry's own sentries: they go with it). P-SAVESUBNESTED.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<u64>,
+    /// The kind of its maker, which may be sold, and the level of Geraldo's item it is of. P-SAVESUBANY.
+    #[serde(default)]
+    pub of: String,
+    #[serde(default)]
+    pub item_level: Option<u32>,
+    /// TowerSaveDataModel's area it was placed on (Tower.areaPlacedOn; none: no area, or a save from before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<i64>,
 }
 
 /// BloonSaveDataModel's fields RustTD6 models (Bloon.SetSaveData): modelId, hp, pathId,
@@ -248,6 +282,9 @@ pub struct SubSave {
 pub struct BloonSave {
     pub model: String,
     pub path: u8,
+    /// BloonSaveDataModel.pathId (P-SAVEPATHID): which path `path` was; none in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_id: Option<i64>,
     pub dist: f32,
     pub hp: i32,
     pub decamo: bool,
@@ -310,6 +347,9 @@ pub struct Save {
     /// Those being removed over some rounds (RoundRemoveable's save data), with the rounds left.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removeables_removing: Vec<(usize, i32)>,
+    /// The map's events, triggers and machines (P-SAVEMAP; none: a save from before, or a map without any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_state: Option<crate::game::map_logic::MapSave>,
     /// The bloons on screen (rounds sent early), in order.
     #[serde(default)]
     pub bloons: Vec<BloonSave>,
@@ -348,6 +388,9 @@ pub struct Save {
     pub cash_spent: f64,
     #[serde(default)]
     pub tiers_used: u32,
+    /// The match's own state (`Game::match_save`); none: a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<crate::game::MatchSave>,
 }
 
 /// What a single-player match's saves carry besides the game (main.rs builds it as the match
@@ -652,8 +695,10 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 bank: meta_float(t.bank),
                 point: t.point.map(meta_point),
                 camo_prio: t.camo_prio,
+                damage_uses: t.damage_uses,
                 marked_prio: t.marked_prio,
                 left_hand: t.flip,
+                stand: Some((t.deck.zip(t.area_on).map(|(d, a)| (d.0, d.1, a.1)), t.z_area)),
                 left_target: crate::coop_game::target_code(t.left_target),
                 submerged: t.submerged,
                 focus: t.focus,
@@ -680,6 +725,12 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 ultra_icon: t.ultra_icon.clone(),
                 mopolis: t.mopolis_cash.filter(|_| t.mopolis_done).map(|c| (c, t.mopolis_at)),
                 temple: g.temple_save(ti),
+                temple_max: t.temple_max,
+                vengeful: t.vengeful,
+                sun_god: t.sun_god,
+                power: g.power_save(t.id),
+                area: g.area_of.get(&t.id).copied(),
+                behaviours: g.behaviour_save(ti),
             }
         })
         .collect();
@@ -708,6 +759,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         towers,
         removeables_sold: g.sold_removeables(),
         removeables_removing: g.removing_removeables(),
+        map_state: g.map_save(),
         next_id: g.next_id,
         corvus: g.corvus_save(),
         geraldo: g.geraldo_save(),
@@ -718,6 +770,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         round_time: g.round_clock,
         cash_spent: g.stats.cash_spent,
         tiers_used: g.stats.tiers_used,
+        state: Some(g.match_save()),
         boss: g.boss_save(&g.bloons.iter().filter(|b| !g.diamond_segment(b.id) && g.bloon_name(b.kind).is_some()).map(|b| b.id).collect::<Vec<_>>()).filter(|_| std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none()),
         subs: g
             .towers
@@ -753,8 +806,12 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                     orbit_dir: s.orbit_dir,
                     power: s.power,
                     back: s.back,
+                    maker: (s.maker != s.parent).then_some(s.maker),
                     remodeled: s.remodeled,
                     path_remodeled: Some(s.path_remodeled),
+                    of: g.tower_defs[t.def].0.clone(),
+                    item_level: g.item_level_of(&s.spec),
+                    area: g.area_of.get(&t.id).copied(),
                 })
             })
             .collect(),
@@ -769,7 +826,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .filter(|_| g.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some())
             .filter(|b| !g.diamond_segment(b.id))
             .filter_map(|b| {
-                Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) })
+                Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, path_id: g.save_path_id(b.path), dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) })
             })
             .collect(),
     }
@@ -805,6 +862,18 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     }
     g.freeplay_seed = s.freeplay_seed;
     g.cash = 1e12;
+    // VERIFIED-DECOMP P-SAVEROUNDFIRST: Spawner.SetRound comes first (LoadMapSaveData 58.2 @0x1807b46a0), so the map is as in that
+    // round (Erosion, Geared, Sanctuary, Covered Garden, Cargo ...) before a tower is put on it. RRBTD6_NO_SAVEROUNDFIRST.
+    if s.round != g.round && std::env::var_os("RRBTD6_NO_SAVEROUNDFIRST").is_none() {
+        g.round = s.round;
+        g.logic_round_set();
+    }
+    if let Some(m) = &s.map_state {
+        if !m.sane(MAX_SAVED_TIME) {
+            return Err("the map's state is out of range".into());
+        }
+        g.map_restore(m);
+    }
     // The removeables bought before (their areas free for the towers on them).
     for &i in &s.removeables_sold {
         if !g.resell_removeable(i) {
@@ -816,6 +885,14 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             return Err(format!("removeable {i} can't be removed again"));
         }
     }
+    // P-SAVETEMPID (also hunt seeds 2263 and 2361): what is made below holds an id of its own until it gets the saved one, and it lay among the saved ones: the
+    // lookups by id then found the other tower (random play seed 31: placing Corvus took a Village with it). They start past all
+    // of them. RRBTD6_NO_SAVETEMPID.
+    let past = s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0).max(s.next_id).max(g.next_id);
+    let temp_ids = std::env::var_os("RRBTD6_NO_SAVETEMPID").is_none();
+    if temp_ids {
+        g.next_id = past;
+    }
     for t in &s.towers {
         let def = g.tower_defs.iter().position(|(id, _)| *id == t.kind).ok_or_else(|| format!("unknown tower {}", t.kind))?;
         // P-SAVELOADDIRECT: the load makes each tower at its saved spot and tiered model in one go
@@ -826,7 +903,9 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         // BeastHandler-200 "can't reach tiers" through upgrade(). RRBTD6_NO_SAVELOADDIRECT: place +
         // upgrade as before.
         let direct = std::env::var_os("RRBTD6_NO_SAVELOADDIRECT").is_none();
+        g.loading_save = true;
         let placed = if direct { g.place_at(def, t.position, false) } else { g.place(def, t.position) };
+        g.loading_save = false;
         if !placed {
             return Err(format!("{} can't be placed again", t.kind));
         }
@@ -834,6 +913,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         if direct && g.hero_def(def).is_none() {
             g.towers[i].tiers = t.tiers;
             g.logic_tower_placed(i);
+            g.tiers_loaded(i);
         }
         // A hero: its level through the level-up path (Game::add_hero_xp with exactly the XP the
         // levels cost; the level-ups' unlocks, abilities and pets as in play), then its XP.
@@ -865,14 +945,18 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         // (What it brought along, Etienne's drones, goes: the save has its own below. With another id than the saved one they stayed, of
         // no tower that is there: a drone more after each Continue. Hunt seeds 2006 and 2018. A save without sub-towers: they're its.)
         let made = g.towers[i].id;
+        let mut i = i;
         if s.subs.is_empty() || std::env::var_os("RRBTD6_NO_SAVESUBS").is_some() {
             for sub in g.towers.iter_mut().filter_map(|x| x.sub.as_mut()).filter(|x| x.parent == made) {
                 sub.parent = t.id;
             }
         } else {
+            // (Those gone may have stood before it: its place is looked up again. Random play seeds 31, 133, 163: a crash on load.)
             g.towers.retain(|x| x.sub.as_ref().is_none_or(|b| b.parent != made));
         }
+        let i = g.towers.iter().rposition(|x| x.sub.is_none()).ok_or("no tower")?;
         g.towers[i].id = t.id;
+        g.area_loaded(made, t.id, s.state.as_ref().map(|_| t.area));
         // P-SAVEPARAGON. RRBTD6_NO_SAVEPARAGON: the tier 5 it was.
         if let Some(p) = t.paragon.as_ref().filter(|_| std::env::var_os("RRBTD6_NO_SAVEPARAGON").is_none()) {
             if !g.paragon_restore(i, p) {
@@ -902,8 +986,16 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.bank = t.bank;
         x.point = t.point;
         x.camo_prio = t.camo_prio;
+        x.damage_uses = t.damage_uses;
         x.marked_prio = t.marked_prio;
         x.flip = t.left_hand;
+        // VERIFIED-DECOMP P-SAVESTAND (AddMakeshiftArea.GetSaveMetaData 58.2 @0x18100ae80 keeps its area's id): a tower stands on what it was
+        // put on, not on the deck that came over it or at the new height after the ship's Paragon. RRBTD6_NO_SAVESTAND.
+        if let Some((deck, z)) = t.stand.filter(|_| std::env::var_os("RRBTD6_NO_SAVESTAND").is_none()) {
+            x.deck = deck.map(|d| (d.0, d.1));
+            x.area_on = deck.map(|d| (d.0, d.2));
+            x.z_area = z;
+        }
         if let Some(m) = crate::coop_game::target_from_code(t.left_target) {
             x.left_target = m;
         }
@@ -971,6 +1063,13 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         {
             g.restore_hover(i, p, heading, speed, cd);
         }
+        g.power_restore(i, t.power);
+    }
+    // (Before the sub-towers: what the sacrifices added makes some of them, Spectres.)
+    for t in s.towers.iter().filter(|t| !t.temple.is_empty()) {
+        if let Some(i) = g.towers.iter().position(|x| x.id == t.id) {
+            g.temple_restore(i, &t.temple);
+        }
     }
     // P-SAVESUBS: the sub-towers again under their parents (LoadMapSaveData makes each saved tower
     // with a parentTowerId as a sub-tower of it). RRBTD6_NO_SAVESUBS: none (the parents make new ones).
@@ -981,24 +1080,42 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         if std::env::var_os("RRBTD6_NO_SAVESUBID").is_none() {
             g.next_id = s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0).max(s.next_id).max(ids);
         }
-        for u in &s.subs {
-            let Some(pi) = g.towers.iter().position(|x| x.id == u.parent) else {
-                eprintln!("saved game: sub-tower {} ({}): no parent {}", u.id, u.name, u.parent);
+        // (A sub-tower's own sub-towers, a Paragon sentry's sentries, wait until it is back. Random play seeds 97, 123, 160.)
+        let mut waiting: std::collections::VecDeque<_> = s.subs.iter().collect();
+        let mut passed = 0;
+        while let Some(u) = waiting.pop_front() {
+            let pi = g.towers.iter().position(|x| x.id == u.parent);
+            if pi.is_none() && passed < waiting.len() && waiting.iter().any(|o| o.id == u.parent) {
+                passed += 1;
+                waiting.push_back(u);
+                continue;
+            }
+            passed = 0;
+            // P-SAVEORPHAN (VERIFIED-DECOMP 58.2 LoadMapSaveData @0x1807b46a0: GetTowerById of parentTowerId finds nothing, and the
+            // tower is made from its own model all the same): a sentry whose Engineer was sold, or whose sentry ran out, stays.
+            // RRBTD6_NO_SAVEORPHAN (or RRBTD6_NO_SAVESUBANY): it is dropped.
+            let own = pi.and_then(|pi| Some((g.towers[pi].def, g.sub_spec_for(pi, &u.name, &u.base)?)));
+            let any = || {
+                let off = std::env::var_os("RRBTD6_NO_SAVESUBANY").is_some() || std::env::var_os("RRBTD6_NO_SAVEORPHAN").is_some();
+                if off { None } else { g.sub_spec_any(&u.name, &u.base, &u.of, u.item_level) }
+            };
+            let Some((of, spec)) = own.or_else(any) else {
+                eprintln!("saved game: sub-tower {} ({}): no model for it (parent {})", u.id, u.name, u.parent);
                 continue;
             };
-            let Some(spec) = g.sub_spec_for(pi, &u.name, &u.base) else {
-                eprintln!("saved game: sub-tower {} ({}): not in its parent's tier", u.id, u.name);
-                continue;
-            };
+            let of = pi.map_or(of, |pi| g.towers[pi].def);
             let id0 = g.next_id;
             // (TowerCreateParagonTower's one tower is made: not another as the parent acts.)
-            if g.tier(pi).is_some_and(|tr| tr.paragon_towers.iter().any(|p| p.name == spec.name && p.id == spec.id)) {
+            if let Some(pi) = pi.filter(|&pi| g.tier(pi).is_some_and(|tr| tr.paragon_towers.iter().any(|p| p.name == spec.name && p.id == spec.id))) {
                 g.towers[pi].paragon_tower_made = true;
             }
-            g.spawn_sub(spec, u.position, u.parent, u.pet);
+            g.spawn_sub_as(of, spec, u.position, u.parent, u.pet);
+            g.item_restored(&u.name);
             let Some(i) = g.towers.iter().position(|x| x.id == id0) else { continue };
             let x = &mut g.towers[i];
             x.id = u.id;
+            g.area_loaded(id0, u.id, s.state.as_ref().map(|_| u.area));
+            let x = &mut g.towers[i];
             x.game_rot = u.rotation;
             // P-SAVESUBBASE: recording _save/save_engineer_mid, W lines: sentry 461 at -166.30128 before the exit and after
             // the continue; from 0 its shot at rt 1333 is a last digit off. RRBTD6_NO_SAVESUBBASE.
@@ -1031,25 +1148,48 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
                 sb.orbit_dir = u.orbit_dir;
                 sb.power = u.power;
                 sb.back = u.back;
+                if let Some(m) = u.maker.filter(|_| std::env::var_os("RRBTD6_NO_SAVESUBNESTED").is_none()) {
+                    sb.maker = m;
+                }
             }
         }
         if std::env::var_os("RRBTD6_NO_SAVESUBID").is_none() {
             g.next_id = ids;
         }
     }
+    for (id, b) in s.towers.iter().filter_map(|t| Some((t.id, t.behaviours.as_ref()?))) {
+        if let Some(i) = g.towers.iter().position(|x| x.id == id) {
+            g.behaviour_restore(i, b);
+        }
+    }
+    g.banks_loaded();
     for (t, p) in s.towers.iter().filter_map(|t| Some((t.id, t.paragon.as_ref()?))) {
         if let Some(i) = g.towers.iter().position(|x| x.id == t) {
             g.paragon_restore_late(i, p);
         }
+    }
+    // (The temporary ids are free again, unless something kept one.)
+    if temp_ids {
+        g.next_id = g.towers.iter().map(|t| t.id + 1).max().unwrap_or(0).max(past);
     }
     g.next_id = g.next_id.max(s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0));
     // RRBTD6_NO_SAVESYNCID: past the towers' ids only.
     if std::env::var_os("RRBTD6_NO_SAVESYNCID").is_none() {
         g.next_id = g.next_id.max(s.next_id);
     }
-    for t in s.towers.iter().filter(|t| !t.temple.is_empty()) {
+    // MonkeyTemple.LateSetSaveMetaData (58.2 @0x1810702f0) and AdoraSunGodTransformation.SetSaveMetaData (@0x18100c2f0).
+    for t in s.towers.iter().filter(|t| t.temple_max || t.vengeful || t.sun_god) {
         if let Some(i) = g.towers.iter().position(|x| x.id == t.id) {
-            g.temple_restore(i, &t.temple);
+            g.towers[i].temple_max = t.temple_max;
+            if t.sun_god && !g.towers[i].sun_god {
+                g.towers[i].sun_god = true;
+                g.sun_god_tier(i);
+            }
+            if t.vengeful && t.sun_god {
+                g.adora_dark(i);
+            } else if t.vengeful {
+                g.make_vengeful(i);
+            }
         }
     }
     g.geraldo_load(&s.geraldo);
@@ -1067,7 +1207,8 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     let mut bloon_ids = Vec::new();
     for b in &s.bloons {
         let kind = g.bloon_kind(&b.model).ok_or_else(|| format!("unknown bloon {}", b.model))?;
-        g.spawn_on_unheld(kind, b.dist, b.path);
+        let path = g.load_path(b.path_id, b.path);
+        g.spawn_on_unheld(kind, b.dist, path);
         let x = g.bloons.last_mut().ok_or("no bloon")?;
         x.hp = b.hp;
         x.decamo = b.decamo;
@@ -1092,7 +1233,13 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             None => g.boss_relink(),
         }
     }
+    if let Some(m) = &s.map_state {
+        g.map_restore_events(m);
+    }
     (g.stats.cash_spent, g.stats.tiers_used) = (s.cash_spent, s.tiers_used);
+    if let Some(m) = &s.state {
+        g.match_restore(m);
+    }
     // Spawner.SetRound, SetHealth, SetShieldIgnoreMax, SetCash, loans.
     g.round = s.round;
     g.lives = s.health;
@@ -1573,6 +1720,50 @@ mod tests {
         assert_eq!(back.towers.iter().filter(|x| x.sub.as_ref().is_some_and(|b| b.parent == id)).count(), 1);
     }
 
+    /// The vines of a Druid's x-5-x: the load sets the tiers without buying them, and the vines are made as the tier is.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn the_spirit_of_the_forest_comes_back() {
+        let mut g = fresh();
+        g.cash = 1e9;
+        let druid = g.tower_defs.iter().position(|x| x.0 == "Druid").unwrap();
+        let t = tests_support::place_near(&mut g, druid, 220.0);
+        for _ in 0..5 {
+            assert!(g.upgrade(t, 1));
+        }
+        assert!(g.has_vines(t));
+        let id = g.towers[t].id;
+        let mut back = fresh();
+        restore(&mut back, &through_the_file(&snapshot(&g, "test", "Medium", None, "fp"))).unwrap();
+        assert!(back.has_vines(back.towers.iter().position(|x| x.id == id).unwrap()), "no vines after the load");
+    }
+
+    /// The area a tower was placed on, whose buffs it has (Ancient Portal's zones) and which carries it, stays its own; a save from
+    /// before it was kept takes the one under it.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn towers_keep_their_areas() {
+        let mut g = fresh();
+        let dart = g.tower_defs.iter().position(|x| x.0 == "DartMonkey").unwrap();
+        let t = tests_support::place_near(&mut g, dart, 300.0);
+        let id = g.towers[t].id;
+        g.area_of.insert(id, 77);
+        let mut s = through_the_file(&snapshot(&g, "test", "Medium", None, "fp"));
+        let mut back = fresh();
+        restore(&mut back, &s).unwrap();
+        assert_eq!(back.area_of.get(&id), Some(&77));
+        // (No area left behind under the id it was made with.)
+        assert_eq!(back.area_of.len(), 1);
+        (s.towers[0].area, s.state) = (None, None);
+        let mut old = fresh();
+        old.area_loaded(5, 6, None);
+        assert!(old.area_of.is_empty());
+        old.area_of.insert(5, 12);
+        old.area_loaded(5, 6, None);
+        assert_eq!(old.area_of.iter().collect::<Vec<_>>(), vec![(&6, &12)]);
+        restore(&mut old, &s).unwrap();
+    }
+
     /// Etienne placed after another tower was sold: his id is another one than the load's first, and he comes back with one drone.
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
@@ -1596,6 +1787,61 @@ mod tests {
         }
     }
 
+    /// A sentry whose Engineer was sold, a Temple's Spectres and Geraldo's idol are there again after a load (hunt seeds 2195, 2279, 2363).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn sub_towers_without_their_parents_tier_come_back() {
+        let mut g = fresh();
+        let def = |g: &Game, id: &str| g.tower_defs.iter().position(|x| x.0 == id).unwrap();
+        let (geraldo, engineer) = (def(&g, "Geraldo"), def(&g, "EngineerMonkey"));
+        let t = tests_support::place_near(&mut g, geraldo, 300.0);
+        let (gid, at) = (g.towers[t].id, g.towers[t].pos);
+        let idol = g.item_tower("CreepyIdolTower", "CreepyIdol", None).expect("the idol");
+        g.spawn_sub(idol, [at[0] + 20.0, at[1]], gid, false);
+        let t = tests_support::place_near(&mut g, engineer, 180.0);
+        g.towers[t].tiers = [1, 0, 0];
+        let (id, pos) = (g.towers[t].id, g.towers[t].pos);
+        let spec = g.tier(t).unwrap().attacks.iter().flat_map(|a| &a.weapons).flat_map(|w| w.projectile.create_tower.iter()).next().cloned().expect("a sentry");
+        g.spawn_sub(spec, [pos[0] + 12.0, pos[1]], id, false);
+        g.towers.retain(|x| x.id != id);
+        let list = |g: &Game| {
+            let mut v: Vec<_> = g.towers.iter().filter_map(|t| t.sub.as_ref().map(|s| (t.id, s.parent, s.spec.name.clone(), t.def))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(list(&g).len(), 2);
+        let mut back = fresh();
+        restore(&mut back, &through_the_file(&snapshot(&g, "test", "Medium", None, "fp"))).unwrap();
+        assert_eq!(list(&back), list(&g));
+        for _ in 0..120 {
+            back.step();
+        }
+    }
+
+    /// Two towers with sub-towers where the second's first id in the load is the first's saved one (hunt seeds 2263, 2361).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_loaded_towers_first_id_is_no_saved_one() {
+        let mut g = fresh();
+        let etienne = g.tower_defs.iter().position(|x| x.0 == "Etienne").unwrap();
+        let dart = g.tower_defs.iter().position(|x| x.0 == "DartMonkey").unwrap();
+        for d in [etienne, dart, dart, dart] {
+            tests_support::place_near(&mut g, d, 300.0);
+        }
+        let s = snapshot(&g, "test", "Medium", None, "fp");
+        for shift in 0..12 {
+            let mut s = s.clone();
+            let was = s.towers[0].id;
+            s.towers[0].id = 100 + shift;
+            s.subs.iter_mut().filter(|x| x.parent == was).for_each(|x| x.parent = 100 + shift);
+            let mut back = fresh();
+            back.next_id = 97;
+            restore(&mut back, &s).unwrap();
+            let ids = |v: &[u64]| { let mut v = v.to_vec(); v.sort(); v };
+            assert_eq!(ids(&back.towers.iter().map(|t| t.id).collect::<Vec<_>>()), ids(&s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).collect::<Vec<_>>()), "{shift}");
+        }
+    }
+
     /// What a load sets from the match's clock is right at any clock: the same save with the match 100000 frames older plays
     /// on the same, frame by frame.
     #[test]
@@ -1616,6 +1862,8 @@ mod tests {
             let s = snapshot(&g, "test", "Medium", None, "fp");
             let mut later = s.clone();
             later.time += 100_000;
+            // (lastActivatedAt is kept as a time of the match, as in BTD6.)
+            later.towers.iter_mut().filter_map(|t| t.power.as_mut()?.last.as_mut()).for_each(|l| *l += 100_000);
             let load = |s: &Save| {
                 let mut c = fresh();
                 c.sandbox = true;
@@ -1853,6 +2101,11 @@ mod tests {
         assert!(back.towers[0].marked_prio && !back.towers[1].marked_prio);
         let tier = |g: &Game| g.towers[0].temple.as_ref().map(|(_, t)| (t.attacks.len(), t.supports.len(), t.range));
         assert_eq!(tier(&back), tier(&g));
+        // Made at 4-0-1, whose second group has a condition no other crosspath has, then upgraded to 4-0-2.
+        back.towers[0].tiers = [4, 0, 2];
+        let made = vec![crate::game::TempleSave { set: 2, cost: 10001.0, two: false, kept: vec![(2, 35001.0)] }];
+        back.temple_restore(0, &made);
+        assert_eq!(back.temple_save(0), made);
     }
 
     /// SerializationUtils.Serialize(float): "0.###".

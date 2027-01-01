@@ -64,18 +64,20 @@ pub struct MapClicks {
     /// delays kept in fast-forward), for the renderer to take.
     pub effects: Vec<(String, [f32; 3])>,
     pub sounds: Vec<(String, bool, bool)>,
+    /// RotateObjectOnClick's objects, by their handler (map_props.rs `Turns`).
+    pub turns: Vec<i64>,
 }
 
 impl MapClicks {
     /// A tap at `p` (clone frame) at real time `now` (seconds): the indices in `defs` whose names
-    /// go to the simulation. `off`: the scene's objects that are off now (map_props.rs).
-    pub fn tap(&mut self, props: &[ClickHandlerDef], defs: &[ClickDef], off: &HashSet<i64>, p: [f32; 2], now: f64, steps: u64) -> Vec<usize> {
+    /// go to the simulation. `off`: the scene's objects that are off now (map_props.rs). `open`: is this prop's box on now.
+    pub fn tap(&mut self, props: &[ClickHandlerDef], defs: &[ClickDef], off: &HashSet<i64>, open: &dyn Fn(&ClickHandlerDef) -> bool, p: [f32; 2], now: f64, steps: u64) -> Vec<usize> {
         if steps < self.last_steps || self.seqs.len() != defs.len() {
             *self = MapClicks::default();
             self.seqs = vec![(0, 0.0, false); defs.len()];
         }
         self.last_steps = steps;
-        let on = |h: &&ClickHandlerDef| !h.under.iter().any(|u| off.contains(u));
+        let on = |h: &&ClickHandlerDef| !h.under.iter().any(|u| off.contains(u)) && open(h);
         let height = |h: &ClickHandlerDef| h.collider.as_ref().and_then(|b| hit(b, p));
         let Some(go) = props.iter().filter(on).filter_map(|h| Some((height(h)?, h.go))).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1) else {
             return Vec::new();
@@ -108,13 +110,22 @@ impl MapClicks {
                     st.locked = true;
                 }
                 activated.push(h.id);
-                if let Some(a) = &h.anim {
-                    self.anims.extend(a.paths.iter().map(|p| (p.clone(), a.trigger.clone())));
-                }
-                self.effects.extend(h.fx.iter().map(|f| (f.effect.clone(), f.pos)));
-                if let Some(Cue::Sound(id, any, same)) = sound(h.id, &h.sound) {
-                    self.sounds.push((id.to_string(), any, same));
-                }
+            }
+        }
+        self.activate(props, defs, activated, now)
+    }
+
+    /// OnClickHandler.OnActivate of the handlers `activated`: their own looks and sounds, then what they are wired to (as `tap`'s result).
+    pub fn activate(&mut self, props: &[ClickHandlerDef], defs: &[ClickDef], activated: Vec<i64>, now: f64) -> Vec<usize> {
+        self.seqs.resize(defs.len(), (0, 0.0, false));
+        for h in activated.iter().filter_map(|id| props.iter().find(|h| h.id == *id)) {
+            if let Some(a) = &h.anim {
+                self.anims.extend(a.paths.iter().map(|p| (p.clone(), a.trigger.clone())));
+            }
+            self.turns.extend(h.turn.iter().map(|_| h.id));
+            self.effects.extend(h.fx.iter().map(|f| (f.effect.clone(), f.pos)));
+            if let Some(Cue::Sound(id, any, same)) = sound(h.id, &h.sound) {
+                self.sounds.push((id.to_string(), any, same));
             }
         }
         let mut out = Vec::new();
@@ -181,7 +192,7 @@ mod tests {
         let mut m = MapClicks::default();
         let off = HashSet::new();
         let mut tap = |x: f32, now: f64| {
-            let out = m.tap(&props, &defs, &off, [x, 0.0], now, 0);
+            let out = m.tap(&props, &defs, &off, &|_| true, [x, 0.0], now, 0);
             (out, std::mem::take(&mut m.sounds).into_iter().map(|s| s.0).collect::<Vec<_>>())
         };
         let none = || (vec![], Vec::<String>::new());
@@ -209,7 +220,7 @@ mod tests {
         let props = vec![low, high];
         let mut tapped = |off: &[i64], y: f32| {
             let mut m = MapClicks::default();
-            m.tap(&props, &[], &off.iter().copied().collect(), [0.0, y], 0.0, 0);
+            m.tap(&props, &[], &off.iter().copied().collect(), &|h| !h.shut, [0.0, y], 0.0, 0);
             m.effects.pop().map(|e| e.0)
         };
         // (40 up is 23.1 further back on the screen.)

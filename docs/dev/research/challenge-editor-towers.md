@@ -26,13 +26,30 @@ Applied in renderer/src/challenge_editor.rs (editor), game/challenge.rs (match),
   RebuildTowerSet's source only; the loop body wasn't decoded.
 - Per-tower restrictParagon (TowerData +0x29, the restrictions popup's paragon toggle) is not in
   rrbtd6_coop::ChallengeTower yet.
-- ApplyAll / ResetAll ask for confirmation in the game (…Confirmed methods); ours apply at once.
-- Tower order (SortTowersInOrder @0x180c86780) and where the chosen hero sits among the heroes;
-  the chosen-hero tile's portrait (HeroIcon) is the prefab's default here.
 - Whether a never-started blocked path shows "Path Closed" / "PathRestricted" instead of the
   DcLocked button: ours shows DcLocked.
 - A new challenge's default tower list (ChallengeEditor.Clear): ours is every tower plus the
   chosen hero.
+
+## Lists, order and sliders (decompile + prefab, 2026-12-30)
+
+- ScrollRects, all elastic with inertia (deceleration 0.135) and no scrollbar: TowerSelect Included and
+  Excluded (vertical, sensitivity 150), TowerRestrictions (vertical, 150, its own rect is the view), the
+  TowerScrollRect strip (horizontal, 300). ScrollableElement (OnBeginDrag @0x181720490) hands drags on to the
+  parent list. `list_scroll.rs`: wheel, drag, throw, spring back; a click acts on release, not after a drag.
+- Order (SortInListOrder @0x180c86390, and 9 saved 58.x challenges): ChosenPrimaryHero, the heroes, then the
+  towers in shop order, ending with Beast Handler and Bloonscrapper.
+- Restrictions page (OnEnable @0x180d4cba0): only available towers and no hero; opens on the first one;
+  its tiles always say 5-5-5. The strip's Add Restrictions button is off without such a tower.
+- Path sliders: value 0..4 for tiers 1..5, no tier = more than 100 px left of the first button; a drag starts
+  after 35 px. ButtonClicked @0x180d4f3a0: a blocked tier's button allows up to it, an allowed one blocks it
+  and those after it.
+- Apply All / Reset All ask first (ChallengeEditorConfirmApplyAll / ConfirmResetAll), and reach only the
+  available towers that are not heroes.
+- Count badges: on every tile with a maximum once one tower has a limit (DisplayTowers @0x180c81900).
+- Maximum of all towers: empty or not a number is -1, shown as EditorInfiniteMaxTowers ("Unlimited").
+- Assumed: both TowerSelect grids are filled up with blank slots to the number of all towers (the code that
+  fills excludedTowerSlots / includedTowerSlots was not found).
 
 ## Panel and sub-screens (prefab, 2026-12-17)
 
@@ -67,3 +84,9 @@ Applied in renderer/src/challenge_editor.rs (editor), game/challenge.rs (match),
   lobby slot shows OdysseyNoHeroIcon. Room::hero_blocked / Challenge::excludes_hero compute
   the mark on every peer from the room's rules and the player's profile hero (no protocol
   change, VERSION stays 32).
+
+## In a co-op match: the limits are each player's own (VERIFIED-DECOMP)
+
+- Simulation.DistributeInventory @0x180bf03d0 gives every player a TowerInventory with all of the rules' maximums, and
+  TowerInventory.HasInventory @0x1812e9bc0 counts the buyer's towers only. Ours: Game::challenge_room (test
+  `a_rooms_tower_limits_are_each_players_own`).

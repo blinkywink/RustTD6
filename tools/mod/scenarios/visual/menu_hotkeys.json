@@ -1,0 +1,1 @@
+{"name": "menu_hotkeys", "menu": "HotkeysUI", "menu_clicks": ["ToggleButton", "scroll:Scroll:0.8", "scroll:Scroll:0.6", "scroll:Scroll:0.4", "scroll:Scroll:0.2", "scroll:Scroll:0"], "menu_shots": [0.9, 1.95, 2.45, 2.95, 3.45, 3.95], "quit": true, "map": "Tutorial", "difficulty": "Easy", "mode": "Standard", "frames": 0}

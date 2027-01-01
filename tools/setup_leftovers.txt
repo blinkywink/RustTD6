@@ -1,0 +1,2 @@
+# What an update may leave different from a fresh setup, read by tools/setup_try.py: <pattern><spaces># <why it does no harm>.
+# A pattern is a regular expression for the whole path under local_extracted. Nothing goes in here without having looked at it.

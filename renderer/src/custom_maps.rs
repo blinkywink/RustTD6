@@ -781,7 +781,7 @@ pub fn prop_areas(ep: &EditorProp, pos: V2, scale: f32, rot: f32, offset: f32, f
                 blockers: if ea.is_blocker { circles.iter().map(|c| [c[0], -c[1], c[2]]).collect() } else { Vec::new() },
                 is_disabled: ea.is_disabled,
                 is_blocker: ea.is_blocker,
-                is_input_blocking: false,
+                is_input_blocking: false, does_not_highlight: false,
                 buffs: Vec::new(),
                 takes: None,
             }

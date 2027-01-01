@@ -48,6 +48,12 @@ parent="$(git rev-parse -q --verify "$REF" || true)"
 if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
   echo "public repo already up to date"; exit 0
 fi
+# A new version needs its notes: the GitHub release, the What's new page and the Discord bot all use them.
+version="$(git show HEAD:VERSION | tr -d ' \r\n')"
+if [ -n "$parent" ] && [ "$(git show "$parent:VERSION" | tr -d ' \r\n')" != "$version" ] \
+  && ! git show HEAD:website/news.json | python -I website/release_notes.py "$version" - >/dev/null; then
+  echo "publish: REFUSED, add a few short notes for $version under \"releases\" in website/news.json, run python website/build_news.py and commit"; exit 1
+fi
 message="${1:-Update from $(git rev-parse --short HEAD)}"
 commit="$(GIT_AUTHOR_NAME="$NAME" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$NAME" GIT_COMMITTER_EMAIL="$EMAIL" \
   git commit-tree "$tree" ${parent:+-p "$parent"} -m "$message")"

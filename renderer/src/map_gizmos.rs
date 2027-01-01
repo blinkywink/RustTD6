@@ -50,8 +50,20 @@ pub struct GizmoDef {
     /// The Area its popup opens from.
     #[serde(default)]
     pub area: i64,
+    /// The mean of that area's stored points (`gizmo_place`).
+    #[serde(default)]
+    pub at: Option<[f32; 2]>,
     #[serde(default)]
     pub behaviors: Vec<GizmoBehavior>,
+    /// What it shows and sounds (MapGizmo.OnActivate, OnDeactivate, OnRefreshCooldowns), and the Dark Dungeons statue as both fires burn.
+    #[serde(default)]
+    pub on: Vec<Action>,
+    #[serde(default)]
+    pub off: Vec<Action>,
+    #[serde(default)]
+    pub ready: Vec<Action>,
+    #[serde(default)]
+    pub lit: Vec<Action>,
 }
 
 #[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
@@ -70,7 +82,8 @@ pub enum GizmoBehavior {
     Other,
 }
 
-#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, Deserialize, rrbtd6_snap::Snap)]
+#[serde(default)]
 pub struct GizmoState {
     pub times: i32,
     pub active: bool,
@@ -205,6 +218,30 @@ impl Game {
         String::new()
     }
 
+    /// The whole seconds machine `id` still runs, as its display is given them: (activatedUntilFrame - roundTime) / 60.
+    pub fn gizmo_seconds(&self, id: i64) -> i64 {
+        let states = self.logic.def.gizmos.iter().position(|g| g.id == id).and_then(|i| self.logic.gizmos.get(i));
+        states.into_iter().flatten().filter(|s| s.active).map(|s| (s.until - self.round_clock).max(0) / 60).max().unwrap_or(0)
+    }
+
+    /// MapGizmo.IsDisabled @0x1812a6080 (any behaviour's), asked as it is selected (RemovablePanel.OnSelectionChanged @0x180e57c70): no
+    /// panel opens. The train controller's always is; the statue's (@0x1812a4630) once used, or unless both fires burn (`lit`).
+    /// Recording popup_3_state_statue_unlit.
+    pub fn gizmo_disabled(&self, i: usize, lit: bool) -> bool {
+        self.logic.def.gizmos.get(i).is_some_and(|g| g.behaviors.iter().enumerate().any(|(k, b)| match b {
+            GizmoBehavior::TrainController { .. } => true,
+            GizmoBehavior::Statue { .. } => !lit || self.logic.gizmos[i][k].active || self.logic.gizmos[i][k].times > 0,
+            _ => false,
+        }))
+    }
+
+    /// Where a gizmo's panel opens (MapGizmo.GetCenterPoint @0x1818281d0): the mean of its area's points as they are stored, from the
+    /// area's own object: the middle of the map for Workshop's machines. Recordings popup_3_sale_workshop_*, _trickytracks.
+    pub fn gizmo_place(&self, i: usize) -> Option<[f32; 2]> {
+        let g = self.logic.def.gizmos.get(i)?;
+        g.at.or_else(|| self.area_middle(g.area))
+    }
+
     /// The gizmo whose area contains `p` (its popup).
     pub fn gizmo_at(&self, p: [f32; 2]) -> Option<usize> {
         self.logic.def.gizmos.iter().position(|g| g.area != 0 && self.logic.pool.iter().any(|a| a.id == g.area && Self::in_area(p, a)))
@@ -244,7 +281,40 @@ impl Game {
         any
     }
 
+    fn gizmo_looks(&mut self, i: usize, which: fn(&GizmoDef) -> &Vec<Action>) {
+        for a in which(&self.logic.def.gizmos[i]).clone() {
+            self.logic_action(a);
+        }
+    }
+
+    /// The trains' looks: the controller's, and those of the sender in use or of all of them (TrickyTracksTrainController.DeActivate
+    /// @0x1812b6a40, RefreshCooldowns @0x1812b72b0).
+    fn train_looks(&mut self, sender: Option<i32>, which: fn(&GizmoDef) -> &Vec<Action>) {
+        for i in 0..self.logic.def.gizmos.len() {
+            let on = self.logic.def.gizmos[i].behaviors.iter().any(|b| match b {
+                GizmoBehavior::TrainController { .. } => true,
+                GizmoBehavior::TrainSender { index, .. } => sender.is_none_or(|s| s == *index),
+                _ => false,
+            });
+            if on {
+                self.gizmo_looks(i, which);
+            }
+        }
+    }
+
+    /// Dark Dungeons: both fires burn (DarkDungeonsStatueActiveTrigger, once a game): the statue wakes, with its sound. The fires are
+    /// timed on real time, so the view says when; nothing in the simulation goes by it.
+    pub fn statue_wakes(&mut self) {
+        if std::mem::replace(&mut self.logic.statue_awake, true) {
+            return;
+        }
+        for i in 0..self.logic.def.gizmos.len() {
+            self.gizmo_looks(i, |g| &g.lit);
+        }
+    }
+
     fn gizmo_activate(&mut self, i: usize, k: usize) {
+        self.gizmo_looks(i, |g| &g.on);
         let b = self.logic.def.gizmos[i].behaviors[k].clone();
         // The bridge queue runs as Simulate starts, before roundTime moves on for the frame; the
         // clone's round_clock as a step starts is already the frame's (its logic runs before the
@@ -317,6 +387,13 @@ impl Game {
         st.sending = true;
         st.waiting = true;
         st.active = true;
+        // (The sender bought starts, the others go on cooldown.)
+        self.train_looks(Some(index), |g| &g.on);
+        for i in 0..self.logic.def.gizmos.len() {
+            if self.logic.def.gizmos[i].behaviors.iter().any(|b| matches!(b, GizmoBehavior::TrainSender { index: x, .. } if *x != index)) {
+                self.gizmo_looks(i, |g| &g.off);
+            }
+        }
         true
     }
 
@@ -357,9 +434,11 @@ impl Game {
         let st = &mut self.logic.gizmos[i][k];
         if frames(delay) + frames(wait) < since && st.waiting {
             st.waiting = false;
+            let sender = st.sender;
+            self.train_looks(Some(sender), |g| &g.off);
         }
-        if frames(cooldown) < since {
-            st.active = false;
+        if frames(cooldown) < since && std::mem::replace(&mut self.logic.gizmos[i][k].active, false) {
+            self.train_looks(None, |g| &g.ready);
         }
     }
 
@@ -388,6 +467,43 @@ impl Game {
         for pr in &mut self.projectiles[start..] {
             pr.origin = [0.0, 0.0];
             pr.grot = Some(0.0);
+        }
+    }
+
+    /// The machines as a save has them (their LoadSaveData: WorkshopReverseMotor @0x1812d1a40, TrickyTracksTrainController
+    /// @0x1812b6f20): one still running works on the paths or the speed again; a train on its way isn't sent a second time.
+    pub(super) fn gizmos_restore(&mut self, saved: &[Vec<GizmoState>]) {
+        for (i, g) in saved.iter().enumerate() {
+            for (k, s) in g.iter().enumerate() {
+                let b = self.logic.def.gizmos[i].behaviors[k].clone();
+                let timed = matches!(b, GizmoBehavior::PowerCore { .. } | GizmoBehavior::ReverseMotor { .. });
+                let runs = s.active && (!timed || self.round_clock < s.until);
+                if timed && runs {
+                    self.gizmo_activate(i, k);
+                }
+                let before = self.logic.gizmos[i][k].speed_before;
+                let steps = self.steps as i64;
+                let st = &mut self.logic.gizmos[i][k];
+                *st = s.clone();
+                st.active = runs;
+                st.speed_before = if runs { before } else { s.speed_before };
+                st.release_at = s.release_at.map(|at| at.saturating_add(steps));
+                if matches!(b, GizmoBehavior::TrainController { .. }) {
+                    st.sending = false;
+                    st.waiting = false;
+                    if runs {
+                        self.train_looks(None, |g| &g.off);
+                    }
+                } else if matches!(b, GizmoBehavior::Statue { .. }) && s.times > 0 {
+                    // (Its event was over: GotoPostAction.)
+                    self.logic.statue_awake = true;
+                    for a in self.logic.def.gizmos[i].lit.clone() {
+                        if let Action::Anim { path, post, .. } = a && !post.is_empty() {
+                            self.logic.anims.push((path, post));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -437,6 +553,7 @@ impl Game {
                     continue;
                 }
                 self.logic.gizmos[i][k].active = false;
+                self.gizmo_looks(i, |g| &g.off);
                 match self.logic.def.gizmos[i].behaviors[k].clone() {
                     GizmoBehavior::PowerCore { normal, extended, .. } => {
                         for id in normal {

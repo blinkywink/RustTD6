@@ -44,6 +44,16 @@ pub(crate) fn split_indexed_mesh(idx:&[u16],vcount:usize)->Vec<(Vec<u16>,Vec<u16
             assert_eq!(restored,indices);
         }
     }
+
+    /// Part 1 is two meshes: what map.json calls part 2 is the fourth.
+    #[test]fn a_part_too_big_for_a_draw_does_not_shift_the_others(){
+        let mesh=||macroquad::models::Mesh{vertices:Vec::new(),indices:Vec::new(),texture:None};
+        let mut m=super::Model{parts:(0..4).map(|_|mesh()).collect(),hulls:Vec::new(),names:vec![String::new();4],source:vec![0,1,1,2],over:Vec::new(),over_queued:Default::default(),paths:vec![String::new();4],
+            hidden:vec![false;4],base_hidden:vec![false;4],events:vec![None;4],decor:0,grads:vec![None;4],fx:(0..4).map(|_|None).collect(),transparent_order:Vec::new(),gpu_map:None,
+            blend:vec![0;4],below:Vec::new(),dynamic:vec![false;4],gpu_parts:Default::default(),kept_indices:Default::default(),tweens:Vec::new(),blinks:Vec::new(),root_turn:None};
+        m.set_source_hidden(2,true);assert_eq!(m.hidden,[false,false,false,true]);
+        m.set_source_hidden(1,true);m.set_source_hidden(2,false);assert_eq!(m.hidden,[false,true,true,false]);
+    }
 }
 
 /// The sprite / map program with its mod-shader markers (`mod_shaders`, spec 1.3): draw with
@@ -118,6 +128,7 @@ thread_local! {
         p
     }).expect("shadow shader");
     static SHADOWS_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static RANGE_RIMS: std::cell::RefCell<Vec<Mesh>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The same where the stencil has `anim::UNDER_MARK`.
     static SHADOW_MARKED_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, {
         use miniquad::StencilOp::Keep;
@@ -312,11 +323,28 @@ pub fn decorations() -> u8 {
 
 thread_local! {
     /// The towers' outline material and the camera's forward, for the models' hulls (set each frame).
-    static HULL_MAT: std::cell::RefCell<Option<(Material, Vec3)>> = const { std::cell::RefCell::new(None) };
+    static HULL_MAT: std::cell::RefCell<Option<(Material, Material, Vec3)>> = const { std::cell::RefCell::new(None) };
 }
 
-pub fn set_hull_material(mat: &Material, forward: Vec3) {
-    HULL_MAT.with(|m| *m.borrow_mut() = Some((mat.clone(), forward)));
+/// The shaders that show their texture alone (their fragment programs: 3DMoab, 3DMoabOverlay), whatever the material's colours
+/// say, and the ones with one `_Color` whose material still carries Gradient_3Color's three from an earlier shader (UnlitWithDiffuse:
+/// the bunting, the poinsettias; theirs is white).
+fn texture_alone(shader: Option<&str>, colours: usize) -> bool {
+    match shader {
+        Some("NinjaKiwi/BTD6/3DMoab" | "NinjaKiwi/BTD6/3DMoabOverlay") => true,
+        Some(s) => colours == 3 && s != "NinjaKiwi/BTD6/Gradient_3Color",
+        None => false,
+    }
+}
+
+thread_local! {
+    /// The outlines of the models drawn now are drawn already (`Model::draw_outline_aged`).
+    static OUTLINES_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub fn set_outlines_done(on: bool) { OUTLINES_DONE.with(|s| s.set(on)); }
+
+pub fn set_hull_material(shaders: &crate::anim::Shaders) {
+    HULL_MAT.with(|m| *m.borrow_mut() = Some((shaders.outline.clone(), shaders.outline_depth().clone(), shaders.forward)));
 }
 
 pub struct Model {
@@ -327,6 +355,9 @@ pub struct Model {
     /// units. Drawn before the parts by the `draw_at` family, which only shows the silhouette.
     pub(crate) hulls: Vec<(usize, Mesh)>,
     pub names: Vec<String>,
+    /// By mesh: its number among meta.json's parts, which map.json's lists go by. One too big for a draw is several meshes
+    /// (Encrypted's walls), and those after it have other numbers.
+    source: Vec<usize>,
     paths: Vec<String>,
     hidden: Vec<bool>,
     /// Per part: hidden by its caller (removeables sold, the home island's removed objects,
@@ -341,9 +372,12 @@ pub struct Model {
     /// Per part: the NinjaKiwi/BTD6/Gradient_3Color ramp, if that's its shader.
     pub grads: Vec<Option<Grad>>,
     /// Per part: its material drawn with the game's translated shader (water, waterfalls...).
-    pub fx: Vec<Option<crate::fx::Fx>>,
+    pub fx: Vec<Option<std::rc::Rc<crate::fx::Fx>>>,
     /// Stable render queue order, computed once when the model is loaded.
     transparent_order: Vec<usize>,
+    /// Of those, the ones for `queue_over`.
+    over: Vec<usize>,
+    over_queued: std::cell::Cell<bool>,
     gpu_map:Option<crate::static_map::Geometry>,
     /// Per part: 0 opaque, 1 alpha blended, 2 additive (a map scene's transparent standard
     /// materials, tools/assets/export_map_blend.py's blend.json), drawn after the opaque parts.
@@ -356,9 +390,13 @@ pub struct Model {
     pub dynamic: Vec<bool>,
     /// Per part: its vertices and indices as static GPU buffers, made on the first instanced draw.
     gpu_parts: std::cell::RefCell<Vec<Option<(miniquad::BufferId, miniquad::BufferId)>>>,
+    /// The parts' indices, then the hulls', for `posed_meshes` (the instancer knows a buffer by its address).
+    kept_indices: std::cell::OnceCell<Vec<std::sync::Arc<[u16]>>>,
     /// The prefab's CustomRotationAnimator / CustomScaleAnimator tweens (tweens.json,
     /// tools/assets/export_tweens.py), deepest first, with the meshes they move.
     pub tweens: Vec<Tween>,
+    /// A map's eyelids that shut for a blink (blinks.json: the part numbers of each).
+    pub blinks: Vec<Vec<usize>>,
     /// A CustomRotationSimple on the prefab root itself (tweens.json "root": degrees a second, first angle): its angle about the
     /// vertical replaces the display's own (the Village's Shuriken).
     pub root_turn: Option<[f32; 2]>,
@@ -406,6 +444,8 @@ pub struct TweenAnim {
     axis: Vec3,
     /// CustomRotationAnimator.Awake (@0x180522480): the offset is a whole random angle, Range(0, 360).
     random_angle: bool,
+    /// Its clock goes on when its display is used for another shot (no `resetOnEnable`).
+    kept: bool,
     /// Without `useLocalCoordinateSustem` it sets the world rotation: a Juggernaut rolls about the map's x axis wherever it flies.
     world: bool,
 }
@@ -413,7 +453,7 @@ pub struct TweenAnim {
 impl TweenAnim {
     /// CustomAnimationComponent.Update (@0x1804e2830): progress = seconds / duration x speed from
     /// when it was enabled; looping, its fraction; else at most 1. Then the curve at it.
-    fn value(&self, seconds: f32) -> f32 {
+    pub(crate) fn value(&self, seconds: f32) -> f32 {
         let p = seconds / self.duration.max(1e-6) * self.speed;
         self.curve.eval(if self.looping { p.rem_euclid(1.0) } else { p.min(1.0) })
     }
@@ -434,7 +474,7 @@ impl TweenAnim {
         }).collect();
         let f = |n: &str, d: f64| v[n].as_f64().unwrap_or(d) as f32;
         let axis = v["axis"].as_array().map_or(Vec3::Y, |a| { let c = |i: usize, d: f64| a.get(i).and_then(|x| x.as_f64()).unwrap_or(d) as f32; vec3(c(0, 0.0), c(1, 1.0), c(2, 0.0)) });
-        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis, random_angle: v["random_angle"].as_bool().unwrap_or(false), world: v["local"].as_bool() == Some(false) })
+        Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis, random_angle: v["random_angle"].as_bool().unwrap_or(false), world: v["local"].as_bool() == Some(false), kept: v["kept"].as_bool().unwrap_or(false) })
     }
 }
 
@@ -458,13 +498,19 @@ pub struct Tween {
 
 impl Tween {
     /// The move from the exported pose to this one, `seconds` after the projectile was made. `chance`: its own random number,
-    /// 0 to 1 (the display's, never the simulation's), for an animator that starts at a random angle. `yaw`: the display's.
-    fn matrix(&self, seconds: f32, chance: f32, yaw: f32) -> Mat4 {
-        let r = self.rot.as_ref().map_or(self.base_rot, |a| if a.random_angle { a.turn_from(seconds, (chance * 360.0).floor()) } else { a.turn(seconds) });
+    /// 0 to 1 (the display's, never the simulation's), for an animator that starts at a random angle. `before`: how long other shots used
+    /// the same display. `yaw`: the display's.
+    /// `used`: the age its display's last shot ended at. In the first picture its scale animator has not run yet: a display made for this shot
+    /// has its prefab's scale, a used one the last shot's (as ProjLayer::scale_at; real va_WizardMonkey_paragon 840: 56 risen BFBs, whole).
+    fn matrix(&self, seconds: f32, before: f32, chance: f32, yaw: f32, used: Option<f32>) -> Mat4 {
+        let at = |a: &TweenAnim| if a.kept { seconds + before } else { seconds };
+        let r = self.rot.as_ref().map_or(self.base_rot, |a| if a.random_angle { a.turn_from(at(a), (chance * 360.0).floor()) } else { a.turn(at(a)) });
         let r = if self.rot.as_ref().is_some_and(|a| a.world) { (Quat::from_rotation_y(yaw) * self.p.to_scale_rotation_translation().1).inverse() * r } else { r };
-        let s = self.scale.as_ref().map_or(self.base_scale, |a| Vec3::splat(a.value(seconds)));
-        let (r, at) = self.fly.as_ref().map_or((r, Vec3::ZERO), |(a, from, to, face)| (*face, from.lerp(*to, a.value(seconds).clamp(0.0, 1.0))));
-        self.p * Mat4::from_scale_rotation_translation(s, r, at) * self.base_inv * self.p_inv
+        let s = self.scale.as_ref().map_or(self.base_scale, |a| {
+            if seconds >= 0.99 / 60.0 || a.kept && before > 0.0 { Vec3::splat(a.value(at(a))) } else { used.map_or(self.base_scale, |u| Vec3::splat(a.value(u))) }
+        });
+        let (r, place) = self.fly.as_ref().map_or((r, Vec3::ZERO), |(a, from, to, face)| (*face, from.lerp(*to, a.value(at(a)).clamp(0.0, 1.0))));
+        self.p * Mat4::from_scale_rotation_translation(s, r, place) * self.base_inv * self.p_inv
     }
 }
 
@@ -514,6 +560,12 @@ pub struct Grad {
     pub middle: f32,
 }
 
+impl Grad {
+    fn see_through(&self) -> bool {
+        self.bot.w.min(self.mid.w).min(self.top.w) < 1.0
+    }
+}
+
 pub(crate) const GRAD_VS: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
@@ -541,6 +593,7 @@ void main() {
 
 thread_local! {
     static GRAD_MAT: std::cell::OnceCell<Option<Material>> = const { std::cell::OnceCell::new() };
+    static GRAD_BLEND_MAT: std::cell::OnceCell<Option<Material>> = const { std::cell::OnceCell::new() };
     /// Opaque map / prop meshes: depth-tested and depth-written, so the hollow logs, bridges
     /// and tunnels hide the bloon sprites under them (sprites are depth-tested, not written).
     static OPAQUE_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, opaque_params())
@@ -705,12 +758,19 @@ impl BeamQuad {
 }
 
 fn draw_grad(mesh: &Mesh, g: &Grad) {
-    GRAD_MAT.with(|m| {
+    // The shader blends by its alpha (SrcAlpha, OneMinusSrcAlpha, ZWrite on, queue Transparent); only Bazaar's cave and bridge
+    // shade has any, drawn after the solid parts (Model::blend).
+    let see_through = g.see_through();
+    (if see_through { &GRAD_BLEND_MAT } else { &GRAD_MAT }).with(|m| {
         let m = m.get_or_init(|| {
             load_material(
                 ShaderSource::Glsl { vertex: GRAD_VS, fragment: GRAD_FS },
                 MaterialParams {
-                    pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
+                    pipeline_params: PipelineParams {
+                        depth_test: Comparison::LessOrEqual,
+                        depth_write: true,
+                        ..if see_through { sprite_params(false).pipeline_params } else { Default::default() }
+                    },
                     uniforms: vec![
                         UniformDesc::new("Bot", UniformType::Float4),
                         UniformDesc::new("Mid", UniformType::Float4),
@@ -833,6 +893,7 @@ impl Model {
                     [0, 1, 2, 3].map(|i| c.get(i).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32)
                 }).collect())
                 .unwrap_or_else(|| vec![[1.0; 4]]);
+            let tint = if texture_alone(p["shader"].as_str(), tint.len()) { vec![[1.0; 4]] } else { tint };
             // Exports before "middle" was recorded: Gradient_3Color's default.
             let grad = (tint.len() == 3 && p["shader"].as_str().is_none_or(|s| s == "NinjaKiwi/BTD6/Gradient_3Color")).then(|| Grad {
                 bot: Vec4::from_array(tint[0]),
@@ -889,24 +950,33 @@ impl Model {
                 inactive.push(p["inactive"] == true);
                 events.push(p["events"].as_array().map(|a| a.iter().filter_map(|e| e.as_u64()).map(|e| e as u8).collect::<Vec<u8>>()));
                 grads.push(grad);
-                fxs.push(crate::fx::Fx::new(dir, p, |f| cache.get(f).cloned().flatten()));
+                fxs.push(crate::fx::Fx::new(dir, p, |f| cache.get(f).cloned().flatten()).map(std::rc::Rc::new));
                 budget.checkpoint().await;
             }
         }
+        // (A translated shader's parts set their own: fx.rs.)
+        for (part, _) in parts.iter().zip(&fxs).filter(|(_, fx)| fx.is_none()) {
+            if let Some(t) = &part.texture { repeat_past_edge(t, part.vertices.iter().map(|v| v.uv)); }
+        }
         // blend.json: the scene's transparent materials by name (alpha / add).
         let blend_by: std::collections::HashMap<String, String> = std::fs::read_to_string(dir.join("blend.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let blend: Vec<u8> = part_mats.iter().zip(&fxs).map(|(m, fx)| if fx.is_some() { 0 } else { match blend_by.get(m).map(String::as_str) { Some("add") => 2, Some(_) => 1, None => 0 } }).collect();
+        let blend: Vec<u8> = part_mats.iter().zip(&fxs).zip(&grads).map(|((m, fx), g)| if fx.is_some() { 0 } else if g.is_some_and(|g| g.see_through()) { 1 } else { match blend_by.get(m).map_or(m.as_str(), String::as_str) { "add" | "Sprite:add" => 2, "alpha" | "Sprite:alpha" => 1, _ => 0 } }).collect();
         let queue_by: std::collections::HashMap<String, i64> = std::fs::read_to_string(dir.join("queue.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let below: Vec<bool> = part_mats.iter().zip(&names).map(|(m, n)| !queue_by.is_empty() && (queue_by.contains_key(m) || queue_by.contains_key(&format!("{n}/{m}")))).collect();
         let moving: std::collections::HashSet<String> = std::fs::read_to_string(dir.join("motion_paths.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let dynamic: Vec<bool> = scene_paths.iter().map(|p| moving.contains(p)).collect();
-        let mut transparent_order: Vec<usize> = (0..parts.len()).filter(|&i| fxs[i].as_ref().is_some_and(|f| f.shader.transparent)).collect();
+        let mut dynamic: Vec<bool> = scene_paths.iter().map(|p| moving.contains(p)).collect();
+        // (Drawn over their outlines: `draw_outlined`.)
+        hulls.iter().for_each(|h| dynamic[h.0] = true);
+        let mut transparent_order: Vec<usize> = (0..parts.len()).filter(|&i| fxs[i].as_ref().is_some_and(|f| f.shader.transparent && !f.over)).collect();
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
+        let over = transparent_order.iter().copied().filter(|&i| fxs[i].as_ref().is_some_and(|f| f.queue > 2500) && parts[i].vertices.iter().any(|v| v.position.y > 15.0)).collect();
         let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
-        let mut model=Model { parts, hulls, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), tweens, root_turn: load_root_turn(dir) };
+        let mut model=Model { parts, hulls, names, source: mesh_part, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order, over, over_queued: Default::default(),gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), kept_indices: Default::default(), tweens, blinks: Vec::new(), root_turn: load_root_turn(dir) };
         model.sync_decorations();
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){
+            model.blinks=std::fs::read_to_string(dir.join("blinks.json")).ok().and_then(|t|serde_json::from_str(&t).ok()).unwrap_or_default();
+            for i in 0..model.parts.len(){if model.blinks.iter().flatten().any(|&p|p==model.source[i]){model.dynamic[i]=true;}}
             model.gpu_map=crate::static_map::Geometry::build(&model,&mut budget).await;
             if std::env::var_os("RRBTD6_TIMING").is_some(){if let Some(g)=&model.gpu_map{let (runs,bytes)=g.resource_sizes();eprintln!("static-map: {runs} immutable draws, {bytes} buffer bytes");}}
         }
@@ -916,12 +986,29 @@ impl Model {
     /// The shown parts by scene path (developer notes).
     pub fn shown_note(&self) -> String { (0..self.parts.len()).filter(|&i| !self.hidden[i]).map(|i| self.paths[i].as_str()).collect::<Vec<_>>().join("\n  ") }
     pub fn starts_hidden(&self, part: usize) -> bool { self.base_hidden.get(part) == Some(&true) }
-    /// A map's removeable bought or back again (Game::logic hide_parts).
+    /// The same by the number map.json has for it (Game::logic hide_parts, map_props.rs).
+    pub fn set_source_hidden(&mut self, source: usize, hidden: bool) {
+        for i in 0..self.source.len() {
+            if self.source[i] == source { self.set_part_hidden(i, hidden); }
+        }
+    }
+
+    /// A mesh of its own hidden or shown.
     pub fn set_part_hidden(&mut self, part: usize, hidden: bool) {
         let off = self.decoration_off(part);
         if let Some(h) = self.hidden.get_mut(part) {
             *h = hidden || off;
             self.base_hidden[part] = hidden;
+        }
+    }
+
+    /// A shader property of the parts at `paths` (and under them) set to `v`: the game's own shaders only (`fx`).
+    pub fn shade(&self, prop: &str, paths: &[String], under: bool, v: f32) {
+        for (path, fx) in self.paths.iter().zip(&self.fx) {
+            let Some(fx) = fx else { continue };
+            if paths.iter().any(|p| path.strip_prefix(p.as_str()).is_some_and(|rest| rest.is_empty() || under && rest.starts_with('/'))) {
+                fx.set_prop(prop, -1, v);
+            }
         }
     }
 
@@ -1009,6 +1096,20 @@ impl Model {
     /// models deliberately retain the streaming path.
     /// `layer`: Some(true) the parts below the towers' shadows, Some(false) the others, None both.
     pub fn draw_map(&self,viewport:Option<(i32,i32,i32,i32)>,layer:Option<bool>){self.draw_map_layer(viewport,crate::fx::now(),layer);}
+    /// The see-through parts that stand up above the ground (the light rays of Adora's Temple, Sanctuary and Underground, glass and ice shine,
+    /// auroras, lamp light, tree crowns): Unity draws them after everything solid, the towers too (real shot_adoras_temple_dark2). They go to
+    /// `Particles::draw_back` with the bosses' see-through ones; `draw_map` leaves them out.
+    /// `false`: `draw_map` draws them itself (a larger world has a camera of its own for the map).
+    pub fn queue_over(&self, on: bool) {
+        crate::anim::clear_late_fx();
+        self.over_queued.set(on);
+        for &i in self.over.iter().filter(|_| on) {
+            if let (false, Some(fx)) = (self.hidden[i], &self.fx[i]) {
+                crate::anim::push_late_fx((fx.clone(), self.parts[i].vertices.clone(), self.parts[i].indices.clone(), None));
+            }
+        }
+    }
+    fn left_out(&self, i: usize) -> bool { self.over_queued.get() && self.over.contains(&i) }
     /// Whether some parts are drawn before the towers' ground shadows (`below`).
     pub fn has_below(&self)->bool{self.below.iter().any(|&b|b)}
     fn in_layer(&self,i:usize,layer:Option<bool>)->bool{layer.is_none_or(|l|l==self.below.get(i).copied().unwrap_or(false))}
@@ -1023,23 +1124,50 @@ impl Model {
     pub fn invalidate_map_geometry(&mut self){self.gpu_map=None;}
     fn draw_map_inner(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32)->Option<crate::static_map::DrawStats>{self.draw_map_layer(viewport,time,None)}
     fn draw_map_layer(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32,layer:Option<bool>)->Option<crate::static_map::DrawStats>{
-        let Some(gpu)=self.gpu_map.as_ref().filter(|_|std::env::var_os("RRBTD6_PARTS").is_none())else{self.draw_layer(opaque_batching(),time,layer);return None;};
+        let Some(gpu)=self.gpu_map.as_ref().filter(|_|std::env::var_os("RRBTD6_PARTS").is_none())else{self.draw_layer(opaque_batching(),time,layer,true);return None;};
         gl_use_default_material();
         let vp=unsafe{get_internal_gl()}.quad_gl.get_projection_matrix()*Mat4::from_scale(vec3(1.0,1.0,-1.0));
+        let bodies=self.outlined();
         let stats=gpu.draw(&self.hidden,viewport,layer,|i|{
+            if bodies.contains(&i){return;}
             match (&self.grads[i],&self.fx[i]){
                 (_,Some(fx))=>fx.draw(&self.parts[i],vp,time),
                 (Some(g),None)=>draw_grad(&self.parts[i],g),
                 (None,None)=>with_opaque_mat(|mat|{gl_use_material(mat);draw_mesh(&self.parts[i]);gl_use_default_material();}),
             }
         });
+        self.draw_outlined(layer,vp,time);
         self.draw_blended(layer);
-        for &i in &self.transparent_order{if !self.hidden[i]&&self.in_layer(i,layer){if let Some(fx)=&self.fx[i]{fx.draw(&self.parts[i],vp,time);}}}
+        for &i in &self.transparent_order{if !self.hidden[i]&&self.in_layer(i,layer)&&!self.left_out(i){if let Some(fx)=&self.fx[i]{fx.draw(&self.parts[i],vp,time);}}}
         gl_use_default_material();Some(stats)
     }
 
-    fn draw_inner(&self,batch:bool,time:f32) {self.draw_layer(batch,time,None);}
-    fn draw_layer(&self,batch:bool,time:f32,layer:Option<bool>) {
+    fn draw_inner(&self,batch:bool,time:f32) {self.draw_layer(batch,time,None,false);}
+    /// The parts with an outline of their own (hull.bin).
+    fn outlined(&self)->std::collections::HashSet<usize>{self.hulls.iter().map(|h|h.0).collect()}
+    /// What stands on the map with an outline (its monkeys and vehicles), once the rest of the ground is drawn: the outlines, the bodies over
+    /// them, the outlines' depth (`draw_outlined_scene`'s order).
+    fn draw_outlined(&self,layer:Option<bool>,vp:Mat4,time:f32) {
+        let on=|i:usize|!self.hidden[i]&&self.in_layer(i,layer);
+        if !self.hulls.iter().any(|h|on(h.0)){return;}
+        let mats=HULL_MAT.with(|m|m.borrow().clone());
+        let hulls=|mat:&Material,forward:Vec3|{
+            gl_use_material(mat);
+            mat.set_uniform("Forward",forward);
+            for (i,m) in &self.hulls{if on(*i){draw_geometry(&m.vertices,&m.indices,None);}}
+            gl_use_default_material();
+        };
+        if let Some((mat,_,forward))=&mats{hulls(mat,*forward);}
+        for (i,_) in &self.hulls{if on(*i)&&self.blend.get(*i).is_none_or(|&b|b==0){match (&self.grads[*i],&self.fx[*i]){
+            (_,Some(fx))=>if !fx.shader.transparent{fx.draw(&self.parts[*i],vp,time)},
+            (Some(g),None)=>draw_grad(&self.parts[*i],g),
+            (None,None)=>with_opaque_mat(|mat|{gl_use_material(mat);draw_mesh(&self.parts[*i]);gl_use_default_material();}),
+        }}}
+        if let Some((_,depth,forward))=&mats{hulls(depth,*forward);}
+    }
+    /// `map`: a map in a match, whose outlined parts come after the others.
+    fn draw_layer(&self,batch:bool,time:f32,layer:Option<bool>,map:bool) {
+        let bodies=if map{self.outlined()}else{Default::default()};
         let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
         let range: Option<(usize, usize)> = std::env::var("RRBTD6_PARTS").ok().and_then(|v| {
             let (a, b) = v.split_once("..")?;
@@ -1049,7 +1177,7 @@ impl Model {
             let mut opaque=false;
             for i in self.draw_order() {
                 let (m, g, fx) = (&self.parts[i], &self.grads[i], &self.fx[i]);
-                if self.hidden[i] || !self.in_layer(i, layer) || self.blend.get(i).is_some_and(|&b| b > 0) { continue; }
+                if self.hidden[i] || bodies.contains(&i) || !self.in_layer(i, layer) || self.blend.get(i).is_some_and(|&b| b > 0) { continue; }
                 if range.is_some_and(|(a, b)| i < a || i >= b) {
                     continue;
                 }
@@ -1068,9 +1196,10 @@ impl Model {
             }
             if opaque{gl_use_default_material();}
         });
+        if map { self.draw_outlined(layer, vp, time); }
         self.draw_blended(layer);
         for &i in &self.transparent_order {
-            if self.hidden[i] || !self.in_layer(i, layer) { continue; }
+            if self.hidden[i] || !self.in_layer(i, layer) || self.left_out(i) { continue; }
             if let Some(fx) = &self.fx[i] {
                 fx.draw(&self.parts[i], vp, time);
             }
@@ -1079,6 +1208,16 @@ impl Model {
 
     /// The parts with a transparent standard material: alpha blended or additive, depth tested
     /// and not written (Unity's transparent queue), after the opaque ones.
+    /// What the game draws over everything, the towers too (queue Overlay: Mushroom Grotto's light, which the night goes by).
+    pub fn draw_over(&self) {
+        let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
+        for (i, fx) in self.fx.iter().enumerate() {
+            if let Some(fx) = fx.as_ref().filter(|f| f.over && !self.hidden[i]) {
+                fx.draw(&self.parts[i], vp, crate::fx::now());
+            }
+        }
+    }
+
     fn draw_blended(&self, layer: Option<bool>) {
         if !self.blend.iter().any(|&b| b > 0) {
             return;
@@ -1086,6 +1225,10 @@ impl Model {
         for (i, m) in self.parts.iter().enumerate() {
             let b = self.blend.get(i).copied().unwrap_or(0);
             if b == 0 || self.hidden[i] || !self.in_layer(i, layer) {
+                continue;
+            }
+            if let Some(g) = &self.grads[i] {
+                draw_grad(m, g);
                 continue;
             }
             with_sprite_mat(b == 2, gl_use_material);
@@ -1119,25 +1262,69 @@ impl Model {
 
     /// `draw_at` for a projectile `seconds` old: a model with tweens is posed on the CPU (each
     /// tweened mesh moved by its tweens, deepest first), else as `draw_at`.
-    pub fn draw_at_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>) {
+    pub fn draw_at_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, before: f32, chance: f32, used: Option<f32>, scratch: &mut Vec<Vertex>) {
         if self.tweens.is_empty() {
             return self.draw_at(pos, yaw, scratch);
         }
-        self.draw_posed(pos, yaw, seconds, chance, scratch, None);
+        self.draw_posed(pos, yaw, seconds, before, chance, used, scratch, None);
+    }
+
+    /// The outline alone of `draw_at_aged`: a blimp's overlay (a hat) shows its own only past the blimp, not over it (3DMoabOutline's
+    /// stencil), so it comes before the blimp's body.
+    pub fn draw_outline_aged(&self, pos: [f32; 3], yaw: f32, seconds: f32, before: f32, chance: f32, used: Option<f32>, scratch: &mut Vec<Vertex>) {
+        self.draw_hulls(pos, yaw, scratch, &self.tween_moves(yaw, seconds, before, chance, used));
+    }
+
+    /// The parts and the outlines as `draw_at_aged` places them, `k` times as large about `pos`, for the blimps' own way of drawing
+    /// (instanced.rs `flush_blimps`). None for a model that is more than textured parts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn posed_meshes(&self, pos: [f32; 3], yaw: f32, seconds: f32, before: f32, chance: f32, used: Option<f32>, k: f32) -> Option<(Vec<crate::anim::PosedMesh>, Vec<crate::anim::PosedMesh>)> {
+        if self.hulls.is_empty() || self.fx.iter().any(|f| f.is_some()) || self.grads.iter().any(|g| g.is_some()) || self.blend.iter().any(|&b| b != 0) {
+            return None;
+        }
+        let kept = self.kept_indices.get_or_init(|| self.parts.iter().chain(self.hulls.iter().map(|h| &h.1)).map(|m| m.indices.as_slice().into()).collect());
+        let moves = self.tween_moves(yaw, seconds, before, chance, used);
+        let (s, c) = yaw.sin_cos();
+        let place = |m: &Mesh, mv: Option<Mat4>| -> Vec<Vertex> {
+            m.vertices.iter().map(|vx| {
+                // (Stored in GL space: z flipped from the export's.)
+                let (mut p, mut n) = (vec3(vx.position.x, vx.position.y, -vx.position.z), vec3(vx.normal.x, vx.normal.y, -vx.normal.z));
+                if let Some(mv) = mv {
+                    (p, n) = (mv.transform_point3(p), mv.transform_vector3(n).normalize_or_zero());
+                }
+                p *= k;
+                Vertex {
+                    position: gl(p.x * c + p.z * s + pos[0], p.y + pos[1], -p.x * s + p.z * c + pos[2]),
+                    normal: gl(n.x * c + n.z * s, n.y, -n.x * s + n.z * c).extend(vx.normal.w * k),
+                    ..*vx
+                }
+            }).collect()
+        };
+        let mesh = |m: &Mesh, i: usize, at: usize| crate::anim::PosedMesh::plain(place(m, moves[i]), kept[at].clone(), m.texture.clone());
+        Some((self.parts.iter().enumerate().map(|(i, m)| mesh(m, i, i)).collect(),
+            self.hulls.iter().enumerate().map(|(h, (i, m))| mesh(m, *i, self.parts.len() + h)).collect()))
+    }
+
+    /// Each part's place by its tweens.
+    fn tween_moves(&self, yaw: f32, seconds: f32, before: f32, chance: f32, used: Option<f32>) -> Vec<Option<Mat4>> {
+        let mut moves: Vec<Option<Mat4>> = vec![None; self.parts.len()];
+        for t in &self.tweens {
+            let m = t.matrix(seconds, before, chance, yaw, used);
+            for &i in &t.meshes {
+                moves[i] = Some(m * moves[i].unwrap_or(Mat4::IDENTITY));
+            }
+        }
+        moves
     }
 
     /// `draw_at_aged` posed on the CPU, the vertex colours multiplied by `tint` (a mod's; the GPU
     /// instances share one buffer, so a tinted model can't be one). Translated-shader parts don't
     /// read the vertex colour.
-    pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, chance: f32, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
-        let mut moves: Vec<Option<Mat4>> = vec![None; self.parts.len()];
-        for t in &self.tweens {
-            let m = t.matrix(seconds, chance, yaw);
-            for &i in &t.meshes {
-                moves[i] = Some(m * moves[i].unwrap_or(Mat4::IDENTITY));
-            }
+    pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, before: f32, chance: f32, used: Option<f32>, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
+        let moves = self.tween_moves(yaw, seconds, before, chance, used);
+        if !OUTLINES_DONE.with(|s| s.get()) {
+            self.draw_hulls(pos, yaw, scratch, &moves);
         }
-        self.draw_hulls(pos, yaw, scratch, &moves);
         let (s, c) = yaw.sin_cos();
         for i in self.solids_first() {
             let m = &self.parts[i];
@@ -1203,7 +1390,7 @@ impl Model {
         if self.hulls.is_empty() {
             return;
         }
-        let Some((mat, forward)) = HULL_MAT.with(|m| m.borrow().clone()) else { return };
+        let Some((mat, _, forward)) = HULL_MAT.with(|m| m.borrow().clone()) else { return };
         gl_use_material(&mat);
         mat.set_uniform("Forward", forward);
         let (s, c) = yaw.sin_cos();
@@ -1228,7 +1415,9 @@ impl Model {
 
     /// `draw_at`, instanced on the GPU or (`instance` false) transformed on the CPU.
     pub fn draw_at_with(&self, pos: [f32; 3], yaw: f32, scratch: &mut Vec<Vertex>, instance: bool) {
-        self.draw_hulls(pos, yaw, scratch, &[]);
+        if !OUTLINES_DONE.with(|s| s.get()) {
+            self.draw_hulls(pos, yaw, scratch, &[]);
+        }
         let (s, c) = yaw.sin_cos();
         for i in self.solids_first() {
             let m = &self.parts[i];
@@ -1397,7 +1586,7 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
     let tip = v.iter().map(|x| x.position - c).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let verts = v.iter().map(|x| Vertex { position: x.position - c, ..*x }).collect();
     let part = Mesh { vertices: verts, indices: p.indices.clone(), texture: p.texture.clone() };
-    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new(), root_turn: None }, tip.normalize_or_zero()))
+    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], source: vec![0], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(), over: Vec::new(), over_queued: Default::default(), gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), kept_indices: Default::default(), tweens: Vec::new(), blinks: Vec::new(), root_turn: None }, tip.normalize_or_zero()))
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).
@@ -1812,7 +2001,7 @@ pub static RANGE_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU
 /// 1-4 fill textures only (no outline): GUIDs 0eba43af.., dff7158d.., 523e009c.., ffa1df54..,
 /// which catalog.bin lists in path order as Range.png, RangeHighContrast.png,
 /// RangeColourBlind.png, RangeCBHighContrast.png (Assets/Monkeys/Materials, 16x16). Fill and rim
-/// sampled as Range.png's (range_disc). RRBTD6_NO_RANGE_STYLE: always Default.
+/// sampled as Range.png's (range_display). RRBTD6_NO_RANGE_STYLE: always Default.
 pub fn range_colours(valid: bool) -> ([u8; 3], u8, u8) {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let style = if *OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_RANGE_STYLE").is_some()) { 0 } else { RANGE_STYLE.load(std::sync::atomic::Ordering::Relaxed) };
@@ -1828,34 +2017,63 @@ pub fn range_colours(valid: bool) -> ([u8; 3], u8, u8) {
     }
 }
 
-/// The in-game range display, in `range_colours` (Range.png: valid blue fill a=51, rim a=77;
-/// invalid red fill a=89, rim a=128). The rim width is a guess.
-pub fn range_disc(x: f32, z: f32, r: f32, valid: bool) {
-    let (rgb, fill_a, rim_a) = range_colours(valid);
-    let rim_w = 1.2f32.min(r * 0.5);
-    let n = 72u16;
-    let mut v = Vec::with_capacity(3 * n as usize + 1);
-    let vert = |px: f32, pz: f32, a: u8| Vertex {
-        position: gl(px, 0.6, pz),
-        uv: Vec2::ZERO,
-        color: [rgb[0], rgb[1], rgb[2], a],
-        normal: Vec4::ZERO,
-    };
-    v.push(vert(x, z, fill_a));
-    for k in 0..n {
-        let a = k as f32 / n as f32 * std::f32::consts::TAU;
-        let (s, c) = a.sin_cos();
-        v.push(vert(x + (r - rim_w) * c, z + (r - rim_w) * s, fill_a));
-        v.push(vert(x + (r - rim_w) * c, z + (r - rim_w) * s, rim_a));
-        v.push(vert(x + r * c, z + r * s, rim_a));
+/// The in-game range display, in `range_colours`: range_mesh.rs's spokes, blue as far as the tower sees and red behind a wall,
+/// with a rim 1 wide (RangeMesh.CheckLine / AddPoints 58.2 @0x181374ab0 / @0x181374520: uv 0.6 / 0 / 1 / 0.4 are the texture's
+/// valid fill / invalid fill / valid rim / invalid rim), all red where the tower can't be placed (Scene.PresentMesh: uv - 0.6);
+/// and what a map-wide tower can't see, red (GlobalRangeMesh, uv 0). This draws the fill (RangeProject: NinjaKiwi/BTD6/Range,
+/// queue Geometry-1, ZTest Always: over the ground, however high, and under props and towers); `range_rims` the rim.
+pub fn range_display(at: [f32; 2], r: f32, valid: bool, shape: &crate::range_mesh::Shape) {
+    let (good, bad) = (range_colours(valid), range_colours(false));
+    let vert = |p: [f32; 2], c: ([u8; 3], u8)| Vertex { position: gl(p[0], 0.6, p[1]), uv: Vec2::ZERO, color: [c.0[0], c.0[1], c.0[2], c.1], normal: Vec4::ZERO };
+    let inner = (r - 1.0).max(0.0);
+    let n = shape.spokes.len();
+    let mut v = Vec::with_capacity(4 * n);
+    let mut rims = Vec::with_capacity(2 * n);
+    let mut idx: Vec<u16> = Vec::with_capacity(12 * n);
+    for s in &shape.spokes {
+        let p = |d: f32| [at[0] + s.dir[0] * d, at[1] + s.dir[1] * d];
+        let rim = if s.blocked { bad } else { good };
+        let tip = p(s.clear.min(inner));
+        v.extend([vert(at, (good.0, good.1)), vert(tip, (good.0, good.1)), vert(tip, (bad.0, bad.1)), vert(p(inner), (bad.0, bad.1))]);
+        rims.extend([vert(p(inner), (rim.0, rim.2)), vert(p(r), (rim.0, rim.2))]);
     }
-    let mut idx = Vec::with_capacity(9 * n as usize);
+    let mut rim_idx: Vec<u16> = Vec::with_capacity(6 * n);
+    let quad = |idx: &mut Vec<u16>, a: usize, b: usize, c: usize, d: usize| idx.extend([a, b, c, b, d, c].map(|i| i as u16));
     for k in 0..n {
-        let (i, j) = (1 + 3 * k, 1 + 3 * ((k + 1) % n));
-        idx.extend_from_slice(&[0, i, j]);
-        idx.extend_from_slice(&[i + 1, i + 2, j + 2, i + 1, j + 2, j + 1]);
+        let next = (k + 1) % n;
+        let (i, j) = (4 * k, 4 * next);
+        quad(&mut idx, i, i + 1, j, j + 1);
+        if shape.spokes[k].blocked || shape.spokes[next].blocked {
+            quad(&mut idx, i + 2, i + 3, j + 2, j + 3);
+        }
+        quad(&mut rim_idx, 2 * k, 2 * k + 1, 2 * next, 2 * next + 1);
     }
     draw_sprite_mesh(&Mesh { vertices: v, indices: idx, texture: None });
+    RANGE_RIMS.with_borrow_mut(|r| r.push(Mesh { vertices: rims, indices: rim_idx, texture: None }));
+    let n = shape.hidden.len();
+    if n > 2 && n < 32000 {
+        let v = shape.hidden.iter().flat_map(|h| [vert(h.0, (bad.0, bad.1)), vert(h.1, (bad.0, bad.1))]).collect();
+        let mut idx: Vec<u16> = Vec::with_capacity(6 * n);
+        for k in 0..n {
+            let (i, j) = (2 * k as u16, 2 * ((k + 1) % n) as u16);
+            idx.extend([i, i + 1, j, i + 1, j + 1, j]);
+        }
+        draw_sprite_mesh(&Mesh { vertices: v, indices: idx, texture: None });
+    }
+}
+
+/// The rims of the ranges shown this frame, over the towers (RangeProjectOverlay: NinjaKiwi/BTD6/RangeOutline, layer Default, queue
+/// Transparent+1000, ZTest Always; real capture rp_range_quarry: the rim crosses a tower, the fill doesn't).
+pub fn range_rims() {
+    let rims = RANGE_RIMS.take();
+    if rims.is_empty() {
+        return;
+    }
+    SHADOW_MAT.with(|m| {
+        gl_use_material(m);
+        rims.iter().for_each(draw_mesh);
+        gl_use_default_material();
+    });
 }
 
 /// Flat strip `w` wide at height `y` from `a` (colour `ca`) to `b` (colour `cb`), sim coordinates.
@@ -1974,7 +2192,7 @@ void main() {
     gl_FragColor = vec4(texture2D(Texture, uv).rgb, 1.0);
 }"#;
 
-/// The game's "Night" full-screen pass (material NightTime, its shader's code read from the game: saturation 0.3 of 1, times the tint, mixed
+/// The game's "Night" full-screen pass (material NightTime, its shader's code read from the game: the saturation, 0.3 for an ability, times the tint, mixed
 /// in by the intensity times the picture's own alpha, which only what blends its alpha as it does its colour lowers: `fx::own_alpha`).
 /// Drawn over the world and under the HUD, as its pass event 550 is. Its result is solid, so nothing is laid over black afterwards.
 const NIGHT_FS: &str = r#"#version 100
@@ -1983,24 +2201,26 @@ varying lowp vec2 uv;
 varying lowp vec4 color;
 uniform sampler2D Texture;
 uniform vec4 Night;
+uniform float Saturation;
 void main() {
     vec4 t = texture2D(Texture, uv);
     vec3 c = t.rgb;
     float l = dot(c, vec3(0.212672904, 0.715152204, 0.0721750036));
-    gl_FragColor = vec4(mix(c, mix(vec3(l), c, 0.3) * Night.rgb, Night.a * t.a), 1.0);
+    gl_FragColor = vec4(mix(c, mix(vec3(l), c, Saturation) * Night.rgb, Night.a * t.a), 1.0);
 }"#;
 
 /// `draw_scaled` through the Night pass.
-pub fn draw_night(tex: &Texture2D, w: f32, h: f32, (amount, tint): (f32, [f32; 3])) {
+pub fn draw_night(tex: &Texture2D, w: f32, h: f32, (amount, tint, saturation): (f32, [f32; 3], f32)) {
     thread_local! {
         static MAT: Material = load_material(
             ShaderSource::Glsl { vertex: sprite_vs(), fragment: NIGHT_FS },
-            MaterialParams { uniforms: vec![UniformDesc::new("Night", UniformType::Float4)], ..Default::default() },
+            MaterialParams { uniforms: vec![UniformDesc::new("Night", UniformType::Float4), UniformDesc::new("Saturation", UniformType::Float1)], ..Default::default() },
         )
         .expect("night shader");
     }
     MAT.with(|m| {
         m.set_uniform("Night", vec4(tint[0], tint[1], tint[2], amount));
+        m.set_uniform("Saturation", saturation);
         gl_use_material(m);
         draw_texture_ex(tex, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
         gl_use_default_material();
@@ -2138,6 +2358,22 @@ pub fn init_compressed_textures() {
         _ => !no_mips() && screen_width() * screen_dpi_scale() <= 1920.0,
     };
     HALF.store(half, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a mesh's texture coordinates leave 0..1 (by more than rounding).
+fn reads_past_edge(mut uv: impl Iterator<Item = Vec2>) -> bool {
+    uv.any(|uv| [uv.x, uv.y].iter().any(|c| !(-0.01..=1.01).contains(c)))
+}
+
+/// A texture a mesh reads past its edge repeats, as in the game: of the 54 materials with such meshes (2026-12-30: 16 maps, the
+/// home world, towers, bloons, pets), the 50 whose texture was found in BTD6's files all have m_WrapU / m_WrapV 0. Clamped,
+/// they showed the texture's edge row instead (the home world's clouds grey and pink). RRBTD6_NO_TEXREPEAT: clamped.
+pub(crate) fn repeat_past_edge(t: &Texture2D, uv: impl Iterator<Item = Vec2>) {
+    use macroquad::miniquad::TextureWrap::Repeat;
+    static CLAMPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if reads_past_edge(uv) && !*CLAMPED.get_or_init(|| std::env::var_os("RRBTD6_NO_TEXREPEAT").is_some()) {
+        unsafe { get_internal_gl() }.quad_context.texture_set_wrap(t.raw_miniquad_id(), Repeat, Repeat);
+    }
 }
 
 /// The `.bct` beside a texture PNG, when there is one and it can be used.
@@ -2347,7 +2583,7 @@ mod tex_key_tests {
 thread_local! {
     /// Uploaded model textures by `tex_key`: each image is on the GPU once however many models
     /// use it. Those no loaded model uses go after a while (`retire_textures`; maps aren't cached).
-    static TEX_CACHE: std::cell::RefCell<std::collections::HashMap<TexKey, Texture2D>> = Default::default();
+    static TEX_CACHE: std::cell::RefCell<crate::fast_map::HashMap<TexKey, Texture2D>> = Default::default();
 }
 
 /// Keys some thread has already claimed for decoding (so duplicates aren't decoded twice).
@@ -2436,6 +2672,13 @@ pub async fn cache_tex_cooperative(key:&TexKey,img:&Image)->Texture2D{
     use super::*;
     /// A zero-size sprite is left out (its clamp index wrapped), and an atlas taller than a GPU
     /// texture isn't built (its u16 size wrapped, then failed an assert on upload).
+    /// Clouds' coordinates (MainMenuCloud2: v 1.04 to 1.99) leave the texture, a plain quad's don't.
+    #[test]fn coordinates_past_the_edge_are_seen(){
+        let past=|uv:[(f32,f32);3]|reads_past_edge(uv.into_iter().map(Vec2::from));
+        assert!(!past([(0.0,0.0),(1.0,0.0),(1.0,1.005)]));
+        assert!(past([(0.2,-0.04),(0.5,-0.99),(0.9,-0.5)]));
+        assert!(past([(0.2,0.1),(2.48,0.5),(0.9,0.5)]));
+    }
     #[test]fn empty_and_oversized_sprites_dont_panic(){
         let empty=Image{bytes:Vec::new(),width:0,height:0};
         let one=Image{bytes:vec![255;4],width:1,height:1};
@@ -2602,15 +2845,26 @@ mod tween_tests {
         }
         let tw = load_tweens(&dir, &[0]);
         assert_eq!(tw.len(), 2, "container and pineapple");
-        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0, 0.0, 0.0) * acc);
+        let m = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(1.0, 0.0, 0.0, 0.0, None) * acc);
         let lin = Mat3::from_mat4(m);
         let k = lin.determinant().cbrt();
         assert!((k - 0.593).abs() < 0.002, "scale {k}");
         let off = (lin - Mat3::from_diagonal(Vec3::splat(k))).to_cols_array().iter().map(|x| x.abs()).fold(0.0f32, f32::max);
         assert!(off < 1e-3, "no net rotation: {lin:?}");
         // Halfway through, it is turning (not the end pose).
-        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35, 0.0, 0.0) * acc);
+        let h = tw.iter().fold(Mat4::IDENTITY, |acc, t| t.matrix(0.35, 0.0, 0.0, 0.0, None) * acc);
         assert!((Mat3::from_mat4(h) - Mat3::from_mat4(m)).to_cols_array().iter().any(|x| x.abs() > 0.05));
+    }
+
+    /// A scale that grows from nothing: whole in the first picture (the prefab's, or the last shot's end), then the animator's.
+    #[test]
+    fn a_scale_animator_starts_after_the_first_picture() {
+        let grow = TweenAnim::parse(&serde_json::json!({"keys": [[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], "duration": 0.3, "speed": 1.0, "loop": false, "playing": true}));
+        let t = Tween { meshes: vec![0], p: Mat4::IDENTITY, p_inv: Mat4::IDENTITY, base_inv: Mat4::IDENTITY, base_rot: Quat::IDENTITY, base_scale: Vec3::ONE, rot: None, scale: grow, fly: None };
+        let k = |s, used| t.matrix(s, 0.0, 0.0, 0.0, used).x_axis.x;
+        assert_eq!(k(0.0, None), 1.0);
+        assert!((k(0.0, Some(0.15)) - 0.5).abs() < 1e-5);
+        assert!((k(0.03, None) - 0.1).abs() < 1e-5);
     }
 
     #[test]

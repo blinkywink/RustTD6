@@ -274,6 +274,9 @@ fn not_started(there: bool) -> &'static str {
 /// `--supervise`: run the game, and offer the report when it crashes; Reopen runs it again.
 pub fn supervise(install: &Path, link: Option<&str>) {
     let program = install.join(crate::GAME);
+    if std::env::args().any(|a| a == "--then-check") {
+        crate::start_check_behind(install);
+    }
     loop {
         let started = now();
         let mut child = match game_command(install, &program, link).spawn() {
@@ -293,6 +296,7 @@ pub fn supervise(install: &Path, link: Option<&str>) {
         let Ok(status) = child.wait() else { return };
         let Some(why) = classify_status(&status) else { return };
         crate::log(&format!("The game crashed: {why}"));
+        crate::note_check(install, "the last run crashed");
         if crate::unattended() {
             return;
         }
@@ -319,7 +323,8 @@ pub fn supervise(install: &Path, link: Option<&str>) {
 
 /// Starts the game under a supervisor so a crash gets the dialog; false when that couldn't be set up
 /// (the caller starts the game directly).
-pub fn launch_supervised(install: &Path, link: Option<&str>) -> bool {
+/// `check`: the supervisor also starts the files' check behind the game.
+pub fn launch_supervised(install: &Path, link: Option<&str>, check: bool) -> bool {
     if crate::unattended() {
         return false;
     }
@@ -338,7 +343,7 @@ pub fn launch_supervised(install: &Path, link: Option<&str>) -> bool {
     #[cfg(not(windows))]
     let program = me;
     let mut cmd = Command::new(program);
-    cmd.arg("--supervise").args(link).current_dir(install).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.args(check.then_some("--then-check")).arg("--supervise").args(link).current_dir(install).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -20,7 +20,7 @@ use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equat
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 use serde::Deserialize;
-use std::collections::HashMap;
+use crate::fast_map::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -451,6 +451,8 @@ struct LineJson {
 #[derive(Deserialize, Clone, Default)]
 struct TrailMat {
     #[serde(default)]
+    material: Option<String>,
+    #[serde(default)]
     shader: Option<String>,
     #[serde(default)]
     texture: Option<String>,
@@ -486,7 +488,7 @@ fn speed_t(v: Vec3, range: [f32; 2]) -> f32 {
 }
 
 /// NoiseModule: strength per axis (one when not separateAxes), frequency, damping, octaves,
-/// scrollSpeed and positionAmount.
+/// scrollSpeed, positionAmount, rotationAmount and quality (the field itself: particle_noise.rs).
 #[derive(Deserialize, Clone)]
 struct NoiseJson {
     strength: Vec<Curve>,
@@ -505,30 +507,23 @@ struct NoiseJson {
     scroll: Option<Curve>,
     #[serde(default)]
     amount: Option<Curve>,
+    /// 0 low (1D), 1 medium (2D), 2 high (3D).
+    #[serde(default = "two_u8")]
+    quality: u8,
+    /// Half degrees a particle turns per second and unit of noise.
+    #[serde(default)]
+    rot_amount: Option<Curve>,
+    /// What its size takes of the noise (`noise_size`).
+    #[serde(default)]
+    size_amount: Option<Curve>,
+}
+
+fn two_u8() -> u8 {
+    2
 }
 
 fn one_u32() -> u32 {
     1
-}
-
-/// Smoothed 3D value noise in [-1, 1] (the NoiseModule's STAND-IN for Unity's curl noise).
-fn value_noise(p: Vec3) -> f32 {
-    let h = |x: i32, y: i32, z: i32| -> f32 {
-        let mut n = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
-        n = (n ^ (n >> 13)).wrapping_mul(0x5bd1_e995);
-        n ^= n >> 15;
-        (n & 0xffff) as f32 / 32767.5 - 1.0
-    };
-    let (fx, fy, fz) = (p.x.floor(), p.y.floor(), p.z.floor());
-    let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
-    let s = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (u, v, w) = (s(p.x - fx), s(p.y - fy), s(p.z - fz));
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let x00 = lerp(h(ix, iy, iz), h(ix + 1, iy, iz), u);
-    let x10 = lerp(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), u);
-    let x01 = lerp(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), u);
-    let x11 = lerp(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), u);
-    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
 }
 
 fn one() -> f32 {
@@ -602,6 +597,9 @@ struct Renderer {
     /// Unity's built-in Quad).
     #[serde(default)]
     mesh_file: Option<String>,
+    /// That mesh's name; of Unity's built-in ones the Plane has a shape of its own here (`plane_mesh`).
+    #[serde(default)]
+    mesh: Option<String>,
 }
 
 /// The sorting layer of the bloon sprites (TagManager, 58.2).
@@ -622,14 +620,14 @@ fn sort_key(layer: i32, order: i32) -> i32 {
 /// game's entity numbers have come decides which shots lie over an effect (order 0), and that is another in every game.
 struct RealPlaces {
     /// By step: the display, x, its height and depth in one (z on the screen), its order.
-    steps: std::collections::HashMap<u64, Vec<(String, f32, f32, i32)>>,
-    now: std::collections::HashMap<u64, i32>,
+    steps: HashMap<u64, Vec<(String, f32, f32, i32)>>,
+    now: HashMap<u64, i32>,
 }
 
 thread_local! {
     static REAL_PLACES: std::cell::RefCell<Option<RealPlaces>> = std::cell::RefCell::new(std::env::var("RRBTD6_REAL_PLACES").ok().and_then(|p| {
         let text = std::fs::read(p).ok()?;
-        let (mut step, mut steps) = (0, std::collections::HashMap::<u64, Vec<_>>::new());
+        let (mut step, mut steps) = (0, HashMap::<u64, Vec<_>>::default());
         for line in text.split(|&b| b == b'\n').filter(|l| l.starts_with(b"VT") || l.starts_with(b"VN")).filter_map(|l| std::str::from_utf8(l).ok()) {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f[0] == "VT" {
@@ -707,6 +705,13 @@ fn default_white(shader: Option<&str>) -> bool {
 /// colour and sorting order; Sprites-Default draws texture x colour, alpha blended.
 #[derive(Deserialize, Clone)]
 struct SpriteJson {
+    /// Draw mode Sliced or Tiled: m_Border (left, bottom, right, top) and the picture's own size, in units.
+    #[serde(default)]
+    border: [f32; 4],
+    #[serde(default)]
+    native: Option<[f32; 2]>,
+    #[serde(default)]
+    tiled: bool,
     texture: String,
     size: [f32; 2],
     pivot: [f32; 2],
@@ -744,6 +749,9 @@ struct MeshPartJson {
     shader_file: Option<String>,
     #[serde(default)]
     props: Option<serde_json::Value>,
+    /// Its outline pass (export_particles.py part_outline): r, g, b, width, the vertex alpha scales the width, the vertex rgb is the colour.
+    #[serde(default)]
+    outline: Option<(f32, f32, f32, f32, bool, bool)>,
 }
 
 /// A NinjaKiwi CustomAnimationComponent (anim_node): color / scale / rotation of node `target`.
@@ -816,8 +824,9 @@ impl AnimJson {
         if total <= 0.0 || (self.once && t > total) {
             return None;
         }
-        // (A frame starts on a whole step: a clock of added 1/60 s may be a hair short of it.)
-        let t = t + FRAME_EPS;
+        // (Update goes on only once its clock is past the frame's time, not at it: the next one shows a step after. VERIFIED-DECOMP 58.2
+        // @0x18186b0c0; real gap_2_tier_HeliPilot_b: the gust's last frame at steps 100 and 180, none at 80 and 240.)
+        let t = (t - FRAME_EPS).max(0.0);
         let mut t = if self.once { t } else { t % total };
         for (i, &d) in self.times.iter().enumerate() {
             if t < d {
@@ -920,6 +929,9 @@ struct NodeJson {
     pos: [f32; 3],
     rot: [f32; 4],
     scale: [f32; 3],
+    /// A scene object's own scale, when `scale` holds its parents' too: what a system with Local scaling takes.
+    #[serde(default)]
+    own: Option<[f32; 3]>,
     parent: Option<usize>,
     line: Option<LineJson>,
     system: Option<System>,
@@ -959,7 +971,7 @@ pub struct TextJson {
     pub rect: [f32; 2],
     #[serde(default)]
     pub pivot: [f32; 2],
-    /// TMP outline colour (not exported: black, except CashUp's, measured on a real capture).
+    /// TMP outline colour (not exported: `text_outline`). Alpha 0: the body font without an outline.
     #[serde(default = "black_outline")]
     pub outline: [f32; 4],
     /// Its renderer's sorting layer and order (None: an install from before they were exported).
@@ -967,6 +979,37 @@ pub struct TextJson {
     pub layer: Option<i32>,
     #[serde(default)]
     pub order: i32,
+}
+
+/// The outline (and drop shadow) colour of an effect's text: _OutlineColor of its MeshRenderer's material, Btd6FontTitleSDFOutline White /
+/// Brown / Red / Green / Black _WorldSpace, read from BTD6's files for every effect with a text (58.2, asset_references_assets_all and
+/// asset_library_assets_all). RRBTD6_NO_TEXTOUTLINES: black but for the cash, as before 2026-12-30.
+fn text_outline(effect: &str, text: &str) -> [f32; 4] {
+    const RED: [f32; 4] = [0.451, 0.063, 0.0, 1.0];
+    static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if effect.starts_with("CashUp") { return RED; }
+    if *OLD.get_or_init(|| std::env::var_os("RRBTD6_NO_TEXTOUTLINES").is_some()) { return black_outline(); }
+    match (effect, text) {
+        (_, "Level Up!") => [0.29, 0.188, 0.129, 1.0],
+        (_, "Max Level!") | ("AdoraBloodSacrifice" | "BeastBuffedTextFloat" | "BeastMergeTextFloat", _) => [1.0; 4],
+        ("BananiteUp" | "CashDeposit" | "CountDown" | "CritText" | "LeadToGoldPopEffect" | "LivesDrainLych" | "MagusTextFloat"
+            | "PerkMonkeyStarVFX" | "RoboCritText" | "SkeletorCashUp", _) => RED,
+        ("FrontierLivesPotionFullscreenFx" | "FrontierStaminaPotionFullscreenFx" | "GadgetRejuvPotionTextUp" | "RejuvPotionTextUp"
+            | "LivesUp" | "LivesUpBenjamin" | "LivesUpDruid", _) => [0.047, 0.29, 0.0, 1.0],
+        // (Btd6FontBodySDF_WorldSpace: no outline.)
+        ("ThriveFullscreenStonks", _) => [0.0; 4],
+        // (BeastMergeFx, ParagonDegree, TextFloatGeneric.)
+        _ => black_outline(),
+    }
+}
+
+#[test]
+fn a_floating_text_has_its_materials_outline() {
+    assert_eq!(text_outline("AdoraBloodSacrifice", "+XP"), [1.0; 4]);
+    // (Obyn's wolf at level 20 has one text of each.)
+    assert_ne!(text_outline("ObynWolfUpgrade20", "Level Up!"), text_outline("ObynWolfUpgrade20", "Max Level!"));
+    assert_eq!(text_outline("CashUpSniper", "100"), text_outline("CritText", "Crit!"));
+    assert_eq!(text_outline("ParagonDegree", "100"), black_outline());
 }
 
 fn black_outline() -> [f32; 4] {
@@ -1033,6 +1076,8 @@ fn blend_of(blend: &str, shader: Option<&str>) -> Blend {
     match blend {
         "add" => Blend::Add,
         "premul" => Blend::Premul,
+        // (Unity's own shader, Blend SrcAlpha One; exported by its material's left over _SrcBlend / _DstBlend: StrikerJonesTargetFocusEffect.)
+        _ if shader == Some("Mobile/Particles/Additive") => Blend::Add,
         _ if shader == Some("Mobile/Particles/Alpha Blended") => Blend::Dark,
         _ => Blend::Alpha,
     }
@@ -1148,6 +1193,8 @@ struct LineDef {
 }
 
 struct SpriteDef {
+    /// Sliced or tiled: its cuts across and up, (share of the size, share of the picture) from and to.
+    cuts: Option<[Vec<[f32; 4]>; 2]>,
     node: usize,
     tex: Texture2D,
     size: Vec2,
@@ -1158,25 +1205,49 @@ struct SpriteDef {
 }
 
 /// A material of an effect drawn with the game's own translated shader.
-/// `bottom_up`: the vertices carry Unity's own UVs (V up: a mesh part's), so the pictures load with their bottom row first.
-fn part_fx(dir: &Path, file: &str, props: Option<&serde_json::Value>, queue: Option<i64>, bottom_up: bool) -> Option<Rc<crate::fx::Fx>> {
+fn part_fx(dir: &Path, read: &ReadAhead, file: &str, props: Option<&serde_json::Value>, queue: Option<i64>) -> Option<Rc<crate::fx::Fx>> {
     let part = serde_json::json!({"shader_file": file, "props": props.cloned().unwrap_or_default(), "queue": queue.unwrap_or(-1)});
     // (fx.rs finds shaders two dirs above the models dir it's given: <effects>/../shaders.)
     let models = dir.parent()?.parent()?.join("models").join("_");
     crate::fx::Fx::new(&models, &part, |f| {
-        let b = std::fs::read(dir.join(f)).ok()?;
-        let t = if bottom_up {
-            let mut im = Image::from_file_with_format(&b, None).ok()?;
-            let row = im.width as usize * 4;
-            im.bytes = im.bytes.rchunks_exact(row).flatten().copied().collect();
-            Texture2D::from_image(&im)
-        } else {
-            Texture2D::from_file_with_format(&b, None)
-        };
+        let im = read.image(dir, f)?;
+        let t = Texture2D::from_image(&im);
         t.set_filter(FilterMode::Linear);
         Some(t)
     })
     .map(Rc::new)
+}
+
+/// An effect's pictures for its own shaders and its trails, and its meshes, read on a worker (`EffectDef::load_cooperative`). What isn't
+/// in here is read when it is asked for.
+#[derive(Default)]
+struct ReadAhead {
+    images: HashMap<String, Image>,
+    meshes: HashMap<String, serde_json::Value>,
+}
+impl ReadAhead {
+    fn new(dir: &Path, j: &EffectJson) -> ReadAhead {
+        let (mut images, mut meshes) = (std::collections::BTreeSet::<&str>::new(), std::collections::BTreeSet::<&str>::new());
+        for n in &j.nodes {
+            let props = n.renderer.as_ref().and_then(|r| r.props.as_ref()).into_iter().chain(n.mesh_part.as_ref().filter(|m| m.enabled).and_then(|m| m.props.as_ref()));
+            images.extend(props.filter_map(|p| p["textures"].as_object()).flat_map(|t| t.values()).filter_map(|t| t["file"].as_str()));
+            images.extend(n.renderer.as_ref().and_then(|r| r.trail.as_ref()).into_iter().chain(n.line.as_ref().map(|l| &l.material)).filter_map(|t| t.texture.as_deref()));
+            meshes.extend(n.renderer.as_ref().filter(|r| r.mode == 4).and_then(|r| r.mesh_file.as_deref()));
+            meshes.extend(n.mesh_part.as_ref().filter(|m| m.enabled).map(|m| m.file.as_str()));
+        }
+        ReadAhead {
+            images: images.into_iter().filter_map(|n| Some((n.to_owned(), Self::decode(dir, n)?))).collect(),
+            meshes: meshes.into_iter().filter_map(|n| Some((n.to_owned(), Self::parse(dir, n)?))).collect(),
+        }
+    }
+    fn decode(dir: &Path, name: &str) -> Option<Image> { Image::from_file_with_format(&std::fs::read(dir.join(name)).ok()?, None).ok() }
+    fn parse(dir: &Path, name: &str) -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok() }
+    fn image(&self, dir: &Path, name: &str) -> Option<std::borrow::Cow<'_, Image>> {
+        self.images.get(name).map(std::borrow::Cow::Borrowed).or_else(|| Self::decode(dir, name).map(std::borrow::Cow::Owned))
+    }
+    fn mesh(&self, dir: &Path, name: &str) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
+        self.meshes.get(name).map(std::borrow::Cow::Borrowed).or_else(|| Self::parse(dir, name).map(std::borrow::Cow::Owned))
+    }
 }
 
 struct MeshDef {
@@ -1191,15 +1262,45 @@ struct MeshDef {
     /// Local vertices (prefab-node space) and triangle indices.
     verts: Vec<(Vec3, Vec2)>,
     idx: Vec<u16>,
+    /// Per vertex: normal, outline width, outline colour; empty without an outline.
+    hull: Vec<(Vec3, f32, [u8; 4])>,
 }
 
 // ---------------------------------------------------------------- loading
 
+/// SpriteRenderer.drawMode Sliced: the edges keep their size, the middle stretches between them; Tiled: it repeats, the last one cut off.
+/// (Edges wider than the whole shrink together.)
+fn sprite_cuts(s: &SpriteJson) -> Option<[Vec<[f32; 4]>; 2]> {
+    let native = s.native?;
+    let axis = |k: usize| {
+        let (size, own) = (s.size[k].max(1e-6), native[k].max(1e-6));
+        let (lo, hi) = (s.border[k], s.border[k + 2]);
+        let fit = (size / (lo + hi).max(1e-6)).min(1.0);
+        let (a, b) = (lo * fit / size, 1.0 - hi * fit / size);
+        let (ta, tb) = (lo / own, 1.0 - hi / own);
+        let mut v = vec![[0.0, a, 0.0, ta]];
+        let step = (own - lo - hi) / size;
+        if s.tiled && step > 1e-4 {
+            let mut x = a;
+            while x < b - 1e-5 && v.len() < 200 {
+                let to = (x + step).min(b);
+                v.push([x, to, ta, ta + (tb - ta) * (to - x) / step]);
+                x = to;
+            }
+        } else {
+            v.push([a, b, ta, tb]);
+        }
+        v.push([b, 1.0, tb, 1.0]);
+        v.retain(|c| c[1] - c[0] > 1e-6);
+        v
+    };
+    Some([axis(0), axis(1)])
+}
+
 /// A trail material's texture, blend and tint.
-fn trail_mat(dir: &Path, tm: &TrailMat) -> (Texture2D, Blend, [f32; 4]) {
+fn trail_mat(dir: &Path, read: &ReadAhead, tm: &TrailMat) -> (Texture2D, Blend, [f32; 4]) {
     let t = tm.texture.as_ref().and_then(|name| {
-        let b = std::fs::read(dir.join(name)).ok()?;
-        let t = Texture2D::from_file_with_format(&b, None);
+        let t = Texture2D::from_image(&*read.image(dir, name)?);
         t.set_filter(FilterMode::Linear);
         Some(t)
     }).unwrap_or_else(|| if tm.texture.is_none() && default_white(tm.shader.as_deref()) { white_tex() } else { soft_dot() });
@@ -1241,8 +1342,8 @@ fn parsed(dir: &Path, bytes: &[u8]) -> Option<EffectJson> {
 }
 
 /// Folders whose displays keep their systems' own scalingMode: towers and their parts, bloons, pets, maps and menus (and the bosses' map effects).
-/// The Magic Barrier's too: its streaks spread by their own scale of 4 while its clip grows it from 1.3 to 3.5 (real va_DanDMonke_l20 1690).
-const OWN_SCALING: [&str; 10] = ["sub_", "air_", "tier_", "boss_", "pet_", "map_", "home_", "menu", "world_", "MagicBarrier"];
+/// The Magic Barrier's too, by any skin's name (HeMan_MagicBarrier): its streaks spread by their own scale of 4 while its clip grows it from 1.3 to 3.5 (real va_DanDMonke_l20 1690).
+const OWN_SCALING: [&str; 9] = ["sub_", "air_", "tier_", "boss_", "pet_", "map_", "home_", "menu", "world_"];
 
 impl EffectDef {
     /// Its renderers in sorting order (Renderer.sortingOrder), hierarchy order within one:
@@ -1279,32 +1380,42 @@ impl EffectDef {
 
     fn load_inner(dir:&Path,share_textures:bool)->Option<EffectDef>{
         let j: EffectJson = parsed(dir, &crate::packed::read(&dir.join("effect.json")).ok()?)?;
-        Self::from_json(dir,j,share_textures,HashMap::new())
+        crate::load_work::complete(Self::from_json(dir,j,share_textures,HashMap::default(),ReadAhead::default()))
     }
 
     pub async fn load_cooperative(dir:PathBuf)->Option<EffectDef>{
         let worker_dir=dir.clone();
-        let (j,names,images)=crate::load_work::spawn(move||{
+        let (j,names,images,read)=crate::load_work::spawn(move||{
             let j:EffectJson=parsed(&worker_dir,&crate::packed::read(&worker_dir.join("effect.json")).ok()?)?;
             let mut names:Vec<_>=j.nodes.iter().filter_map(|n|n.renderer.as_ref()).filter_map(|r|r.texture.clone()).collect();
+            // (All that `from_json` looks up with `load_tex`: the sprites, mesh parts and flipbooks too.)
+            for n in &j.nodes{
+                names.extend(n.sprite.iter().filter(|s|s.enabled).map(|s|s.texture.clone()));
+                names.extend(n.mesh_part.iter().filter(|m|m.enabled).filter_map(|m|m.texture.clone()));
+                names.extend(n.anims.iter().filter(|a|a.enabled&&a.target<j.nodes.len()).flat_map(|a|&a.frames).flatten().map(|f|f.texture.clone()));
+                names.extend(n.clip.iter().flat_map(|c|if c.states.is_empty(){vec![&c.tracks]}else{c.states.iter().map(|s|&s.tracks).collect()}).flatten().flat_map(|t|&t.frames).flatten().map(|f|f.texture.clone()));
+            }
             names.sort();names.dedup();
             // (One with the game's compressed data (.bct) uploads that: not decoded here.)
             let paths:Vec<_>=names.iter().map(|name|worker_dir.join(name)).filter(|p|crate::render3d::bct_path(p).is_none()).collect();
             let mut decoded=crate::render3d::decode_batch(&paths).into_iter();
             let images:Vec<Option<Image>>=names.iter().map(|name|if crate::render3d::bct_path(&worker_dir.join(name)).is_some(){None}else{decoded.next().flatten()}).collect();
-            Some((j,names,images))
+            let read=ReadAhead::new(&worker_dir,&j);
+            Some((j,names,images,read))
         }).await?;
-        let mut textures=HashMap::new();let mut budget=crate::load_work::Budget::new();
+        let mut textures=HashMap::default();let mut budget=crate::load_work::Budget::new();
         for (name,image) in names.into_iter().zip(images){
             if let Some(t)=crate::render3d::upload_bct(&dir.join(&name),false){textures.insert(name,t);}
             else if let Some(image)=image{textures.insert(name,crate::render3d::upload_cooperative(&crate::render3d::drawn_size(&image),false).await);}
             budget.checkpoint().await;
         }
-        Self::from_json(&dir,j,true,textures)
+        Self::from_json(&dir,j,true,textures,read).await
     }
 
     /// An effect's definition from its extracted JSON: systems, curves, pictures, meshes.
-    fn from_json(dir:&Path,mut j:EffectJson,share_textures:bool,mut textures:HashMap<String,Texture2D>)->Option<EffectDef>{
+    /// (With a pause for the next frame wherever it has taken 3 ms: a shader to compile, many pictures of its own.)
+    async fn from_json(dir:&Path,mut j:EffectJson,share_textures:bool,mut textures:HashMap<String,Texture2D>,read:ReadAhead)->Option<EffectDef>{
+        let mut budget=crate::load_work::Budget::new();
         // A display's root takes the entity's scale, whatever the prefab's own was (UnityDisplayNode.set_Scale, VERIFIED-DECOMP
         // 58.2 @0x181880c30, called for every display by Scene.PresentModels). A map's or menu's effects are scene objects.
         let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -1319,7 +1430,7 @@ impl EffectDef {
         // A display of category Projectile or Effect has every system set to Hierarchy scaling when it is loaded (VERIFIED-DECOMP 58.2
         // Factory.FindAndSetupPrototypeAsync's callback @0x18187d110: MainModule.set_scalingMode(0) over GetComponentsInChildren); a tower's,
         // bloon's, pet's or scene's keep the prefab's (Blastapopoulos' rock at scale 2: its own Dustcloud as large as at 1, the crumble's twice).
-        if !OWN_SCALING.iter().any(|p| name.starts_with(p)) && !name.contains("AmbientMapFx") && !name.contains("TrackFx") {
+        if !OWN_SCALING.iter().any(|p| name.starts_with(p)) && !name.contains("MagicBarrier") && !name.contains("AmbientMapFx") && !name.contains("TrackFx") {
             j.nodes.iter_mut().filter_map(|n| n.system.as_mut()).for_each(|s| s.scaling = 0);
         }
         // Several systems in a prefab use the same texture. Keep their systems/materials
@@ -1348,6 +1459,7 @@ impl EffectDef {
         // (The Diamondback's entrance and death effects: main.rs draws the whole snake in them, these parts too, as a model.)
         let snake = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| crate::is_snake_fx(n) && dir.ancestors().nth(2).is_some_and(|r| r.join("models/extra").join(n).join("rig.json").is_file()));
         for (ni, n) in j.nodes.iter().enumerate() {
+            budget.checkpoint().await;
             let path = match n.parent.and_then(|pi| nodes.get(pi)) {
                 Some(pn) => format!("{}/{}", pn.path, n.name),
                 None => n.name.clone(),
@@ -1362,26 +1474,37 @@ impl EffectDef {
                 toward: n.toward_camera,
             });
             if let Some(l) = &n.line {
-                lines.push(LineDef { node: ni, json: l.clone(), mat: trail_mat(dir, &l.material) });
+                lines.push(LineDef { node: ni, json: l.clone(), mat: trail_mat(dir, &read, &l.material) });
             }
             if let Some(sp) = n.sprite.as_ref().filter(|s| s.enabled) {
                 if let Some(tex) = load_tex(&sp.texture, &mut textures) {
-                    sprites.push(SpriteDef { node: ni, tex, size: Vec2::from_array(sp.size), pivot: Vec2::from_array(sp.pivot), color: sp.color, flip: sp.flip, order: sort_key(sp.layer, sp.order) });
+                    sprites.push(SpriteDef { cuts: sprite_cuts(sp), node: ni, tex, size: Vec2::from_array(sp.size), pivot: Vec2::from_array(sp.pivot), color: sp.color, flip: sp.flip, order: sort_key(sp.layer, sp.order) });
                 }
             }
             if let Some(mp) = n.mesh_part.as_ref().filter(|m| m.enabled && !snake) {
                 let tex = mp.texture.as_deref().and_then(|t| load_tex(t, &mut textures));
-                let mesh: Option<serde_json::Value> = std::fs::read(dir.join(&mp.file)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-                let fx = mp.shader_file.as_ref().and_then(|f| part_fx(dir, f, mp.props.as_ref(), None, true));
+                let mesh = read.mesh(dir, &mp.file);
+                let fx = mp.shader_file.as_ref().and_then(|f| part_fx(dir, &read, f, mp.props.as_ref(), None));
                 if let (true, Some(mesh)) = (tex.is_some() || fx.is_some(), mesh) {
                     let verts: Vec<(Vec3, Vec2)> = mesh["v"].as_array().map(|a| a.iter().filter_map(|v| {
                         let f: Vec<f32> = v.as_array()?.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
-                        // (Unity's V runs up, the picture's rows down.)
-                        (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], if fx.is_some() { f[4] } else { 1.0 - f[4] })))
+                        // (Unity's V runs up, the picture's rows down; the translated shaders turn it back themselves: real va_Druid_paragon, the
+                        // Wrath flame, whose tip the shader's noise moves and not its base.)
+                        (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], 1.0 - f[4])))
                     }).collect()).unwrap_or_default();
                     let idx: Vec<u16> = mesh["i"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect()).unwrap_or_default();
+                    let hull: Vec<(Vec3, f32, [u8; 4])> = mp.outline.filter(|_| fx.is_none()).map(|(r, g, b, w, by_alpha, by_rgb)| {
+                        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        mesh["n"].as_array().map(|a| a.iter().filter_map(|v| {
+                            let f: Vec<f32> = v.as_array()?.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
+                            (f.len() >= 7).then(|| {
+                                let c = if by_rgb { [f[3], f[4], f[5]] } else { [r, g, b] };
+                                (vec3(f[0], f[1], f[2]), if by_alpha { w * f[6] } else { w }, [byte(c[0]), byte(c[1]), byte(c[2]), 255])
+                            })
+                        }).collect()).unwrap_or_default()
+                    }).filter(|h: &Vec<_>| h.len() == verts.len()).unwrap_or_default();
                     if verts.len() <= u16::MAX as usize && !idx.is_empty() && idx.iter().all(|&i| (i as usize) < verts.len()) {
-                        meshes.push(MeshDef { node: ni, order: sort_key(mp.layer, mp.order), tex, fx, tint: mp.tint.unwrap_or([1.0; 4]), dark: blend_of("alpha", mp.shader.as_deref()) == Blend::Dark, verts, idx });
+                        meshes.push(MeshDef { node: ni, order: sort_key(mp.layer, mp.order), tex, fx, tint: mp.tint.unwrap_or([1.0; 4]), dark: blend_of("alpha", mp.shader.as_deref()) == Blend::Dark, verts, idx, hull });
                     }
                 }
             }
@@ -1394,15 +1517,13 @@ impl EffectDef {
             }
             if let Some(t) = &n.text {
                 let mut t = t.clone();
-                // CashUp's text outline is dark red-brown in the real game (banana farm shots: rgb 115,17,2).
-                if dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("CashUp")) {
-                    t.outline = [0.45, 0.067, 0.008, 1.0];
-                }
+                t.outline = text_outline(dir.file_name().and_then(|n| n.to_str()).unwrap_or_default(), &t.text);
                 texts.push((ni, t));
             }
         }
         let rigged = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("boss_") || n.starts_with("sub_Diamondback"));
         for (node, n) in j.nodes.iter().enumerate() {
+            budget.checkpoint().await;
             let (lp, lr, ls) = (Vec3::from_array(n.pos), Quat::from_array(n.rot).normalize(), Vec3::from_array(n.scale));
             let (p, r, s, active) = match n.parent.and_then(|i| world.get(i)) {
                 Some(&(pp, pr, ps, pa)) => (pp + pr * (lp * ps), pr * lr, ps * ls, pa && n.active),
@@ -1474,7 +1595,7 @@ impl EffectDef {
                 0 => (s, s.x.abs()),
                 // (Shape: the emitter's shape alone, neither sizes nor speeds.)
                 2 => (s, 1.0),
-                _ => (ls, ls.x.abs()),
+                _ => { let ls = j.nodes[node].own.map_or(ls, Vec3::from_array); (ls, ls.x.abs()) }
             };
             let sizes3 = ren.mode != 4 && sys.init.size3d && sys.scaling != 2 && {
                 static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1485,23 +1606,23 @@ impl EffectDef {
             let vscale = if sys.space == 0 && sys.scaling != 2 && { static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *F.get_or_init(|| std::env::var_os("RRBTD6_NO_PSPEEDSCALE").is_none()) } { scale } else { Vec3::ONE };
             let mix = ren.color_mode;
             let file = if ren.uv_extra.is_empty() { ren.shader_file.as_ref() } else { ren.shader_file_uvzw.as_ref().or(ren.shader_file.as_ref()) };
-            let fx = file.and_then(|file| part_fx(dir, file, ren.props.as_ref(), ren.queue, false));
+            let fx = file.and_then(|file| part_fx(dir, &read, file, ren.props.as_ref(), ren.queue));
             // (The game's own shader has the material's colours itself: its vertex colour is the particle's.)
             if fx.is_some() { tint = [1.0; 4]; }
             let pmesh = if ren.mode == 4 {
                 ren.mesh_file.as_ref().and_then(|f| {
-                    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(f)).ok()?).ok()?;
+                    let m = read.mesh(dir, f)?;
                     let verts: Vec<(Vec3, Vec2, Vec3)> = m["v"].as_array()?.iter().filter_map(|v| {
                         let f: Vec<f32> = v.as_array()?.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
                         (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], f[4]), if f.len() >= 8 { vec3(f[5], f[6], f[7]) } else { Vec3::ZERO }))
                     }).collect();
                     let idx: Vec<u16> = m["i"].as_array()?.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect();
                     (!idx.is_empty() && verts.len() < 4000).then(|| Rc::new((verts, idx)))
-                })
+                }).or_else(|| (ren.mesh.as_deref() == Some("Plane") && std::env::var_os("RRBTD6_NO_PLANEMESH").is_none()).then(|| Rc::new(plane_mesh())))
             } else {
                 None
             };
-            let trail = sys.trail.as_ref().and(ren.trail.as_ref()).map(|tm| trail_mat(dir, tm));
+            let trail = sys.trail.as_ref().and(ren.trail.as_ref()).map(|tm| trail_mat(dir, &read, tm));
             let queue = ren.queue.filter(|q| *q >= 0).or(fx.as_ref().map(|f| f.queue as i64)).unwrap_or(3000);
             // (A menu's scene draws everything in one go.)
             let solid = queue <= 2500 && !["home_", "menu", "world_"].iter().any(|p| name.starts_with(p));
@@ -1659,6 +1780,8 @@ struct Particle {
     /// Last step's total velocity (its own + velocity over lifetime, orbital, radial, speed
     /// modifier): Unity's totalVelocity, which stretched billboards follow.
     tvel: Vec3,
+    /// The noise of its last step, before positionAmount.
+    noise: Vec3,
     age: f32,
     life: f32,
     size: Vec2,
@@ -1706,6 +1829,14 @@ struct SysState {
     warm_on: bool,
     /// Where its node was at its last step, in its display (world-space systems).
     node_at: Option<Vec3>,
+    /// NoiseModule: where its three fields start (the system's seed) and how far they have scrolled.
+    noise: [f32; 4],
+    /// Its noise doesn't scroll in its next step (`prewarm_play`).
+    noise_waits: bool,
+    /// How many a procedural prewarm has made so far, while it runs: the dead ones leave only at its end, so the system's maximum counts
+    /// them too. Real vis_boss_diamondback_elite: Spillway's ripples (50 a second for 1 to 3 s, at most 30 and 10) begin the match with the
+    /// two left of the first 30 and 10 and fill up from there.
+    born: Option<usize>,
     /// The places of a procedural prewarm's particles, by their seeds, while it runs (`prewarm_placed`).
     placed: Option<HashMap<u32, (Vec3, Vec3)>>,
 }
@@ -1729,7 +1860,8 @@ const STILL: (Vec3, Vec3) = (Vec3::ZERO, Vec3::ZERO);
 /// An effect's skinned model (effects/<folder>/anim).
 struct PosedModel {
     folder: String,
-    parts: std::collections::HashSet<String>,
+    /// Its parts' names, in meta.json's order.
+    parts: Vec<String>,
 }
 
 struct Instance {
@@ -1865,6 +1997,19 @@ pub fn display_scale(effects: f32, cat: u16, fullscreen: bool) -> f32 {
     if fullscreen && k < 1.0 { 0.0 } else { k }
 }
 
+thread_local! {
+    /// The scene path of the map object whose effect is made now (picture runs only: SimRecorder seeds a map's own systems by it).
+    static SCENE_ROOT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A node's path with its root named by `SCENE_ROOT`.
+fn scene_path(path: &str) -> String {
+    SCENE_ROOT.with(|r| match &*r.borrow() {
+        Some(root) => match path.split_once('/') { Some((_, below)) => format!("{root}/{below}"), None => root.clone() },
+        None => path.to_string(),
+    })
+}
+
 /// RRBTD6_VISUAL_SEED=<n>: every particle system seeded as SimRecorder's `visual_seed` n seeds the real game's, so both draw the same
 /// particles (picture comparisons).
 pub(crate) fn visual_seed() -> Option<u32> {
@@ -1890,9 +2035,21 @@ impl Rng {
 
 impl SysState {
     fn new(sys: &System, seed: u32) -> Self {
-        let mut st = Self { delay: 0.0, emit_acc: 0.0, t: 0.0, done: false, ini: Rand4::default(), shp: Rand4::default(), emi: Rand::default(), frc: Rand4::default(), seed, node_at: None, placed: None, parts: Vec::new(), off: false, on_at: 0.0, warm: false, carry: 0.0, warm_on: false };
+        let mut st = Self { delay: 0.0, emit_acc: 0.0, t: 0.0, done: false, ini: Rand4::default(), shp: Rand4::default(), emi: Rand::default(), frc: Rand4::default(), seed, node_at: None, noise: [0.0; 4], noise_waits: false, born: None, placed: None, parts: Vec::new(), off: false, on_at: 0.0, warm: false, carry: 0.0, warm_on: false };
         st.restart(sys);
         st
+    }
+
+    /// Its noise field in this step, scrolled on by `dt` (0x181498700; a new particle's own share of the step doesn't scroll it again).
+    /// Without a living particle no module runs, so it stands still (0x180f73f00).
+    fn noise_on(&mut self, sys: &System, dt: f32) -> [f32; 4] {
+        if self.parts.is_empty() || std::mem::take(&mut self.noise_waits) {
+            return self.noise;
+        }
+        if let Some(c) = sys.noise.as_ref().and_then(|n| n.scroll.as_ref()) {
+            self.noise[3] += c.at((self.t / sys.duration.max(1e-3)).clamp(0.0, 1.0), 1.0) * dt;
+        }
+        self.noise
     }
 
     /// One step of the living particles. A dead one's place goes to the last (the engine's order, seen in its own lists).
@@ -1913,6 +2070,7 @@ impl SysState {
         (self.t, self.emit_acc, self.done) = (0.0, 0.0, false);
         (self.ini, self.shp, self.emi) = (Rand4::new(self.seed), Rand4::new(self.seed), Rand::new(self.seed));
         self.frc = Rand4::new(self.seed);
+        self.noise = crate::particle_noise::offsets(self.seed);
         self.delay = sys.delay.at(0.0, unity_rand::of(self.seed, 0));
         (self.warm, self.carry) = (sys.prewarm && sys.looping, 0.0);
     }
@@ -1995,7 +2153,10 @@ impl SysState {
     fn births(&mut self, sys: &System, n: u32, nt: f32, warm: bool, born: impl Fn(usize) -> f32) -> Vec<Birth> {
         let ini = &sys.init;
         let warm = warm && sys.procedural();
-        let n = (n as usize).min((ini.max as usize).saturating_sub(self.parts.len()));
+        let n = (n as usize).min((ini.max as usize).saturating_sub(self.born.unwrap_or(self.parts.len())));
+        if let Some(b) = &mut self.born {
+            *b += n;
+        }
         let mut out = Vec::with_capacity(n);
         let mut b = 0;
         while b < n {
@@ -2196,9 +2357,18 @@ fn turned(sys: &System, rr: Quat, cw: Option<(Mat4, Vec3)>) -> Quat {
     }
 }
 
+/// NoiseModule's sizeAmount (0x181498920): 1 + half of it x the noise, axis by axis with a size per axis.
+fn noise_size(sd: &SysDef, p: &Particle) -> Vec2 {
+    let Some(c) = sd.sys.noise.as_ref().and_then(|n| n.size_amount.as_ref()) else { return Vec2::ONE };
+    let k = 0.5 * c.at((p.pct / 100.0).min(1.0), unity_rand::of(p.seed, key::NOISE_SIZE));
+    let each = sd.sizes3 || sd.sys.size.as_ref().is_some_and(|m| m.separate) || sd.sys.size_speed.as_ref().is_some_and(|m| m.separate);
+    let y = if each { p.noise.y } else { p.noise.x };
+    vec2((1.0 + k * p.noise.x).max(0.0), (1.0 + k * y).max(0.0))
+}
+
 /// One step of a living particle: the modules set its velocities from its age before the step, then it ages, moves and turns
-/// (0x180f73f00, 0x180f676a0, 0x180f743e0). False once it is dead. `at`: where the system's object is now (`node_now`).
-fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3) -> bool {
+/// (0x180f73f00, 0x180f676a0, 0x180f743e0). False once it is dead. `at`: where the system's object is now (`node_now`). `field`: its noise (`noise_on`).
+fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3, field: [f32; 4]) -> bool {
     let sys = &sd.sys;
     let u = (p.pct / 100.0).min(1.0);
     let rnd = |k: u32| unity_rand::of(p.seed, k);
@@ -2239,6 +2409,23 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3) -> 
             }
         }
     }
+    // NoiseModule (0x1814a6270): the field's curl at the particle's place in the system's own space x strength (/ frequency with damping) x
+    // positionAmount, as velocity; the speed limit counts it.
+    if let Some(nz) = &sys.noise {
+        let r = unity_rand::of3(p.seed, key::NOISE);
+        let st = |k: usize| if nz.separate { nz.strength.get(k).map_or(0.0, |c| c.at(u, r[k])) } else { nz.strength.first().map_or(0.0, |c| c.at(u, r[0])) };
+        let turn = rr * sd.rot;
+        let local = if sys.space == 1 { p.origin + p.pos } else { turn.inverse() * (p.pos - at) / Vec3::select(sd.vscale.cmpeq(Vec3::ZERO), Vec3::ONE, sd.vscale) };
+        let f = nz.frequency.max(1e-6);
+        let by = vec3(st(0), st(1), st(2)) * if nz.damping { 1.0 / f } else { 1.0 };
+        let n = crate::particle_noise::curl(local, field, f, nz.quality, (nz.octaves, nz.oct_scale, nz.oct_mult)) * by;
+        p.noise = n;
+        let v = n * nz.amount.as_ref().map_or(1.0, |c| c.at(u, rnd(key::NOISE_AMOUNT)));
+        extra += if sys.space == 1 { v } else { turn * (v * sd.vscale) };
+        if let Some(c) = &nz.rot_amount {
+            p.rot += 0.008_726_646 * dt * c.at(u, rnd(key::NOISE_ROT)) * n.z;
+        }
+    }
     if let Some(l) = &sys.limit {
         let max = l.speed.at(u, unity_rand::of(p.seed, key::LIMIT)) * sd.vscale.x.abs();
         // The whole speed is braked, velocity over lifetime included, and the particle's own velocity takes the difference (the engine's
@@ -2251,28 +2438,6 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3) -> 
             let share = 1.0 - (1.0 - l.dampen).max(0.0).powf(dt * 30.0);
             p.vel += total * ((s - (s - max) * share) / s - 1.0);
         }
-    }
-    // NoiseModule: each axis's noise at the particle's position x frequency, scrolled
-    // over time, its octaves summed; x strength (/ frequency with damping) x
-    // positionAmount, as velocity.
-    if let Some(nz) = &sys.noise {
-        let noise = unity_rand::of(p.seed, key::NOISE);
-        let f = nz.frequency.max(1e-4);
-        let t = nz.scroll.as_ref().map_or(0.0, |c| c.at(u, noise) * p.age);
-        let mut n = [0.0f32; 3];
-        for (k, off) in [0.0f32, 31.7, 67.3].into_iter().enumerate() {
-            let (mut amp, mut freq, mut sum) = (1.0f32, f, 0.0f32);
-            for _ in 0..nz.octaves.clamp(1, 4) {
-                sum += value_noise(p.pos * freq + Vec3::splat(off + t)) * amp;
-                amp *= nz.oct_mult;
-                freq *= nz.oct_scale.max(1.0);
-            }
-            n[k] = sum;
-        }
-        let st = |k: usize| nz.strength.get(if nz.separate { k } else { 0 }).map_or(0.0, |c| c.at(u, noise));
-        let damp = if nz.damping { 1.0 / f } else { 1.0 };
-        let amt = nz.amount.as_ref().map_or(1.0, |c| c.at(u, noise));
-        extra += vec3(n[0] * st(0), n[1] * st(1), n[2] * st(2)) * damp * amt * sd.vscale.x.abs();
     }
     let mut disp = (p.vel + extra) * dt;
     if let Some(sm) = sys.velocity.as_ref().and_then(|v| v.speed_mod.as_ref()) {
@@ -2289,7 +2454,10 @@ fn step_particle(sd: &SysDef, rr: Quat, p: &mut Particle, dt: f32, at: Vec3) -> 
     if let Some(tr) = &sys.trail {
         if tr.mode == 0 && unity_rand::of(p.seed, key::TRAIL) <= tr.ratio {
             let life = tr.lifetime.as_ref().map_or(1.0, |c| c.at(0.0, unity_rand::of(p.seed, key::TRAIL))) * p.life;
-            let pts = p.trail.get_or_insert_with(Vec::new);
+            // (The first where it was born: the bands of light over the first 2 s of real vis_boss_diamondback_elite_t3 are brightest a step or two's
+            // way nearer their tail than without it.)
+            let born = (p.pos - disp, p.age - dt);
+            let pts = p.trail.get_or_insert_with(|| vec![born]);
             if pts.last().is_none_or(|(q, _)| q.distance(p.pos) >= tr.min_dist.max(1e-3)) {
                 pts.push((p.pos, p.age));
             }
@@ -2442,12 +2610,12 @@ fn emit_step(sd: &SysDef, st: &mut SysState, (rr, origin, cw): (Quat, Vec3, Opti
         born.push(new_particle(b, origin, rr * pos, rr * vel, sd.size_scale * k));
     }
     jolts(sys, &mut st.frc, &mut born);
-    let now = turned(sys, rr, cw);
+    let (now, field) = (turned(sys, rr, cw), st.noise);
     for (i, mut p) in born.into_iter().enumerate() {
         let part = part(i);
         p.origin -= went.0 * part;
         p.pos -= went.1 * part;
-        if step_particle(sd, now, &mut p, em * part, node_now(sd, rr, origin, cw)) {
+        if step_particle(sd, now, &mut p, em * part, node_now(sd, rr, origin, cw), field) {
             st.parts.push(p);
         }
     }
@@ -2457,15 +2625,21 @@ fn emit_step(sd: &SysDef, st: &mut SysState, (rr, origin, cw): (Quat, Vec3, Opti
 /// VortexCloudsBase04's 13 and 39 took 4 and 10 draws of the shape's generator, every later one its own.
 fn prewarm_placed(sd: &SysDef, st: &mut SysState, run: impl Fn(&mut SysState)) {
     let sys = &sd.sys;
-    if !sys.procedural() || sys.shape.is_none() {
+    if !sys.procedural() {
         return run(st);
+    }
+    st.born = Some(0);
+    if sys.shape.is_none() {
+        run(st);
+        st.born = None;
+        return;
     }
     let from = (st.t, st.emit_acc, st.done, st.ini.clone(), st.emi.clone(), st.frc.clone());
     let had = st.parts.len();
-    st.placed = Some(HashMap::new());
+    st.placed = Some(HashMap::default());
     run(st);
     let alive: Vec<u32> = st.parts.drain(had..).map(|p| p.seed).collect();
-    let mut placed = HashMap::with_capacity(alive.len());
+    let mut placed = HashMap::with_capacity_and_hasher(alive.len(), Default::default());
     let nt = st.t / sys.duration.max(1e-3);
     for (k, four) in alive.chunks(4).enumerate() {
         let at = emit_shape(sys.shape.as_ref(), &mut st.shp, (st.t, nt), (k as u32 * 4, alive.len() as u32));
@@ -2473,8 +2647,9 @@ fn prewarm_placed(sd: &SysDef, st: &mut SysState, run: impl Fn(&mut SysState)) {
     }
     (st.t, st.emit_acc, st.done, st.ini, st.emi, st.frc) = from;
     st.placed = Some(placed);
+    st.born = Some(0);
     run(st);
-    st.placed = None;
+    (st.placed, st.born) = (None, None);
 }
 
 /// A looping system's longest lifetime run beforehand, ending at time 0 of a cycle.
@@ -2498,7 +2673,8 @@ fn prewarm_system(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Ma
                 base.min(left)
             };
             let at = node_now(sd, frame.0, frame.1, frame.2);
-            st.step(sys, |p| step_particle(sd, now, p, dt, at));
+            let field = st.noise_on(sys, dt);
+            st.step(sys, |p| step_particle(sd, now, p, dt, at, field));
             emit_step(sd, st, frame, dt, 0.0, STILL, true);
             left -= dt;
         }
@@ -2512,7 +2688,11 @@ fn prewarm_play(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Mat4
     const FIXED: f32 = 0.05;
     let sys = &sd.sys;
     if !sys.procedural() {
-        return prewarm_system(sd, st, frame);
+        prewarm_system(sd, st, frame);
+        // (Measured: 1.8 after 2 s in ten steps, the first of them empty, and 1/60 at its second step in the match, not 2/60. Real
+        // DiamondbackAmbientMapFx/Sand, vis_boss_diamondback_t1 from step 41 on.)
+        st.noise_waits = true;
+        return;
     }
     let long = sys.init.lifetime.max().min(20.0);
     let now = turned(sys, frame.0, frame.2);
@@ -2528,7 +2708,8 @@ fn prewarm_play(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Mat4
     }
     prewarm_placed(sd, st, |st| for _ in 0..steps {
         let at = node_now(sd, frame.0, frame.1, frame.2);
-        st.step(sys, |p| step_particle(sd, now, p, FIXED, at));
+        let field = st.noise_on(sys, FIXED);
+        st.step(sys, |p| step_particle(sd, now, p, FIXED, at, field));
         emit_step(sd, st, frame, FIXED, 0.0, STILL, true);
     });
     let left = if long - run > 1e-4 { long - run } else { 0.0 };
@@ -2547,7 +2728,7 @@ fn prewarm_play(sd: &SysDef, st: &mut SysState, frame: (Quat, Vec3, Option<(Mat4
 
 fn new_particle(b: Birth, origin: Vec3, pos: Vec3, vel: Vec3, scale: f32) -> Particle {
     Particle {
-        origin, pos, vel, tvel: Vec3::ZERO, age: 0.0, life: b.life, size: b.size * scale, size_z: b.size_z, rot: b.rot, rot3: b.rot3, color: b.color,
+        origin, pos, vel, tvel: Vec3::ZERO, noise: Vec3::ZERO, age: 0.0, life: b.life, size: b.size * scale, size_z: b.size_z, rot: b.rot, rot3: b.rot3, color: b.color,
         seed: b.seed, jolt: [0.0; 3], pct: 0.0, sub_acc: [0.0; 2], sub_fired: [0; 2], trail: None,
     }
 }
@@ -2558,7 +2739,7 @@ impl Instance {
             .systems
             .iter()
             .map(|s| SysState::new(&s.sys, match visual_seed() {
-                Some(salt) => unity_rand::seed_of(&def.nodes[s.node].path.replace(' ', "_"), salt),
+                Some(salt) => unity_rand::seed_of(&scene_path(&def.nodes[s.node].path).replace(' ', "_"), salt),
                 None => rng.bits(),
             }))
             .collect();
@@ -2762,6 +2943,26 @@ impl Instance {
             }
         }
         (local, colors)
+    }
+
+    /// The posed model's parts whose objects the effect's own clip has switched off (the golden temple and its monkey, which
+    /// TrueSunGod555TransformFX takes away at 2.75 s, while the effect itself stays for 10 s).
+    fn model_parts_off(&self, model: &PosedModel) -> Vec<usize> {
+        let nodes = &self.def.nodes;
+        let shown = |on: &dyn Fn(usize) -> bool, i: usize| {
+            let mut at = Some(i);
+            while let Some(k) = at {
+                if !on(k) { return false }
+                at = nodes[k].parent;
+            }
+            true
+        };
+        let local = self.pose().0;
+        model.parts.iter().enumerate().filter(|(_, name)| {
+            // (Its rig's parts can stand there twice, one of them never on.)
+            let mut own = (0..nodes.len()).filter(|&i| nodes[i].path.rsplit('/').next() == Some(name) && shown(&|k| nodes[k].active, i)).peekable();
+            own.peek().is_some() && own.all(|i| !shown(&|k| local[k].3, i))
+        }).map(|(k, _)| k).collect()
     }
 
     /// Per system: whether its GameObject and everything above it is active. Empty when nothing
@@ -3156,6 +3357,21 @@ impl Instance {
                 alive |= !st.parts.is_empty() || !st.done;
                 continue;
             }
+            // Unity's automatic culling: a looping system of which nothing is on the picture stands still, so one whose first particle comes up
+            // beyond the edge never goes on. Real, in every picture: the "Debris" of DiamondbackAmbientMapFx and BlastapopoulosAmbientMapFx at
+            // 0.067 s with one particle, DreadbloonAmbientMapFx's Rocks_(4); one with a particle in sight (Dreadbloon's Debris) runs.
+            // (For the map's own effects: what flies goes on being drawn from its smoke, `off_screen`.)
+            if self.ambient && sys.looping && !st.parts.is_empty() && st.parts.iter().all(|p| {
+                let r = p.size.max_element() * 0.5 * self.scale;
+                // (Its trail counts too: the Diamondback's Sand_(1), whose heads can all be beyond the edge at once, never stops.)
+                p.trail.iter().flatten().map(|t| t.0).chain([p.pos]).all(|at| {
+                    let q = self.at + rr * (cw.map_or(at, |(c, _)| c.transform_point3(at)) * self.scale) + p.origin;
+                    (q.x - 23.2).abs() > 178.6 + r || (q.z * 0.866 + q.y * 0.5).abs() > 100.5 + r
+                })
+            }) {
+                alive = true;
+                continue;
+            }
             let emitting = !self.stopped && !self.def.is_sub[si];
             // Particles.
             let subs = &self.def.subs[si];
@@ -3163,8 +3379,9 @@ impl Instance {
             let born = sub_spawns.len();
             let now = turned(sys, rr, cw);
             let node = node_now(sd, rr, if sys.space == 1 { here } else { Vec3::ZERO }, cw);
+            let field = st.noise_on(sys, dt);
             st.step(sys, |p| {
-                let lives = step_particle(sd, now, p, dt, node);
+                let lives = step_particle(sd, now, p, dt, node, field);
                 if subs.is_empty() {
                     return lives;
                 }
@@ -3235,7 +3452,7 @@ impl Instance {
                 }
                 let (pos, vel) = (at + face * (b.pos * sd.scale), face * (b.vel * sd.start));
                 let mut p = new_particle(b, origin, pos - pvel * since[i], vel, sd.size_scale);
-                if step_particle(sd, now, &mut p, since[i], node_now(sd, rr, if sys.space == 1 { self.at } else { Vec3::ZERO }, None)) {
+                if step_particle(sd, now, &mut p, since[i], node_now(sd, rr, if sys.space == 1 { self.at } else { Vec3::ZERO }, None), st.noise) {
                     st.parts.push(p);
                 }
                 alive = true;
@@ -3372,6 +3589,13 @@ fn blend_index(blend: Blend) -> u8 { match blend { Blend::Alpha | Blend::Own => 
 /// Which stock look a mod replaces.
 fn mod_index(blend: Blend) -> u8 { if blend == Blend::Dark { 0 } else { blend_index(blend) } }
 
+/// Unity's built-in Plane ("unity default resources" 10209, in no bundle): ten units a side, flat on XZ and facing up, its texture's
+/// corner (0, 0) at +X +Z. (Its quarter lines change nothing here.) Rain, water splashes, the streams' glints, Cornfield's flowers.
+fn plane_mesh() -> (Vec<(Vec3, Vec2, Vec3)>, Vec<u16>) {
+    let corner = |u: f32, v: f32| (vec3(5.0 - 10.0 * u, 0.0, 5.0 - 10.0 * v), vec2(u, v), Vec3::Y);
+    (vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)], vec![0, 2, 1, 0, 3, 2])
+}
+
 /// A particle material's pipeline for `blend` (0 alpha, 1 add, 2 premultiplied); `mesh`: a mesh
 /// part's (alpha, depth written). Shared with mod overrides (`mod_shaders`).
 pub(crate) fn material_params(blend: u8, mesh: bool) -> MaterialParams {
@@ -3467,6 +3691,8 @@ struct Shown {
     /// When it came, and when it was last asked for (`Particles::clock`).
     since: f64,
     asked: f64,
+    /// A copy of a loaded prefab, there in the step it was made.
+    at_once: bool,
 }
 
 /// A scene effect of a map (export_particles.py, scene:<key>).
@@ -3474,6 +3700,10 @@ struct Shown {
 #[serde(default)]
 struct Placed {
     effect: String,
+    /// Its object's path in the map scene.
+    path: Option<String>,
+    /// The scene object's name.
+    object: String,
     pos: [f32; 3],
     /// Under a GameObject tagged AmbientMapFxToggle.
     toggle: bool,
@@ -3499,6 +3729,7 @@ pub struct Particles {
     idx: Vec<u16>,
     /// Mesh parts (a LitMonkey silhouette): textured, alpha blended, depth tested and written.
     mesh_mat: Option<Material>,
+    hull_mat: Option<Material>,
     /// Drawing the back pass now (`draw_back`).
     back_pass: bool,
     /// The sorting layers of the front pass drawn so far this frame, and where the draw under way stops (`draw_under`).
@@ -3532,6 +3763,8 @@ pub struct Particles {
     placed: Vec<Placed>,
     placed_map: String,
     map_off: std::collections::HashSet<i64>,
+    /// Per entry of `placed`: its node of the map's rigs (`follow_rigs`), and whether that is off now.
+    rigged: Vec<(Option<(usize, usize)>, bool)>,
     /// The simulation step drawn (only for the dump).
     pub sim_step: u64,
     factory: Factory,
@@ -3561,7 +3794,7 @@ struct Factory {
     stock: HashMap<String, Vec<(u64, f64)>>,
     next: u64,
     /// Objects that were beyond the screen's edge when last shown.
-    unseen: std::collections::HashSet<u64>,
+    unseen: HashSet<u64>,
     /// The prefab last taken from.
     last: String,
     /// When a prefab used for the first time is loaded: everything made of it meanwhile waits for that.
@@ -3611,7 +3844,7 @@ impl Factory {
 
     /// Displays the caller holds (tagged) keep their object; it is free once they are gone.
     fn settle(&mut self, now: f64, live: &[Box<Instance>], shown: impl Iterator<Item = u64>) {
-        let held: std::collections::HashSet<u64> = live.iter().filter(|i| i.tag.is_some()).filter_map(|i| i.object).chain(shown.filter(|o| *o > 0)).collect();
+        let held: HashSet<u64> = live.iter().filter(|i| i.tag.is_some()).filter_map(|i| i.object).chain(shown.filter(|o| *o > 0)).collect();
         if held.is_empty() && !self.stock.values().flatten().any(|o| o.1.is_infinite()) {
             return;
         }
@@ -3660,14 +3893,24 @@ impl Particles {
         self.factory.take(name, self.clock).map_or(0, |t| t.1)
     }
 
+    /// The same for a sub-tower that is there as the recorder starts the match again.
+    pub fn start_wait(&self, name: &str) -> u64 {
+        self.factory.waits.get(&format!("start:{name}")).map_or(0, |w| *w as u64)
+    }
+
+    /// The same for the snake in the Diamondback's entrance.
+    pub fn snake_wait(&self, name: &str) -> u64 {
+        self.factory.waits.get(&format!("snake:{name}")).map_or(0, |w| *w as u64)
+    }
+
     /// How many steps late a boss' display comes where a picture test measured its load (Factory::waits); in play it is loaded before.
     pub fn boss_wait(&self, name: &str) -> u64 {
         if self.factory.waits.is_empty() { 0 } else { self.factory.waits.get(&format!("display:{name}")).map_or(0, |w| *w as u64) }
     }
 
     pub fn new(root: &Path) -> Self {
-        Self { placed: Vec::new(), placed_map: String::new(), map_off: Default::default(), shown: HashMap::new(), root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, drawn_to: before(i32::MIN), pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: before(i32::MAX), low: Vec::new(), low_at: 0, low_range: (i32::MIN, i32::MAX), effects_scale: 1.0, ambient_fx: true, boss_map: None,
-            dump_open: false, dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0, sim_step: 0, factory: Factory::load(root), anims_kept: HashMap::new(), modelled: HashMap::new(), posed_step: None, restarted: false, shots: false }
+        Self { placed: Vec::new(), placed_map: String::new(), map_off: Default::default(), rigged: Vec::new(), shown: HashMap::default(), root: root.join("effects"), defs: HashMap::default(), live: Vec::new(), mats: HashMap::default(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, hull_mat: None, back_pass: false, drawn_to: before(i32::MIN), pending: Vec::new(), pending_at: 0, pending_on: false, pick: None, upto: before(i32::MAX), low: Vec::new(), low_at: 0, low_range: (i32::MIN, i32::MAX), effects_scale: 1.0, ambient_fx: true, boss_map: None,
+            dump_open: false, dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0, sim_step: 0, factory: Factory::load(root), anims_kept: HashMap::default(), modelled: HashMap::default(), posed_step: None, restarted: false, shots: false }
     }
 
     pub fn is_prepared(&self,name:&str)->bool{self.defs.contains_key(name)}
@@ -3677,6 +3920,13 @@ impl Particles {
             self.mats.entry((system.blend,system.mix)).or_insert_with(||material(system.blend,system.mix));
         }}
         self.defs.entry(name).or_insert_with(||def.map(Rc::new));
+    }
+
+    /// Lets go of one loaded effect that nothing plays; false when there is none left. The finished match's effects end first.
+    pub fn one_def_goes(&mut self) -> bool {
+        self.live.clear();
+        let next = self.defs.iter().find(|(_, d)| d.as_ref().is_some_and(|d| Rc::strong_count(d) == 1)).map(|(k, _)| k.clone());
+        next.is_some_and(|k| self.defs.remove(&k).is_some())
     }
 
     fn def(&mut self, name: &str) -> Option<Rc<EffectDef>> {
@@ -3704,11 +3954,12 @@ impl Particles {
         }).clone()
     }
 
-    /// The effects on screen that hold a posed model: (folder, place, yaw, age in seconds, scale).
-    pub fn models(&self) -> Vec<(String, [f32; 3], f32, f32, f32)> {
+    /// The effects on screen that hold a posed model: (folder, place, yaw, age in seconds, scale, the parts switched off now).
+    pub fn models(&self) -> Vec<(String, [f32; 3], f32, f32, f32, Vec<usize>)> {
         self.live.iter().filter(|i| !i.hidden).filter_map(|i| {
             let yaw = 2.0 * i.rot.y.atan2(i.rot.w);
-            Some((i.model.as_ref()?.folder.clone(), i.at.to_array(), yaw, i.age, i.scale * display_scale(self.effects_scale, i.cat, i.fullscreen)))
+            let model = i.model.as_ref()?;
+            Some((model.folder.clone(), i.at.to_array(), yaw, i.age, i.scale * display_scale(self.effects_scale, i.cat, i.fullscreen), i.model_parts_off(model)))
         }).collect()
     }
 
@@ -3855,7 +4106,7 @@ impl Particles {
         self.read_placed(map_key);
         for i in 0..self.placed.len() {
             let e = &self.placed[i];
-            if (hide && e.toggle) || (only_toggled && !e.toggle) || e.idle || e.part || e.under.iter().any(|u| self.map_off.contains(u)) {
+            if (hide && e.toggle) || (only_toggled && !e.toggle) || e.idle || e.part || self.placed_off(i) {
                 continue;
             }
             self.spawn_placed(i);
@@ -3866,17 +4117,56 @@ impl Particles {
         if self.placed_map != map_key {
             let list = std::fs::read(self.root.join(format!("map_{map_key}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok());
             (self.placed, self.placed_map) = (list.unwrap_or_default(), map_key.to_string());
+            self.rigged.clear();
         }
     }
 
     fn spawn_placed(&mut self, i: usize) {
         let (name, at, toggle) = (self.placed[i].effect.clone(), self.placed[i].pos, self.placed[i].toggle);
-        if !self.spawn(&name, at, 1.0) {
+        if visual_seed().is_some() {
+            let path = self.placed[i].path.clone();
+            SCENE_ROOT.with(|r| *r.borrow_mut() = path);
+        }
+        let made = self.spawn(&name, at, 1.0);
+        SCENE_ROOT.with(|r| *r.borrow_mut() = None);
+        if !made {
             return;
         }
         if let Some(inst) = self.live.last_mut() {
             // (Scene objects of the map, not displays: no DisplayCategory, never scaled.)
             (inst.ambient, inst.ambient_toggle, inst.placed, inst.cat) = (true, toggle, Some(i), CAT_NONE);
+        }
+    }
+
+    /// Whether something above the scene's effect `i` is switched off: by a map event, or by the clip its rig plays.
+    fn placed_off(&self, i: usize) -> bool {
+        self.placed[i].under.iter().any(|u| self.map_off.contains(u)) || self.rigged.get(i).is_some_and(|r| r.1)
+    }
+
+    /// The scene's effects under the map's Animators: each goes and comes with its object (a clip's GameObject.m_IsActive: Midnight Mansion's
+    /// fires, Spa Pits' steam), its systems starting again as in Unity, and moves with it. P-RIGFX; RRBTD6_NO_RIGFX: all play where they rest.
+    pub fn follow_rigs(&mut self, map_key: &str, motion: &crate::map_motion::MapMotion) {
+        if std::env::var_os("RRBTD6_NO_RIGFX").is_some() {
+            return;
+        }
+        self.read_placed(map_key);
+        if self.rigged.len() != self.placed.len() {
+            self.rigged = self.placed.iter().map(|e| (motion.find(&e.object, Vec3::from_array(e.pos)), false)).collect();
+        }
+        for i in 0..self.rigged.len() {
+            let (Some(node), was_off) = self.rigged[i] else { continue };
+            let (at, on) = motion.at(node);
+            self.rigged[i].1 = !on;
+            if !on {
+                if !was_off { self.live.retain(|l| l.placed != Some(i)); }
+                continue;
+            }
+            let e = &self.placed[i];
+            let hide = e.toggle && (!self.ambient_fx || self.boss_map.as_ref().is_some_and(|b| b.2 == map_key));
+            if was_off && !e.idle && !e.part && !hide && !self.placed_off(i) {
+                self.spawn_placed(i);
+            }
+            for l in self.live.iter_mut().filter(|l| l.placed == Some(i)) { l.at = at; }
         }
     }
 
@@ -3889,7 +4179,7 @@ impl Particles {
             let (was, is) = (!e.under.iter().any(|u| before.contains(u)), !e.under.iter().any(|u| off.contains(u)));
             if !is {
                 self.live.retain(|l| l.placed != Some(i));
-            } else if !was && !e.idle && !e.part && (self.ambient_fx || !e.toggle) && !self.live.iter().any(|l| l.placed == Some(i)) {
+            } else if !was && !e.idle && !e.part && !self.placed_off(i) && (self.ambient_fx || !e.toggle) && !self.live.iter().any(|l| l.placed == Some(i)) {
                 self.spawn_placed(i);
             }
         }
@@ -3900,7 +4190,7 @@ impl Particles {
         self.read_placed(map_key);
         for i in 0..self.placed.len() {
             let e = &self.placed[i];
-            if e.played == Some(go) && !e.under.iter().any(|u| self.map_off.contains(u)) && !self.live.iter().any(|l| l.placed == Some(i)) {
+            if e.played == Some(go) && !self.placed_off(i) && !self.live.iter().any(|l| l.placed == Some(i)) {
                 self.spawn_placed(i);
             }
         }
@@ -3956,14 +4246,18 @@ impl Particles {
     /// (a first load) and its Placement clip starts then. (Asked each frame; a tower not asked for gives its object back.)
     pub fn display_age(&mut self, key: u64, name: &str, age: f32) -> Option<f32> {
         if self.shown.get(&key).is_none_or(|s| s.name != name) {
+            // (Another display on the same tower, the Dark Phoenix switched off: made now, whatever the tower's age.)
+            let age = if self.shown.contains_key(&key) { 0.0 } else { age };
             let mut wait = 0;
             let mut object = 0;
+            let mut at_once = false;
             if age <= 1.5 {
                 let k = format!("display:{name}");
                 // (A new copy of a loaded prefab is there at once: `spawn`.)
                 let loaded = self.factory.ready.get(&k).is_some_and(|r| *r <= self.clock + 1e-4);
                 if let Some((id, w, _)) = self.factory.take(&k, self.clock) {
                     (object, wait) = (id, if loaded { 0 } else { w });
+                    at_once = wait == 0;
                     if let Some(o) = self.factory.stock.get_mut(&k).and_then(|v| v.iter_mut().find(|o| o.0 == id)) {
                         o.1 = f64::INFINITY;
                     }
@@ -3973,13 +4267,24 @@ impl Particles {
             // (Asked before this step's update sets `sim_step`.)
             let step = self.sim_step + 1;
             self.note(|| format!("D {step} {name} {wait}"));
-            self.shown.insert(key, Shown { name: name.to_string(), object, since, asked: self.clock });
+            self.shown.insert(key, Shown { name: name.to_string(), object, since, asked: self.clock, at_once });
         }
         let clock = self.clock;
         let s = self.shown.get_mut(&key)?;
         s.asked = clock;
         let t = clock - s.since;
         (t > -1e-3).then_some(t.max(0.0) as f32)
+    }
+
+    /// The age its placement clip is at in a display `born` seconds old (`display_age`). One that is there in the step it was made shows its
+    /// Animator's first state in that picture, and its controller starts the clip in the next (None: not yet; real va_Druid_paragon, the
+    /// second tree: Idle at 0 at 750, its placement at 14 steps at 765). One that had to load has started it by its first picture.
+    pub fn placed_for(&self, key: u64, born: f32) -> Option<f32> {
+        if !self.shown.get(&key).is_some_and(|s| s.at_once) {
+            return Some(born);
+        }
+        let t = born - 1.0 / 60.0;
+        (t > -1e-3).then_some(t.max(0.0))
     }
 
     /// The prewarmed systems of the display tagged `tag` make their first frame's step too, as old as its clip.
@@ -4051,7 +4356,7 @@ impl Particles {
     }
 
     /// `set_pos` for many tags in one pass over the effects (each projectile's trail, every frame).
-    pub fn set_pos_all(&mut self, moves: &std::collections::HashMap<u64, [f32; 3]>) {
+    pub fn set_pos_all(&mut self, moves: &HashMap<u64, [f32; 3]>) {
         if moves.is_empty() {
             return;
         }
@@ -4084,11 +4389,17 @@ impl Particles {
     }
 
     /// `set_pose` for a display of its own: its rotation takes the place of the prefab root's (ArcticWindSnow's root is turned by 180 itself).
+    /// Whether the effect tagged `tag` is a sprite display.
+    pub fn faces_camera(&self, tag: u64) -> bool {
+        self.live.iter().any(|i| i.tag == Some(tag) && i.def.sprite_display)
+    }
+
     pub fn set_display_pose(&mut self, tag: u64, at: [f32; 3], yaw: f32) {
         for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
             i.at = Vec3::from_array(at);
             let root = i.def.nodes.iter().position(|n| n.parent.is_none()).map_or(Quat::IDENTITY, |k| i.def.nodes[k].rot);
-            i.turn(Quat::from_rotation_y(yaw) * root.inverse(), false);
+            let r = if i.def.sprite_display { Quat::from_rotation_x(60f32.to_radians()) * Quat::from_rotation_z(-yaw) } else { Quat::from_rotation_y(yaw) };
+            i.turn(r * root.inverse(), false);
         }
     }
 
@@ -4216,6 +4527,13 @@ impl Particles {
         true
     }
 
+    /// The effect tagged `tag` made a step ago.
+    pub fn step_older(&mut self, tag: u64) {
+        for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
+            i.update(1.0 / 60.0, 1.0 / 60.0);
+        }
+    }
+
     /// The effect tagged `tag` drawn `k` times as long along its own z.
     pub fn set_stretch(&mut self, tag: u64, k: f32) {
         for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
@@ -4249,8 +4567,36 @@ impl Particles {
             i.at = Vec3::from_array(at);
             i.turn(Quat::from_rotation_y(yaw), false);
             let nodes = &i.def.nodes;
-            i.overrides = nodes.iter().map(|n| mats.iter().find(|(p, _)| *p == n.path).map(|(_, m)| *m)).collect();
+            let mut set: Vec<Option<Mat4>> = nodes.iter().map(|n| mats.iter().find(|(p, _)| *p == n.path).map(|(_, m)| *m)).collect();
+            // (A model lists its particle systems' joints only: a TrailRenderer beside one stands from it. The Ace Paragon's bombers' purple
+            // trail went by the effect's own clip, ahead of the planes: real vis_boss_diamondback 2295, 2310.)
+            for l in i.def.lines.iter().filter(|l| nodes[l.node].parent.is_some()) {
+                let local = |k: usize| Mat4::from_scale_rotation_translation(nodes[k].scale, nodes[k].rot, nodes[k].pos);
+                let beside = (0..nodes.len()).find(|&k| k != l.node && set[k].is_some() && nodes[k].parent == nodes[l.node].parent);
+                if let (None, Some(k)) = (set[l.node], beside) {
+                    set[l.node] = set[k].map(|m| m * local(k).inverse() * local(l.node));
+                }
+            }
+            // (A still model knows nothing of the scripts that grow a part: the joint's matrix, moved as the script has it now. Adora's Balls of
+            // Light, real skin_Adora_*_abilities 1203..1210: the whole ball grows in 0.3 s, its glare was full size at once.)
+            let grows = |k: usize| std::iter::successors(Some(k), |&n| nodes[n].parent).any(|n| i.def.anims.iter().any(|a| a.kind == "scale" && a.target == n));
+            if i.def.clips.is_empty() && (0..nodes.len()).any(|k| set[k].is_some() && grows(k)) {
+                i.overrides.clear();
+                let now = i.node_worlds(&i.pose().0);
+                for k in (0..nodes.len()).filter(|&k| grows(k)) {
+                    set[k] = set[k].map(|m| m * i.def.baked_inv[k] * now[k]);
+                }
+            }
+            i.overrides = set;
+            // (A matrix of 0: the model's clip has that GameObject off, export_animated.py switched_off.)
+            let off = |m: &Option<Mat4>| m.is_some_and(|m| m.x_axis.truncate() == Vec3::ZERO && m.y_axis.truncate() == Vec3::ZERO);
+            i.rig_on = i.overrides.iter().any(off).then(|| nodes.iter().zip(&i.overrides).map(|(n, m)| n.active && !off(m)).collect());
         }
+    }
+
+    /// Whether the effect tagged `tag` draws its display's meshes itself (export_particles.py export_sub: those a script grows).
+    pub fn has_meshes(&self, tag: u64) -> bool {
+        self.live.iter().any(|i| i.tag == Some(tag) && !i.def.meshes.is_empty())
     }
 
     /// `set_attach` for a boss with a rig (boss_look.rs): every node's matrix and whether it is active. Its effect lists the same nodes
@@ -4339,7 +4685,7 @@ impl Particles {
     }
 
     /// `kill` for many tags in one pass.
-    pub fn kill_all(&mut self, tags: &std::collections::HashSet<u64>) {
+    pub fn kill_all(&mut self, tags: &HashSet<u64>) {
         if !tags.is_empty() {
             self.live.retain(|i| i.tag.is_none_or(|t| !tags.contains(&t)));
         }
@@ -4347,7 +4693,7 @@ impl Particles {
 
     /// For the memory report: the live effects by name (count, those told to stop, tagged ones, particles), most first.
     pub fn live_report(&self) -> String {
-        let mut by: HashMap<&str, [usize; 4]> = HashMap::new();
+        let mut by: HashMap<&str, [usize; 4]> = HashMap::default();
         for i in &self.live {
             let name = self.defs.iter().find(|(_, d)| d.as_ref().is_some_and(|d| Rc::ptr_eq(d, &i.def))).map_or("?", |d| d.0.as_str());
             let n = by.entry(name).or_default();
@@ -4413,6 +4759,13 @@ impl Particles {
     pub fn set_back(&mut self, tag: u64) {
         for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
             i.back = true;
+        }
+    }
+
+    /// The displays tagged `tag` stand first in their sorting layers (order -32767: the Druids' vines, the Spike Paragon's pieces).
+    pub fn set_lowest(&mut self, tag: u64) {
+        for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
+            i.base = -32767;
         }
     }
 
@@ -4635,7 +4988,7 @@ impl Particles {
                 } else {
                     let Some((world, _)) = &posed else { continue };
                     // (A part the posed model draws itself: the leaping hero's eyelids.)
-                    if kind == 2 && inst.model.as_ref().is_some_and(|m| def.nodes[node].path.rsplit('/').next().is_some_and(|n| m.parts.contains(n))) {
+                    if kind == 2 && inst.model.as_ref().is_some_and(|m| def.nodes[node].path.rsplit('/').next().is_some_and(|n| m.parts.iter().any(|p| p == n))) {
                         continue;
                     }
                     let q = if kind == 1 {
@@ -4754,13 +5107,18 @@ impl Particles {
                         let v = |q: Vec3, a: f32, b: f32| Vertex { position: q, uv: vec2(a, b), color: col, normal: Vec4::ZERO };
                         self.verts.clear();
                         self.idx.clear();
-                        self.verts.extend_from_slice(&[
-                            v(place(sp.node, vec3(x0, y0, 0.0)), u0, vb),
-                            v(place(sp.node, vec3(x1, y0, 0.0)), u1, vb),
-                            v(place(sp.node, vec3(x1, y1, 0.0)), u1, vt),
-                            v(place(sp.node, vec3(x0, y1, 0.0)), u0, vt),
-                        ]);
-                        self.idx.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+                        let whole = [vec![[0.0, 1.0, 0.0, 1.0]], vec![[0.0, 1.0, 0.0, 1.0]]];
+                        let [across, up] = sp.cuts.as_ref().unwrap_or(&whole);
+                        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+                        for h in up {
+                            for w in across {
+                                let b = self.verts.len() as u16;
+                                for (x, y, s, t) in [(w[0], h[0], w[2], h[2]), (w[1], h[0], w[3], h[2]), (w[1], h[1], w[3], h[3]), (w[0], h[1], w[2], h[3])] {
+                                    self.verts.push(v(place(sp.node, vec3(mix(x0, x1, x), mix(y0, y1, y), 0.0)), mix(u0, u1, s), mix(vb, vt, t)));
+                                }
+                                self.idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+                            }
+                        }
                         let ov = crate::mod_shaders::particle_override(0, false, false);
                         let m = match &ov { Some(m) => m, None => self.mats.entry((Blend::Alpha, 0)).or_insert_with(|| material(Blend::Alpha, 0)) };
                         gl_use_material(m);
@@ -4779,15 +5137,17 @@ impl Particles {
                         let pts: Vec<Vec3> = mp.verts.iter().map(|(q, _)| place(mp.node, *q)).collect();
                         let ov = crate::mod_shaders::particle_override(0, false, true);
                         let mat = match &ov { Some(m) => m, None if mp.dark => self.mats.entry((Blend::Dark.now(), 0)).or_insert_with(|| material(Blend::Dark.now(), 0)), None => self.mesh_mat.get_or_insert_with(|| {
-                            load_material(ShaderSource::Glsl { vertex: stock_vs(), fragment: stock_fs() }, material_params(0, true))
-                            .expect("mesh part shader")
+                            // (It marks the stencil like every solid body: no outline comes over it.)
+                            let mut params = material_params(0, true);
+                            params.pipeline_params.stencil_test = crate::anim::body_stencil();
+                            load_material(ShaderSource::Glsl { vertex: stock_vs(), fragment: stock_fs() }, params).expect("mesh part shader")
                         }) };
                         if mp.fx.is_none() {
                             gl_use_material(mat);
                         }
                         // In chunks under the batcher's cap (it drops what is past it).
                         for tris in mp.idx.chunks(4800 - 4800 % 3) {
-                            let mut remap: HashMap<u16, u16> = HashMap::new();
+                            let mut remap: HashMap<u16, u16> = HashMap::default();
                             let mut vs: Vec<Vertex> = Vec::new();
                             let mut is: Vec<u16> = Vec::with_capacity(tris.len());
                             for &i in tris {
@@ -4805,6 +5165,29 @@ impl Particles {
                                     fx.draw(&mesh, vp, crate::fx::now());
                                 }
                                 None => draw_mesh(&mesh),
+                            }
+                        }
+                        // Its outline (the pots and sand at the bosses' track, drop pods, hero placements): BlendMode Dark parts have none.
+                        if !mp.hull.is_empty() && !mp.dark && ov.is_none() {
+                            let mat = self.hull_mat.get_or_insert_with(crate::anim::part_outline_material);
+                            gl_use_material(mat);
+                            mat.set_uniform("Forward", -toward);
+                            let turn = world[mp.node].0.inverse().transpose();
+                            for tris in mp.idx.chunks(4800 - 4800 % 3) {
+                                let mut remap: HashMap<u16, u16> = HashMap::default();
+                                let mut vs: Vec<Vertex> = Vec::new();
+                                let mut is: Vec<u16> = Vec::with_capacity(tris.len());
+                                for &i in tris {
+                                    let j = *remap.entry(i).or_insert_with(|| {
+                                        let (n, w, color) = mp.hull[i as usize];
+                                        let n = turn.transform_vector3(n);
+                                        let n = gl(n.x, n.y, n.z).normalize_or_zero();
+                                        vs.push(Vertex { position: pts[i as usize], uv: Vec2::ZERO, color, normal: n.extend(w) });
+                                        (vs.len() - 1) as u16
+                                    });
+                                    is.push(j);
+                                }
+                                draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
                             }
                         }
                         gl_use_default_material();
@@ -4876,15 +5259,19 @@ impl Particles {
                         continue;
                     }
                     let u = p.age / p.life;
-                    let mut size = p.size * pscale;
+                    let mut size = p.size * pscale * noise_size(sd, p);
+                    // A mesh's third side: its own curve where the axes are separate (Adora's Sunbeam: 20 long, 3 wide).
+                    let mut deep = size.x;
                     if let Some(sm) = &sys.size {
                         let sx = sm.x.at(u, unity_rand::of(p.seed, key::SIZE));
+                        deep *= if sm.separate { sm.z.at(u, unity_rand::of(p.seed, key::SIZE)) } else { sx };
                         let sy = if sm.separate { sm.y.as_ref().map_or(sx, |c| c.at(u, unity_rand::of(p.seed, key::SIZE))) } else { sx };
                         size *= vec2(sx, sy);
                     }
                     if let Some(ss) = &sys.size_speed {
                         let k = speed_t(p.tvel / sd.vscale.x.abs().max(1e-6), ss.range);
                         let sx = ss.x.at(k, unity_rand::of(p.seed, key::SIZE_SPEED));
+                        deep *= sx;
                         let sy = if ss.separate { ss.y.as_ref().map_or(sx, |c| c.at(k, unity_rand::of(p.seed, key::SIZE_SPEED))) } else { sx };
                         size *= vec2(sx, sy);
                     }
@@ -4908,11 +5295,15 @@ impl Particles {
                     }
                     // Additive colour mode applies the tint in the shader instead.
                     let k = if sd.mix != 0 { [1.0; 4] } else { sd.tint };
-                    // (Sprites/Default and the premultiplied particle mode multiply the colour by its alpha in the shader before the
-                    // One / OneMinusSrcAlpha blend: a fading blade is darker, not whiter. Mesh particles only so far: the Super Storm
-                    // tornado's Wind; billboard systems keep their verified look.)
-                    let premul_a = if sd.pmesh.is_some() && sd.blend == Blend::Premul { (c[3] * k[3]).clamp(0.0, 1.0) } else { 1.0 };
-                    let c = [0, 1, 2, 3].map(|i| ((c[i] * k[i] * if i < 3 { premul_a } else { 1.0 }).clamp(0.0, 1.0) * 255.0) as u8);
+                    // Legacy "Alpha Blended Premultiply" multiplies all four channels by the particle's alpha before the One / OneMinusSrcAlpha
+                    // blend (measured: the glow of ThundersDecreeAbilityOnTowers, real vis_boss_diamondback_elite 990, to 3 levels of 255);
+                    // Sprites/Default its colour only.
+                    let a = (c[3] * k[3]).clamp(0.0, 1.0);
+                    let fade = match sd.blend {
+                        Blend::Premul => [a, a, a, if sd.ren.shader.as_deref().is_some_and(|s| s.ends_with("Premultiply")) { a } else { 1.0 }],
+                        _ => [1.0; 4],
+                    };
+                    let c = [0, 1, 2, 3].map(|i| ((c[i] * k[i]).clamp(0.0, 1.0) * fade[i] * 255.0) as u8);
                     if c[3] == 0 && !colourless {
                         continue;
                     }
@@ -4949,6 +5340,9 @@ impl Particles {
                         // (BakeMesh quads: MermonkeyInkWhirlpool Center 72 -> 49.3, MissileGlow
                         // 40 -> 28.2).
                         (2, _) => (vec3(std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0), vec3(0.0, 0.0, -std::f32::consts::FRAC_1_SQRT_2)),
+                        // Vertical billboard: upright in the world, across the screen, the same share of its size (real Carved's beam of
+                        // light, 30 by 400, prop_1_carved_132).
+                        (3, _) => (right * std::f32::consts::FRAC_1_SQRT_2, vec3(0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0)),
                         (4, 4) => {
                             let (x, y, _) = along.unwrap_or((Vec3::X, Vec3::Y, Vec3::Z));
                             (gl(x.x, x.y, x.z), gl(y.x, y.y, y.z))
@@ -5000,8 +5394,14 @@ impl Particles {
                             None => ax * (l.x * co - l.y * s) + ay * (l.x * s + l.y * co) + az * l.z,
                         }
                     };
-                    let rx = place(vec3(size.x * 0.5, 0.0, 0.0));
-                    let ry = place(vec3(0.0, size.y * 0.5, 0.0));
+                    let (rx, ry) = if matches!(sd.ren.mode, 2 | 3) {
+                        // (These two turn the unit quad's corners, 45 degrees off its axes, and size them after: hence the 1/√2, and a
+                        // 90 degree turn turns the texture and leaves the shape.)
+                        let (wide, high) = (ax * (size.x * 0.5), ay * (size.y * 0.5));
+                        (wide * co + high * s, high * co - wide * s)
+                    } else {
+                        (place(vec3(size.x * 0.5, 0.0, 0.0)), place(vec3(0.0, size.y * 0.5, 0.0)))
+                    };
                     // Stretched along its velocity (UnityPlayer 6000.3.28f1 @0x18153c5b0, its quad @0x18154ca80): the quad runs back from the
                     // particle by size.y * lengthScale + speed * velocityScale, the texture's left edge at the particle. Its width goes along the
                     // cross product of the velocity and the way from the camera's own place, flat on the screen; no turn, no pivot. The game's
@@ -5042,13 +5442,13 @@ impl Particles {
                     };
                     let nrm = if sd.ren.uv_extra.is_empty() { Vec4::ZERO } else { vec4(extra(0), extra(1), 0.0, 0.0) };
                     // A mesh particle (mode 4 with its own mesh): each vertex scaled by the
-                    // particle's size (x, y; z as x), turned by its rotation in the quad's plane
+                    // particle's size, turned by its rotation in the quad's plane
                     // and placed on the quad's axes (the alignment's), as Unity draws a mesh where
                     // the Quad would be.
                     if let (4, Some(pm)) = (sd.ren.mode, &sd.pmesh) {
                         let base = self.verts.len() as u16;
                         for (q, uvq, n) in pm.0.iter() {
-                            let (x, y, z) = (q.x * size.x, q.y * size.y, q.z * size.x);
+                            let (x, y, z) = (q.x * size.x, q.y * size.y, q.z * deep);
                             let w = place(vec3(x, y, z));
                             if self.dump.is_some() {
                                 let u = unity(cg + w);
@@ -5101,6 +5501,10 @@ impl Particles {
                 // the texture stretched along it.
                 if let (Some(tr), Some((ttex, tblend, ttint))) = (&sys.trail, &sd.trail) {
                     let view = right.cross(up).normalize_or_zero();
+                    // (The particle's own material, one with a shader of the game's: the sparks of the bosses' entrances and FxSparks glow by
+                    // ParticleGlow's _Glow and _Tint, not by the _TintColor it never reads.)
+                    let own = sd.fx.is_some() && sd.ren.trail.as_ref().is_some_and(|t| t.material.is_some() && t.material == sd.ren.material && t.shader.as_deref() == Some("Shader Graphs/ParticleGlow"));
+                    let ttint = if own { &[1.0; 4] } else { ttint };
                     for p in &st.parts {
                         let Some(pts) = &p.trail else { continue };
                         if pts.is_empty() {
@@ -5121,7 +5525,7 @@ impl Particles {
                         // (sizeAffectsWidth: the particle's size now, its size over lifetime and speed included. Real vq_Lych 300, 945: the soul
                         // trails 30 and 36 px wide for starting sizes 1.31 and 1.41, where the starting size alone gives twice that.)
                         // (And its system's scale as a clip grows it: Magic Barrier's streaks, real va_DanDMonke_l20 1690.)
-                        let mut base_w = if tr.size_width { p.size.x * pscale * cl.map_or(1.0, |(_, f)| f.x) } else { iscale };
+                        let mut base_w = if tr.size_width { p.size.x * pscale * noise_size(sd, p).x * cl.map_or(1.0, |(_, f)| f.x) } else { iscale };
                         if tr.size_width {
                             if let Some(sm) = &sys.size {
                                 base_w *= sm.x.at(u, unity_rand::of(p.seed, key::SIZE));
@@ -5139,10 +5543,16 @@ impl Particles {
                             [1.0; 4]
                         };
                         let n = chain.len();
+                        // Where along the trail each point is, 0 at the tail (oldest), 1 at the head: by the way between them, not by their number.
+                        // (A prewarm lays them 0.2 s apart, the match a step: real vis_boss_diamondback, the bands of light in the first 2 s.)
+                        let mut along_at = vec![0.0f32; n];
+                        for i in 1..n {
+                            along_at[i] = along_at[i - 1] + chain[i].distance(chain[i - 1]) + 1e-6;
+                        }
                         let base = self.verts.len() as u16;
                         for (i, &q) in chain.iter().enumerate() {
                             // 0 at the tail (oldest), 1 at the head.
-                            let a = i as f32 / (n - 1) as f32;
+                            let a = along_at[i] / along_at[n - 1];
                             let along = 1.0 - a;
                             let dir = if i + 1 < n { chain[i + 1] - q } else { q - chain[i - 1] };
                             let side = dir.cross(view).normalize_or_zero();
@@ -5157,10 +5567,10 @@ impl Particles {
                             }
                         }
                         if self.idx.len() >= 4800 || self.verts.len() >= 60000 {
-                            Self::flush_trail(&mut self.mats, *tblend, ttex, &mut self.verts, &mut self.idx);
+                            if own { Self::flush(&mut self.mats, sd, &mut self.verts, &mut self.idx) } else { Self::flush_trail(&mut self.mats, *tblend, ttex, &mut self.verts, &mut self.idx) }
                         }
                     }
-                    Self::flush_trail(&mut self.mats, *tblend, ttex, &mut self.verts, &mut self.idx);
+                    if own { Self::flush(&mut self.mats, sd, &mut self.verts, &mut self.idx) } else { Self::flush_trail(&mut self.mats, *tblend, ttex, &mut self.verts, &mut self.idx) }
                 }
                 if let (Some(d), Some((lo, hi, n))) = (&mut self.dump, mesh_bounds) {
                     use std::io::Write;
@@ -5244,17 +5654,21 @@ mod tests {
             let sd = lab_system(sys);
             let mut st = SysState::new(&sd.sys, v["seed"].as_u64().unwrap() as u32);
             let at = (Quat::IDENTITY, Vec3::ZERO, None);
-            if sd.sys.prewarm && sd.sys.looping {
+            if v["play"] == true {
+                prewarm_play(&sd, &mut st, at);
+            } else if sd.sys.prewarm && sd.sys.looping {
                 prewarm_system(&sd, &mut st, at);
             }
             let mut why = None;
             for (k, real) in v["steps"].as_array().unwrap().iter().enumerate() {
                 if k > 0 {
-                    let dt = 1.0 / 60.0 * sd.sys.speed;
-                    st.step(&sd.sys, |p| step_particle(&sd, at.0, p, dt, node_now(&sd, at.0, at.1, None)));
+                    let dt = 1.0 / 60.0 * sd.sys.speed + std::mem::take(&mut st.carry);
+                    let field = st.noise_on(&sd.sys, dt);
+                    st.step(&sd.sys, |p| step_particle(&sd, at.0, p, dt, node_now(&sd, at.0, at.1, None), field));
                     emit_step(&sd, &mut st, at, dt, 0.0, STILL, false);
                 }
-                let real = real.as_array().unwrap();
+                // (Steps without a picture are null.)
+                let Some(real) = real.as_array() else { continue };
                 if real.len() != st.parts.len() {
                     why = Some(format!("step {k}: count {} / {}", real.len(), st.parts.len()));
                     break;
@@ -5308,6 +5722,15 @@ mod tests {
         assert_eq!(sub_turn(Vec3::ZERO, Quat::from_rotation_y(1.0), local), local);
     }
 
+    /// CustomSpriteFrameAnimator goes on a step after a frame's time is up (real gap_2_tier_HeliPilot_b: the Downdraft's gust, 4 frames of 1/12 s
+    /// and a second of nothing: shown at steps 100 and 180, not at 80 and 240).
+    #[test]
+    fn a_sprite_frame_lasts_until_its_time_is_past() {
+        let a: AnimJson = serde_json::from_str(r#"{"kind":"frames","target":1,"loop":true,"frames":[null,null,null,null,null],"times":[0.08333333333333333,0.08333333333333333,0.08333333333333333,0.08333333333333333,1.0]}"#).unwrap();
+        let at = |n: u32| a.frame_at((0..n).fold(0.0f32, |t, _| t + 1.0 / 60.0));
+        assert_eq!([0, 5, 6, 20, 21, 80, 81, 100, 180, 240].map(|n| at(n).unwrap()), [0, 0, 1, 3, 4, 4, 0, 3, 3, 4]);
+    }
+
     #[test]
     fn shape_rotation_turns_in_unity_euler_order() {
         // Quaternion.Euler(40, 80, 0) * forward = Ry(80) Rx(40) (0, 0, 1).
@@ -5318,4 +5741,13 @@ mod tests {
         let unity = vec3(x.cos() * y.sin(), -x.sin(), x.cos() * y.cos());
         assert!((d - unity).length() < 1e-5, "{d} vs {unity}");
     }
+}
+
+#[test]
+fn unitys_plane_is_ten_wide_and_lies_flat() {
+    let (v, i) = plane_mesh();
+    assert!(v.iter().all(|(p, _, n)| p.x.abs() == 5.0 && p.y == 0.0 && p.z.abs() == 5.0 && *n == Vec3::Y));
+    // The first triangle faces up in Unity's axes (left-handed: clockwise from above).
+    let (a, b, c) = (v[i[0] as usize].0, v[i[1] as usize].0, v[i[2] as usize].0);
+    assert!((b - a).cross(c - a).y > 0.0);
 }

@@ -65,10 +65,18 @@ def values(clip, time):
 
 
 def curves(clip):
-    """Keep original cubic coefficients; no resampling or guessed easing."""
+    """The float channels alone (export_home_animations.py, export_home_vegetation.py)."""
+    return curves_and_swaps(clip)[0]
+
+
+def curves_and_swaps(clip):
+    """Keep original cubic coefficients; no resampling or guessed easing. (float channels, sprite channels: a PPtr binding's
+    values index pptrCurveMapping, are streamed behind the float curves and take no float slot, as in mecanim_clip.py.)"""
     data = clip["m_MuscleClip"]["m_Clip"]["data"]
     streamed = data["m_StreamedClip"]
-    out = [[] for _ in range(streamed["curveCount"])]
+    swaps = [[] for b in clip["m_ClipBindingConstant"]["genericBindings"] if b.get("isPPtrCurve")]
+    floats = streamed["curveCount"]
+    out = [[] for _ in range(floats)]
     raw = struct.pack("<%dI" % len(streamed["data"]), *streamed["data"])
     pos = 0
     while pos < len(raw):
@@ -79,6 +87,8 @@ def curves(clip):
             pos += 20
             if index < len(out) and math.isfinite(t):
                 out[index].append([t, a, b, c, d])
+            elif floats <= index < floats + len(swaps) and math.isfinite(t):
+                swaps[index - floats].append([t, a, b, c, d])
     dense = data["m_DenseClip"]
     count, frames = dense["m_CurveCount"], dense["m_FrameCount"]
     for channel in range(count):
@@ -90,7 +100,7 @@ def curves(clip):
         out.append(keys)
     for value in data["m_ConstantClip"]["data"]:
         out.append([[0.0, 0.0, 0.0, 0.0, value]])
-    return out
+    return out, swaps
 
 
 def walk(go, path=""):
@@ -258,9 +268,14 @@ for scene in SCENES:
                     continue
                 muscle = clip["m_MuscleClip"]
                 samples = [values(clip,muscle[k]) for k in ("m_StartTime","m_StopTime")]
-                channels = curves(clip)
+                channels, swaps = curves_and_swaps(clip)
+                swaps = iter(swaps)
                 bindings, index = [], 0
                 for b in clip["m_ClipBindingConstant"]["genericBindings"]:
+                    if b.get("isPPtrCurve"):
+                        bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"], "type":b["typeID"],"attribute":b["attribute"],
+                                         "property":None, "sprite":True, "start":[], "end":[], "curves":[next(swaps)]})
+                        continue
                     n = {1:3,2:4,3:3,4:3}.get(b["attribute"],1) if b["typeID"] == 4 else 1
                     bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"],
                                      "type":b["typeID"],"attribute":b["attribute"],

@@ -6,6 +6,8 @@
 //! rebuild the same and for things that are drawn, never for what a step reads.
 //! `#[snap(local = "why")]` leaves out what is this player's own (their hero in the shop, their start of
 //! the match): `x.keep_local(own)` puts it back after a load.
+//! `#[snap(id)]` on a field: its words are ids a step goes by, not names of looks, so `rrbtd6_snap::renamed`
+//! leaves them.
 //! `#[snap(marks)]` on a type notes where each field begins (`Writer::marks`), for a test's
 //! "which field differs".
 use proc_macro::TokenStream;
@@ -18,18 +20,23 @@ enum How {
     Saved,
     Skipped,
     Local,
+    Id,
 }
 
 fn how(f: &Field) -> syn::Result<How> {
     let mut how = How::Saved;
     for a in f.attrs.iter().filter(|a| a.path().is_ident("snap")) {
         a.parse_nested_meta(|m| {
+            if m.path.is_ident("id") {
+                how = How::Id;
+                return Ok(());
+            }
             how = if m.path.is_ident("skip") {
                 How::Skipped
             } else if m.path.is_ident("local") {
                 How::Local
             } else {
-                return Err(m.error("expected `skip = \"why\"` or `local = \"why\"`"));
+                return Err(m.error("expected `id`, `skip = \"why\"` or `local = \"why\"`"));
             };
             let why: LitStr = m.value()?.parse()?;
             if why.value().trim().is_empty() {
@@ -46,7 +53,8 @@ fn fields(fs: &Fields, marks: bool) -> syn::Result<(Tokens, Tokens, Tokens)> {
     let (mut binds, mut puts, mut gets) = (Tokens::new(), Tokens::new(), Tokens::new());
     for (i, f) in fs.iter().enumerate() {
         let var = format_ident!("f{}", i);
-        let skip = how(f)? != How::Saved;
+        let how = how(f)?;
+        let skip = matches!(how, How::Skipped | How::Local);
         let name = f.ident.as_ref().map(|n| n.to_string()).unwrap_or_else(|| i.to_string());
         let bind = if skip { quote!(_) } else { quote!(#var) };
         let get = if skip { quote!(::core::default::Default::default()) } else { quote!(::rrbtd6_snap::Snap::get(r)?) };
@@ -64,7 +72,10 @@ fn fields(fs: &Fields, marks: bool) -> syn::Result<(Tokens, Tokens, Tokens)> {
             if marks {
                 puts.extend(quote!(w.mark(#name);));
             }
-            puts.extend(quote!(::rrbtd6_snap::Snap::put(#var, w);));
+            puts.extend(match how {
+                How::Id => quote!(w.unrenamed(|w| ::rrbtd6_snap::Snap::put(#var, w));),
+                _ => quote!(::rrbtd6_snap::Snap::put(#var, w);),
+            });
         }
     }
     Ok(match fs {
@@ -89,7 +100,7 @@ fn grouped(fs: &Fields) -> syn::Result<Tokens> {
         for (i, f) in part.iter().enumerate() {
             let ty = &f.ty;
             types.extend(quote!(#ty,));
-            values.extend(if how(f)? == How::Saved { quote!(::rrbtd6_snap::Snap::get(r)?,) } else { quote!(::core::default::Default::default(),) });
+            values.extend(if matches!(how(f)?, How::Saved | How::Id) { quote!(::rrbtd6_snap::Snap::get(r)?,) } else { quote!(::core::default::Default::default(),) });
             let at = syn::Index::from(i);
             match &f.ident {
                 Some(n) => gets.extend(quote!(#n: #group.#at,)),

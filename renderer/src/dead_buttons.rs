@@ -58,6 +58,8 @@ pub fn frame(rel: u32) {
     if k == WATCH {
         SEEN.with_borrow_mut(|s| {
             s.on = false;
+            // (Every button with its middle in window points, for tools/ui/press_all.py, which presses each in a run of its own.)
+            for (name, at) in &s.drawn { eprintln!("autotest button: {name} at {:.0},{:.0} {:.0}x{:.0}", at.center().x, at.center().y, at.w, at.h); }
             for (name, at) in s.drawn.iter().filter(|(_, at)| !s.asked.iter().any(|a| covers(*a, *at))) {
                 eprintln!("autotest dead: {name} at {:.0},{:.0} {:.0}x{:.0}", at.x, at.y, at.w, at.h);
             }

@@ -66,10 +66,9 @@ pub fn parse_code(text: &str) -> Result<String, String> {
 }
 /// The same for another content type's share link ("Challenge": join.btd6.com/Challenge/<code>).
 pub fn parse_code_of(text: &str, kind: &str) -> Result<String, String> {
-    let noun = kind.to_lowercase();
     let text = text.trim();
     if text.is_empty() {
-        return Err(format!("Type or paste a BTD6 {noun} code first."));
+        return Err("Type or paste a code first.".into());
     }
     // A share link: the last "https://join.btd6.com/<Type>/" wins (ShareLinkAt keeps the
     // rightmost match across types), then 7 characters that must pass IsValidContentId.
@@ -85,12 +84,12 @@ pub fn parse_code_of(text: &str, kind: &str) -> Result<String, String> {
         }
     }
     if let Some((_, t, Some(id))) = best {
-        return if t == kind { Ok(id) } else { Err(format!("That's a link to a BTD6 {}, not a {noun}.", t.to_lowercase())) };
+        return if t == kind { Ok(id) } else { Err("That link is for another kind of BTD6 content.".into()) };
     }
     if valid_id(text) {
         return Ok(text.to_owned());
     }
-    Err(format!("A BTD6 {noun} code is 7 letters, like ABCDEFG (or paste its join.btd6.com/{kind} link)."))
+    Err("A code is 7 letters, like ABCDEFG (or paste its join.btd6.com link).".into())
 }
 /// ContentBrowserLoader.IsValidContentId: 7 characters, `^[a-zA-Z]+$`.
 fn valid_id(s: &str) -> bool {
@@ -103,18 +102,17 @@ pub fn decode(body: &[u8]) -> Result<serde_json::Value, String> {
     use base64::Engine;
     use std::io::Read;
     let text: Vec<u8> = body.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
-    let packed = base64::engine::general_purpose::STANDARD.decode(&text).map_err(|_| "The download isn't a BTD6 content file (not Base64).".to_owned())?;
+    let packed = base64::engine::general_purpose::STANDARD.decode(&text).map_err(|_| "The download isn't valid BTD6 content.".to_owned())?;
     let mut json = Vec::new();
     flate2::read::ZlibDecoder::new(&packed[..]).take(MAX_JSON + 1).read_to_end(&mut json)
-        .map_err(|_| "The download isn't a BTD6 content file (not zlib data).".to_owned())?;
+        .map_err(|_| "The download isn't valid BTD6 content.".to_owned())?;
     if json.len() as u64 > MAX_JSON {
-        return Err("The mod unpacks too big.".into());
+        return Err("The download isn't valid BTD6 content.".into());
     }
     let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&json);
-    let value: serde_json::Value = serde_json::from_slice(json).map_err(|_| "The download isn't valid BTD6 content (not JSON).".to_owned())?;
+    let value: serde_json::Value = serde_json::from_slice(json).map_err(|_| "The download isn't valid BTD6 content.".to_owned())?;
     if !value["modPackage"]["manifest"].is_object() {
-        let what = if value.get("customMapModel").is_some() { "a map" } else if value.is_object() { "not a mod" } else { "not BTD6 content" };
-        return Err(format!("That code's content is {what}, not a BTD6 mod package."));
+        return Err("That code isn't for a mod.".into());
     }
     Ok(value)
 }
@@ -198,8 +196,8 @@ pub enum Outcome {
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
-fn ago(secs: u64) -> String {
-    if secs < 90 { "just now".into() } else { format!("{} minutes ago", secs / 60) }
+fn no_mod(code: &str) -> String {
+    format!("No BTD6 mod has the code {code}. Codes are 7 letters and case-sensitive; it may also have been deleted by its maker.")
 }
 
 /// Adds `code` (already parsed) into `dir`: the cache rules, then at most one `fetch(url,
@@ -214,7 +212,7 @@ pub fn add_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce(&str, Optio
     let since = now.saturating_sub(state.fetched);
     if state.fetched > 0 && since < REFETCH_SECS {
         if state.missing {
-            return Err(format!("No BTD6 mod has the code {code} (checked {}). Codes are 7 letters and case-sensitive; check it, or ask its maker for the code again.", ago(since)));
+            return Err(no_mod(code));
         }
         if have {
             return Ok(Outcome::Recent(since));
@@ -222,7 +220,7 @@ pub fn add_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce(&str, Optio
     }
     let url = format!("{CDN_MODS}{code}");
     let tag = if have { state.etag.as_deref() } else { None };
-    let r = fetch(&url, tag).map_err(|e| format!("Couldn't reach Ninja Kiwi's content server ({e}). Check your internet connection; nothing was changed."))?;
+    let r = fetch(&url, tag).map_err(|e| format!("Couldn't reach Ninja Kiwi's server ({e}). Check your internet connection."))?;
     match r.status {
         200..=299 => {
             let value = decode(&r.body)?;
@@ -238,12 +236,12 @@ pub fn add_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce(&str, Optio
             // (A code downloaded before keeps its copy; the server no longer has it.)
             write_state(dir, code, &State { etag: state.etag, fetched: now, missing: !have })?;
             if have {
-                return Err(format!("Ninja Kiwi's server no longer has {code} (deleted or replaced by its maker). Your downloaded copy stays until you remove it."));
+                return Err(format!("Ninja Kiwi's server no longer has {code}. Your downloaded copy stays until you remove it."));
             }
-            Err(format!("No BTD6 mod has the code {code}. Codes are 7 letters and case-sensitive (BTD6 shows them in capitals); it may also have been deleted by its maker."))
+            Err(no_mod(code))
         }
-        429 => Err("Ninja Kiwi's server asked to slow down. Wait a few minutes before adding another mod.".into()),
-        n => Err(format!("Ninja Kiwi's content server answered {n}. Try again later; nothing was changed.")),
+        429 => Err("Ninja Kiwi's server asked to slow down. Wait a few minutes and try again.".into()),
+        n => Err(format!("Ninja Kiwi's server answered {n}. Try again later.")),
     }
 }
 
@@ -987,8 +985,8 @@ mod tests {
             ("https://join.btd6.com/Map/AAAAAAA https://join.btd6.com/Mod/BBBBBBB", "BBBBBBB")] {
             assert_eq!(parse_code(text).as_deref(), Ok(id), "{text}");
         }
-        assert!(parse_code("https://join.btd6.com/Map/ZFVDWEO").unwrap_err().contains("map"));
-        assert!(parse_code("https://join.btd6.com/Challenge/ZFVDWEO").unwrap_err().contains("challenge"));
+        assert!(parse_code("https://join.btd6.com/Map/ZFVDWEO").unwrap_err().contains("another kind"));
+        assert!(parse_code("https://join.btd6.com/Challenge/ZFVDWEO").unwrap_err().contains("another kind"));
         for bad in ["", "ABCDEF", "ABCDEFGH", "ABC1EFG", "ABC-EFG", "ÄBCDEFG", "../../x", "https://join.btd6.com/Mod/ABC", "https://join.btd6.com/mod/ABCDEFG"] {
             assert!(parse_code(bad).is_err(), "{bad}");
         }
@@ -1002,10 +1000,10 @@ mod tests {
         let mut wrapped = blob(PKG);
         wrapped.insert(10, b'\n');
         assert!(decode(&wrapped).is_ok());
-        assert!(decode(b"not base64 !!").unwrap_err().contains("Base64"));
-        assert!(decode(b"aGVsbG8=").unwrap_err().contains("zlib"));
-        assert!(decode(&blob("not json")).unwrap_err().contains("JSON"));
-        assert!(decode(&blob(r#"{"customMapModel":{},"name":"x"}"#)).unwrap_err().contains("a map"));
+        assert!(decode(b"not base64 !!").unwrap_err().contains("valid BTD6"));
+        assert!(decode(b"aGVsbG8=").unwrap_err().contains("valid BTD6"));
+        assert!(decode(&blob("not json")).unwrap_err().contains("valid BTD6"));
+        assert!(decode(&blob(r#"{"customMapModel":{},"name":"x"}"#)).unwrap_err().contains("for a mod"));
         assert!(decode(&blob(r#"{"modPackage":{}}"#)).is_err());
     }
 
@@ -1056,7 +1054,7 @@ mod tests {
         assert!(e.contains("No BTD6 mod has the code NOSUCHM"), "{e}");
         // The 404 is remembered for 20 minutes: no second request.
         let e = add_with(&dir, "NOSUCHM", t0 + 60, |_, _| -> Result<Fetched, String> { panic!("cached 404") }).unwrap_err();
-        assert!(e.contains("checked"), "{e}");
+        assert!(e.contains("No BTD6 mod has the code NOSUCHM"), "{e}");
         assert!(!dir.join("NOSUCHM.json").exists());
         // A network error isn't cached (the next click may try again) and changes nothing.
         let e = add_with(&dir, "OFFLINE", t0, |_, _| Err("unreachable".into())).unwrap_err();
@@ -1064,7 +1062,7 @@ mod tests {
         assert_eq!(read_state(&dir, "OFFLINE"), State::default());
         // Bad data: nothing written.
         let e = add_with(&dir, "GARBAGE", t0, |_, _| ok(b"<html>".to_vec(), "x")).unwrap_err();
-        assert!(e.contains("Base64"), "{e}");
+        assert!(e.contains("valid BTD6"), "{e}");
         assert!(!dir.join("GARBAGE.json").exists());
         assert!(add_with(&dir, "SLOWDWN", t0, |_, _| Ok(Fetched { status: 429, etag: None, body: vec![] })).unwrap_err().contains("slow down"));
         assert!(add_with(&dir, "ABC", t0, |_, _| -> Result<Fetched, String> { panic!("never requested") }).is_err());

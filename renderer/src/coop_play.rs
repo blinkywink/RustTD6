@@ -11,6 +11,9 @@
 //!   RRBTD6_COOP_PLAY_CHAOS=...   drop@F (the connection drops), crash@F (exit 3): the first time a menu
 //!                                is open from match frame F on
 //!   RRBTD6_COOP_PLAY_LOSE=1      the end screens' own buttons instead of actions (Continue, Restart)
+//!   RRBTD6_COOP_TOUR=F:step,...  nothing at random: these at match frame F (20 a second), one a drawn frame. shot:name (a picture),
+//!                                click:Name, key:name, place:Kind, up:n (this player's last tower, path n), mine:n / theirs:n (select
+//!                                the nth of this player's or another's towers), none (select nothing), start, speed:n, drop, crash
 //!   RRBTD6_COOP_DIGESTS=<file>   every frame's state digest, for tools/coop_soak/compare.py
 use crate::coop_game::Replica;
 use crate::game::Game;
@@ -26,16 +29,18 @@ impl Rng{
     pub fn unit(&mut self)->f32{(self.next()>>40) as f32/(1u64<<24) as f32}
 }
 
-const TOWERS:&[&str]=&["DartMonkey","BoomerangMonkey","BombShooter","TackShooter","IceMonkey","GlueGunner","SniperMonkey",
+pub(crate) const TOWERS:&[&str]=&["DartMonkey","BoomerangMonkey","BombShooter","TackShooter","IceMonkey","GlueGunner","SniperMonkey",
     "MonkeySub","MonkeyBuccaneer","MonkeyAce","HeliPilot","MortarMonkey","DartlingGunner","WizardMonkey","SuperMonkey",
-    "NinjaMonkey","Alchemist","Druid","Mermonkey","BananaFarm","SpikeFactory","MonkeyVillage","EngineerMonkey","BeastHandler","Desperado"];
+    "NinjaMonkey","Alchemist","Druid","Mermonkey","BananaFarm","SpikeFactory","MonkeyVillage","EngineerMonkey","BeastHandler","Desperado","Skywarden","Bloonscrapper"];
 
-/// The kinds the players make Paragons of (one each: a tier 5 is one per path in a match).
-const PARAGONS:&[&str]=&["DartMonkey","BoomerangMonkey","NinjaMonkey","MonkeyBuccaneer"];
+/// Every tower with a Paragon. A player makes one kind of them in a match (a tier 5 is one per path): by its slot and the match's seed.
+pub(crate) const PARAGONS:&[&str]=&["DartMonkey","BoomerangMonkey","NinjaMonkey","MonkeyBuccaneer","BombShooter","Druid","EngineerMonkey","IceMonkey",
+    "MonkeyAce","MonkeySub","SniperMonkey","SpikeFactory","TackShooter","WizardMonkey"];
+fn paragon_kind(g:&Game,me:u8)->&'static str{PARAGONS[(g.freeplay_seed.unsigned_abs() as usize+me as usize)%PARAGONS.len()]}
 /// A step towards player `me`'s Paragon: three towers of its kind, one per path up to tier 5, then
 /// the Paragon. None once it has one, or when this step can't be done now.
 fn paragon_step(r:&mut Rng,g:&Game,own:&[usize],me:u8)->Option<Action>{
-    paragon_of(r,g,own,PARAGONS[me as usize%PARAGONS.len()])
+    paragon_of(r,g,own,paragon_kind(g,me))
 }
 fn paragon_of(r:&mut Rng,g:&Game,own:&[usize],kind:&str)->Option<Action>{
     let def=g.tower_defs.iter().position(|(id,_)|id==kind)?;
@@ -49,8 +54,10 @@ fn paragon_of(r:&mut Rng,g:&Game,own:&[usize],kind:&str)->Option<Action>{
 }
 fn place_near_track(r:&mut Rng,g:&Game,def:usize,kind:&str)->Option<Action>{
     let len=g.track.length();
-    for _ in 0..12{
-        let c=g.track.pos(r.unit()*len);let a=r.unit()*std::f32::consts::TAU;let d=12.0+r.unit()*50.0;
+    // (Admiral Brickell, the Sub: the water may be far from the track.)
+    let (tries,far)=if g.tower_defs[def].1.areas==[1]{(60,250.0)}else{(12,50.0)};
+    for _ in 0..tries{
+        let c=g.track.pos(r.unit()*len);let a=r.unit()*std::f32::consts::TAU;let d=12.0+r.unit()*far;
         let p=[c[0]+d*a.cos(),c[1]+d*a.sin()];
         if g.can_place_now(def,p,0.0,0,false){return Some(Action::Place{kind:kind.into(),at:p});}
     }
@@ -142,7 +149,7 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
     }
     let t=own[r.below(own.len())];let id=g.towers[t].id;
     // (Its Paragon's towers are left to paragon_step.)
-    if paragons&&(40..=75).contains(&roll)&&g.tower_defs[g.towers[t].def].0==PARAGONS[me as usize%PARAGONS.len()]{return None;}
+    if paragons&&(40..=75).contains(&roll)&&g.tower_defs[g.towers[t].def].0==paragon_kind(g,me){return None;}
     Some(match roll{
         40..=74=>Action::Upgrade{tower:id,path:r.below(3) as u8},
         75=>Action::Sell{tower:id},
@@ -202,12 +209,19 @@ const SCENES:&[&[(f64,Step)]]=&[
     &[(0.2,Click("CoopButton/Button")),(1.2,Shot("players")),(0.3,Click("RequestActionButton/Button")),(0.8,Click("GoldGiveBtn")),(1.0,Click("SliderPanel/CoopButton/Button"))],
     &[(0.2,Key("quick_restart")),(1.2,Shot("quickrestart")),(1.0,Click("ContinueBtn"))],
 ];
-struct Player{rng:Rng,steps:VecDeque<(f64,Step)>,next:f64,scene:usize,view:String,frame:u64,idle:u64,select:bool,shots:u32,seen:Vec<&'static str>,chaos:Vec<(String,u64)>,stuck:f64,won:Option<f64>,towers:usize,used:std::collections::BTreeSet<String>,snaps:VecDeque<(f64,String)>}
+struct Player{tour:Option<VecDeque<(u64,String,String)>>,drawn:f64,was_behind:bool,drawn_shots:u32,rng:Rng,steps:VecDeque<(f64,Step)>,next:f64,scene:usize,view:String,frame:u64,idle:u64,select:bool,shots:u32,seen:Vec<&'static str>,chaos:Vec<(String,u64)>,stuck:f64,won:Option<f64>,towers:usize,used:std::collections::BTreeSet<String>,snaps:VecDeque<(f64,String)>}
 thread_local!(static PLAYER:RefCell<Player> =RefCell::new(Player{
+    tour:env("RRBTD6_COOP_TOUR").map(|v|v.split(',').filter_map(|s|{let (f,w)=s.trim().split_once(':')?;let (w,a)=w.split_once(':').unwrap_or((w,""));Some((tour_time(f)?,w.to_owned(),a.to_owned()))}).collect()),
+    drawn:0.0,was_behind:false,drawn_shots:0,
     rng:Rng(env("RRBTD6_COOP_PLAY").and_then(|v|v.parse::<u64>().ok()).unwrap_or(1).wrapping_mul(0x9E37_79B9_7F4A_7C15)|1),
     steps:VecDeque::new(),next:0.0,scene:0,view:String::new(),frame:0,idle:0,select:false,shots:0,seen:Vec::new(),stuck:0.0,won:None,used:Default::default(),snaps:VecDeque::new(),
     chaos:env("RRBTD6_COOP_PLAY_CHAOS").unwrap_or_default().split(',').filter_map(|s|{let (k,f)=s.split_once('@')?;Some((k.trim().to_owned(),f.trim().parse().ok()?))}).collect(),
     towers:env("RRBTD6_COOP_PLAY_TOWERS").and_then(|v|v.parse().ok()).unwrap_or(16)}));
+
+/// A tour step's time: a match frame, or "+<seconds>" after the step before (an end screen or a lost connection stops the frames).
+const TOUR_CLOCK:u64=1<<40;
+fn tour_time(s:&str)->Option<u64>{match s.strip_prefix('+'){Some(s)=>Some(TOUR_CLOCK+(s.parse::<f64>().ok()?*1000.0) as u64),None=>s.parse().ok()}}
+fn tour_due(at:u64,frame:u64,since:f64)->bool{if at>=TOUR_CLOCK{since*1000.0>=(at-TOUR_CLOCK) as f64}else{at<=frame}}
 
 /// After each drawn frame: the button and hotkey pressed in the next one. `view`: what is on screen,
 /// "game" or a menu. Only once the match runs (`drive` has been called).
@@ -218,6 +232,15 @@ pub fn press(view:&str)->(Option<String>,Option<String>){
         if p.view.is_empty(){eprintln!("co-op play: code {}",option_env!("RRBTD6_CODE").unwrap_or("unknown"));}
         if p.view!=view{eprintln!("co-op play: {view} on screen, frame {}",p.frame);p.view=view.to_owned();p.stuck=now;}
         if p.frame==0{return (None,None);}
+        if let Some(tour)=&mut p.tour{
+            // (Actions wait for `drive`; the rest is done here, on any screen.)
+            if !tour.front().is_some_and(|s|tour_due(s.0,p.frame,now-p.next)&&["shot","click","key"].contains(&s.1.as_str())){return (None,None);}
+            let (_,what,arg)=tour.pop_front().unwrap();eprintln!("co-op tour: {what} {arg}, frame {}, {view}",p.frame);p.next=now;
+            return match what.as_str(){
+                "click"=>(Some(arg),None),"key"=>(None,Some(arg)),
+                _=>{if let Some(path)=env("RRBTD6_AUTOTEST"){macroquad::prelude::get_screen_data().export_png(&format!("{path}.tour-{arg}.png"));}(None,None)}
+            };
+        }
         if view=="game"&&p.snaps.front().is_some_and(|s|s.0<=now)&&let Some((_,n))=p.snaps.pop_front()&&let Some(path)=env("RRBTD6_AUTOTEST"){
             macroquad::prelude::get_screen_data().export_png(&format!("{path}.used-{n}.png"));
         }
@@ -256,11 +279,42 @@ pub fn press(view:&str)->(Option<String>,Option<String>){
 pub fn drive(g:&mut Game,replica:&Replica,me:u8,players:&[u8],behind:bool,selected:&mut Option<usize>)->(Vec<Action>,Option<Command>){
     PLAYER.with(|p|{
         let p=&mut *p.borrow_mut();let mut out=Vec::new();
+        // (What tools/coop_soak/roster.py fails a match on: a picture that stood still, and a shop price that isn't the one charged,
+        // away from any Monkey Village.)
+        let now=macroquad::prelude::get_time();
+        if p.drawn>0.0&&now-p.drawn>2.0&&!p.was_behind&&p.shots==p.drawn_shots{eprintln!("co-op play: HANG {:.1} s before frame {}",now-p.drawn,replica.frame);}
+        (p.drawn,p.drawn_shots,p.was_behind)=(now,p.shots,behind); // (Behind before it: one that hung is behind after it.)
         let own:Vec<usize>=g.towers.iter().enumerate().filter(|(_,t)|t.sub.is_none()&&replica.owns(me,t.id)).map(|(i,_)|i).collect();
         if std::mem::take(&mut p.select)&&!own.is_empty(){*selected=Some(own[p.rng.below(own.len())]);}
         if replica.frame==p.frame{return (out,None);}
         p.idle=if g.round_active{0}else{p.idle+replica.frame.saturating_sub(p.frame)};p.frame=replica.frame;
+        // (roster.py: a player's presses still count after a reconnect.)
+        if replica.frame%50==0{eprintln!("co-op play: TAKEN {} by frame {}",replica.taken(me),replica.frame);}
         if behind{return (out,None);}
+        if let Some(tour)=&mut p.tour{
+            while tour.front().is_some_and(|s|tour_due(s.0,replica.frame,macroquad::prelude::get_time()-p.next)&&!["shot","click","key"].contains(&s.1.as_str())){
+                let (_,what,arg)=tour.pop_front().unwrap();let n=arg.parse::<usize>().unwrap_or(0);eprintln!("co-op tour: {what} {arg}, frame {}",replica.frame);p.next=macroquad::prelude::get_time();
+                match what.as_str(){
+                    "place"=>if let Some(def)=g.tower_defs.iter().position(|d|d.0==arg)&&let Some(a)=place_near_track(&mut p.rng,g,def,&arg){out.push(a);},
+                    "up"=>if let Some(&t)=own.last(){out.push(Action::Upgrade{tower:g.towers[t].id,path:n as u8});},
+                    "mine"=>*selected=own.get(n).copied(),
+                    "theirs"=>*selected=g.towers.iter().enumerate().filter(|(_,t)|t.sub.is_none()&&!replica.owns(me,t.id)).map(|(i,_)|i).nth(n),
+                    "none"=>*selected=None,
+                    "start"=>out.push(Action::StartRound),"speed"=>out.push(Action::Speed{value:n as u8}),
+                    "crash"=>std::process::exit(3),
+                    "drop"=>return (out,Some(Command::DropConnection)),
+                    _=>eprintln!("co-op tour: no such step {what}"),
+                }
+            }
+            return (out,None);
+        }
+        if replica.frame%100==1{
+            for i in 0..g.shop.len(){
+                let Some(def)=g.tower_defs.iter().position(|d|d.0==g.shop[i].id)else{continue};
+                let (shown,charged)=(g.shop_cost(def),g.place_cost_after(def,[-4000.0,-4000.0],0));
+                if shown!=charged{eprintln!("co-op play: PRICE {} shows {shown}, costs {charged}, frame {}",g.shop[i].id,replica.frame);}
+            }
+        }
         if p.view!="game"&&let Some(i)=p.chaos.iter().position(|c|c.1<=replica.frame){
             let (what,_)=p.chaos.remove(i);
             eprintln!("co-op play: {what} at frame {}, round {}, with {} open",replica.frame,g.round+1,p.view);

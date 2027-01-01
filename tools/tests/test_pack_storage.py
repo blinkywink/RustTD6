@@ -116,6 +116,23 @@ class DropPngs(unittest.TestCase):
             self.assertTrue((root / "models/Dart/t.png").exists())
             self.assertTrue((root / "models/map_x/tex/shadow.png").exists())     # read directly by the renderer
 
+    def test_a_shadow_linked_with_a_texture_stays_whichever_name_comes_first(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("needs PIL")
+        with tempfile.TemporaryDirectory() as d:
+            texture, shadow = Path(d) / "a.png", Path(d) / "shadow.png"
+            Image.new("RGBA", (16, 16), (1, 2, 3, 4)).save(texture)
+            os.link(texture, shadow)
+            texture.with_suffix(".bct").write_bytes(b"RBCT" + bytes(8) + (16).to_bytes(4, "little") * 2)
+            for paths in ([texture, shadow], [shadow, texture]):
+                self.assertEqual(ps.drop_png(paths), 0)
+                self.assertTrue(shadow.exists() and not texture.exists())
+                os.link(shadow, texture)
+            self.assertEqual(ps.drop_png([shadow]), 0)
+            self.assertGreater(ps.drop_png([texture]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

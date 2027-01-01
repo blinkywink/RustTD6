@@ -171,6 +171,11 @@ impl Skin {
         let m=self.matrices.get(*self.rows.get(frame)? as usize*self.stride+at..)?.get(..12)?;
         Some([m[2],m[6],m[10]])
     }
+    /// `v`, a direction in the mesh's own space, as `slot` turns it in `frame`.
+    pub fn turned(&self,frame:usize,slot:usize,v:[f32;3])->Option<[f32;3]> {
+        let m=self.matrices.get(*self.rows.get(frame)? as usize*self.stride+slot*12..)?.get(..12).filter(|_|slot*12<self.stride)?;
+        Some(std::array::from_fn(|a|m[a*4]*v[0]+m[a*4+1]*v[1]+m[a*4+2]*v[2]))
+    }
     /// Frames that look the same have the same number.
     pub fn row(&self,frame:usize)->u32{self.rows[frame]}
     /// A row's vertices in order: quantized position and normal, as `decode_skin` writes them.

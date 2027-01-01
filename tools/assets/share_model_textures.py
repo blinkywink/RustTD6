@@ -79,6 +79,17 @@ def atomic_write(path, data):
             pending.unlink(missing_ok=True)
 
 
+def linked(models):
+    """The shared textures data_pack.relink made out of one model's own (its record). In a clean setup they come after this
+    step; sharing with one on a later run took the model's own texture away, which the release list names: every Repair
+    that made that model again then ended with an error (map_cargo, 2026-12-31)."""
+    try:
+        report = json.loads((models.parent / "relink_report.json").read_text(encoding="utf-8"))
+        return {Path(i["path"]).name for i in report.get("used", []) if i["path"].startswith(f"models/{SHARED}/")}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return set()
+
+
 def compact(models):
     models = Path(models)
     if models.is_symlink() or os.path.isjunction(models):
@@ -87,7 +98,8 @@ def compact(models):
     shared = root / SHARED
     if shared.is_symlink() or os.path.isjunction(shared):
         raise ValueError("refusing linked shared directory")
-    docs, refs = {}, defaultdict(list)
+    ours = linked(root)
+    docs, refs, lost = {}, defaultdict(list), set()
     for meta_path in documents(root):
         if meta_path.is_symlink():
             raise ValueError("refusing linked model metadata")
@@ -100,6 +112,8 @@ def compact(models):
             # pre-existing references are left alone, never invented/repaired.
             if path.suffix.lower() == ".png" and path.parent.name in ("tex", SHARED) and path.is_file():
                 refs[path].append((meta_path, obj, key))
+            elif path.parent == shared:
+                lost.add(path.stem)
     groups, stamps = defaultdict(list), {}
     for path in refs:
         stamps[path] = signature(path)
@@ -108,7 +122,10 @@ def compact(models):
     changed, removable, created = set(), set(), 0
     saved = 0
     for (size, sha), paths in groups.items():
-        if len(paths) < 2:
+        # (One alone too when an earlier run shared it: gpu_assets may have left only its .bct. A model that an update
+        # writes again brings its own copy. And when other models name the shared one and it is lost: setup makes one
+        # of them again for it.)
+        if len(paths) < 2 and (sha + ".bct" in ours or sha not in lost and not (shared / (sha + ".bct")).is_file()):
             continue
         content = paths[0].read_bytes()
         for path in paths:

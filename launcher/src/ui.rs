@@ -22,6 +22,8 @@ struct State {
     open: bool,
     hwnd: isize,
     stage: String,
+    // Why files are prepared again (`repairing`), over the stage; empty for a first setup or an update.
+    reason: &'static str,
     percent: Option<f32>,
     eta: String,
     tip: usize,
@@ -119,19 +121,45 @@ pub fn updating(on: bool) {
     UPDATING.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub const REPAIR_HEADING: &str = "Repairing RustTD6";
+/// A start or the repair program found something wrong.
+pub const REPAIR_DAMAGED: &str = "Some game files were missing or damaged. Your saves, settings and mods are safe.";
+/// The repair program couldn't tell whether something is wrong, so setup looks at everything.
+pub const REPAIR_CHECK: &str = "The game files are being checked and prepared again. Your saves, settings and mods are safe.";
+/// Nothing is missing or damaged; the contents are compared with the release's.
+pub const REPAIR_COMPARE: &str = "The game files are being compared with the expected ones. Your saves, settings and mods are safe.";
+/// The player asked for every file anew.
+pub const REPAIR_ALL: &str = "All game files are being prepared again. Your saves, settings and mods are safe.";
+/// How much taller the window is with a reason: its heading and two lines.
+const REASON_HEIGHT: i32 = 76;
+
+/// Says over the progress that this is a repair and why (one of the two above); "" ends it.
+pub fn repairing(reason: &'static str) {
+    if !reason.is_empty() {
+        crate::log(&format!("{REPAIR_HEADING}: {reason}"));
+    }
+    let mut s = guard(&state().0);
+    s.reason = reason;
+    repaint(&s);
+}
+
 /// What stopping now means, for the question asked when the window is closed.
-fn stop_question() -> (&'static str, &'static str) {
+fn stop_question(repair: bool) -> (&'static str, &'static str) {
     if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
         ("Stop updating RustTD6?", "Your installed version stays as it is and can still be played. The update starts from the beginning next time.")
+    } else if repair {
+        ("Stop repairing RustTD6?", "Everything finished so far is kept, so next time it carries on from here.")
     } else {
         ("Stop setting up RustTD6?", "Everything finished so far is kept, so next time it carries on from here.")
     }
 }
 
 /// The small line under the bar.
-fn closing_note() -> &'static str {
+fn closing_note(repair: bool) -> &'static str {
     if UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
         "You can minimise this window. If you close it, the update starts over next time."
+    } else if repair {
+        "You can minimise this window. Closing it pauses the repair."
     } else {
         "You can minimise this window. Closing it pauses setup."
     }
@@ -655,8 +683,9 @@ mod win {
                         cv.notify_all();
                         return 0;
                     }
+                    let repair = !s.reason.is_empty();
                     drop(s);
-                    let text = { let (heading, body) = super::stop_question(); wide(&format!("{heading}\n\n{body}")) };
+                    let text = { let (heading, body) = super::stop_question(repair); wide(&format!("{heading}\n\n{body}")) };
                     if MessageBoxW(h as *mut c_void, text.as_ptr(), wide("RustTD6 Setup").as_ptr(), 0x4 | 0x30) == 6 {
                         crate::stop_children();
                         std::process::exit(0);
@@ -833,24 +862,35 @@ mod win {
                 }
                 want_height = (by + bh + px(26)) * 96 / dpi;
             } else {
+                let mut top = 0;
+                if !s.reason.is_empty() {
+                    let mut r = Rect { l: pad, t: px(82), r: cw - pad, b: px(108) };
+                    text(mem, head_f, super::REPAIR_HEADING, &mut r, INK, 0x20 | 0x4);
+                    let mut r = Rect { l: pad, t: px(110), r: cw - pad, b: px(152) };
+                    text(mem, body_f, s.reason, &mut r, MUTED, 0x10); // WORDBREAK
+                    top = super::REASON_HEIGHT;
+                    want_height += top;
+                }
+                let px = |v: i32| scale(h, v + top);
+                let size = |v: i32| scale(h, v);
                 let mut r = Rect { l: pad, t: px(88), r: cw - pad, b: px(116) };
                 text(mem, head_f, &s.stage, &mut r, INK, 0x20 | 0x4 | 0x8000); // END_ELLIPSIS
                 let bar = Rect { l: pad, t: px(126), r: cw - pad, b: px(140) };
-                fill(mem, bar, TRACK, px(14));
+                fill(mem, bar, TRACK, size(14));
                 let width = bar.r - bar.l;
                 match s.percent {
                     Some(p) => {
                         let f = ((width as f32) * p / 100.0) as i32;
                         if f > 0 {
-                            fill(mem, Rect { r: bar.l + f.max(px(14)), ..bar }, BLUE, px(14));
+                            fill(mem, Rect { r: bar.l + f.max(size(14)), ..bar }, BLUE, size(14));
                         }
                     }
                     None => {
                         let seg = width / 4;
                         let start = bar.l + ((s.sweep - 0.3) * width as f32) as i32;
                         let (a, b) = (start.max(bar.l), (start + seg).min(bar.r));
-                        if b - a > px(7) {
-                            fill(mem, Rect { l: a, r: b, ..bar }, BLUE, px(14));
+                        if b - a > size(7) {
+                            fill(mem, Rect { l: a, r: b, ..bar }, BLUE, size(14));
                         }
                     }
                 }
@@ -863,7 +903,7 @@ mod win {
                 let mut r = Rect { l: pad, t: px(184), r: cw - pad, b: px(206) };
                 text(mem, small_f, TIPS[s.tip % TIPS.len()], &mut r, MUTED, 0x1 | 0x20);
                 let mut r = Rect { l: pad, t: px(214), r: cw - pad, b: px(236) };
-                text(mem, small_f, super::closing_note(), &mut r, 0x00B49A86, 0x1 | 0x20);
+                text(mem, small_f, super::closing_note(top > 0), &mut r, 0x00B49A86, 0x1 | 0x20);
             }
             drop(s);
             BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, 0x00CC0020);
@@ -1026,7 +1066,7 @@ mod mq {
                 }
                 let stopping = confirm_stop && s.message.is_none();
                 let message = if stopping {
-                    let (heading, body) = super::stop_question();
+                    let (heading, body) = super::stop_question(!s.reason.is_empty());
                     Some((heading.to_string(), body.to_string(),
                           vec!["Keep going".to_string(), "Stop".to_string()]))
                 } else {
@@ -1138,9 +1178,18 @@ mod mq {
                     }
                     want = (y + 10.0).min(MAX_HEIGHT);
                 } else {
+                    let mut top = 0.0;
+                    if !s.reason.is_empty() {
+                        text(f, super::REPAIR_HEADING, pad, 100.0, 19, INK);
+                        for (i, line) in wrap(f, s.reason, 15, WIDTH - 2.0 * pad).iter().take(2).enumerate() {
+                            text(f, line, pad, 124.0 + 20.0 * i as f32, 15, MUTED);
+                        }
+                        top = super::REASON_HEIGHT as f32;
+                        want += top;
+                    }
                     let stage = s.stage.clone();
-                    text(f, &stage, pad, 106.0, 19, INK);
-                    let bar = Rect::new(pad, 126.0, WIDTH - 2.0 * pad, 14.0);
+                    text(f, &stage, pad, top + 106.0, 19, INK);
+                    let bar = Rect::new(pad, top + 126.0, WIDTH - 2.0 * pad, 14.0);
                     draw_rectangle(bar.x, bar.y, bar.w, bar.h, TRACK);
                     match s.percent {
                         Some(p) => draw_rectangle(bar.x, bar.y, (bar.w * p / 100.0).max(14.0), bar.h, BLUE),
@@ -1154,16 +1203,16 @@ mod mq {
                         }
                     }
                     if let Some(p) = s.percent {
-                        text(f, &format!("{}%", p as i32), pad, 164.0, 15, MUTED);
+                        text(f, &format!("{}%", p as i32), pad, top + 164.0, 15, MUTED);
                     }
                     let eta_w = measure_text(&s.eta, f, 15, 1.0).width;
-                    text(f, &s.eta, WIDTH - pad - eta_w, 164.0, 15, MUTED);
+                    text(f, &s.eta, WIDTH - pad - eta_w, top + 164.0, 15, MUTED);
                     let tip = TIPS[s.tip % TIPS.len()];
                     let tw = measure_text(tip, f, 14, 1.0).width;
-                    text(f, tip, (WIDTH - tw) / 2.0, 198.0, 14, MUTED);
-                    let note = super::closing_note();
+                    text(f, tip, (WIDTH - tw) / 2.0, top + 198.0, 14, MUTED);
+                    let note = super::closing_note(!s.reason.is_empty());
                     let nw = measure_text(note, f, 13, 1.0).width;
-                    text(f, note, (WIDTH - nw) / 2.0, 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
+                    text(f, note, (WIDTH - nw) / 2.0, top + 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
                 }
                 want
             };
@@ -1202,6 +1251,24 @@ mod tests {
         s.stage = "Still going".into();
         drop(s);
         assert_eq!(guard(&lock).stage, "Still going");
+    }
+
+    /// A repair says so for as long as it runs, under every stage; an ordinary setup doesn't.
+    #[test]
+    fn a_repair_says_why_without_naming_files() {
+        repairing(REPAIR_DAMAGED);
+        stage("Getting ready");
+        line("[###---]  12.3% | Preparing maps | ETA: ~5m (estimate)");
+        {
+            let s = guard(&state().0);
+            assert_eq!((s.reason, s.stage.as_str(), s.eta.as_str()), (REPAIR_DAMAGED, "Preparing maps", "About 5m left"));
+        }
+        repairing("");
+        assert_eq!(guard(&state().0).reason, "");
+        for text in [REPAIR_DAMAGED, REPAIR_CHECK, REPAIR_COMPARE, REPAIR_ALL] {
+            assert!(text.ends_with("Your saves, settings and mods are safe.") && !text.contains('/') && !text.contains('{'));
+        }
+        assert!(stop_question(true).0.contains("repairing") && stop_question(false).0.contains("setting up"));
     }
 
     #[test]

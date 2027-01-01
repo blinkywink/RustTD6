@@ -4,7 +4,7 @@
 //! the constant buffers are filled the way Unity fills them: material properties by name, plus
 //! the globals these shaders read (time, the camera's view-projection, identity object matrices).
 
-use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, TextureWrap};
+use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, CullFace, Equation, PipelineParams, TextureWrap};
 use macroquad::prelude::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,6 +33,8 @@ pub struct FxShader {
     /// Drawn after the opaque map (Unity's Transparent queue or no depth write).
     pub transparent: bool,
     pub queue: i32,
+    /// It leaves its blend to the material.
+    open: bool,
 }
 
 /// A part's material: its shader and its constant-buffer contents from the material.
@@ -43,6 +45,20 @@ pub struct Fx {
     regs: std::cell::RefCell<Vec<Vec<Vec4>>>,
     textures: Vec<(String, Texture2D)>,
     pub queue: i32,
+    /// A map part that moves its vertices from its object's own place (`waves`): that place at rest and now (map_motion.rs), Unity world.
+    home: Option<Mat4>,
+    /// A map part drawn after everything else in the world (`Model::draw_over`).
+    pub over: bool,
+    placed: std::cell::Cell<Option<Mat4>>,
+}
+
+/// Byte offset of the beams' _EdgeClip in their material buffer.
+fn edge_clip_at(name: &str) -> Option<usize> {
+    match name {
+        "Shader Graphs/BeamLight" => Some(80),
+        "Shader Graphs/BeamLightMesh" => Some(56),
+        _ => None,
+    }
 }
 
 fn cbs(v: &Value) -> Vec<Cb> {
@@ -94,7 +110,7 @@ fn factor(m: u64) -> BlendFactor {
 }
 
 impl FxShader {
-    fn load(path: &Path) -> Option<FxShader> {
+    fn load(path: &Path, own_blend: (u64, u64), cull_face: CullFace) -> Option<FxShader> {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => {
@@ -104,6 +120,12 @@ impl FxShader {
         };
         let j: Value = serde_json::from_str(&text).ok()?;
         let (mut vs, mut fs) = (cbs(&j["vs_cbuffers"]), cbs(&j["fs_cbuffers"]));
+        // (The beams' transparent variant reads _EdgeClip, which the shader's parameter list leaves out: render3d.rs BEAM_FS.)
+        if let Some(at) = j["name"].as_str().and_then(edge_clip_at) {
+            for c in fs.iter_mut().filter(|c| c.vectors.iter().any(|v| v.0 == "_Color1Power" || v.0 == "_Beam_Width")) {
+                c.vectors.push(("_EdgeClip".into(), at, 1));
+            }
+        }
         for c in &mut vs {
             c.uniform = format!("vs_cb{}", c.uniform);
         }
@@ -114,6 +136,9 @@ impl FxShader {
             j["textures"].as_array()?.iter().filter_map(|t| Some((t[0].as_str()?.to_string(), t[1].as_u64()? as usize))).collect();
         let st = &j["state"];
         let (src, dst) = (st["src"].as_f64().unwrap_or(1.0) as u64, st["dst"].as_f64().unwrap_or(0.0) as u64);
+        // (0 and 0 is the shader's stand-in for what the material says: the Goliath Doomship's spotlights were black, real vis_boss_diamondback 1012.)
+        let open = (src, dst) == (0, 0);
+        let (src, dst) = if open { own_blend } else { (src, dst) };
         let name = j["name"].as_str().unwrap_or("");
         // (These write colours only, ColorMask RGB: they leave the alpha as it was.)
         let rgb_only = matches!(name, "Lightning" | "DartlingLightning" | "NinjaKiwi/BTD6/VFX/Butterfly");
@@ -151,7 +176,7 @@ impl FxShader {
             load_material(
                 ShaderSource::Glsl { vertex: j["vs"].as_str()?, fragment: j["fs"].as_str()? },
                 MaterialParams {
-                    pipeline_params: PipelineParams { depth_test: ztest, depth_write: zwrite, color_blend: blend, alpha_blend: blend, ..Default::default() },
+                    pipeline_params: PipelineParams { depth_test: ztest, depth_write: zwrite, color_blend: blend, alpha_blend: blend, cull_face, ..Default::default() },
                     uniforms: uniforms[..uniforms.len() - 1].to_vec(),
                     textures: textures.iter().map(|(_, s)| format!("t{s}")).collect(),
                 },
@@ -165,6 +190,7 @@ impl FxShader {
                     depth_write: zwrite,
                     color_blend: blend,
                     alpha_blend,
+                    cull_face,
                     ..Default::default()
                 },
                 uniforms,
@@ -178,7 +204,7 @@ impl FxShader {
                 return None;
             }
         };
-        Some(FxShader { own, texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
+        Some(FxShader { open, own, texture_defaults: j["texture_defaults"].clone(), mat, vs, fs, textures, transparent: !zwrite || queue >= 2500, queue })
     }
 }
 
@@ -241,11 +267,28 @@ pub fn set_camera(cam: &Camera3D) {
 }
 
 thread_local! {
-    static SHADERS: std::cell::RefCell<HashMap<std::path::PathBuf, Option<Rc<FxShader>>>> = Default::default();
+    static SHADERS: std::cell::RefCell<HashMap<(std::path::PathBuf, (u64, u64), u8), Option<Rc<FxShader>>>> = Default::default();
 }
 
-pub fn shader(path: &Path) -> Option<Rc<FxShader>> {
-    SHADERS.with(|s| s.borrow_mut().entry(path.to_path_buf()).or_insert_with(|| FxShader::load(path).map(Rc::new)).clone())
+/// `blend`: the material's own factors (_SrcBlend, _DstBlend), for a shader that leaves them to it.
+pub fn shader(path: &Path, blend: (u64, u64)) -> Option<Rc<FxShader>> {
+    culled_shader(path, blend, CullFace::Nothing)
+}
+
+fn culled_shader(path: &Path, blend: (u64, u64), cull: CullFace) -> Option<Rc<FxShader>> {
+    let kind = match cull { CullFace::Nothing => 0, CullFace::Front => 1, CullFace::Back => 2 };
+    SHADERS.with(|s| s.borrow_mut().entry((path.to_path_buf(), blend, kind)).or_insert_with(|| FxShader::load(path, blend, cull).map(Rc::new)).clone())
+}
+
+/// Every shader the game's materials use, compiled ahead (two dozen, 2 to 20 ms each): not in the frame that first shows one.
+pub async fn prepare_all(root: &Path) {
+    let mut files: Vec<_> = std::fs::read_dir(root.join("shaders")).into_iter().flatten().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().ends_with(".json")).collect();
+    files.sort();
+    let mut budget = crate::load_work::Budget::new();
+    for f in files {
+        shader(&root.join("shaders").join(f), (1, 0));
+        budget.checkpoint().await;
+    }
 }
 
 /// Writes `v` (n components) at byte offset `off` of a register array.
@@ -261,7 +304,10 @@ fn put(regs: &mut [Vec4], off: usize, v: &[f32]) {
 fn fill(c: &Cb, props: &Value, tex_size: &HashMap<String, (f32, f32)>) -> Vec<Vec4> {
     let mut regs = vec![Vec4::ZERO; c.regs];
     for (name, off, dim) in &c.vectors {
-        let v: Option<Vec<f32>> = if let Some(f) = props["floats"][name].as_f64() {
+        // (A material can keep an old number under a colour's name, and the other way round: the shader's own kind counts. Quarry's waterfall was
+        // black by it.)
+        let float = props["floats"][name].as_f64().filter(|_| *dim == 1 || !props["colors"][name].is_array());
+        let v: Option<Vec<f32>> = if let Some(f) = float {
             Some(vec![f as f32])
         } else if let Some(a) = props["colors"][name].as_array() {
             Some(a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
@@ -297,16 +343,26 @@ fn shader_path(models_dir: &Path, file: &str) -> std::path::PathBuf {
 
 impl Fx {
     /// The part's material, if its shader was translated. `tex` loads a texture file of the model.
-    pub fn new(models_dir: &Path, part: &Value, mut tex: impl FnMut(&str) -> Option<Texture2D>) -> Option<Fx> {
+    pub fn new(models_dir: &Path, part: &Value, tex: impl FnMut(&str) -> Option<Texture2D>) -> Option<Fx> {
+        Self::culled(models_dir, part, CullFace::Nothing, tex)
+    }
+
+    /// The same with its hidden faces left out (`cull`: OpenGL's side).
+    pub fn culled(models_dir: &Path, part: &Value, cull: CullFace, mut tex: impl FnMut(&str) -> Option<Texture2D>) -> Option<Fx> {
         let file = part["shader_file"].as_str()?;
         // RRBTD6_NOFX=<text>: shaders whose file name contains it draw as plain textures (debug).
         if std::env::var("RRBTD6_NOFX").is_ok_and(|x| !x.is_empty() && file.contains(x.as_str())) {
             return None;
         }
-        let shader = shader(&shader_path(models_dir, file))?;
         let props = &part["props"];
+        let factor = |k: &str, d: f64| props["floats"][k].as_f64().unwrap_or(d) as u64;
+        let path = shader_path(models_dir, file);
+        let mut shader = culled_shader(&path, (1, 0), cull)?;
+        if shader.open {
+            shader = culled_shader(&path, (factor("_SrcBlend", 1.0), factor("_DstBlend", 0.0)), cull)?;
+        }
         let mut textures = Vec::new();
-        let mut sizes = HashMap::new();
+        let mut sizes = HashMap::default();
         for (prop, slot) in &shader.textures {
             let t = &props["textures"][prop];
             let Some(tx) = t["file"].as_str().and_then(&mut tex) else {
@@ -326,7 +382,8 @@ impl Fx {
         let regs = shader.vs.iter().chain(&shader.fs).map(|c| fill(c, props, &sizes)).collect();
         let custom = part["queue"].as_i64().unwrap_or(-1);
         let queue = if custom > 0 { custom as i32 } else { shader.queue };
-        Some(Fx { shader, regs: std::cell::RefCell::new(regs), textures, queue })
+        let home = part["object"].as_array().filter(|a| a.len() == 16).map(|a| Mat4::from_cols_array(&std::array::from_fn(|i| a[i].as_f64().unwrap_or(0.0) as f32)));
+        Some(Fx { shader, regs: std::cell::RefCell::new(regs), textures, queue, home, over: queue >= 4000 && models_dir.file_name().is_some_and(|n| n.to_string_lossy().starts_with("map_")), placed: std::cell::Cell::new(home) })
     }
 
     /// A material property's component (`comp` 0-3, a float -1) as the material set it, if a
@@ -362,9 +419,17 @@ impl Fx {
         self.shader.fs.iter().any(|c| c.matrices.iter().any(|m| m.0 == "unity_WorldToObject"))
     }
 
-    /// Whether it moves its vertices along the object's own axes: the flags' wave, sin(_Frequency (u - _Speed t)) u^_Stiffness _Amplitude along z.
+    /// Whether it moves its vertices along the object's own axes: the flags' wave, sin(_Frequency (u - _Speed t)) u^_Stiffness _Amplitude
+    /// along z; a waterfall's stretch about its origin (_Overall_Displacement).
     pub fn waves(&self) -> bool {
-        self.shader.vs.iter().any(|c| c.vectors.iter().any(|v| v.0 == "_Stiffness"))
+        self.shader.vs.iter().any(|c| c.vectors.iter().any(|v| v.0 == "_Stiffness" || v.0 == "_Overall_Displacement"))
+    }
+
+    /// Its object has moved by `by` from its rest.
+    pub fn moved(&self, by: Mat4) {
+        if let Some(home) = self.home {
+            self.placed.set(Some(by * home));
+        }
     }
 
     /// The vertices of a part that `waves` go to its shader in the object's own space.
@@ -399,6 +464,15 @@ impl Fx {
 
     /// Draws `mesh` with this material. `vp`: the camera's view-projection in Unity world space.
     pub fn draw(&self, mesh: &Mesh, vp: Mat4, time: f32) {
+        let own;
+        let mesh = match self.placed.get().filter(|_| self.waves()).map(|m| m.inverse()).filter(|m| m.is_finite()) {
+            Some(m) => {
+                self.set_object(Some(m));
+                own = Mesh { vertices: { let mut v = mesh.vertices.clone(); self.to_object(&mut v, m); v }, indices: mesh.indices.clone(), texture: mesh.texture.clone() };
+                &own
+            }
+            None => mesh,
+        };
         let t = [time, time.sin(), time.cos(), 0.0];
         let unity_time = [time / 20.0, time, time * 2.0, time * 3.0];
         let sh = &self.shader;
@@ -458,5 +532,16 @@ mod tests {
         let nested = shader_path(&root.join("models/projectiles/Wizard"), "Shader_Graphs_WaterPanning.json");
         assert_eq!(nested, root.join("shaders/Shader_Graphs_WaterPanning.json"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod double_tests {
+    #[test]
+    fn a_name_kept_as_number_and_colour_goes_by_the_shaders_kind() {
+        let c = super::Cb { vectors: vec![("_Top".into(), 0, 4), ("_Alpha".into(), 16, 1)], regs: 2, uniform: String::new(), matrices: Vec::new() };
+        let props = serde_json::json!({"floats": {"_Top": 0.0, "_Alpha": 0.2}, "colors": {"_Top": [0.5, 1.0, 0.25, 1.0], "_Alpha": [1.0, 1.0, 1.0, 1.0]}});
+        let r = super::fill(&c, &props, &Default::default());
+        assert_eq!((r[0], r[1].x), (macroquad::prelude::vec4(0.5, 1.0, 0.25, 1.0), 0.2));
     }
 }

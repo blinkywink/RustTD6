@@ -49,3 +49,10 @@ never replayed or in no set get links in `pending/cat_<what they are>/`. Origina
 ```
 python tools/rec/full_replay.py mgr_<hash> --against mgr_<earlier hash> --out <folder>
 ```
+
+## Scripted input
+
+- No number keys in a scenario: BTD6 gives Powers the key before abilities (CheckShortcutKeys 0x180dcad80), so one can put
+  down a Power of the owner's (ctl_target_redeploy, 2026-12-30; the save wasn't written). `pc_game.sh` refuses such a scene.
+  Press an ability by calling it. Redeploy stays proven from the code only.
+- ctl_target_redeploy, _sacrifice and _overclock are never recorded again; farmer and techbot never.

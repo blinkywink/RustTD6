@@ -483,6 +483,7 @@ pub struct Menus {
     paragon_slide: f32,
     /// The Paragon popup's tower and the highest degree reached with its kind, while it is open.
     paragon_best: Option<(u64, u32)>,
+    paragon_opened: f64,
     victory: Option<Node>,
     /// BossVictoryUI (BossVictoryScreen): InGame opens it in place of VictoryUI for a boss game.
     boss_victory: Option<Node>,
@@ -764,6 +765,7 @@ impl Menus {
             hero_in_game: crate::hero_in_game::HeroInGame::load(root),
             paragon_slide: 0.0,
             paragon_best: None,
+            paragon_opened: 0.0,
             pause,
             end_runtime: ["VictoryUI", "DefeatUI"].map(|s| std::fs::read_to_string(root.join(format!("ui/runtime/{s}.json"))).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),
@@ -1013,6 +1015,7 @@ impl Hud {
         let tid = game.towers[t].id;
         if self.menus.paragon_best.is_none_or(|(k, _)| k != tid) {
             self.menus.paragon_slide = 0.0;
+            self.menus.paragon_opened = get_time();
             self.menus.paragon_best = Some((tid, crate::local_profile::get(&self.menus.root).paragon_degrees.get(&id).copied().unwrap_or(1)));
         }
         let best = self.menus.paragon_best.map_or(1, |b| b.1);
@@ -1059,7 +1062,10 @@ impl Hud {
         p.set_active(&format!("{A}/DegreePrediction"), game.shows_degree);
         let shown = if degree > best && std::env::var_os("RRBTD6_NO_DEGREEINSIGHT").is_none() { format!("{best}+") } else { degree.to_string() };
         p.set_text(&format!("{A}/DegreePrediction/ValueTotal"), &shown);
-        if p.clicked(&format!("{A}/Confirm")) {
+        // (Not in the popup's first moment, as the temple's: presses still coming from the upgrade button must not
+        // answer a question that hasn't been seen.)
+        let seen = crate::temple_popup::answerable(get_time() - self.menus.paragon_opened);
+        if seen && p.clicked(&format!("{A}/Confirm")) {
             out.push(MenuAction::BuyParagon(extra));
             // OnConfirm (@0x180b66d10): the predicted degree is the profile's when higher, not in Sandbox.
             if game.shows_degree && degree > best && !game.sandbox {
@@ -1249,6 +1255,7 @@ impl Hud {
             if summary {
                 if n.clicked(&format!("{vroot}/Container/FreeplayBackground/Buttons/HomeButton")) {
                     out.push(MenuAction::Home);
+                    crate::ui_sound::play("VictoryScreen.clickSound",1.0,"SummaryScreen.HomeClicked");
                 }
                 if n.clicked(&format!("{vroot}/Container/FreeplayBackground/Buttons/ReviewMapBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::ReviewMap));
@@ -1267,6 +1274,7 @@ impl Hud {
             if summary {
                 if n.clicked(&format!("{VICTORY}/Container/Buttons/HomeBtn")) {
                     out.push(MenuAction::Home);
+                    crate::ui_sound::play("VictoryScreen.clickSound",1.0,"SummaryScreen.HomeClicked");
                 }
                 if n.clicked(&format!("{VICTORY}/Container/Buttons/ReviewMapBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::ReviewMap));
@@ -1326,6 +1334,7 @@ impl Hud {
             if summary {
                 if n.clicked(&format!("{droot}/Container/Buttons/HomeButton")) {
                     out.push(MenuAction::Home);
+                    crate::ui_sound::play("VictoryScreen.clickSound",1.0,"SummaryScreen.HomeClicked");
                 }
                 if n.clicked(&format!("{droot}/Container/Buttons/RetryButton")) {
                     // BossDefeatScreen.RestartClick @0x180b5b7c0 asks first ("Restart?" /
@@ -1463,6 +1472,7 @@ impl Hud {
         // Volume sliders: press on a slider (or its handle) and drag; value follows the cursor
         // across the handle slide area, like UnityEngine.UI.Slider.
         let (mx, my) = mouse_position();
+        let held = drag;
         if !is_mouse_button_down(MouseButton::Left) {
             drag = None;
         }
@@ -1481,6 +1491,7 @@ impl Hud {
             if !popup_open && p.clicked(&format!("{PAUSE}/Bg/{sname}/Icon")) { vols[k] = toggle_mute(k, vols[k]); }
             set_slider(p, &sl, vols[k]);
         }
+        crate::audio::drag_slider(held, drag);
         if vols != before {
             out.push(MenuAction::Volume(vols));
         }
@@ -1684,6 +1695,7 @@ impl Hud {
                 if up.is_some() && u.clicked(&format!("{c}/UpgradeButton")) {
                     menus.pick = Some(Pick::Upgrade(path, tier));
                     menus.pick_without_account = false;
+                    crate::ui_sound::play("UpgradeScreen.click3Sound",1.0,"UpgradeDetails.OnClick");
                 }
             }
         }
@@ -1711,6 +1723,7 @@ impl Hud {
             u.set_active(&format!("{PARAGON}/UpgradeButton/AbilityImage"), menus.upgrade_abilities.contains(&format!("{id}-000")));
             if u.clicked(&format!("{PARAGON}/UpgradeButton")) {
                 menus.pick = Some(Pick::Paragon);
+                crate::ui_sound::play("UpgradeScreen.click3Sound",1.0,"UpgradeDetails.OnClick");
                 menus.pick_without_account = false;
             }
         }
@@ -1803,10 +1816,12 @@ impl Hud {
         if u.clicked(&format!("{UPG}/TowerInfo/NextTower/Button")) {
             if let Some(&t) = towers.get((at + 1) % n) { menus.tower = t; }
             menus.pick = None;
+            crate::ui_sound::play("UpgradeScreen.returnSound",1.0,"UpgradeScreen.SwitchTower");
         }
         if u.clicked(&format!("{UPG}/TowerInfo/PrevTower/Button")) {
             if let Some(&t) = towers.get((at + n - 1) % n) { menus.tower = t; }
             menus.pick = None;
+            crate::ui_sound::play("UpgradeScreen.returnSound",1.0,"UpgradeScreen.SwitchTower");
         }
         if let Some(f) = menus.fore.as_ref()
             && f.clicked(&format!("{FORE}/Back/Back")) {

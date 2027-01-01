@@ -19,7 +19,7 @@ LABELS = {"rounds_maps": "Preparing maps", "tower_models": "Preparing tower mode
           "extended_towers": "Preparing heroes and remaining towers", "finish": "Compressing assets",
           "dedupe": "Sharing duplicate files", "pack_storage": "Packing large files", "hosted_data": "Applying the RustTD6 game data", "projectile_effects": "Preparing projectile effects", "prune_achievements": "Removing unused achievement assets",
           "profile_menu": "Preparing the profile page", "builtin_ui_sprites": "Preparing UI sprites",
-          "map_mechanics": "Reading map mechanics"}
+          "map_mechanics": "Reading map mechanics", "hero_skins": "Preparing hero skins"}
 
 
 def duration(seconds):

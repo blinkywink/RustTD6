@@ -157,6 +157,7 @@ impl Hud {
         // A card per item (GeraldoShopMenuUi.Populate, VERIFIED-DECOMP @0x180b7c3c0: every
         // GeraldoItemModel; the ones above Geraldo's level show Locked).
         let items = game.geraldo_items();
+        let worn = game.geraldo().and_then(|t| game.worn(&game.towers[t]));
         let shown: Vec<usize> = (0..items.len()).collect();
         if shown != self.geraldo.shown {
             if let (Some(grid), Some(card)) = (n.find_mut(GRID), self.geraldo.card.as_ref()) {
@@ -178,12 +179,14 @@ impl Hud {
         let stunned = false;
         let _ = g;
         let in_view = n.in_view("Animated/Shop/Viewport", mouse_position().into());
+        let key = self.inventory_key.and_then(|k| shown.get(k).copied());
         for &i in &shown {
             let it = &items[i];
             let c = format!("{GRID}/Item{i}/Available");
             let (stock, ready, supported) = (game.item_stock(i), game.item_ready(i), game.item_supported(i));
             let cost = game.item_cost(i);
             let icon = item_icon(loc, it, level, |s| self.sprites.get(s).is_some());
+            let icon = worn.and_then(|w| w.swaps.sprites.get(&icon)).unwrap_or(&icon).clone();
             n.set_sprite(&format!("{c}/StoreIcon"), Some(&icon));
             n.set_text(&format!("{c}/Quantity"), &format!("{stock}/{}", it.max));
             if let Some(img) = n.find_mut(&format!("{c}/Fillbar/Fill")).and_then(|f| f.img.as_mut()) {
@@ -213,7 +216,8 @@ impl Hud {
                 crate::frontend::apply_animation(card, &self.geraldo.item_runtime, "GeraldoShopItemStates", ITEM_CLIPS[state as usize], elapsed);
             }
             n.set_active(&format!("{c}/Selected"), self.geraldo.selected == Some(i) || self.geraldo.armed == Some(i));
-            if in_view && n.clicked(&format!("{GRID}/Item{i}")) {
+            // (GeraldoShopMenuItemUi.ActivateFromHotkey @0x180ed0eb0: selected, and taken when it can be bought.)
+            if key == Some(i) || in_view && n.clicked(&format!("{GRID}/Item{i}")) {
                 self.geraldo.selected = Some(i);
                 if ready {
                     out.push(Action::GeraldoItem(i));
@@ -243,6 +247,7 @@ impl Hud {
         // one once upgraded).
         if let Some(i) = self.geraldo.armed {
             let name = item_icon(&self.menus.loc, &items[i], level, |s| self.sprites.get(s).is_some());
+            let name = worn.and_then(|w| w.swaps.sprites.get(&name)).unwrap_or(&name).clone();
             if let Some(sp) = self.sprites.get(&name) {
                 let (mx, my) = mouse_position();
                 // (InGameObjects.prefab PowerIcon: a 200 x 200 Image, not aspect-preserved.)

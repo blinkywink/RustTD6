@@ -34,6 +34,8 @@ pub(crate) struct Profile {
     pub starter_money:bool,
     /// Trophy Store items' flags, by wallet id: (enabled, favourite). Every item is owned.
     pub trophy_items:std::collections::BTreeMap<String,(bool,bool)>,
+    /// The Favourites tab's "Random selection" (TrophyStoreScreen.RandomizeClicked).
+    pub trophy_random:bool,
     /// Powers bought with Monkey Money, and how many are held.
     pub powers:std::collections::BTreeMap<String,u64>,
     /// Monkey Knowledge learned (a knowledge point each, from rank levels).
@@ -66,6 +68,18 @@ pub(crate) struct Profile {
     pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
     /// ProfileModel (+0x720): by tower id, the highest Paragon degree predicted as one was bought.
     pub paragon_degrees:std::collections::BTreeMap<String,u32>,
+    /// The Overall Stats added up so far, by their keys (lifetime.rs); `overall_migrated`: what
+    /// a profile from before them knew is in.
+    pub overall:std::collections::BTreeMap<String,f64>,
+    pub overall_migrated:bool,
+    /// towersPlacedByBaseName and heroesPlacedByName, for the profile's top lists.
+    pub towers_placed:std::collections::BTreeMap<String,u64>,
+    pub heroes_placed:std::collections::BTreeMap<String,u64>,
+    /// highestSeenRoundCurrentVersion, and the BTD6 version it is of (none: `highest_round`).
+    pub highest_round_version:usize,
+    pub round_version:String,
+    /// The mailbox: when this player first started, and which letters they read or deleted.
+    pub mail:crate::mailbox::State,
     /// What a newer version saved that this one doesn't know, kept as it is.
     #[serde(flatten)] pub other:serde_json::Map<String,Value>,
 }
@@ -74,7 +88,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),paragon_degrees:Default::default(),other:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_random:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),paragon_degrees:Default::default(),overall:Default::default(),overall_migrated:false,towers_placed:Default::default(),heroes_placed:Default::default(),highest_round_version:0,round_version:String::new(),mail:Default::default(),other:Default::default()}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
@@ -102,7 +116,7 @@ fn load(root:&Path)->Profile {
         }
     }
     if root.join("local-profile.json").exists(){set_aside(root,"a new profile, as no earlier one could be read");}
-    let mut profile=Profile::default();
+    let mut profile=Profile{overall_migrated:true,..Profile::default()};
     migrate_ranks(&mut profile,ranks(root));
     if let Ok(bytes)=std::fs::read(root.join("player-name.json")) {
         if let Ok(seed)=serde_json::from_slice::<Value>(&bytes) {
@@ -122,6 +136,7 @@ pub(crate) fn migrate(profile:&mut Profile,ranks:&Ranks){
         profile.trophies=0;profile.money_migrated=true;
     }
     migrate_ranks(profile,ranks);
+    crate::lifetime::migrate(profile);
 }
 /// Every Monkey Knowledge item (ui/runtime/knowledge_items.json).
 pub(crate) fn all_knowledge(root:&Path)->std::collections::BTreeSet<String>{
@@ -197,7 +212,7 @@ fn valid_name(name:&str)->bool { !name.trim().is_empty()&&name.chars().count()<=
 pub(crate) fn reset(root:&Path)->Result<(),String>{
     update(root,reset_progress)
 }
-fn reset_progress(p:&mut Profile){let name=p.name.clone();let revision=p.revision;*p=Profile{name,revision,..Default::default()};}
+fn reset_progress(p:&mut Profile){let name=p.name.clone();let revision=p.revision;let mail=std::mem::take(&mut p.mail);*p=Profile{name,revision,mail,overall_migrated:true,..Default::default()};}
 pub(crate) fn map_id(root:&Path,key:&str)->String {
     std::fs::read(root.join("ui/mapset.json")).ok().and_then(|b|serde_json::from_slice::<Vec<Value>>(&b).ok())
         .and_then(|rows|rows.into_iter().filter_map(|r|r["id"].as_str().map(str::to_owned)).find(|id|crate::frontend::map_key(id)==key))
@@ -405,6 +420,10 @@ fn migrate_ranks(p:&mut Profile,r:&Ranks){
 /// changes (Profile.revision), so per-frame callers compare it by pointer.
 pub(crate) fn enabled_trophy_items(root:&Path)->std::sync::Arc<Vec<String>>{
     static CACHE:Mutex<Option<(u64,std::sync::Arc<Vec<String>>)>>=Mutex::new(None);
+    // RRBTD6_TROPHIES=<item>,<item>... (test only, needs RRBTD6_AUTOTEST): these, whatever is enabled.
+    static GIVEN:std::sync::OnceLock<Option<std::sync::Arc<Vec<String>>>>=std::sync::OnceLock::new();
+    if let Some(ids)=GIVEN.get_or_init(||{std::env::var_os("RRBTD6_AUTOTEST")?;
+        Some(std::sync::Arc::new(std::env::var("RRBTD6_TROPHIES").ok()?.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect()))}){return ids.clone();}
     let profile=state(root).lock().unwrap_or_else(|e|e.into_inner());
     let mut cache=CACHE.lock().unwrap_or_else(|e|e.into_inner());
     if let Some((revision,ids))=cache.as_ref().filter(|(r,_)|*r==profile.revision){let _=revision;return ids.clone();}
@@ -423,23 +442,72 @@ pub(crate) fn set_trophy_item(root:&Path,id:&str,enabled:Option<bool>,favourite:
 /// every other owned item with the same non-empty TrophyStoreItem.exclusivity ("BADSkin",
 /// "DartMonkeyPet"...). A purchase enables the item the same way (INFERRED: PurchaseComplete).
 fn disable_exclusive(root:&Path,p:&mut Profile,id:&str){
-    static GROUPS:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
-    let groups=GROUPS.get_or_init(||{
-        let items:Vec<Value>=std::fs::read_to_string(root.join("ui/runtime/trophy_items.json")).ok()
-            .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
-        items.iter().filter_map(|i|Some((i["id"].as_str()?.to_owned(),i["raw"]["exclusivity"].as_str()?.to_owned())))
-            .filter(|(_,g)|!g.is_empty()).collect()
-    });
+    let groups=trophy_groups(root);
     let Some(group)=groups.get(id) else{return};
     for (other,flags) in p.trophy_items.iter_mut(){
         if other!=id&&groups.get(other)==Some(group){flags.0=false;}
     }
 }
+/// The exclusivity group of every item that has one, by the id the profile knows it by
+/// (TrophyStoreItem.get_Id: walletIdOverride when set).
+fn trophy_groups(root:&Path)->&'static std::collections::HashMap<String,String>{
+    static GROUPS:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
+    GROUPS.get_or_init(||{
+        let items:Vec<Value>=std::fs::read_to_string(root.join("ui/runtime/trophy_items.json")).ok()
+            .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        groups_of(&items)
+    })
+}
+fn groups_of(items:&[Value])->std::collections::HashMap<String,String>{
+    items.iter().filter_map(|i|{
+        let id=i["raw"]["walletIdOverride"].as_str().filter(|s|!s.is_empty()).or(i["id"].as_str())?;
+        Some((id.to_owned(),i["raw"]["exclusivity"].as_str().filter(|g|!g.is_empty())?.to_owned()))
+    }).collect()
+}
+pub(crate) fn set_trophy_random(root:&Path,on:bool){let _=update(root,|p|p.trophy_random=on);}
+/// InGame.SetRandomizedTrophyItems (VERIFIED-DECOMP @0x180ddecf0), as a match starts with "Random
+/// selection" on: of every exclusivity group with favourites in it, one favourite picked at random
+/// (EnableSelectedTrophyItem @0x180dcdbb0) is enabled and the group's others are turned off.
+pub(crate) fn randomize_trophies(root:&Path){
+    if !get(root).trophy_random{return;}
+    let groups=trophy_groups(root);
+    let _=update(root,|p|pick_random_favourites(p,groups,|n|macroquad::rand::gen_range(0,n as i32) as usize));
+}
+fn pick_random_favourites(p:&mut Profile,groups:&std::collections::HashMap<String,String>,mut pick:impl FnMut(usize)->usize){
+    let mut favourites:std::collections::BTreeMap<&str,Vec<String>>=Default::default();
+    for (id,flags) in &p.trophy_items{
+        if flags.1&&let Some(g)=groups.get(id){favourites.entry(g).or_default().push(id.clone());}
+    }
+    for (group,ids) in favourites{
+        let chosen=&ids[pick(ids.len()).min(ids.len()-1)];
+        for (id,flags) in p.trophy_items.iter_mut(){
+            if groups.get(id).is_some_and(|g|g==group){flags.0=id==chosen;}
+        }
+    }
+}
 /// `clean`: the match wasn't continued from a saved game (Game::loaded_save), so the win sets
 /// MapModeInfo.completedWithoutLoadingSave (bit 3 of the packed mode; the black CHIMPS border).
-pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool,round:usize,clean:bool){
-    p.highest_round=p.highest_round.max(round);
+/// A finished match (completedGame, InGame.UpdatePlayerWinStats @0x180de3b60).
+pub(crate) fn count_game(p:&mut Profile,won:bool){
     if won {p.wins=p.wins.saturating_add(1);}else{p.losses=p.losses.saturating_add(1);}
+}
+/// The BTD6 version this game is (highestSeenRoundCurrentVersion starts again with a newer one).
+const BTD6:&str=include_str!("../../BTD6_VERSION");
+fn round_of_version(p:&Profile)->usize{
+    if p.round_version.is_empty(){p.highest_round}else if p.round_version==BTD6.trim(){p.highest_round_version}else{0}
+}
+/// Btd6Player.SeenRound @0x1817af0b0.
+pub(crate) fn raise_round(p:&mut Profile,round:usize){
+    p.highest_round_version=round_of_version(p).max(round);
+    p.round_version=BTD6.trim().to_owned();
+    p.highest_round=p.highest_round.max(round);
+}
+/// (the highest round, that of this BTD6 version), without copying the profile.
+pub(crate) fn best_rounds(root:&Path)->(usize,usize){
+    let p=state(root).lock().unwrap_or_else(|e|e.into_inner());
+    (p.highest_round,round_of_version(&p))
+}
+pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool,clean:bool){
     let Some((difficulty,variant,_))=medal_mode(mode).filter(|_|won) else{return};
     // One bit represents completion. Replaying a map does not multiply medal counts.
     // MapInfoManager.CompleteMode @0x181418080: completedWithoutLoadingSave |= the flag (kept once
@@ -471,6 +539,7 @@ pub(crate) fn preview(root:&Path)->Value {
         json!({"owned":true,"enabled":own.is_some_and(|o|o.0),"favorite":own.is_some_and(|o|o.1),"canEnable":true})
     }).collect();
     v["namedMonkeys"]=named_monkeys(root,&p).into();
+    v["top"]=crate::lifetime::top(&p,shop(root),|id|english(root).get(id).cloned().unwrap_or_else(||id.to_owned()));
     v["profile"]["trophyStorePurchasedItems"]=order.iter().filter(|id|!id.is_empty()).map(|id|(id.clone(),json!(true))).collect::<serde_json::Map<_,_>>().into();
     v
 }
@@ -485,17 +554,26 @@ pub(crate) const NAMED_STAT_KEYS:[&str;22]=["gamesWon","highestRound","timesPlac
 /// shop's order as "<id>1" with its name (the given one, else the tower's own) and stats (NamedMonkeyStats
 /// .Default: all 0), then each hero (keyed by its English name, with the default skin here) that has
 /// stats. INFERRED: the game lists a hero once it has any.
-fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
+/// The shop's towers and heroes, in its order: id, hero, icon.
+/// Every tower in the shop and every hero (id, hero, icon). (`shop` has only the hero the data was made
+/// with; `heroes` has them all.)
+pub(crate) fn shop(root:&Path)->&'static Vec<(String,bool,String)>{
     static SHOP:OnceLock<Vec<(String,bool,String)>>=OnceLock::new();
-    static LOC:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
-    let shop=SHOP.get_or_init(||std::fs::read(root.join("game/game.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|g|g["shop"].as_array().map(|a|a.iter().filter_map(|i|{
+    SHOP.get_or_init(||std::fs::read(root.join("game/game.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+        .map(|g|{let list=|k:&str|g[k].as_array().cloned().unwrap_or_default();
+            list("shop").into_iter().filter(|i|i["hero"]!=true).chain(list("heroes")).filter_map(|i|{
             let id=i["id"].as_str()?.to_owned();
             let icon=i["icon"].as_str().filter(|s|!s.is_empty()).map(str::to_owned).unwrap_or_else(||format!("000-{id}"));
             Some((id,i["hero"]==true,icon))
-        }).collect()))
-        .unwrap_or_default());
-    let loc=LOC.get_or_init(||crate::menus::load_loc(&root.join("text/English.xml")));
+        }).collect()})
+        .unwrap_or_default())
+}
+fn english(root:&Path)->&'static std::collections::HashMap<String,String>{
+    static LOC:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
+    LOC.get_or_init(||crate::menus::load_loc(&root.join("text/English.xml")))
+}
+fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
+    let (shop,loc)=(shop(root),english(root));
     let stats=|key:&str|{
         let saved=p.named_stats.get(key);
         NAMED_STAT_KEYS.iter().map(|k|(k.to_string(),json!(saved.and_then(|s|s.get(*k)).copied().unwrap_or(0)))).collect::<serde_json::Map<_,_>>()
@@ -512,7 +590,11 @@ fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
     out
 }
 
-fn preview_of(p:Profile)->Value {
+pub(crate) fn preview_of(mut p:Profile)->Value {
+    crate::lifetime::migrate(&mut p);
+    let mut stats:serde_json::Map<String,Value>=p.overall.iter().map(|(k,v)|(k.clone(),json!(*v as u64))).collect();
+    stats.insert("gamesLost".into(),json!(p.losses));
+    stats.entry("gamesPlayed").or_insert(json!(0));
     let mut medals=json!({"SPMedals":{},"CoopMedals":{},"SpecialMedals":{}});
     for map in p.maps.as_object().into_iter().flatten().map(|(_,m)|m){
         for mode in ["Easy","Easy PrimaryOnly","Easy Deflation","Medium","Medium MilitaryOnly","Medium Apopalypse","Medium Reverse","Hard","Hard MagicOnly","Hard DoubleMoabHealth","Hard HalfCash","Hard AlternateBloonsRounds","Impoppable","CHIMPS"]{
@@ -540,9 +622,9 @@ fn preview_of(p:Profile)->Value {
             "acquiredKnowledge":shown_knowledge(&p).into_iter().filter(|k|!p.knowledge_off.contains(k)).collect::<Vec<_>>(),
             "disabledKnowledge":shown_knowledge(&p).into_iter().filter(|k|p.knowledge_off.contains(k)).collect::<Vec<_>>(),
             "powersData":p.powers.iter().map(|(id,n)|(id.clone(),json!({"quantity":n,"isNew":false}))).collect::<serde_json::Map<_,_>>(),
-            "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":p.highest_round,
+            "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":round_of_version(&p),
             "unlockedTowers":[],"unlockedHeroes":[],"acquiredUpgrades":[],"viewedUpgrades":[],"mapInfo":{"maps":p.maps}},
-        "stats":{"gamesPlayed":p.wins.saturating_add(p.losses),"gamesLost":p.losses},
+        "stats":stats,
         "rankProgress":{"current":current.max(0.0).floor(),"required":required.floor(),"fraction":(current/required).clamp(0.0,1.0),"max":false},
         "medals":medals,"top":{"heroes":[],"towers":[]},"heroCollection":{"owned":0,"total":0},"visibleStats":p.visible_stats})
 }
@@ -561,7 +643,7 @@ fn preview_of(p:Profile)->Value {
     #[test] fn medals_record_over_malformed_map_entries(){
         for maps in [serde_json::json!([]),serde_json::json!({"logs":5}),serde_json::json!({"logs":{"difficult":"x"}}),serde_json::json!({"logs":{"difficult":{"Easy":[1]}}})]{
             let mut p=super::Profile::default();p.maps=maps;
-            super::record_result(&mut p,"logs","Easy",false,true,40,false);
+            super::record_result(&mut p,"logs","Easy",false,true,false);
             assert_eq!(p.maps["logs"]["difficult"]["Easy"]["modes"]["Standard"],serde_json::json!(1u64<<20));
         }
     }
@@ -717,33 +799,33 @@ fn preview_of(p:Profile)->Value {
     }
     #[test] fn solo_and_coop_medals_are_independent_and_replays_do_not_duplicate_them(){
         let mut p=Profile::default();
-        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40,false);
-        record_result(&mut p,"MonkeyMeadow","Easy",false,true,40,false);
+        record_result(&mut p,"MonkeyMeadow","Easy",false,true,false);
+        record_result(&mut p,"MonkeyMeadow","Easy",false,true,false);
         let data=preview_of(p.clone());
         assert_eq!(data["medals"]["SPMedals"]["Easy"],1);
         assert!(data["medals"]["CoopMedals"]["Easy"].is_null());
-        record_result(&mut p,"MonkeyMeadow","Hard HalfCash",true,true,80,false);
+        record_result(&mut p,"MonkeyMeadow","Hard HalfCash",true,true,false);
         let data=preview_of(p);
         assert_eq!(data["medals"]["CoopMedals"]["HalfCash"],1);
         assert_eq!(data["profile"]["mapInfo"]["maps"]["MonkeyMeadow"]["difficult"]["Hard"]["coopModes"]["HalfCash"],1u64<<20);
     }
     #[test] fn losses_and_custom_modes_do_not_award_native_medals_or_black_chimps(){
         let mut p=Profile::default();
-        record_result(&mut p,"Logs","Hard",true,false,79,false);
-        record_result(&mut p,"Logs","modded-mode",false,true,200,false);
+        record_result(&mut p,"Logs","Hard",true,false,false);
+        record_result(&mut p,"Logs","modded-mode",false,true,false);
         assert_eq!(preview_of(p.clone())["medals"]["SPMedals"],json!({}));
-        record_result(&mut p,"Logs","CHIMPS",true,true,100,false);
+        record_result(&mut p,"Logs","CHIMPS",true,true,false);
         let data=preview_of(p);assert_eq!(data["medals"]["CoopMedals"]["CHIMPS"],1);
         assert!(data["medals"]["CoopMedals"]["CHIMPS-BLACK"].is_null());
     }
     #[test] fn black_chimps_for_a_win_not_continued_from_a_save_and_kept(){
         let mut p=Profile::default();
         // Continued from a save: the plain CHIMPS medal only.
-        record_result(&mut p,"Logs","CHIMPS",false,true,100,false);
+        record_result(&mut p,"Logs","CHIMPS",false,true,false);
         assert_eq!(p.maps["Logs"]["difficult"]["Hard"]["modes"]["Clicks"],json!(1u64<<20));
         // A clean win sets completedWithoutLoadingSave (bit 3); a later loaded-save win keeps it.
-        record_result(&mut p,"Logs","CHIMPS",false,true,100,true);
-        record_result(&mut p,"Logs","CHIMPS",false,true,100,false);
+        record_result(&mut p,"Logs","CHIMPS",false,true,true);
+        record_result(&mut p,"Logs","CHIMPS",false,true,false);
         assert_eq!(p.maps["Logs"]["difficult"]["Hard"]["modes"]["Clicks"],json!((1u64<<20)|8));
         let data=preview_of(p);assert_eq!(data["medals"]["SPMedals"]["CHIMPS-BLACK"],1);
     }
@@ -814,8 +896,8 @@ fn preview_of(p:Profile)->Value {
     }
     #[test] fn reset_clears_progress_but_keeps_the_chosen_identity(){
         let mut p=Profile{name:"Keep me".into(),experience:10000.0,wins:5,losses:2,highest_round:200,revision:7,..Default::default()};
-        record_result(&mut p,"Tutorial","Easy",true,true,40,false);
-        reset_progress(&mut p);
+        record_result(&mut p,"Tutorial","Easy",true,true,false);
+        p.mail.seen.insert("letter".into());reset_progress(&mut p);assert!(p.mail.seen.contains("letter"),"letters read stay read");
         assert_eq!(p.name,"Keep me");assert_eq!(p.revision,7);
         assert_eq!((p.experience,p.wins,p.losses,p.highest_round),(0.0,0,0,0));assert_eq!(p.maps,json!({}));
     }
@@ -838,3 +920,23 @@ pub(crate) struct BossPick{pub boss:String,pub map:String,pub elite:bool,pub ran
 
 /// The key of a boss's tiers in Profile::boss_tiers.
 pub(crate) fn boss_key(family:&str,elite:bool)->String{format!("{family}:{}",if elite{"elite"}else{"normal"})}
+
+#[cfg(test)]
+mod trophy_random_tests{
+    use super::*;
+    #[test]
+    fn one_favourite_of_each_group_goes_on_and_the_rest_stays(){
+        let item=|id:&str,wallet:&str,group:&str|serde_json::json!({"id":id,"raw":{"walletIdOverride":wallet,"exclusivity":group}});
+        let groups=groups_of(&[item("a","","Pet"),item("b","","Pet"),item("c","","Pet"),item("long","TP-x","Dart"),item("free","","")]);
+        assert_eq!(groups.get("TP-x").map(String::as_str),Some("Dart"));
+        assert!(!groups.contains_key("long")&&!groups.contains_key("free"));
+        let mut p=Profile::default();
+        for (id,on,fav) in [("a",false,true),("b",false,true),("c",true,false),("TP-x",true,false),("free",false,true)]{p.trophy_items.insert(id.into(),(on,fav));}
+        pick_random_favourites(&mut p,&groups,|n|{assert_eq!(n,2);1});
+        let on=|id:&str|p.trophy_items[id].0;
+        // The Pet group has favourites: one of them is on, "c" went off. No favourite in Dart: as it was.
+        assert!(!on("a")&&on("b")&&!on("c")&&on("TP-x"));
+        // (Without a group an item isn't picked.)
+        assert!(!on("free"));
+    }
+}

@@ -451,14 +451,14 @@ impl Edit {
                 raise(states,field,has.as_deref().unwrap_or(field),to.value()?);
             },
             Self::Set{path,value}=>{
-                if path.starts_with("/tower_tiers/")&&path.ends_with("/visuals")&&value.is_object()
+                if path.starts_with("/tower_tiers/")&&(path.ends_with("/visuals")||path.ends_with("/arms"))&&value.is_object()
                     &&game.pointer(path).is_some_and(Value::is_object) {
                     merge(game.pointer_mut(path).ok_or("No looks")?,value)?; // two mods' looks for one tower
                 } else if let Some(target)=game.pointer_mut(path) {
                     *target=value.clone();
                 } else if let Some((parent,field))=path.rsplit_once('/')
                     && (parent.starts_with("/tower_tiers/")
-                        && matches!(field,"mod_point"|"mod_targets"|"visuals"|"display_scale"|"icon"|"base_cost")
+                        && matches!(field,"mod_point"|"mod_targets"|"visuals"|"arms"|"display_scale"|"icon"|"base_cost")
                         || parent.starts_with("/towers/")&&field=="base_cost"
                         || parent.starts_with("/bloons/")&&field=="postMode")
                     && let Some(obj)=game.pointer_mut(parent).and_then(Value::as_object_mut)
@@ -518,7 +518,13 @@ impl Edit {
                 let list=if shop["hero"]==true{"heroes"}else{"shop"};
                 if !game[list].is_array(){game[list]=json!([]);}
                 game["towers"][id]=tower;game["tower_tiers"][id]=tiers;
-                game[list].as_array_mut().unwrap().push(shop);
+                // A copy stands right behind the tower it comes from, and its earlier copies (it keeps the source's place in the shop:
+                // real rp_mod_fxk_pyro behind the Glue Gunner, rp_mod_ucf_ultrakill behind the Desperado).
+                let rows=game[list].as_array().unwrap();
+                let at=rows.iter().position(|r|r["id"]==*base).map(|b|b+1+rows[b+1..].iter().take_while(|r|r["copy_of"]==*base).count());
+                shop["copy_of"]=json!(base);
+                let at=at.unwrap_or(rows.len());
+                game[list].as_array_mut().unwrap().insert(at,shop);
             },
             Self::Bloon{id,base,patch}|Self::Mode{id,base,patch}=>{
                 let group=if matches!(self,Self::Bloon{..}){"bloons"}else{"modes"};
@@ -530,6 +536,10 @@ impl Edit {
         }
         Ok(())
     }
+}
+/// A mod's new tower whose first portrait isn't its source's shows it on its shop button (VERIFIED-DECOMP ShownTower.ShopIcon 58.2 @0x180e11690).
+fn shown_portrait<'a>(own:Option<&'a String>,source:Option<&String>)->Option<&'a str>{
+    own.filter(|p|!p.is_empty()&&source.is_some_and(|s|s!=*p)).map(String::as_str)
 }
 /// A copied tower's lists of towers that name its source name the copy instead (Rescope): a Ninja's Shinobi Tactics
 /// counts its own kind, an Alchemist's brew leaves its own kind out.
@@ -662,11 +672,18 @@ fn compile_all(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         let decl=crate::mod_shaders::Decl::of(&manifest.id,&manifest.name,sh);
         game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
     }
+    let sets:std::collections::HashMap<String,Value>=game["tower_tiers"].as_object().into_iter().flatten()
+        .filter_map(|(id,t)|t.pointer("/tiers/000/set").filter(|s|s.as_u64().is_some_and(|s|s!=0)).map(|s|(id.clone(),s.clone()))).collect();
+    let portraits:std::collections::HashMap<String,String>=game["tower_tiers"].as_object().into_iter().flatten()
+        .filter_map(|(id,t)|Some((id.clone(),t.pointer("/tiers/000/portrait")?.as_str()?.to_owned()))).collect();
     for list in ["shop","heroes"]{
         // (`get_mut`: indexing a missing list would add it as null, which no longer reads as game data.)
         if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game.get_mut(list).and_then(Value::as_array_mut)){
             for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
                 item["cost"]=tower["cost"].clone();item["icon"]=tower["icon"].clone();
+                // (TowerModel.towerSet: a mod's Military Glue Gunner has the green button.)
+                if let Some(p)=item["id"].as_str().zip(item["copy_of"].as_str()).and_then(|(id,of)|shown_portrait(portraits.get(id),portraits.get(of))){item["icon"]=json!(p);}
+                if item["hero"]!=true&&let Some(set)=item["id"].as_str().and_then(|id|sets.get(id)){item["set"]=set.clone();}
             }}
         }
     }
@@ -720,6 +737,7 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
         if tiers.look_like.iter().any(|(key,from)|!state(key)||!state(from)||!tiers.tiers.contains_key(from)){return Err("Invalid look_like tier state".into());}
         // (A hero's level 10 and up has four digits.)
         if tiers.visuals.iter().any(|(key,model)|!matches!(key.len(),3|4)||!key.bytes().all(|b|b.is_ascii_digit())||crate::mod_assets::segments(model).or(crate::mod_assets::borrowed(model).map(|m|(m,""))).is_none()) {return Err("Invalid per-tier model reference".into());}
+        if tiers.arms.iter().any(|(key,arms)|!tiers.tiers.contains_key(key)||arms.len()>256||arms.iter().any(|(_,model)|crate::mod_assets::borrowed(model).is_none())) {return Err("Invalid attack model reference".into());}
     }
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{
         if !weapon.rate.is_finite()||weapon.rate<0.0{return Err("Weapon rate cannot be negative".into());}
@@ -901,6 +919,10 @@ mod tests{
             "tower_tiers":{"DartMonkey":{"tiers":{"000":{"range":32}}}},"shop":[{"id":"DartMonkey","cost":200,"hero":false,"icon":"Dart"}]});
         Edit::Tower{id:"example-dart".into(),base:"DartMonkey".into(),patch:json!({"cost":100})}.apply(&mut game).unwrap();
         assert_eq!(game["towers"]["example-dart"]["model"],"DartMonkey");
+        Edit::Tower{id:"second-dart".into(),base:"DartMonkey".into(),patch:json!({})}.apply(&mut game).unwrap();
+        assert_eq!(game["shop"][2]["id"],"second-dart");
+        let (a,b)=("300-GlueGunner".to_string(),"000-GlueGunner".to_string());
+        assert_eq!((shown_portrait(Some(&a),Some(&b)),shown_portrait(Some(&b),Some(&b)),shown_portrait(Some(&a),None)),(Some("300-GlueGunner"),None,None));
         assert_eq!(game["shop"][1]["id"],"example-dart");assert_eq!(game["shop"][1]["cost"],100);
         assert!(Edit::Tower{id:"example-dart".into(),base:"DartMonkey".into(),patch:Value::Null}.apply(&mut game).is_err());
     }
@@ -913,7 +935,8 @@ mod tests{
         Edit::Tower{id:"hkf_Quincy".into(),base:"Quincy".into(),patch:json!({"cost":100})}.apply(&mut game).unwrap();
         Edit::Tower{id:"hkf_Gwen".into(),base:"Gwendolin".into(),patch:Value::Null}.apply(&mut game).unwrap();
         assert_eq!(game["shop"].as_array().unwrap().len(),1);
-        assert_eq!(game["heroes"][2]["id"],"hkf_Quincy");assert_eq!(game["heroes"][2]["cost"],100);assert_eq!(game["heroes"][2]["hero"],true);
+        // (Behind its source like a tower's copy; for heroes that is inferred, no real picture shows it.)
+        assert_eq!(game["heroes"][1]["id"],"hkf_Quincy");assert_eq!(game["heroes"][1]["cost"],100);assert_eq!(game["heroes"][1]["hero"],true);
         assert_eq!(game["heroes"][3]["id"],"hkf_Gwen");assert_eq!(game["towers"]["hkf_Gwen"]["model"],"Gwendolin");
         assert!(game["tower_tiers"]["hkf_Quincy"]["hero"].is_object());
     }

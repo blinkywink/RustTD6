@@ -1,0 +1,88 @@
+{
+ "name": "gap_4_alch_potion_target_sold",
+ "map": "Tutorial",
+ "difficulty": "Medium",
+ "mode": "Standard",
+ "round": 35,
+ "frames": 200,
+ "cash": 10000000,
+ "fast": false,
+ "seed": 699336078,
+ "quit": true,
+ "towers": [
+  {
+   "id": "Alchemist-300",
+   "x": -38,
+   "y": -80
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -64,
+   "y": -80,
+   "sell_frame": 12
+  },
+  {
+   "id": "Alchemist-300",
+   "x": -90,
+   "y": 78
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -116,
+   "y": 78,
+   "sell_frame": 24
+  },
+  {
+   "id": "Alchemist-300",
+   "x": 22,
+   "y": 4
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -4,
+   "y": 4,
+   "sell_frame": 36
+  },
+  {
+   "id": "Alchemist-300",
+   "x": -124,
+   "y": -6
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -124,
+   "y": -32,
+   "sell_frame": 48
+  }
+ ],
+ "visual_seed": 1,
+ "start_phase": 40,
+ "full_textures": true,
+ "shots": [
+  8,
+  12,
+  16,
+  20,
+  24,
+  28,
+  32,
+  36,
+  40,
+  44,
+  48,
+  52,
+  56,
+  60,
+  64,
+  68,
+  72,
+  76,
+  80,
+  84,
+  88,
+  92,
+  96,
+  120,
+  150
+ ]
+}

@@ -32,7 +32,12 @@ impl Hud {
         let past = |low: f32, high: f32, from: f32, to: f32| if low < from { low - from } else { (high - to).max(0.0) };
         let by = if Self::layout().bottom { past(at.x, at.right(), view.x, view.right()) } else { past(at.y, at.bottom(), view.y, view.bottom()) };
         // (The shop keeps it inside the list's ends.)
-        if by != 0.0 && at.w > 0.0 { (self.scroll, self.scroll_vel) = (self.scroll + by / s, 0.0); }
+        if by != 0.0 && at.w > 0.0 { self.list.turn(by / s); }
+    }
+
+    /// The middle of a shop tile's button.
+    pub fn tile_middle(&self, tile: usize) -> Option<Vec2> {
+        self.shop.rect(&format!("{}/Sorter/Tower{tile}/Button", self.tiles())).map(|r| r.center())
     }
 
     /// Why nothing happened, in the words a mouse click gets.

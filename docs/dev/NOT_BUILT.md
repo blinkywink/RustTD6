@@ -12,17 +12,18 @@ Size: S = one rule or one screen part, M = a few rules with new data, L = a syst
 | # | What | How a player notices | Size |
 |---|---|---|---|
 | 7 | **Diamondback** (the seventh boss) | says it isn't available | L; branch `claude/boss-diamondback` has a start |
-| 15 | **Vengeful True Sun God** (Knowledge "There Can Be Only One"; Lotus Island's dark platform waits for it) | the Knowledge item does nothing | M: `MonkeyTemple.CheckTCBOO` @0x18106f120, `SacrificeBatmanAndRoboCop` @0x181072cd0, `ApplyTCBOO` @0x18106ec70 |
 
 ## Missing: small or only for the eye
 
 - **Advanced search filters** of the Content Browser (the gear beside the search, `AdvancedSearchPanel`): not built, so the gear is hidden
   (`mod_browser.rs`, manager's decision 2026-12-28). Size M.
-- Map display: Adora's Temple going dark with Adora's sun god form, conveyor / belt textures turning round in Reverse (Workshop, Tinkerton), the Four
+- Map display: conveyor / belt textures turning round in Reverse (Workshop, Tinkerton), the Four
   Circles clock, Candy Falls' checker, props that open for a round (Cornfield, Dark Castle, Workshop), Dark Dungeons' statue animation.
-- Tapped props that turn (`RotateObjectOnClick`: Hedge, High Finance; exported as "turn", not played), Encrypted's sprites on and off, `ScrollTextureChangeAction`,
-  `AdjustShaderAction` (Adora's Temple, #ouch's skulls, Spa Pits), the Bloonchipper pet a map gives, sounds with playOnStart.
-- `denySellIfStackedTowers`: read, no map uses it in a way seen.
+- What a map moves by script and not by an Animator (counted 2026-12-29, all only for the eye): `ScrollTexture` (water ripples, lava, belts: 80 on 17 maps; Workshop's
+  and Tinkerton's turn round in Reverse, `ScrollTextureChangeAction`), `CustomRotationAnimator` (5,400 leaves and flowers swaying by about 3.6 degrees, 85 maps),
+  `CustomMoveAnimator`, `CustomScaleAnimator`, `CustomColorAnimator` (ghosts, wisps; 200), `CustomRotationSimple` and `RotateDisplayModel` (watermills,
+  helicopter rotors; 40), `EyesBlink`, Workshop's countdown text (`GizmoTimeDisplay`). map_motion.rs `Script` already plays spin / turn / move for the boss scenes.
+- (The Bloonchipper pet Scrapyard gives is unlocked for everyone here. No map uses playOnStart.)
 - Tower display: Sniper Paragon's aim beam, the bird's red mark on a bad spot, the "no grab" effect, the beast's "buffed" text, ammo effect on a Sniper, the ring under
   a selected tower, the Great White's growth steps, the hand-over effect of the rabbit; shop sounds of Corvus and Geraldo. Current list: `research/visual-parity.md`.
 - Mod Editor: Icon Studio, display picker, round set edits, Advanced editor, new towers, layers (screen by screen: `research/mod-maker-ui.md`).

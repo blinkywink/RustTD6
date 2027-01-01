@@ -24,6 +24,7 @@ def export(game, root, all_art=True):
     together([([sys.executable, '-X', 'utf8', '-I', str(tools / 'dump_ui_prefab.py'), str(game), str(root / 'ui/prefabs'),
         'scenefile:Assets/UI - New/Scenes/TrophyStoreUI.unity=TrophyStoreUI',
         'field:TrophyStoreScreen/TrophyStoreScreen.trophyPrefab=TrophyStoreCard',
+        'field:TrophyStoreScreen/TrophyStoreScreen.subFilterButtonPrefab=TrophyStoreSubFilter',
         'scenefile:Assets/UI - New/Scenes/PlayerStatsUI.unity=PlayerStatsUI',
         'field:PlayerStatsScreen/PlayerStatsScreen.topTowerPrefab=ProfileTopTower',
         'field:PlayerStatsScreen/PlayerStatsScreen.prefabStat=ProfileStat',
@@ -34,7 +35,7 @@ def export(game, root, all_art=True):
          dict(env, RRBTD6_UI_BUNDLES='*_monoscripts_*.bundle;ui_scenes_all_*.bundle'))])
     env['RRBTD6_UI_BUNDLES'] = '*_monoscripts_*.bundle;ui_scenes_all_*.bundle'
     run('resolve_ui_sprites.py', game, root, '@assets',
-        'TrophyStoreUI', 'TrophyStoreCard', 'PlayerStatsUI', 'ProfileStat', 'ProfileTopTower', 'ProfileMedal', 'ProfileAvatarItem', 'ProfileBannerItem')
+        'TrophyStoreUI', 'TrophyStoreCard', 'TrophyStoreSubFilter', 'PlayerStatsUI', 'ProfileStat', 'ProfileTopTower', 'ProfileMedal', 'ProfileAvatarItem', 'ProfileBannerItem')
     run('export_rank_info.py', game, root)
     run('export_profile_cosmetics.py', game, root)
     index = json.loads((root / 'all_container_paths.json').read_text(encoding='utf-8'))

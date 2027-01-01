@@ -1,0 +1,51 @@
+{
+ "name": "gap_4_alch_sale",
+ "map": "Tutorial",
+ "difficulty": "Medium",
+ "mode": "Standard",
+ "round": 35,
+ "frames": 2000,
+ "cash": 10000000,
+ "fast": false,
+ "seed": 699336078,
+ "quit": true,
+ "towers": [
+  {
+   "id": "Alchemist-500",
+   "x": -38,
+   "y": -80,
+   "sell_frame": 1200
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -58,
+   "y": -80
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -50,
+   "y": -96
+  },
+  {
+   "id": "DartMonkey-000",
+   "x": -26,
+   "y": -96
+  }
+ ],
+ "visual_seed": 1,
+ "start_phase": 40,
+ "full_textures": true,
+ "shots": [
+  900,
+  1180,
+  1190,
+  1202,
+  1204,
+  1208,
+  1215,
+  1230,
+  1260,
+  1400,
+  1900
+ ]
+}

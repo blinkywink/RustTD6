@@ -26,9 +26,26 @@ pub struct BossTier {
     pub speed: f32,
     pub radius: f32,
     pub behaviors: Vec<Value>,
+    #[serde(skip)]
+    #[snap(skip = "made from the behaviours when asked for")]
+    kinds: std::sync::OnceLock<Vec<(String, usize)>>,
 }
 
 impl BossTier {
+    /// The first behaviour of a model type. (Asked for every tower every step: the types are looked up once.)
+    pub fn first(&self, kind: &str) -> Option<&Value> {
+        let kinds = self.kinds.get_or_init(|| {
+            let mut l: Vec<(String, usize)> = Vec::new();
+            for (i, b) in self.behaviors.iter().enumerate() {
+                if let Some(k) = b["type"].as_str().filter(|k| l.iter().all(|x| x.0 != *k)) {
+                    l.push((k.to_string(), i));
+                }
+            }
+            l
+        });
+        kinds.iter().find(|k| k.0 == kind).map(|k| &self.behaviors[k.1])
+    }
+
     /// The behaviours of a model type.
     pub fn of_type<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
         self.behaviors.iter().filter(move |b| b["type"] == kind)

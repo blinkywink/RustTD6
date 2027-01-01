@@ -41,6 +41,7 @@ FEATURES = {
     "WideView": "wheel zoom and right / middle drag on a mod's larger map",
     "const CB_SCALE:f32=0.9": "Content Browser cards at 0.9, two rows without scrolling",
     "fn show_mm_details": "a mod's gear in the Mod Manager: its settings, updates and Remove",
+    "Discord status": "Discord Rich Presence and its setting (not on iOS)",
 }
 
 

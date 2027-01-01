@@ -53,6 +53,12 @@ impl Hud {
         self.shop.rect(PATHS[1]).map(|r| r.center())
     }
 
+    /// The middle of the cancel button while it shows.
+    pub fn cancel_button(&self) -> Option<Vec2> {
+        self.place_btns.0[0].shown?;
+        self.shop.rect(PATHS[0]).map(|r| r.center())
+    }
+
     /// A click released over a shown button (InputManager.CancelClicked /
     /// ConfirmPlacementClicked). Uses the last layout, like `Node::clicked`.
     pub fn placement_click(&mut self) -> Option<PlaceClick> {

@@ -13,7 +13,7 @@
   <a href="https://github.com/blinkywink/RustTD6/releases/latest">Download</a> ·
   <a href="https://rusttd6.com/docs/">Mod API</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="https://discord.gg/GBah4crmpC">Discord</a>
+  <a href="https://discord.gg/5QGNUVRWfX">Discord</a>
 </p>
 
 RustTD6 is a fan-made version of Bloons TD 6 that runs on its own engine, written from scratch in
@@ -54,7 +54,7 @@ an hour and needs 16 GB of free space, and about 4 GB stays in use afterwards.
 
 RustTD6 updates itself when you start it. It never changes BTD6, your save or your Ninja Kiwi account.
 If setup fails, the window says what went wrong, and you can get help on
-[Discord](https://discord.gg/GBah4crmpC) or [open an issue](https://github.com/blinkywink/RustTD6/issues).
+[Discord](https://discord.gg/5QGNUVRWfX) or [open an issue](https://github.com/blinkywink/RustTD6/issues).
 
 ## Building
 

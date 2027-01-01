@@ -356,7 +356,7 @@ impl Loader {
 
 /// A network error as the browser words it.
 fn offline(e: String) -> String {
-    format!("couldn't reach the community list ({e}); check your internet connection")
+    format!("check your internet connection: {e}")
 }
 
 /// "Indexed 5,000 of 10,000 BTD6 community challenges (updated 2026-12-08)".
@@ -392,16 +392,16 @@ pub fn challenge_folder(root: &Path) -> PathBuf {
 /// The Open Data answer: its body, or the API's own error.
 pub fn parse_challenge(bytes: &[u8]) -> Result<serde_json::Value, String> {
     if bytes.len() as u64 > MAX_CHALLENGE {
-        return Err("Ninja Kiwi's answer is too big.".into());
+        return Err("Ninja Kiwi's answer couldn't be read.".into());
     }
-    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "Ninja Kiwi's answer isn't valid JSON.".to_owned())?;
+    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "Ninja Kiwi's answer couldn't be read.".to_owned())?;
     if v["success"].as_bool() != Some(true) {
         let e = v["error"].as_str().unwrap_or("unknown error");
         return Err(format!("Ninja Kiwi has no challenge with that code ({}).", e.chars().take(80).collect::<String>()));
     }
     let body = v["body"].clone();
     if !body.is_object() || !body["map"].is_string() {
-        return Err("Ninja Kiwi's answer has no challenge in it.".into());
+        return Err("Ninja Kiwi's answer couldn't be read.".into());
     }
     Ok(body)
 }
@@ -665,16 +665,22 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
     if c.end_round > 0 && c.start_round > 0 && c.end_round < c.start_round {
         c.end_round = c.start_round;
     }
-    c.max_towers = int(&body["maxTowers"]).filter(|n| *n > 0).map_or(-1, |n| n.min(99) as i32);
-    c.max_paragons = int(&body["maxParagons"]).map_or(-1, |n| n.clamp(-1, 99) as i32);
+    // (Open Data writes "no limit" as 9999 towers and 10 Paragons: the daily co-op challenge 740 has -1 and -1 in the game's own data.)
+    c.max_towers = int(&body["maxTowers"]).filter(|n| *n > 0 && *n < 9999).map_or(-1, |n| n as i32);
+    c.max_paragons = int(&body["maxParagons"]).filter(|n| (0..10).contains(n)).map_or(-1, |n| n as i32);
+    // UI.LoadGame 58.2 @0x180841fd0 (+0x4b28): with a DailyChallengeModel, GameModel.randomSeed is its seed.
+    c.seed = int(&body["seed"]).and_then(|n| i32::try_from(n).ok());
     let m = &body["_bloonModifiers"];
     c.bloon_speed = percent(&m["speedMultiplier"], 5, 500);
     c.moab_speed = percent(&m["moabSpeedMultiplier"], 5, 500);
     c.regrow_rate = percent(&m["regrowRateMultiplier"], 5, 1500);
     c.bloon_health = percent(&m["healthMultipliers"]["bloons"], 10, 2000);
     c.moab_health = percent(&m["healthMultipliers"]["moabs"], 5, 2000);
+    c.boss_speed = percent(&m["bossSpeedMultiplier"], 1, 10_000);
+    c.boss_health = percent(&m["healthMultipliers"]["boss"], 1, 10_000);
     c.all_camo = m["allCamo"].as_bool().unwrap_or(false);
     c.all_regen = m["allRegen"].as_bool().unwrap_or(false);
+    c.all_fortified = m["allFortified"].as_bool().unwrap_or(false);
     c.ability_cooldown = percent(&body["abilityCooldownReductionMultiplier"], 5, 500);
     // (removeableCostMultiplier: -1 the default; the editor's top is "Disabled".)
     c.removable_cost = match body["removeableCostMultiplier"].as_f64() {
@@ -686,6 +692,10 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
     c.disable_selling = body["disableSelling"].as_bool().unwrap_or(false);
     c.disable_powers = body["disablePowers"].as_bool().unwrap_or(false);
     c.disable_instas = body["disableInstas"].as_bool().unwrap_or(false);
+    c.disable_double_cash = body["disableDoubleCash"].as_bool().unwrap_or(false);
+    c.disable_fast_track = body["disableFastTrack"].as_bool().unwrap_or(false);
+    // (_powers is left out on purpose: DailyChallengeModel.ValidatePowerSet @0x1813e1ac0 puts a Power at 0 back to "no limit"
+    // before the match, unless the mode itself turns that Power off.)
     c.no_continues = body["noContinues"].as_bool().unwrap_or(false);
     if let Some(n) = int(&body["leastCashUsed"]).filter(|n| *n > 0) {
         (c.special, c.special_amount) = (1, n.min(9_999_999));
@@ -708,22 +718,26 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
             }
             let blocked: [u8; 3] = std::array::from_fn(|p| int(&t[format!("path{}NumBlockedTiers", p + 1)]).unwrap_or(0).clamp(0, 5) as u8);
             c.towers.push(ChallengeTower { tower: id.to_owned(), max, blocked });
+            if t["restrictParagon"].as_bool().unwrap_or(false) {
+                c.no_paragon.push(id.to_owned());
+            }
         }
         // (Every tower at 0: none may be placed; an empty list would mean every tower.)
         if c.towers.is_empty() && !list.is_empty() {
             c.towers.push(ChallengeTower { tower: "None".into(), max: 0, blocked: [0; 3] });
         }
         c.towers.truncate(128);
+        c.no_paragon.truncate(128);
     }
     if !c.valid() {
         return Err("This challenge's rules are outside what the Challenge Editor allows.".into());
     }
     // Its mods (challenge_mods): all of them, or it doesn't start (ChallengeNeedsContentX).
     if let Some(e) = body["_refs_error"].as_str() {
-        return Err(format!("This challenge's mods couldn't be checked ({e})."));
+        return Err(format!("This challenge's mods couldn't be loaded: {e}"));
     }
     if let Some(e) = body["_mods_error"].as_str() {
-        return Err(format!("This challenge plays with content that did not download: {e}"));
+        return Err(format!("This challenge's mods couldn't be loaded: {e}"));
     }
     let mods: Vec<String> = body["_mod_ids"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     Ok(Planned { map: crate::frontend::map_key(map), mode: mode_name, challenge: c, mods })
@@ -864,6 +878,19 @@ mod tests {
         assert!(c.round_sets.is_empty(), "default is the mode's own");
         assert_eq!(c.towers.iter().map(|t| (t.tower.as_str(), t.max, t.blocked)).collect::<Vec<_>>(), [("Quincy", 1, [0, 0, 0]), ("DartMonkey", -1, [2, 0, 5])]);
         assert!(c.valid());
+        assert_eq!((c.disable_double_cash, c.disable_fast_track, c.seed), (false, false, None));
+        // Its own seed, no Double Cash or Fast Track, all Fortified; Open Data's 9999 towers and 10 Paragons are "no limit".
+        let mut b = body();
+        for (k, v) in [("seed", serde_json::json!(832154853)), ("disableDoubleCash", true.into()), ("disableFastTrack", true.into()), ("maxTowers", 9999.into()), ("maxParagons", 10.into())] {
+            b[k] = v;
+        }
+        b["_bloonModifiers"]["allFortified"] = true.into();
+        let c = plan(&b, &maps).unwrap().challenge;
+        assert_eq!((c.disable_double_cash, c.disable_fast_track, c.all_fortified, c.seed), (true, true, true, Some(832154853)));
+        assert_eq!((c.max_towers, c.max_paragons), (-1, -1));
+        b["maxTowers"] = 150.into();
+        let c = plan(&b, &maps).unwrap().challenge;
+        assert!(c.max_towers == 150 && c.valid());
         // Least cash / tiers, another round set, a disabled removal cost.
         let mut b = body();
         b["leastCashUsed"] = 2000.into();
@@ -889,7 +916,7 @@ mod tests {
         b["_mod_ids"] = serde_json::json!(["btd6-b", "btd6-a"]);
         assert_eq!(plan(&b, &maps).unwrap().mods, ["btd6-b", "btd6-a"]);
         b["_mods_error"] = "ZFVOFXK (not imported)".into();
-        assert!(plan(&b, &maps).unwrap_err().contains("did not download: ZFVOFXK"));
+        assert!(plan(&b, &maps).unwrap_err().contains("ZFVOFXK"));
         let mut b = body();
         b["mode"] = "Sandbox".into();
         assert!(plan(&b, &maps).is_err());
@@ -955,7 +982,7 @@ mod tests {
         use crate::community_mods::parse_code_of;
         assert_eq!(parse_code_of(" ZMHGUWC ", "Challenge").unwrap(), "ZMHGUWC");
         assert_eq!(parse_code_of("https://join.btd6.com/Challenge/ZMHGUWC", "Challenge").unwrap(), "ZMHGUWC");
-        assert!(parse_code_of("https://join.btd6.com/Mod/ABCDEFG", "Challenge").unwrap_err().contains("mod"));
-        assert!(parse_code_of("abc", "Challenge").unwrap_err().contains("challenge code"));
+        assert!(parse_code_of("https://join.btd6.com/Mod/ABCDEFG", "Challenge").unwrap_err().contains("another kind"));
+        assert!(parse_code_of("abc", "Challenge").unwrap_err().contains("7 letters"));
     }
 }

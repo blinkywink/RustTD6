@@ -16,7 +16,7 @@ Settings (environment):
   MM_CHAOS_PC / _MAC / _LINUX   RRBTD6_COOP_PLAY_CHAOS (a closed game starts again and rejoins)
   MM_CAST_MAC / _LINUX / _LINUX2   "Quincy:DartMonkey,MonkeySub": the player's hero, and the Paragons it builds (RRBTD6_COOP_PLAY_CAST)
   MM_ENV      more environment for every game ("K=V K=V")
-  MM_MAC_EXE (~/rrbtd6-w2/btd6-game)             (Linux: ~/rrbtd6-coopflow/w2data/btd6-game, copied to linux2's folder: the game saves beside its exe)
+  MM_MAC_DIR (~/rrbtd6-w2/round), MM_MAC_EXE (~/rrbtd6-w2/btd6-game)             (Linux: ~/rrbtd6-coopflow/w2data/btd6-game, copied to linux2's folder: the game saves beside its exe)
 Result: steps.txt, <side>.log (.2, .3: after a rejoin), <side>.digests, <side>/ pictures.
 """
 import os, shutil, subprocess, sys, tarfile, time
@@ -27,7 +27,7 @@ data, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(); out.mkdir(
 for f in out.iterdir(): shutil.rmtree(f) if f.is_dir() else f.unlink()
 SSH = {"mac": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-i", os.path.expanduser("~/.ssh/verity_mac"), "evan@10.1.10.221"],
        "linux": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "umbrel@10.1.10.222"]}
-DIR = {"mac": "/Users/evan/rrbtd6-w2/round", "linux": "/home/umbrel/rrbtd6-coopflow/w2data"}
+DIR = {"mac": E("MM_MAC_DIR", "/Users/evan/rrbtd6-w2/round"), "linux": "/home/umbrel/rrbtd6-coopflow/w2data"}
 SEEN = {"mac": DIR["mac"], "linux": "/w/w2data"}  # the same folders, as the game there sees them
 SIDES, C = E("MM_SIDES", "pc mac linux").split(), "coopmenus"; HOST = E("MM_HOST", SIDES[0])
 # (linux2, linux3: more players on the Linux computer, each with a folder and container of its own.)

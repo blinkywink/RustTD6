@@ -51,7 +51,16 @@ Purpose: our particles drawn exactly as the real game's for the same seed and th
 - **Limit velocity's dampen is per 1/30 s**: each step takes 1 - (1 - dampen)^(30 dt) of what is over the limit, after gravity. 58 rocks over 15 steps: no error.
 - **Trails with sizeAffectsWidth take the particle's size now** (size over lifetime included), not its starting size.
 - Particle systems step after the animators of the frame: what a clip switches on is one step old in the first picture it is in (bosses: `update_posed`).
-- Not modelled: noise's exact field, trails, collision.
+- **Noise** (NoiseModule, 0x181498700 -> by quality 0x1814a6270 high, 0x1814a2be0 medium, 0x18149f540 low; more octaves 0x1814a4720 ...; `renderer/src/particle_noise.rs`):
+  gradient noise with Perlin's table (0x181df1250), fade 6t^5 - 15t^4 + 10t^3, and its own slopes d1, d2 along the first two axes x frequency (1D x 2, 2D x sqrt 2, 3D x 1).
+  Place = particle in the system's own space + 100 x the first three draws of a generator seeded with the system's seed; s = scroll speed x time run so far, only while a particle lives (0x180f73f00 runs no module without one: the first prewarm step doesn't count). After a prewarm under Play the first step in the match doesn't count either (measured on DiamondbackAmbientMapFx/Sand; cause not found in the code).
+  High: A = N(z, y, x + s), B = N(x + 100, z, y + s), C = N(y, x + 100, z + s). Medium: A = N(z, y + s), B = N(x + 100, z + s), C = N(y, x + 100 + s). Low: N(z + s), N(x + 100 + s), N(y + s).
+  Curl = (C1 - B2, A1 - C2, B1 - A2), x strength (/ frequency with damping), seed + 0x3edcba94. As velocity x positionAmount (seed + 0xb77ce39a), before the speed limit; octaves are
+  averaged by weight. Rotation: + 0.5 degrees x rotationAmount x noise z x dt (seed + 0xa92bedcb). Size x max(0, 1 + 0.5 x sizeAmount x noise), axis by axis with 3D sizes (0x181498920).
+  In the game: high 805, medium 153 (16 of them with 4 octaves), no low, no remap. Torch glows of the maps flicker by the size amount alone.
+- **Automatic culling**: a looping system stands still while none of its particles is on the picture. The Debris of Diamondback's and Blastapopoulos' ambient map effects is born beyond
+  the edge and stays at 0.067 s with one particle for the whole match; the same for Dreadbloon's Rocks_(4). With no particle at all it runs on. Ours: ambient map effects only (`Instance::update`).
+- Not modelled: trails' exact width curve per point, collision.
 
 ## Checked against the engine
 `tools/rec/uparticle.py` (reference model) on the lab recording: 72 systems of 9 effects x 2 seeds, 40 steps: 130 the same particle by particle (seed, place within
@@ -104,3 +113,4 @@ The flag shader moves a vertex by sin(_Frequency (u - _Speed t)) u^_Stiffness _A
 - **Play On Awake off** and no script that plays it: the system never shows. A disabled OffsetTowardsCamera (m_Enabled 0) never moves its node.
 - **TrailRenderer** alignment 1 (TransformZ) faces the node's own z axis.
 - **Flipbook keys:** start frame 0x56b3dbb0, frame over time 0x13740583, random row 0xaf502044.
+- **Local scaling takes the system's own scale only**, not its parents' (Ancient Portal's glow was their size too): an effect's root has it as `"own"`.

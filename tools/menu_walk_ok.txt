@@ -1,0 +1,114 @@
+# menu_walk.py: faults that are none (kind, end of the control's id, why)
+nothing	MapDifficulties/BeginnerBtn	the difficulty shown already
+nothing	TowerSetButtons/Primary	the set shown already
+nothing	SkinButtons/Viewport/Content/Skin0	the skin shown already
+nothing	LanguageButtons/English	the language chosen already
+nothing	OptionsGroup/DefaultTexture	chosen already
+nothing	SectionBox/Section0	the section shown already
+nothing	Tabs/AllTab	the tab shown already
+nothing	TopTabs/PowersTitle	the tab shown already
+nothing	TopTabs/TrophyStoreTab	the tab shown already
+nothing	Tabs/Featured	the tab shown already
+nothing	Content/Named0/NamedMonkeyPanel	All: shown already
+nothing	HubRoot/Rail/Mods	the page shown already
+nothing	SelectionButton/ReadyButton	alone in a room there is nobody to start with
+nothing	Playlist/RemoveAllBtn/RemoveAllBtn	the playlist is empty
+nothing	TrackPlayer/PreviousTrack	the playlist is empty
+nothing	Pagination/PreviousPageBtn	one page only (no network)
+nothing	Pagination/NextPageBtn	one page only (no network)
+noback	ModeSelectScreen/EasyModes/Standard	starts a match
+noback	ModeSelectScreen/MediumModes/Standard	starts a match
+noback	ModeSelectScreen/MediumModes/MilitaryOnly	starts a match
+noback	ModeSelectScreen/MediumModes/Apopalypse	starts a match
+noback	ModeSelectScreen/MediumModes/Reverse	starts a match
+noback	ModeSelectScreen/MediumModes/Sandbox	starts a match
+noback	ModeSelectScreen/HardModes/Standard	starts a match
+noback	ModeSelectScreen/HardModes/MagicOnly	starts a match
+noback	ModeSelectScreen/HardModes/DoubleHpMoabs	starts a match
+noback	ModeSelectScreen/HardModes/HalfCash	starts a match
+noback	ModeSelectScreen/HardModes/AlternateBloonsRounds	starts a match
+noback	ModeSelectScreen/HardModes/Impoppable	starts a match
+noback	ModeSelectScreen/HardModes/Clicks	starts a match
+noback	ModeSelectScreen/HardModes/Sandbox	starts a match
+overlap	HeroSelectCosts/SelectHero	under the opened ability list, which has its own arrow to close
+covered	HeroSelectCosts/SelectHero	under the opened ability list, which has its own arrow to close
+nothing	UpgradesScrollExpand/Viewport/Upgrades/UpgradePanel	the one chosen already
+nothing	NormalCursorToggle	the one chosen already
+nothing	TopTabs/ContentBrowserTab	the one chosen already
+nothing	Container/RefreshBtn	no network in the test: nothing to turn to
+covered	TrackIcon	part of the row's own button
+covered	AddButton	on top of the row's button; pressed by hand, 2026-12-30
+covered	RemoveButton	on top of the row's button; pressed by hand, 2026-12-30
+nothing	Content/Track0/SelectTrackButton/BtnOnject	the one playing already
+nothing	OpenFolderBtn/AddAllBtn	opens a folder of the computer, which the test forbids
+nothing	Buttons/RefreshBtn	no mods in the test to read again
+nothing	ModManager/Close	the dimmed screen behind; its middle is under the panel
+nothing	TrackPlayer/InnerPanel/TrackIcon	a picture
+nothing	TrackPlayer/NextTrack	needs a playlist
+offscreen	KnowledgeTreeBtn/Icon	the tree scrolls (wheel and drag, seen 2026-12-30)
+nothing	Pages/Page1/ScrollingObject	the tree itself, dragged and not pressed
+covered	BgPanel/Code	the code field's frame
+nothing	GameModeRules/BossDropdown	greyed until Boss is ticked; pressed with it, 2026-12-30
+nothing	Slider/DefaultBtn	at its default already
+nothing	TowerContent/S0/BG	the chosen hero's tile, a picture
+text	PopupButton/Anim/Title	the store lies blurred under our support pop-up
+nothing	OverallStats/StatCategoryDropdown	a title: Overall Stats is the only category left (DEVIATIONS)
+nothing	InstaTypeContent/Tile#	no Insta of that monkey yet: the game disables the tile too (UpdateDisplay @0x180c053f0)
+nothing	Viewport/Content/Trophy0	the one chosen already
+nothing	Viewport/Content/Trophy63	its tab's first, chosen already
+nothing	Viewport/Content/Trophy100	its tab's first, chosen already
+nothing	Viewport/Content/Trophy165	its tab's first, chosen already
+nothing	Viewport/Content/Trophy211	its tab's first, chosen already
+nothing	TrophyStoreBg/Tabs/All	the tab shown already
+nothing	PowersInfoPopup/Close	the dimmed screen behind; its middle is under the panel
+nothing	Panel/Upgrades/BaseUpgrade	the one chosen already
+nothing	TopTabs/InstaTowerMenuBtn	the tab shown already
+noback	Buttons/StartBossChallengeBtn	starts a match
+noback	BossEventPlayScreen/Panel/Buttons/PlayBtn	starts a match
+nothing	TowerContent/EventTower#	the game's buttons there are a controller's stops only (ChallengeRulesScreen.ToggleContext @0x180c9be30)
+nothing	Viewport/Modifiers/Rule#	the game's buttons there are a controller's stops only (ChallengeRulesScreen.ToggleContext @0x180c9be30)
+nothing	Viewport/Rules/Rule#	the game's buttons there are a controller's stops only (ChallengeRulesScreen.ToggleContext @0x180c9be30)
+nothing	DifficultyTabs/Normal	the one chosen already
+nothing	RecordToggles/DisplayGroup/GameTime	the one chosen already
+nothing	BossEventScreen/BossModeButtons/EventButton	no event is on (BossEventClicked @0x180d1c5d0 returns)
+nothing	SearchBar/GamepadButton	a controller's button picture
+nothing	AccessibilitySettings/Close	the dark backdrop; the arrow and OK leave (AccessibilitySettingsUI.Awake @0x180833460 wires no click to it)
+nothing	SectionBox/Section*/Line	a divider one unit high under a section's tab
+nothing	Content/Ours*/FxSlider/Slider	pressed where its knob already is
+nothing	Stats/AccountStat_*/Toggle	seven are shared already (Stat_OnSelect caps them); with fewer it ticks, pressed by hand 2026-12-30
+nothing	SelectedPanel/Panel/SkillIcon	a picture
+nothing	ScrollingObject	the tree's own ground: it is dragged
+overlap	SupaThrive/KnowledgeTreeBtn/Icon	the picked skill's panel lies over the tree, which scrolls
+nothing	Playlist/EditTrack/EditUpBtn	no track of a playlist is picked
+nothing	Playlist/EditTrack/EditDownBtn	no track of a playlist is picked
+nothing	ChallengeEditor/Reset/ClearBtn	the rules are the defaults already (ChallengeEditor.Clear @0x180c817e0 asks nothing)
+nothing	TowerRestrictions/ScrollRect/Content/IncludedTowers/R*/Button	the tower shown already
+nothing	MaxMonkeysBanner/MaxTowersInput/Button	a text field: typing changes it
+nothing	ChallengeEditor/TowerSelect/Bg	the page's ground
+overlap	IncludedTowers/T*/BG	the card's own plus and minus lie on it
+nothing	ChallengeModifierSettings/Content/InfoPanel/RemoveBtn	nothing is added to remove
+nothing	ChallengeEditor/ChallengeModifierSettings/Bg	the page's ground
+nothing	PresetsScreen/Rename/Btn	no preset is applied to rename
+nothing	ChallengeModSettings/Content/InfoPanel/RemoveBtn	nothing is added to remove
+nothing	ChallengeModSettings/Bg	the page's ground
+nothing	SetNamePopup/AnimatedObject/NameBox	a text field: typing changes it
+nothing	ModPackageView/Panel/Background/TopInfo/ModNameInput	a text field
+nothing	ModDescription/DescriptionInput	a text field
+nothing	ModImage/Thumbnail	opens the file picker, which a walk has not got
+nothing	ModPackageView/BrowserBackdrop	the page ground
+nothing	LayoutGroup/MapsAndPipsGroup/MapPips/Pip0	the page shown already
+nothing	GameModeRules/DifficultyDropdown	in a room the lobby picks it: no arrow
+nothing	GameModeRules/GameModeDropdown	in a room the lobby picks it: no arrow
+nothing	ChallengeEditor/PresetsSaveBtn/Btn	writes the rules into the preset applied last (challenge_editor.rs): nothing to see
+nothing	PresetsScreen/Panel/View/Content/Row0/Save	writes the rules into this preset: nothing to see
+nothing	PresetsScreen/Panel/View/Content/Row0/NameField	the name field: takes the keyboard, its caret blinks
+noback	CommonPopup/AnimatedObject/Layout/Buttons/ConfirmButton	answers the question and closes it: the page under it is a step back already
+nothing	LeftGroup/LayoutGroup/HealthGroup	in a match: shows the lives
+nothing	LeftGroup/LayoutGroup/CashGroup	in a match: shows the cash
+nothing	RoundGroup/Round/Value	in a match: shows the round
+offscreen	RightPanel/CancelPurchaseButton	in a match: slid out until a tower is being placed
+offscreen	RightPanel/ConfirmlPurchaseButton	in a match: slid out until a tower is being placed
+nothing	RightPanel/CancelPurchaseButton	in a match: slid out until a tower is being placed
+nothing	RightPanel/ConfirmlPurchaseButton	in a match: slid out until a tower is being placed
+notopened	difficulty	a match starts there: another walk
+nothing	BGGeneric/LinkBtn	opens a letter's link in the browser, which the test forbids

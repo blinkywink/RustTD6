@@ -77,11 +77,18 @@ pub struct ClickHandlerDef {
     pub anim: Option<ClickAnimDef>,
     #[serde(default, rename = "box")]
     pub collider: Option<BoxDef>,
+    /// Its scene path, and whether that box is off until an animation switches it on (map_motion.rs `tappable`).
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub shut: bool,
     /// The toggles it is under: tappable while they are all on.
     #[serde(default)]
     pub under: Vec<i64>,
     #[serde(default)]
     pub fx: Option<TapFxDef>,
+    #[serde(default)]
+    pub turn: Option<TurnDef>,
     #[serde(flatten)]
     pub sound: PlayedDef,
 }
@@ -92,6 +99,20 @@ pub struct BoxDef {
     pub center: [f32; 3],
     pub rot: [f32; 4],
     pub half: [f32; 3],
+}
+
+/// RotateObjectOnClick: where the object stands and is turned (Unity's world), and by how much a tap turns it.
+#[derive(Deserialize, Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct TurnDef {
+    pub path: String,
+    #[serde(default)]
+    pub pivot: [f32; 3],
+    #[serde(default)]
+    pub rot: [f32; 4],
+    pub axis: [f32; 3],
+    pub angle: f32,
+    pub speed: f32,
+    pub curve: Vec<[f32; 4]>,
 }
 
 /// PlayEffectOnClick's effect and the prop's place.
@@ -271,6 +292,9 @@ pub struct RegenDef {
     /// RegenRemovableModel.setInactiveOnRemoved.
     #[serde(default)]
     pub inactive_on_removed: bool,
+    /// RegenRemovable.popupTextLocKey: the panel's text ("AncientPortalSwitch" = "Realign Portal").
+    #[serde(default)]
+    pub text_key: Option<String>,
     /// LinearRoundBasedCost; none: free (Ancient Portal's switches).
     #[serde(default)]
     pub cost: Option<RegenCost>,
@@ -311,6 +335,9 @@ pub struct RemoveableDef {
     /// High Finance, recording obstacle_buy_highfinance); none: "Removable Cost".
     #[serde(default)]
     pub text_key: Option<String>,
+    /// RemoveableModel.position: x, z (clone frame) and the height; the panel opens there.
+    #[serde(default)]
+    pub at: Option<[f32; 3]>,
     /// CreateObjectOnRemoveableSold: parts of the map's model (exported "inactive", hidden at load)
     /// shown `show_delay` s after the sale (High Finance's finished building).
     #[serde(default)]
@@ -331,6 +358,15 @@ pub struct RemoveableDef {
     /// (ShowObjectOnRoundRemoveableStarted: the miners).
     #[serde(default)]
     pub start_anims: Vec<SoldAnim>,
+    /// The map model's parts that are there only while it is removed (the largest vein's three miners).
+    #[serde(default)]
+    pub start_show: Vec<usize>,
+    /// removealCostIncreaseModifier: each sale adds it to the map's price multiplier (Scrapyard Derby: $500, $1,000, $1,500 ...).
+    #[serde(default)]
+    pub cost_increase: f32,
+    /// denySellIfStackedTowers: no panel opens while a tower stands on its areas.
+    #[serde(default)]
+    pub deny_stacked: bool,
     /// CustomMushroomGrottoRemoveable: for sale once no plain removeable is left.
     #[serde(default)]
     pub after_others: bool,
@@ -398,6 +434,10 @@ pub enum Trigger {
     /// TowerInAreaTrigger.CheckTower (VERIFIED-DECOMP 58.2 @0x1812d0370), as TowerPlaced for a tower that stands in `area`
     /// (AreaModel.IsPointInside).
     TowerInArea { area: i64, tower: String, tiers: Vec<i32>, #[serde(default)] mutators: Vec<String> },
+    /// AdoraSunGodDarkMapTrigger: an Adora has gone dark (`vengeful_step`).
+    AdoraDark,
+    /// BloonsPoppedTrigger (`logic_popped`): `need` pops within `radius` of `at`; Ancient Portal's bomb wants 15000.
+    Popped { at: [f32; 2], radius: f32, need: i32, cd: f32 },
     /// EncryptedTrigger (`encrypted_sacrificed` / `encrypted_temple`): areas and graves in the order
     /// primary, military, magic, support.
     Encrypted { areas: [i64; 4], water: i64, middle: i64, graves: [i64; 4] },
@@ -419,6 +459,9 @@ pub struct ShipCaptureDef {
     pub depart_sounds: Vec<String>,
     #[serde(default)]
     pub break_sounds: Vec<String>,
+    /// The Animators' scene paths: left ship, right ship, left planks, right planks (empty on older data: no ships seen).
+    #[serde(default)]
+    pub anims: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, rrbtd6_snap::Snap)]
@@ -480,6 +523,16 @@ pub enum Action {
         ids: Vec<i64>,
         #[serde(default)]
         delay: f32,
+    },
+    /// AdjustShaderAction (VERIFIED-DECOMP 58.2 @0x181820e80, Update @0x1818210d0): the shader property `prop` of the renderers
+    /// at `paths` (and under them, with `under`) goes from 0 to 1 over `time` seconds; caught up (@0x181820e50), 1 at once.
+    Shade {
+        prop: String,
+        paths: Vec<String>,
+        #[serde(default)]
+        under: bool,
+        #[serde(default)]
+        time: f32,
     },
     Sound {
         id: i64,
@@ -547,6 +600,52 @@ pub enum Action {
     Other,
 }
 
+/// A save's map state (`Game::map_save`): indices are LogicDef's events and their triggers, ids the scene's.
+#[derive(serde::Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct MapSave {
+    /// The towers suspended as it was saved (none: a save from before 2026-12-29).
+    #[serde(default)]
+    pub suspended: Option<Vec<u64>>,
+    pub fired: Vec<(i64, u32)>,
+    pub active: Vec<i64>,
+    pub triggered: Vec<Vec<bool>>,
+    /// Event, trigger, startedCountingAt: play frames before the save, round time.
+    pub since: Vec<(usize, usize, i64, u32)>,
+    pub cut: Vec<(usize, u32)>,
+    pub clicked: Vec<((usize, usize), i64)>,
+    pub hits: Vec<((usize, usize), i32)>,
+    pub pops: Vec<((usize, usize), (i32, i32))>,
+    pub clicks_off: Vec<String>,
+    pub new_shots: Vec<(i64, i64)>,
+    pub regens: Vec<(i64, bool)>,
+    /// The RegenRemovables that are bought and not back yet (their area is off).
+    pub regens_gone: Vec<i64>,
+    pub unlocked: Vec<i64>,
+    pub fires: [(u32, f32); 2],
+    pub graves: [bool; 4],
+    pub releases: Vec<(i64, Option<u64>, [f32; 2], f32, String)>,
+    pub gizmos: Vec<Vec<crate::game::map_gizmos::GizmoState>>,
+}
+
+impl MapSave {
+    /// A damaged file's numbers would overflow the sums made with them.
+    pub fn sane(&self, max_time: u64) -> bool {
+        let max = max_time.min(i64::MAX as u64 / 4) as i64;
+        let time = |t: i64| (-max..=max).contains(&t);
+        let count = |n: i32| (0..1 << 20).contains(&n);
+        self.since.iter().all(|x| time(x.2))
+            && self.cut.iter().all(|x| x.1 < 1 << 20) && self.cut.len() < 1000
+            && self.clicked.iter().all(|x| time(x.1))
+            && self.hits.iter().all(|x| count(x.1))
+            && self.pops.iter().all(|x| count(x.1.0) && x.1.1 >= 0)
+            && self.fired.iter().all(|x| x.1 < u32::MAX)
+            && self.fires.iter().all(|x| x.0 < 1 << 20)
+            && self.releases.iter().all(|r| r.1.is_none_or(|t| time(t.min(i64::MAX as u64) as i64)))
+            && self.gizmos.iter().flatten().all(|g| (0..1000).contains(&g.times) && time(g.until) && time(g.last_sent) && g.release_at.is_none_or(time))
+    }
+}
+
 /// One removeable's state in `LogicState::removeables`.
 #[derive(Clone, Copy, Default, rrbtd6_snap::Snap)]
 struct RemoveableState {
@@ -599,6 +698,8 @@ pub struct LogicState {
     /// Every Show, Effect and Sound of the map's events, in order, and whether its event was only caught up at the
     /// start (GotoPostAction): the renderer plays the ones it hasn't (map_props.rs).
     pub cues: Vec<(Action, bool)>,
+    /// Dark Dungeons' statue has woken (`statue_wakes`): only looks.
+    pub statue_awake: bool,
     /// ChangeSimTimeElapsedTriggerAction: frames taken off an event's (its index) SimTimeElapsedTriggers.
     time_cut: Vec<(usize, u32)>,
     /// ChangeEmitProjectileAction: an event's id and the action whose projectile its EmitProjectileActions now make.
@@ -633,6 +734,8 @@ pub struct LogicState {
     /// ShipCaptureController.left/rightShipLastState (ShipState: 0 None, 1 Arriving, 2 Docked,
     /// 3 Leaving).
     ship_states: (i32, i32),
+    /// The round it last showed (-1: none yet) and how often a round was set.
+    ship_shown: (i32, u32),
     /// Path ids Map.ChangePathActiveness turned off: not routed to (Splitter.activePaths).
     inactive: Vec<i64>,
     /// CycleAreasAction.lastRotationIndex per action (keyed by its first area id).
@@ -656,7 +759,7 @@ pub struct LogicState {
     regen_active: Vec<(i64, bool)>,
     /// SimTimeElapsedTrigger.startedCountingAt (play frames, round frames) per (event, trigger):
     /// Init, when MapEvent.SetActive turns the event on (@0x1812c6500); none: 0.
-    sim_start: Vec<((usize, usize), (u32, u32))>,
+    sim_start: Vec<((usize, usize), (i64, u32))>,
     /// InteractableClickTrigger.lastFrameActivated per (event, trigger).
     click_last: Vec<((usize, usize), i64)>,
     /// Tappable props' names that can't be tapped now (ClickDef.inactive, ClickActive).
@@ -674,6 +777,10 @@ pub struct LogicState {
     emit_at: Vec<(u64, Action)>,
     /// OnProjectileHitTrigger.hitCount per (event, trigger).
     proj_hits: Vec<((usize, usize), i32)>,
+    /// BloonsPoppedTrigger per (event, trigger): bloonsAbsorbed, absorbingPausedAt (none: 0, the cooldown's frames).
+    pops: Vec<((usize, usize), (i32, i32))>,
+    /// Each event that has fired: its id and how often (MapEvent.triggerCount), the last to fire last.
+    fired: Vec<(i64, u32)>,
     /// (event, trigger, projectile uid) already in a trigger's circle.
     proj_in: Vec<(usize, usize, u64)>,
     /// CreateTowerActionSimBehavior per action id: releaseAt (none: released), destination, rotation, tower.
@@ -682,6 +789,8 @@ pub struct LogicState {
     egg_areas: [bool; 4],
     /// MonkeyTemple: (tower id, Simulation.time its TempleCreated is due).
     pub(super) temples_due: Vec<(u64, u64)>,
+    /// Temples that check for the Vengeful True Sun God, and when (P-VENGEFUL).
+    pub(super) vengeful_due: Vec<(u64, u64)>,
 }
 
 impl LogicState {
@@ -709,6 +818,7 @@ impl LogicState {
             catch_up: None,
             caught_areas: Vec::new(),
             ship_states: (0, 0),
+            ship_shown: (-1, 0),
             inactive: Vec::new(),
             cycle_last: Vec::new(),
             anim_round: -1,
@@ -726,10 +836,13 @@ impl LogicState {
             platforms_placed: false,
             emit_at: Vec::new(),
             proj_hits: Vec::new(),
+            pops: Vec::new(),
+            fired: Vec::new(),
             proj_in: Vec::new(),
             releases: Vec::new(),
             egg_areas: [false; 4],
             temples_due: Vec::new(),
+            vengeful_due: Vec::new(),
             pool: map.areas.clone().into(),
             paths: paths.into(),
             spawn_until: Vec::new().into(),
@@ -744,6 +857,7 @@ impl LogicState {
             music: None,
             anims: Vec::new(),
             cues: Vec::new(),
+            statue_awake: false,
             time_cut: Vec::new(),
             emit_new: Vec::new(),
             lives_lost: 0.0,
@@ -1079,6 +1193,19 @@ impl Game {
         }
     }
 
+    /// ShipCaptureController's four Animators, whether each has "Arriving" on (VERIFIED-DECOMP 58.2 UpdateShips @0x1812ce700,
+    /// ShipAnimHandler.Arrive / Leave @0x18182dc80 / @0x18182dd50): a ship arriving or docked, the planks with a docked ship only.
+    /// With them the round they are for and the count of rounds set: OnRoundStart (@0x1812ce4a0) moves them on from the round before
+    /// and snaps them after any other, MatchReady and OnRoundSet always snap.
+    pub fn ship_anims(&self) -> Option<([(&str, bool); 4], (i32, u32))> {
+        let [ls, rs, lp, rp] = self.logic.def.ship_capture.as_ref()?.anims.as_slice() else { return None };
+        let (r, sets) = self.logic.ship_shown;
+        let r = if r < 0 { self.round as i32 } else { r };
+        let (l, rt) = (Self::ship_status(r, true), Self::ship_status(r, false));
+        let on = |s: i32| s == 1 || s == 2;
+        Some(([(ls, on(l)), (rs, on(rt)), (lp, l == 2), (rp, rt == 2)], (r, sets)))
+    }
+
     /// ShipCaptureController.UpdateShips -> UpdateActivePaths (@0x180f8f010): a side whose ship's
     /// state changed has its paths made active iff docked (recording map_shipcapture_dart_205_r40:
     /// round 40 runs on the right ship's two paths only, TR / BR alternately).
@@ -1097,9 +1224,11 @@ impl Game {
             }
         }
         self.logic.ship_states = (l, rt);
+        self.logic.ship_shown = (r, self.logic.ship_shown.1 + !heard as u32);
         // (UpdateShips @0x180f8f160: each side whose state changed as a round starts; setting the round says nothing.)
         for (now, was) in [(l, ol), (rt, orr)] {
-            if !heard || now == was {
+            // (MatchReady @0x1812ce480 has set the states by the first round's start: that one says nothing.)
+            if !heard || now == was || was == 0 {
                 continue;
             }
             if now == 1 {
@@ -1256,7 +1385,7 @@ impl Game {
         let cut = |e: usize| cut.iter().filter(|c| c.0 == e).map(|c| c.1).sum::<u32>();
         let since = |e: usize, i: usize| starts.iter().find(|s| s.0 == (e, i)).map_or((0, 0), |s| s.1);
         self.logic_trigger_at(|e, i, t| {
-            matches!(t, Trigger::SimTime { frames, round_time: rt } if { let s = since(e, i); if *rt { round_time.saturating_sub(s.1) } else { play.saturating_sub(s.0) } } >= frames.saturating_sub(cut(e)))
+            matches!(t, Trigger::SimTime { frames, round_time: rt } if { let s = since(e, i); if *rt { round_time.saturating_sub(s.1) } else { (play as i64).saturating_sub(s.0).clamp(0, u32::MAX as i64) as u32 } } >= frames.saturating_sub(cut(e)))
         });
         if self.logic.sim_start.is_empty() {
             self.logic.sim_start = starts;
@@ -1324,6 +1453,12 @@ impl Game {
             }
         }
         any
+    }
+
+    /// The RotateAreaActions turning their area now: their loop sound plays (Process @0x180f8d720).
+    pub fn turning_areas(&self) -> Vec<i64> {
+        let now = self.steps as i64;
+        self.logic.spins.iter().filter(|s| s.5.iter().any(|&at| at <= now && now - at < s.4)).map(|s| s.0).collect()
     }
 
     /// The map's events have a RotateAreaAction (towers can move with an area).
@@ -2347,6 +2482,8 @@ impl Game {
         }
         self.logic.triggered[e].iter_mut().for_each(|f| *f = false);
         let (id, cues) = (self.logic.def.events[e].id, self.logic.cues.len());
+        let count = self.logic.fired.iter().position(|f| f.0 == id).map_or(0, |k| self.logic.fired.remove(k).1);
+        self.logic.fired.push((id, count + 1));
         let new = self.logic.emit_new.iter().find(|x| x.0 == id).map(|x| x.1);
         for mut a in actions {
             if let (Action::Emit { proj, .. }, Some(new)) = (&mut a, new) {
@@ -2360,15 +2497,22 @@ impl Game {
     }
 
     /// AdoraSunGodTransformation.CheckTransformation (VERIFIED-DECOMP 58.2 @0x18100bb30), on each tower made or
-    /// upgraded: a SuperMonkey at path 1 tier 5 within Adora's range, or she within its, transforms her for good.
+    /// upgraded: a SuperMonkey at path 1 tier 5 within Adora's range, or she within its, transforms her for good. Only level 20
+    /// has the behaviour, and only the Super Monkey's own event asks: with the temple there first she stays as she is (recording
+    /// hr_adora_l20_team: her level comes after the 5-0-0, no bonus). P-SUNGODBONUS: her damage and pierce (`sun_god_tier`), and
+    /// weaponDelay without a shot (CanFire @0x18100b9c0). RRBTD6_NO_SUNGODBONUS: at any level, looks only.
     fn adora_sun_god(&mut self, t: usize) {
         let is = |g: &Self, i: usize, n: &str| g.tower_defs[g.towers[i].def].0 == n;
         let reach = |g: &Self, i: usize| {
             let base = g.tier(i).map_or(0.0, |tr| tr.range);
             g.buffs.get(i).map_or(base, |b| b.range(base))
         };
+        let bonus = !env_flag!("RRBTD6_NO_SUNGODBONUS");
+        if bonus && !is(self, t, "SuperMonkey") {
+            return;
+        }
         for a in 0..self.towers.len() {
-            if self.towers[a].sun_god || !is(self, a, "Adora") {
+            if self.towers[a].sun_god || !is(self, a, "Adora") || bonus && (a == t || self.tier(a).is_none_or(|x| x.sun_god_look.is_none())) {
                 continue;
             }
             let near = (0..self.towers.len()).any(|s| {
@@ -2380,6 +2524,15 @@ impl Game {
             });
             if near {
                 self.towers[a].sun_god = true;
+                if bonus {
+                    let wait = self.tier(a).and_then(|x| x.sun_god_look.as_ref()).map_or(0.0, |x| x.delay);
+                    // P-ADORAHOLD: CanFire (@0x18100b9c0, VERIFIED-DECOMP) adds a whole number of frames to lastTransformed; that it is weaponDelay's
+                    // 5 itself, not 5 s, is INFERRED from recording secret_adoras_temple_dark_r60: transformed at rt 700, throws at 706.
+                    // RRBTD6_NO_ADORAHOLD: 5 s.
+                    let wait = if env_flag!("RRBTD6_NO_ADORAHOLD") { wait * FPS } else { wait };
+                    self.towers[a].mute = self.towers[a].mute.dmax(wait);
+                    self.sun_god_tier(a);
+                }
                 // (AdoraSunGodTransformation.PlaySound, VERIFIED-DISASM 58.2: her line four seconds on.)
                 let line = self.named_of(a, &["AdoraTransformSound.transformSound"]);
                 self.sound_later(&line, Room::plain("HeroSpeech", 1).spoken(), 4.0);
@@ -2391,8 +2544,9 @@ impl Game {
     /// AdoraSunGodTransformation.Transform's looks (@0x18100c3e0): the new model in its upgradeAnimation, effectModel at her place.
     pub(crate) fn sun_god_shown(&mut self, t: usize) {
         let Some(look) = self.tier(t).and_then(|tr| tr.sun_god_look.clone()) else { return };
-        self.towers[t].show = Some((format!("@state{}", look.anim), crate::anim::NEW_DISPLAY));
-        if let Some(fx) = look.fx {
+        let (anim, fx) = if self.towers[t].vengeful { (look.dark_anim, look.dark_fx) } else { (look.anim, look.fx) };
+        self.towers[t].show = Some((format!("@state{anim}"), crate::anim::NEW_DISPLAY));
+        if let Some(fx) = fx {
             self.place_fx.push((self.towers[t].pos, fx, 1.0));
         }
     }
@@ -2401,6 +2555,11 @@ impl Game {
     /// for tower `t`. RRBTD6_NO_TOWERPLACEDTRIG: none.
     pub(crate) fn logic_tower_placed(&mut self, t: usize) {
         self.adora_sun_god(t);
+        self.logic_tower_mutated(t);
+    }
+
+    /// The same two triggers' OnTowerMutated: a Vengeful True Sun God has the mutator "TCBOO", which Lotus Island asks for.
+    pub(crate) fn logic_tower_mutated(&mut self, t: usize) {
         let ours = |x: &Trigger| matches!(x, Trigger::TowerPlaced { .. } | Trigger::TowerInArea { .. });
         if env_flag!("RRBTD6_NO_TOWERPLACEDTRIG") || !self.logic.def.events.iter().any(|e| e.triggers.iter().any(ours)) {
             return;
@@ -2416,6 +2575,7 @@ impl Game {
         }
         let base = self.tower_defs[self.towers[t].def].0.clone();
         let tiers = self.towers[t].tiers;
+        let vengeful = self.towers[t].vengeful;
         let active = self.logic.events_active.clone();
         self.logic_trigger_at(|e, _, x| {
             let (Trigger::TowerPlaced { tower, tiers: need, mutators, .. } | Trigger::TowerInArea { tower, tiers: need, mutators, .. }) = x else { return false };
@@ -2423,9 +2583,172 @@ impl Game {
                 return false;
             }
             // (CheckTower: the tier loop stops at the shorter list.)
-            active[e] && (tower.is_empty() || *tower == base) && mutators.is_empty()
+            active[e] && (tower.is_empty() || *tower == base) && (mutators.is_empty() || vengeful && mutators.iter().any(|m| m == "TCBOO"))
                 && need.iter().zip(tiers.iter()).all(|(n, &h)| h as i32 >= *n)
         });
+    }
+
+    /// VERIFIED-DECOMP P-MAPPOPS: BloonsPoppedTrigger.OnBloonPopped (58.2 @0x1812ba040), on every OnBloonDegrade message
+    /// (BloonManager.BloonDegrade @0x181309830: once per bloon a hit pops, however many layers go): from absorbingPausedAt + the
+    /// cooldown on (Simulation.time; Init @0x1812b9f10 starts it at the cooldown itself), one within `radius` (the edge counts)
+    /// adds 1 to bloonsAbsorbed; at `need` it fires and pauses. Init, as its event is turned on, starts both again.
+    /// RRBTD6_NO_MAPPOPS.
+    pub(crate) fn logic_popped(&mut self, at: [f32; 2]) {
+        if !self.logic.def.events.iter().any(|e| e.triggers.iter().any(|t| matches!(t, Trigger::Popped { .. }))) || env_flag!("RRBTD6_NO_MAPPOPS") {
+            return;
+        }
+        let now = self.sim_elapsed as f32;
+        for e in 0..self.logic.def.events.len() {
+            for i in 0..self.logic.def.events[e].triggers.len() {
+                let Trigger::Popped { at: p, radius, need, cd } = self.logic.def.events[e].triggers[i] else { continue };
+                if !self.logic.events_active[e] {
+                    continue;
+                }
+                let k = self.logic.pops.iter().position(|x| x.0 == (e, i)).unwrap_or_else(|| {
+                    self.logic.pops.push(((e, i), (0, (cd * 60.0) as i32)));
+                    self.logic.pops.len() - 1
+                });
+                let (dx, dy) = (at[0] - p[0], at[1] - p[1]);
+                if now < cd * 60.0 + self.logic.pops[k].1.1 as f32 || dx * dx + dy * dy > radius * radius {
+                    continue;
+                }
+                let st = &mut self.logic.pops[k].1;
+                st.0 += 1;
+                if env_flag!("RRBTD6_REC_POPS") && st.0 % 50 == 0 {
+                    println!("DBGMAPPOPS step {} event {e} count {}", self.sim_elapsed, st.0);
+                }
+                if st.0 >= need {
+                    st.1 = self.sim_elapsed as i32;
+                    self.logic.triggered[e][i] = true;
+                    self.logic_check_event(e);
+                }
+            }
+        }
+    }
+
+    /// The map's part of a save (Map.GetGizmoSaveData, GetMapEventSaveData, activeRegenRemovables); none: nothing to keep.
+    pub(crate) fn map_save(&self) -> Option<MapSave> {
+        let l = &self.logic;
+        if l.def.events.is_empty() && l.def.gizmos.is_empty() && l.def.regens.is_empty() || env_flag!("RRBTD6_NO_SAVEMAP") {
+            return None;
+        }
+        let steps = self.steps as i64;
+        let mut gizmos = l.gizmos.clone();
+        for st in gizmos.iter_mut().flatten() {
+            st.release_at = st.release_at.map(|at| at - steps);
+        }
+        Some(MapSave {
+            fired: l.fired.clone(),
+            active: l.def.events.iter().zip(&l.events_active).filter(|x| *x.1).map(|x| x.0.id).collect(),
+            triggered: l.triggered.clone(),
+            since: l.sim_start.iter().map(|s| (s.0.0, s.0.1, s.1.0 - steps, s.1.1)).collect(),
+            cut: l.time_cut.clone(),
+            clicked: l.click_last.clone(),
+            hits: l.proj_hits.clone(),
+            pops: l.pops.clone(),
+            clicks_off: l.clicks_off.clone(),
+            new_shots: l.emit_new.clone(),
+            regens: l.regen_active.clone(),
+            regens_gone: l.def.regens.iter().filter(|r| l.area_off.contains(&r.area)).map(|r| r.id).collect(),
+            unlocked: l.def.removeables.iter().zip(&l.removeables).filter(|(_, r)| r.active || r.sold).map(|(d, _)| d.id).collect(),
+            fires: l.statue_fires,
+            graves: l.egg_areas,
+            releases: l.releases.clone(),
+            suspended: Some(self.towers.iter().filter(|t| t.suspended).map(|t| t.id).collect()),
+            gizmos,
+        })
+    }
+
+    /// VERIFIED-DECOMP P-SAVEMAP: Map.SetSaveData (58.2 @0x18129ef00), after the round is set and before the obstacles and the
+    /// towers: what the map's fired events left, in the order they last fired (each MapEvent.CheckIfTriggered @0x1812c4b30 ->
+    /// PostTrigger -> GotoPostActions: no shot, no new tower, the props as they ended), and the machines (MapGizmo.LoadSaveData
+    /// @0x1812a6360). What goes by the round (rotating or changing areas, platforms) is there already. RRBTD6_NO_SAVEMAP.
+    pub(crate) fn map_restore(&mut self, s: &MapSave) {
+        if env_flag!("RRBTD6_NO_SAVEMAP") {
+            return;
+        }
+        for &(id, count) in &s.fired {
+            let Some(ev) = self.logic.def.events.iter().find(|e| e.id == id) else { continue };
+            if ev.triggers.iter().all(|t| matches!(t, Trigger::AfterRound { .. } | Trigger::StartMap | Trigger::StartRound { .. })) {
+                continue;
+            }
+            let actions = ev.actions.clone();
+            self.logic.catch_up = Some(vec![(id, count as i32)]);
+            let cues = self.logic.cues.len();
+            for a in actions {
+                match a {
+                    Action::Emit { .. } | Action::CreateTower { .. } | Action::Sell { .. } | Action::StatueFire { .. } | Action::Event { .. }
+                    | Action::Suspend { .. } | Action::CutTime { .. } | Action::ChangeEmit { .. } | Action::RotateArea { .. }
+                    | Action::MovingPlatform { .. } | Action::CycleAreas { .. } => {}
+                    a => self.logic_action(a),
+                }
+            }
+            self.logic.cues[cues..].iter_mut().for_each(|c| c.1 = true);
+            self.logic.catch_up = None;
+        }
+        for (id, area) in self.logic.def.regens.iter().map(|r| (r.id, r.area)).collect::<Vec<_>>() {
+            self.logic_area_active(area, !s.regens_gone.contains(&id));
+        }
+        for (i, d) in self.logic.def.removeables.iter().enumerate() {
+            self.logic.removeables[i].active |= s.unlocked.contains(&d.id);
+        }
+        // (A sale as the save is put back must not set its event off again.)
+        self.logic.events_active.iter_mut().for_each(|a| *a = false);
+        if self.logic.gizmos.len() == s.gizmos.len() && self.logic.gizmos.iter().zip(&s.gizmos).all(|(a, b)| a.len() == b.len()) {
+            self.gizmos_restore(&s.gizmos);
+        }
+    }
+
+    /// The rest of `map_restore`, once the towers are there: the events' own state (MapEvent.SetSaveData @0x1812c6520 and each
+    /// trigger's) and Tower.Suspend.
+    pub(crate) fn map_restore_events(&mut self, s: &MapSave) {
+        if env_flag!("RRBTD6_NO_SAVEMAP") {
+            return;
+        }
+        // P-SAVESUSPEND (VERIFIED-DECOMP Tower.SetSaveData 58.2 @0x180d14270: Tower.Suspend for a tower saved suspended). The fired
+        // events' own Suspend again took a beast that had been made anew on Polyphemus's water (random play, seed 4789).
+        // RRBTD6_NO_SAVESUSPEND.
+        let each = s.suspended.as_ref().filter(|_| !env_flag!("RRBTD6_NO_SAVESUSPEND"));
+        for &id in each.into_iter().flatten() {
+            self.tower_suspend(id);
+        }
+        for (id, _) in s.fired.iter().filter(|_| each.is_none()) {
+            let Some(ev) = self.logic.def.events.iter().find(|e| e.id == *id) else { continue };
+            for a in ev.actions.clone() {
+                if let Action::Suspend { .. } = a {
+                    self.logic_action(a);
+                }
+            }
+        }
+        let steps = self.steps as i64;
+        let ev: Vec<usize> = self.logic.def.events.iter().map(|e| e.triggers.len()).collect();
+        let l = &mut self.logic;
+        let there = |e: usize, i: usize| ev.get(e).is_some_and(|n| i < *n);
+        l.fired = s.fired.clone();
+        l.events_active = l.def.events.iter().map(|e| s.active.contains(&e.id)).collect();
+        if s.triggered.len() == ev.len() && s.triggered.iter().zip(&ev).all(|(a, n)| a.len() == *n) {
+            l.triggered = s.triggered.clone();
+        }
+        l.sim_start = s.since.iter().filter(|x| there(x.0, x.1)).map(|x| ((x.0, x.1), (x.2.saturating_add(steps), x.3))).collect();
+        l.time_cut = s.cut.iter().filter(|x| x.0 < ev.len()).copied().collect();
+        l.click_last = s.clicked.iter().filter(|x| there(x.0.0, x.0.1)).copied().collect();
+        l.proj_hits = s.hits.iter().filter(|x| there(x.0.0, x.0.1)).copied().collect();
+        l.pops = s.pops.iter().filter(|x| there(x.0.0, x.0.1)).copied().collect();
+        l.clicks_off = s.clicks_off.clone();
+        l.emit_new = s.new_shots.clone();
+        l.statue_fires = s.fires;
+        l.egg_areas = s.graves;
+        l.releases = s.releases.clone();
+        for r in &mut l.regen_active {
+            if let Some(x) = s.regens.iter().find(|x| x.0 == r.0) {
+                r.1 = x.1;
+            }
+        }
+    }
+
+    /// AdoraSunGodDarkMapTrigger.OnAdoraDarkModeActivated (VERIFIED-DECOMP 58.2 @0x1812b95b0): Adora's Temple.
+    pub(crate) fn logic_adora_dark(&mut self) {
+        self.logic_trigger(|t| matches!(t, Trigger::AdoraDark));
     }
 
     /// The map has an OnProjectileHitTrigger.
@@ -2665,7 +2988,7 @@ impl Game {
             Action::Music { id } => self.logic.music = Some(id),
             // (PlaySoundUnityAction.UpdateRound, VERIFIED-DECOMP 58.2 @0x18182a700: skipRound.)
             Action::Sound { offset, every, .. } if self.logic.anim_round >= 0 && (self.logic.anim_round - offset) % every.max(1) != 0 => {}
-            action @ (Action::Show { .. } | Action::Effect { .. } | Action::Sound { .. }) => {
+            action @ (Action::Show { .. } | Action::Shade { .. } | Action::Effect { .. } | Action::Sound { .. }) => {
                 self.logic.cues.push((action, false));
             }
             Action::Anim { id, path, trigger, post } => {
@@ -2866,10 +3189,10 @@ impl Game {
                 // ReduceTime (VERIFIED-DECOMP 58.2 @0x1812cf280): one with more than the new time still to go counts from now.
                 for (i, trigger) in self.logic.def.events[e].triggers.iter().enumerate() {
                     let Trigger::SimTime { frames: time, round_time } = trigger else { continue };
-                    let (time, clock) = (time.saturating_sub(before), (self.steps as u32, self.round_clock as u32));
-                    let now = |c: (u32, u32)| if *round_time { c.1 } else { c.0 };
+                    let (time, clock) = (time.saturating_sub(before), (self.steps as i64, self.round_clock as u32));
+                    let now = |c: (i64, u32)| if *round_time { c.1 as i64 } else { c.0 };
                     let since = self.logic.sim_start.iter().find(|s| s.0 == (e, i)).map_or(0, |s| now(s.1));
-                    if time.saturating_sub(frames) < (time + since).saturating_sub(now(clock)) {
+                    if (time.saturating_sub(frames) as i64) < (time as i64 + since - now(clock)).max(0) {
                         self.logic.sim_start.retain(|s| s.0 != (e, i));
                         self.logic.sim_start.push(((e, i), clock));
                     }
@@ -2882,14 +3205,15 @@ impl Game {
                     // Init: SimTimeElapsedTrigger counts from now (Init @0x1812cf010), so a cooldown
                     // event turned on again waits its full time. RRBTD6_NO_EVENT_INIT: off.
                     if active && !self.logic.events_active[e] && !env_flag!("RRBTD6_NO_EVENT_INIT") {
-                        let mut clock = (self.steps as u32, self.round_clock as u32);
+                        let mut clock = (self.steps as i64, self.round_clock as u32);
                         // A player's input runs before the frame's clocks move (P-INPUTCLOCK, see
                         // logic_emit): recording map_ancientportal_portal_tw, the right portal's
                         // sale at rt 1200 turns on its 600-frame cooldown (event 2107), whose
                         // left trigger area is on for the sale at rt 1800.
                         if !self.in_step && !env_flag!("RRBTD6_NO_INPUTCLOCK") {
-                            clock = (clock.0.saturating_sub(1), clock.1.saturating_sub(self.round_active as u32));
+                            clock = ((clock.0 - 1).max(0), clock.1.saturating_sub(self.round_active as u32));
                         }
+                        self.logic.pops.retain(|p| p.0.0 != e);
                         for i in 0..self.logic.def.events[e].triggers.len() {
                             if matches!(self.logic.def.events[e].triggers[i], Trigger::SimTime { .. }) {
                                 self.logic.triggered[e][i] = false;
@@ -2907,12 +3231,13 @@ impl Game {
         }
     }
 
-    /// The active, unsold removeable whose areas contain `p`.
+    /// The active, unsold removeable whose areas contain `p`: an area the map has lost can't be tapped (SkullTweak's skull once round 1
+    /// began, VERIFIED-RECORDING popup_2_sale_skulltweak: "mapselect 420 nothing").
     pub fn removeable_at(&self, p: [f32; 2]) -> Option<usize> {
         let l = &self.logic;
         l.def.removeables.iter().enumerate().find_map(|(i, r)| {
             let live = l.removeables[i].active && !l.removeables[i].sold;
-            (live && l.pool.iter().any(|a| r.areas.contains(&a.id) && Self::in_area(p, a))).then_some(i)
+            (live && self.areas.iter().any(|a| r.areas.contains(&a.id) && Self::in_area(p, a))).then_some(i)
         }).or_else(|| self.regen_at(p))
     }
 
@@ -2978,10 +3303,31 @@ impl Game {
         self.logic.def.regens.get(j)
     }
 
-    /// The panel text's localisation key for removeable index `i` (Removeable.textKey; a
-    /// RegenRemovable has none).
+    /// The panel text's localisation key for removeable index `i` (Removeable.textKey, RegenRemovable.popupTextLocKey).
     pub fn removeable_text_key(&self, i: usize) -> Option<&str> {
-        self.logic.def.removeables.get(i)?.text_key.as_deref()
+        let d = &self.logic.def;
+        match i.checked_sub(d.removeables.len()) {
+            None => d.removeables[i].text_key.as_deref(),
+            Some(j) => d.regens.get(j)?.text_key.as_deref(),
+        }
+    }
+
+    /// Where the panel opens for removeable index `i` (MapInteractable.GetDisplayPosition), as a point on the ground of the clone
+    /// frame: a Removeable's position (@0x1807f96c0; height / tan 60 up the screen). A RegenRemovable's is the middle of the map: its
+    /// GetCenterPoint (@0x18182ade0) looks for an Area on its own object, and they are all on one below it (recordings
+    /// popup_3_state_portal_cancel and popup_2_sale_polyphemus_eye, and the models' positions there and on Castle Revenge).
+    pub fn removeable_place(&self, i: usize) -> Option<[f32; 2]> {
+        let d = &self.logic.def;
+        match i.checked_sub(d.removeables.len()) {
+            None => d.removeables[i].at.map(|[x, z, h]| [x, z + h * 0.577_350_26]),
+            Some(j) => d.regens.get(j).map(|_| [0.0; 2]),
+        }
+    }
+
+    /// The mean of an area's points.
+    pub fn area_middle(&self, area: i64) -> Option<[f32; 2]> {
+        let p = &self.logic.pool.iter().chain(&self.areas).find(|a| a.id == area)?.points;
+        (!p.is_empty()).then(|| [0, 1].map(|k| p.iter().map(|q| q[k]).sum::<f32>() / p.len() as f32))
     }
 
     /// Whether removeable index `i` can still be selected (RemovablePanel.UpdateText closes over one that is gone).
@@ -2994,10 +3340,26 @@ impl Game {
     pub fn removeable_price(&self, i: usize) -> Option<i32> {
         let n = self.logic.def.removeables.len();
         if i < n {
-            return self.removeable(i).map(|r| r.cost);
+            return self.removeable(i).map(|_| self.removeable_cost(i));
         }
         self.logic.def.regens.get(i - n)?;
         Some(self.regen_cost(i - n).unwrap_or(0.0) as i32)
+    }
+
+    /// Removeable.GetCost (VERIFIED-DECOMP 58.2 @0x1812b0750): the cost, times RemovableManager.removalCostMultiplier with
+    /// useRemovealCostIncreaseModifier, to the nearest 5. The multiplier starts at 1 and OnSold (@0x1812b0970) adds the sold one's
+    /// modifier. Recording popup_2_sale_scrapyardderby.
+    fn removeable_cost(&self, i: usize) -> i32 {
+        let defs = &self.logic.def.removeables;
+        let more: f32 = defs.iter().zip(&self.logic.removeables).filter(|(_, s)| s.sold).map(|(d, _)| d.cost_increase).sum();
+        let times = if defs[i].cost_increase > 0.0 { 1.0 + more } else { 1.0 };
+        (defs[i].cost as f32 * times / 5.0).round_ties_even() as i32 * 5
+    }
+
+    /// RemovableToSimulation.IsDisabled (VERIFIED-DECOMP 58.2 @0x1807f98b0 -> Map.CheckForStackedTowers @0x181292570): its panel doesn't
+    /// open while a tower stands on one of its areas.
+    pub fn removeable_disabled(&self, i: usize) -> bool {
+        self.logic.def.removeables.get(i).is_some_and(|d| d.deny_stacked && self.towers.iter().any(|t| self.area_of.get(&t.id).is_some_and(|a| d.areas.contains(a))))
     }
 
     /// Map.SellRegenRemovable (VERIFIED-DECOMP @0x18129dfb0): only while active; with a cost
@@ -3037,12 +3399,13 @@ impl Game {
 
     /// A removeable a loaded save had sold (one that takes rounds goes at once, unpaid).
     pub(crate) fn resell_removeable(&mut self, i: usize) -> bool {
-        if self.logic.def.removeables.get(i).is_none_or(|d| d.rounds == 0) {
-            return self.sell_removeable(i);
+        let Some(rounds) = self.logic.def.removeables.get(i).map(|d| d.rounds) else { return self.sell_removeable(i) };
+        // (A new match may have it gone already, or not yet for sale, as one that a round brings: the save had it sold all the same.
+        // Random play seeds 120 and 191: the whole save was refused.)
+        if rounds > 0 || !self.sell_removeable(i) {
+            self.logic_destroy_removeable(i);
         }
-        let ok = !self.logic.removeables[i].sold;
-        self.logic_destroy_removeable(i);
-        ok
+        true
     }
 
     /// Map.SellRemoveable: false without the cash.
@@ -3051,7 +3414,7 @@ impl Game {
         if i >= n {
             return self.sell_regen(i - n);
         }
-        let Some(cost) = self.logic.def.removeables.get(i).map(|r| r.cost as f64) else { return false };
+        let cost = self.removeable_cost(i) as f64;
         let s = self.logic.removeables[i];
         if !s.active || s.sold || s.removing.is_some() || self.cash < cost {
             return false;
@@ -3161,7 +3524,11 @@ impl Game {
                             // (Map.CanPlace's Map.OverlapsOtherEntity: another tower's radius + this one's;
                             // the totem 13.9 from Ezili, 6 + 8.)
                             let overlaps = self.towers.iter().enumerate().any(|(j, o)| j != k && {
-                                let orad = o.sub.as_ref().map_or(self.tower_defs[o.def].1.radius, |os| os.spec.place_radius.dmax(os.spec.radius));
+                                let orad = o.sub.as_ref().map_or_else(|| {
+                                    // (A rectangle's corners reach further; the test below has its real shape.)
+                                    let (er, ef) = self.tower_place(o);
+                                    ef.rect.map_or(er, |[w, h]| er.dmax(crate::game::DetMath::dhypot(w, h) * 0.5))
+                                }, |os| os.spec.place_radius.dmax(os.spec.radius));
                                 crate::game::DetMath::dhypot(o.pos[0] - tw.pos[0], o.pos[1] - tw.pos[1]) < r + orad
                             });
                             // P-AREASELLSENTRY: that test is Map.OverlapsOtherEntity as for a placement, so towers whose footprint
@@ -3202,7 +3569,7 @@ impl Game {
                     // RemoveTowersOnArea @0x18129d210) keeps it unsold. Of the 58.2 model's towers only the Super
                     // Monkey's 4-x-x and 5-x-x have it. Recording fullgame_hard/fg_hard_erosion rt 71467: round 53's
                     // erosion sells six towers and leaves the Sun Temple beside them. RRBTD6_NO_IGNOREAREA.
-                    if self.tower_defs[def].0 == "SuperMonkey" && self.towers[k].tiers[0] >= 4 && !env_flag!("RRBTD6_NO_IGNOREAREA") {
+                    if self.ignores_areas(k) {
                         continue;
                     }
                     // (area_of is Tower.AreaPlacedOn: a window made over a standing tower isn't it. Recording
@@ -3384,6 +3751,12 @@ impl Game {
         let base = usize::from(!env_flag!("RRBTD6_NO_ROCKBASEFIRST") && self.areas.first().is_some_and(|a| a.id == 0));
         let at = base + area_insert_index(&self.areas[base..], area.height);
         self.areas.insert(at, area);
+        // VERIFIED-DECOMP P-ROCKSPOTS: PropBase.OnAddAreas (58.2 @0x18127ab40) -> Map.CreatePropArea (@0x181294c80) invokes OnAreasChanged too, so
+        // a rock going down has the RandomPosition spots worked out again, those under it left out. Recording cov_bosses/
+        // cov_boss_blastapopoulos_t5 rt 5377: rocks of 5281, the next spot but one. RRBTD6_NO_ROCKSPOTS.
+        if !env_flag!("RRBTD6_NO_ROCKSPOTS") {
+            self.random_pos_areas_changed();
+        }
         self.logic_rebuild_blockers();
         self.temples_on_terrain();
     }
@@ -3667,6 +4040,35 @@ impl Game {
         }
     }
 
+    /// The id of track `k`'s path, as a save keeps it.
+    pub(crate) fn save_path_id(&self, k: u8) -> Option<i64> {
+        self.track_ids.get(k as usize).copied()
+    }
+
+    /// The track a saved path is now. VERIFIED-DECOMP P-SAVEPATHID: Bloon.GetSaveData (58.2 @0x1812f1db0) writes the path's
+    /// id and SetSaveData (@0x1812f4f10) asks PathManager.GetPath for it, among all the paths, on or off. Tracks are in the
+    /// order the match turned them on (a bird's reach, a boss's own path, a map event), so the place in that list is not the
+    /// path: a loaded bloon went to another one, or past the end and the game closed. A path the loaded match hasn't turned
+    /// on joins as an off path does (P-BOSSPATHOFF). A save without ids keeps its place where there is one, else the first
+    /// spawn track. RRBTD6_NO_SAVEPATHID: the place only.
+    pub(crate) fn load_path(&mut self, id: Option<i64>, k: u8) -> u8 {
+        if let Some(id) = id.filter(|_| !env_flag!("RRBTD6_NO_SAVEPATHID")) {
+            if self.track_ids.get(k as usize) == Some(&id) {
+                return k;
+            }
+            if let Some(i) = self.track_ids.iter().position(|&t| t == id) {
+                return i as u8;
+            }
+            if let Some(i) = self.logic.dormant.iter().position(|p| p.id == id && p.points.len() > 1) {
+                self.logic.inactive.push(id);
+                self.logic.boss_only.push(id);
+                self.logic_add_path(i);
+                return (self.tracks.len() - 1) as u8;
+            }
+        }
+        if (k as usize) < self.tracks.len() { k } else { self.spawn_tracks.first().map_or(0, |&t| t as u8) }
+    }
+
     /// The spawn tracks and the spawner's route over the active paths.
     fn logic_rebuild_spawn_route(&mut self) {
         let paths = &self.logic.paths;
@@ -3693,8 +4095,42 @@ impl Game {
 mod tests {
     use super::*;
 
+    /// P-SAVEPATHID: a bloon on a path the match turned on later (Workshop's side paths join as a bird reaches them) loads
+    /// on that path, whatever else the loaded match has turned on; a save from before the ids keeps the match going.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted (run setup)")]
+    fn a_save_loads_bloons_on_paths_turned_on_in_play() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+        if !root.join("maps/workshop/map.json").exists() {
+            return;
+        }
+        let player = |slot: u8| rrbtd6_coop::Player { slot, name: format!("P{slot}"), ready: true, connected: true,
+            profile: rrbtd6_coop::PlayerProfile { hero: "Quincy".into(), level: 1, ..Default::default() }, endpoint: String::new(), key_hash: String::new() };
+        let setup = rrbtd6_coop::MatchStart { seed: 1, steps_per_frame: rrbtd6_coop::STEPS_PER_FRAME as u8,
+            room: rrbtd6_coop::Room { revision: 1, settings: rrbtd6_coop::Settings { map: "workshop".into(), ..Default::default() }, players: (0..2u8).map(player).collect(), mods: Vec::new() } };
+        let (mut g, _) = crate::coop_soak::build_game(root, &setup, 0).unwrap();
+        // (Bloons are saved in boss matches only, P-SAVENOBLOONS.)
+        g.boss_game = Some(crate::game::BossGame::default());
+        let start = g.clone();
+        g.open_idle_paths([0.0, 0.0], 10_000.0);
+        assert!(g.tracks.len() > start.tracks.len() + 1, "Workshop has side paths");
+        let last = (g.tracks.len() - 1) as u8;
+        let red = g.by_name["Red"];
+        g.spawn_on_unheld(red, 50.0, last);
+        let want = g.save_path_id(last).unwrap();
+        let mut save = crate::saved_games::snapshot(&g, "workshop", "Medium", None, "test");
+        let mut loaded = start.clone();
+        crate::saved_games::restore(&mut loaded, &save).unwrap();
+        assert_eq!(loaded.save_path_id(loaded.bloons[0].path), Some(want));
+        assert_eq!(loaded.bloons[0].pos, g.bloons[0].pos);
+        save.bloons[0].path_id = None;
+        let mut old = start.clone();
+        crate::saved_games::restore(&mut old, &save).unwrap();
+        assert!((old.bloons[0].path as usize) < old.tracks.len());
+    }
+
     fn area(id: i64, height: f32) -> Area {
-        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, buffs: Vec::new(), takes: None }
+        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, is_input_blocking: false, does_not_highlight: false, buffs: Vec::new(), takes: None }
     }
 
     fn game_with(logic: LogicDef, areas: Vec<Area>) -> Game {
@@ -3731,6 +4167,37 @@ mod tests {
         assert_eq!(g.logic.hide_parts, vec![3]);
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
         assert!(!g.sell_removeable(0), "only once");
+    }
+
+    /// Ship Capture: the right ship alone lies there at the start, leaves as round 5 starts and is back in round 9, its planks out in round 10.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn the_pirate_ships_come_and_go() {
+        let ship = ShipCaptureDef { anims: ["l", "r", "lp", "rp"].map(String::from).to_vec(), ..Default::default() };
+        let mut g = game_with(LogicDef { ship_capture: Some(ship), ..Default::default() }, vec![]);
+        let at = |g: &Game| { let (a, r) = g.ship_anims().unwrap(); (a.map(|x| x.1), r) };
+        assert_eq!(at(&g), ([false, true, false, true], (0, 0)));
+        g.logic_ship_capture(4, true);
+        assert_eq!(at(&g), ([true, false, true, false], (4, 0)), "the left one has docked, the right one has gone");
+        g.logic_ship_capture(8, true);
+        assert_eq!(at(&g), ([true, true, true, false], (8, 0)), "docking, no planks yet");
+        g.logic_ship_capture(9, false);
+        assert_eq!(at(&g), ([false, true, false, true], (9, 1)));
+    }
+
+    /// Scrapyard Derby's guard rails: 500, 1,000, 1,500 (recording popup_2_sale_scrapyardderby).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn each_guard_rail_sold_makes_the_next_dearer() {
+        let rail = |id| RemoveableDef { id, cost: 500, active: true, cost_increase: 1.0, ..Default::default() };
+        let mut g = game_with(LogicDef { removeables: vec![rail(1), rail(2), rail(3)], ..Default::default() }, vec![]);
+        g.cash = 2999.0;
+        assert_eq!(g.removeable_price(1), Some(500));
+        assert!(g.sell_removeable(1));
+        assert_eq!((g.cash, g.removeable_price(0)), (2499.0, Some(1000)));
+        assert!(g.sell_removeable(0));
+        assert_eq!((g.cash, g.removeable_price(2)), (1499.0, Some(1500)));
+        assert!(!g.sell_removeable(2), "not enough");
     }
 
     #[test]
@@ -3808,6 +4275,232 @@ mod tests {
             g.logic_start();
             assert_eq!(g.areas.iter().any(|a| a.id == 10), !missed, "missed {missed}");
         }
+    }
+
+    /// Ancient Portal's bomb: the pops near it arm it, its tap starts the count again; a save keeps the count.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn pops_near_the_bomb_arm_it() {
+        let def = || LogicDef {
+            events: vec![
+                EventDef { id: 1, once: false, all: false, active: true, triggers: vec![Trigger::Popped { at: [50.0, 0.0], radius: 70.0, need: 3, cd: 1.0 }], actions: vec![Action::Event { id: 2, active: true }, Action::Event { id: 1, active: false }] },
+                EventDef { id: 2, once: false, all: false, active: false, triggers: vec![Trigger::Click { name: "Bomb".into(), cd: 0 }], actions: vec![Action::Event { id: 2, active: false }, Action::Event { id: 1, active: true }] },
+            ],
+            ..Default::default()
+        };
+        let mut g = game_with(def(), vec![]);
+        g.sim_elapsed = 119;
+        g.logic_popped([50.0, 0.0]);
+        g.sim_elapsed = 120;
+        g.logic_popped([120.1, 0.0]);
+        assert_eq!(g.logic.pops[0].1.0, 0, "too early, then too far");
+        g.logic_popped([120.0, 0.0]);
+        g.logic_popped([50.0, 0.0]);
+        assert!(!g.map_click("Bomb"), "two aren't enough");
+        let mut save = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+        save = crate::saved_games::parse(&serde_json::to_vec(&save).unwrap()).unwrap();
+        let mut g = game_with(def(), vec![]);
+        crate::saved_games::restore(&mut g, &save).unwrap();
+        g.logic_popped([50.0, 0.0]);
+        assert!(g.map_click("Bomb") && !g.map_click("Bomb"));
+        assert!(g.logic.pops.is_empty(), "counts from the start");
+    }
+
+    /// In play each popped bloon counts once, however many of its layers go.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn towers_pops_are_counted() {
+        let far = Trigger::Popped { at: [0.0, 0.0], radius: 9999.0, need: 1 << 20, cd: 0.0 };
+        let mut g = game_with(LogicDef { events: vec![EventDef { id: 1, once: false, all: false, active: true, triggers: vec![far], actions: vec![] }], ..Default::default() }, vec![]);
+        let dart = g.tower_defs.iter().position(|d| d.0 == "DartMonkey").unwrap();
+        crate::game::tests_support::place_near(&mut g, dart, 180.0);
+        assert!(g.debug_spawn("Red", 5, 60.0));
+        let there = g.bloons.len() as i32;
+        for _ in 0..3000 {
+            g.step();
+        }
+        let n = g.logic.pops.first().map_or(0, |p| p.1.0);
+        assert!((1..=there).contains(&n), "{n} of {there}");
+    }
+
+    /// A match on an exported map (none: not extracted here).
+    fn on_map(key: &str) -> Option<Game> {
+        let text = std::fs::read_to_string(format!("{}/../local_extracted/maps/{key}/map.json", env!("CARGO_MANIFEST_DIR"))).ok()?;
+        let map: crate::data::MapData = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let mut g = super::tests_support::game();
+        let active: Vec<MapPath> = map.paths.iter().filter(|p| p.active && p.points.len() > 1).cloned().collect();
+        g.tracks = active.iter().map(|p| Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick)).collect();
+        g.track_exit = (vec![(Vec::new(), 0); active.len()]).into();
+        g.track_entry = (vec![(Vec::new(), 0); active.len()]).into();
+        g.logic = LogicState::new(&map, active, Vec::new(), false);
+        g.areas = map.areas.iter().filter(|a| !a.is_disabled).cloned().collect::<Vec<_>>().into();
+        g.freeplay_seed = 424242;
+        g.logic_start();
+        Some(g)
+    }
+
+    /// Lotus Island: a Vengeful True Sun God on the platform turns the five trees dark (P-VENGEFUL); a plain one doesn't.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_vengeful_temple_turns_the_lotus_trees_dark() {
+        let Some(mut g) = on_map("lotusisland") else { return };
+        g.cash = 1e9;
+        let sm = g.tower_defs.iter().position(|x| x.0 == "SuperMonkey").unwrap();
+        // (Data from before the trigger was exported: nothing to check.)
+        if !g.logic.def.events.iter().flat_map(|e| &e.triggers).any(|x| matches!(x, Trigger::TowerInArea { mutators, .. } if !mutators.is_empty())) {
+            return;
+        }
+        // (As a load puts it: the other tests' map lies under the footprint test here.)
+        assert!(g.place_at(sm, [0.7, 38.6], false));
+        for _ in 0..5 {
+            assert!(g.upgrade(0, 0));
+        }
+        assert!(g.logic.emit_new.is_empty());
+        g.towers[0].vengeful = true;
+        g.logic_tower_mutated(0);
+        assert_eq!(g.logic.emit_new.len(), 5);
+    }
+
+    /// A prop's cooldown that began long before the save has as much left after it (hunt seeds 4189, 4229).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_cooldown_runs_on_through_a_save() {
+        let def = || {
+            let cool = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::SimTime { frames: 3600, round_time: false }], actions: vec![] };
+            LogicDef { events: vec![cool], ..Default::default() }
+        };
+        let mut g = game_with(def(), vec![]);
+        g.steps = 9000;
+        g.logic.sim_start = vec![((0, 0), (6000, 0))];
+        let save = crate::saved_games::snapshot(&g, "test", "Medium", None, "fp");
+        let mut back = game_with(def(), vec![]);
+        crate::saved_games::restore(&mut back, &crate::saved_games::parse(&serde_json::to_vec(&save).unwrap()).unwrap()).unwrap();
+        assert_eq!(back.steps as i64 - back.logic.sim_start[0].1.0, 3000);
+    }
+
+    /// What the maps' own shots do to a bloon in reach (docs/dev/research/map-secrets.md): health off, frames stopped, frames run back.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn what_the_maps_own_shots_do() {
+        let mut wrong = Vec::new();
+        for (key, event, bloon, hurt, still, back) in [
+            ("ancientportal", 2143, "Moab", 50, 540, false),
+            ("ancientportal", 2143, "Red", 50, 540, false),
+            ("castlerevenge", 3679, "Ceramic", 0, 0, true),
+            ("castlerevenge", 3679, "Moab", 0, 0, false),
+            ("darkdungeons", 3062, "Ceramic", 10, 60, false),
+            ("darkdungeons", 3249, "Lead", 5, 60, false),
+            ("darkdungeons", 3249, "Moab", 0, 0, false),
+            ("lotusisland", 3129, "Lead", 0, 180, false),
+            ("lotusisland", 3129, "Moab", 0, 60, false),
+            ("ravine", 2465, "Moab", 3, 0, false),
+            ("scrapyard", 3655, "Ceramic", 10, 360, false),
+            ("scrapyard", 3655, "Red", 5, 360, false),
+            ("scrapyard", 3655, "Moab", 0, 0, false),
+            ("tinkerton", 2073, "Moab", 53, 180, false),
+        ] {
+            let Some(mut g) = on_map(key) else { continue };
+            let Some(kind) = g.bloon_kind(bloon) else { panic!("{bloon}") };
+            let Some(ev) = g.logic.def.events.iter().find(|e| e.id == event).cloned() else { wrong.push(format!("{key}: no event {event}")); continue };
+            let at = ev.actions.iter().find_map(|a| if let Action::Emit { pos, .. } = a { Some(*pos) } else { None }).unwrap();
+            // The spot of the track nearest to it, a little before it.
+            let mut best = (f32::MAX, 0.0, 0);
+            let mut scan = on_map(key).unwrap();
+            for path in 0..scan.tracks.len() as u8 {
+                for d in 0..700 {
+                    scan.spawn_on_unheld(kind, d as f32 * 3.0, path);
+                    let Some(b) = scan.bloons.pop() else { continue };
+                    let q = (b.pos[0] - at[0]).powi(2) + (b.pos[1] - at[1]).powi(2);
+                    if q >= best.0 {
+                        continue;
+                    }
+                    // (Not where the track ends: Scrapyard's crusher stands there.)
+                    let id = scan.spawn_on_unheld(kind, b.dist + 20.0, path);
+                    scan.lives = scan.lives.max(1e6);
+                    scan.step();
+                    if scan.bloons.iter().any(|b| b.id == id) {
+                        best = (q, b.dist, path);
+                    }
+                    scan.bloons.clear();
+                }
+            }
+            g.spawn_on_unheld(kind, best.1, best.2);
+            let id = g.bloons[0].id;
+            g.bloons[0].hp = 1000;
+            for a in ev.actions {
+                g.logic_action(a);
+            }
+            let (mut was, mut still_for, mut ran_back, mut hp) = (best.1, 0, false, 1000);
+            let mut seen = 0;
+            for _ in 0..700 {
+                g.step();
+                let Some(b) = g.bloons.iter().find(|b| b.id == id) else { break };
+                seen += 1;
+                still_for += i32::from(b.dist == was);
+                ran_back |= b.dist < was;
+                (was, hp) = (b.dist, b.hp);
+            }
+            let got = (1000 - hp, still_for, ran_back);
+            if got.0 != hurt || (got.1 - still).abs() > 2 || got.2 != back {
+                wrong.push(format!("{key} {event} {bloon}: {got:?}, not {:?} ({} from it at {}, there for {seen} frames)", (hurt, still, back), best.0.sqrt(), best.1));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// P-SAVEMAP, P-SAVEROUNDFIRST: every map, some rounds in, everything tapped and bought, comes back as it was.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn every_map_comes_back_as_it_was_left() {
+        let mut wrong = Vec::new();
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/maps")).into_iter().flatten().flatten() {
+            let key = entry.file_name().to_string_lossy().into_owned();
+            for round in [0, 13, 40] {
+                let Some(mut g) = on_map(&key) else { continue };
+                if round > 0 {
+                    g.round = round;
+                    g.logic_round_set();
+                }
+                (g.round_clock, g.sim_elapsed) = (20_000, 21_000);
+                g.cash = 1e9;
+                for i in 0..g.logic.def.clicks.len() {
+                    g.map_click_index(i);
+                }
+                for i in 0..g.logic.def.removeables.len() + g.logic.def.regens.len() {
+                    g.sell_removeable(i);
+                }
+                for i in 0..g.gizmo_count() {
+                    g.buy_gizmo(i);
+                }
+                // (A save is written between rounds: what was shot or is on its way isn't the map's.)
+                let save = crate::saved_games::snapshot(&g, &key, "Medium", None, "fp");
+                let save = crate::saved_games::parse(&serde_json::to_vec(&save).unwrap()).unwrap();
+                let mut back = on_map(&key).unwrap();
+                if let Err(e) = crate::saved_games::restore(&mut back, &save) {
+                    wrong.push(format!("{key} at {round}: {e}"));
+                    continue;
+                }
+                let areas = |g: &Game| { let mut a: Vec<i64> = g.areas.iter().map(|a| a.id).collect(); a.sort(); a };
+                let paths = |g: &Game| { let mut p: Vec<i64> = g.logic.paths.iter().filter(|p| p.active).map(|p| p.id).collect(); p.sort(); p };
+                if areas(&g) != areas(&back) {
+                    wrong.push(format!("{key} at {round}: areas {:?} / {:?}", areas(&g), areas(&back)));
+                }
+                if paths(&g) != paths(&back) || g.map_speed != back.map_speed {
+                    wrong.push(format!("{key} at {round}: paths {:?} / {:?}", paths(&g), paths(&back)));
+                }
+                if g.sold_removeables() != back.sold_removeables() {
+                    wrong.push(format!("{key} at {round}: obstacles"));
+                }
+                let (mut a, mut b) = (g.map_save(), back.map_save());
+                for s in [&mut a, &mut b].into_iter().flatten() {
+                    s.gizmos.iter_mut().flatten().for_each(|g| (g.sending, g.waiting) = (false, false));
+                }
+                if a != b {
+                    wrong.push(format!("{key} at {round}: {a:?} / {b:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.iter().map(|w| w.chars().take(500).collect::<String>()).collect::<Vec<_>>().join("\n"));
     }
 
     /// Every exported map loads (one that doesn't silently plays game.json's map instead) and its
@@ -3997,7 +4690,7 @@ mod tests {
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn regen_sale_cost_area_and_event() {
         // Polyphemus's eye lid: 0 + 500 at rounds 16, 26, 36 (<= GetCurrentRound + 1 = 40).
-        let lid = RegenDef { id: 1, name: "Lid".into(), active: true, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
+        let lid = RegenDef { id: 1, name: "Lid".into(), active: true, text_key: None, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
         let ev = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::RegenRemoved { id: 1 }], actions: vec![Action::AreaActive { id: 11, active: false }] };
         let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None, ..Default::default() }, vec![area(10, 1.0), area(11, 1.0)]);
         g.round = 39;
@@ -4012,11 +4705,36 @@ mod tests {
         assert!(!g.sell_removeable(0), "inactive after the sale");
     }
 
+    /// Tricky Tracks: the sender bought starts, the others go on cooldown at once and it does once the train has gone; all are ready
+    /// again after the cooldown (TrickyTracksTrainController.SendTrain, DeActivate, RefreshCooldowns).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn trains_show_who_is_on_cooldown() {
+        use super::super::map_gizmos::{GizmoBehavior, GizmoDef};
+        let look = |i: i32, x: &str| vec![Action::Anim { id: 9, path: format!("S{i}"), trigger: x.into(), post: String::new() }];
+        let sender = |i: i32| GizmoDef { id: i as i64, behaviors: vec![GizmoBehavior::TrainSender { index: i, track: vec![[0.0; 3], [9.0, 0.0, 0.0]] }],
+            on: look(i, "Send"), off: look(i, "Cooldown"), ready: look(i, "Reset"), ..Default::default() };
+        let control = GizmoDef { id: 9, behaviors: vec![GizmoBehavior::TrainController { proj: "none".into(), delay: 1.0, wait: 3.0, cooldown: 60.0, cost: 2500, cost_increase: 2500 }], ..Default::default() };
+        let mut g = game_with(LogicDef { gizmos: vec![sender(1), control, sender(2)], ..Default::default() }, vec![]);
+        g.logic.gizmos = vec![vec![Default::default()]; 3];
+        g.cash = 1e6;
+        g.round_clock = 100;
+        assert!(g.buy_gizmo(2));
+        let news = |g: &mut Game| std::mem::take(&mut g.logic.anims).into_iter().map(|a| a.0 + a.1.as_str()).collect::<Vec<_>>();
+        assert_eq!(news(&mut g), ["S2Send", "S1Cooldown"]);
+        for (at, want) in [(340, vec![]), (341, vec!["S2Cooldown"]), (3700, vec![]), (3701, vec!["S1Reset", "S2Reset"]), (3800, vec![])] {
+            g.round_clock = at;
+            g.trains_process();
+            assert_eq!(news(&mut g), want, "at {at}");
+        }
+    }
+
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn workshop_gizmo_cost_and_duration() {
         use super::super::map_gizmos::{GizmoBehavior, GizmoDef};
-        let motor = GizmoDef { id: 1, name: "ReverseMotor".into(), area: 0, behaviors: vec![GizmoBehavior::ReverseMotor { duration: 0.5, first: 0, round_cost: 50, tier: 10, per_use: 50, speed: 1.0 }] };
+        let look = |x: &str| Action::Anim { id: 9, path: "Motor".into(), trigger: x.into(), post: String::new() };
+        let motor = GizmoDef { id: 1, name: "ReverseMotor".into(), area: 0, behaviors: vec![GizmoBehavior::ReverseMotor { duration: 0.5, first: 0, round_cost: 50, tier: 10, per_use: 50, speed: 1.0 }], on: vec![look("On")], off: vec![look("Off")], ..Default::default() };
         let mut g = game_with(LogicDef { gizmos: vec![motor], ..Default::default() }, vec![]);
         g.logic.gizmos = vec![vec![Default::default()]];
         g.map_speed = 1.5;
@@ -4035,6 +4753,7 @@ mod tests {
         g.round_clock = until;
         g.gizmos_process();
         assert_eq!(g.map_speed, 1.5, "speed back once the duration is over");
+        assert_eq!(g.logic.anims.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), ["On", "Off"], "MapGizmo.OnActivate, OnDeactivate");
         assert!(g.buy_gizmo(0));
         assert_eq!(g.cash, 800.0);
     }

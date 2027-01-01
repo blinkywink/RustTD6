@@ -23,6 +23,55 @@ not define the scope of the content API: content mods can change ordinary local 
 Official events bypass local content mods. Private iroh rooms use the host's room mod set,
 not individual local enabled lists.
 
+### Four ways to start
+
+Run every command from RustTD6's folder (the installed game's, or a checkout of this repository). `python`
+is `python3` on macOS and Linux and may be `py` on Windows. The mod's folder has the same name as its `id`.
+
+- **JSON, by hand.** Copy [`mods/examples/sharp-darts`](examples/sharp-darts/mod.json) from the repository to
+  `mods/my-darts`, change `id` to `my-darts`, then edit its `content` (see Content operations). There is nothing
+  to build.
+- **Python.** The quick start above. The script makes the same JSON, with checks and helpers.
+- **A Rhai script.** Put the code in `mods/my-mod/bonus.rhai` ("Actual running code" below has one to copy)
+  and name it in `mods/my-mod/mod.py`. The build embeds it in `mod.json`:
+
+  ```python
+  mod = Mod("my-mod", "My Mod")
+  mod.script("bonus", file="bonus.rhai")
+  ```
+
+- **Rust, built to WebAssembly.** Install [Rust](https://rustup.rs) (1.85 or newer) and make a mod from the
+  template. Start its name with a letter; when asked for the SDK's path, leave it empty to get the SDK from
+  GitHub, or give the full path of `tools/modsdk-rs`. The new folder's `README.md` has its build commands.
+
+  ```text
+  rustup target add wasm32-unknown-unknown
+  cargo install cargo-generate
+  cargo generate --path tools/modsdk-rs/template --name my-mod
+  ```
+
+### Check it
+
+```text
+python tools/mod_check.py mods/my-mod
+```
+
+says `OK`, or lists each mistake in `mod.json` with its place. It reads `mods/mod.schema.json`, which an installed
+game doesn't have: save [the file](https://raw.githubusercontent.com/blinkywink/RustTD6/main/mods/mod.schema.json) in
+the `mods` folder first.
+Then press Reload Mods. The game checks more (it knows the towers, fields and scripts), and shows what it found
+on the mod's row.
+
+### Share it
+
+```text
+python tools/modsdk.py package mods/my-mod
+```
+
+writes `mods/my-mod-1.0.0.zip` with the files the game reads: `mod.json`, `assets/`, the icon and the gallery, all in
+a folder named after the mod's ID. Sources such as `mod.py` stay out. A player unzips it into their Mods folder
+(Mods > Open Mods Folder) and presses Reload Mods. Raise `version` with each release and keep the `id`.
+
 ## Manifest
 
 `mods/<folder>/mod.json` is strict JSON. `api_version: 1`, `2` or `3` (2 adds field names and the entity calls of "Mod API 2" below; 3 adds the `raise` edit), unique lowercase `id` (1-64 ASCII
@@ -283,7 +332,7 @@ into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it
 
 Four operations for large battles. They work together or alone; each does nothing to a game without it.
 
-- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
+- `world`: `{op,scale,lanes?,gap?,strays?,weave?,boss_screens?,wander?,shortcuts?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
   heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
   at 4 looks like the same map with everything on it a quarter as big. `lanes` (odd, to 9) splits each track
   into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
@@ -293,17 +342,24 @@ Four operations for large battles. They work together or alone; each does nothin
   Blimps, bosses and rocks never leave the road or weave, and no lane ever runs against it.
   `weave` (0 to 40): each lane wanders that far to either side as it goes, so the lanes cross and look like a crowd.
   `boss_screens` (0 or 1, default 1): 0 leaves out a boss's map-covering effects (drawing only).
+  `wander` (0 to 3, default 1) multiplies `weave` (40 at the most); `shortcuts` 0 keeps everyone on the road
+  whatever `strays` says. All three may be a setting.
+  `performance` does nothing any more (older manifests with it still load).
   A crowd's `push` `{platoons,size,from,ahead,bosses?}` sends rounds as an army's pushes: each group splits into up to
   `platoons` of `size` or more, from round `from` on the strongest bloon known up to `ahead` rounds later leads them, and
-  `bosses` `[{round,bloon,health,speed}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's). It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
-- `crowd`: `{op,count,gap?,moab_gap?,speed?,health?,cash?,endless?,push?}` turns each bloon a round sends into `count` (to 50). Together they pay
+  `bosses` `[{round,bloon,health,speed,on?}]` puts a boss at the head of a round (health times the game's, speed times a MOAB's). `on` 0 (usually a switch) keeps that boss away: one of those that are on takes its round, with the health the round's own boss would have had; with none on, no boss comes. `push.health`: per cent (10 to 1000) of every boss's health. It runs the game's boss rules (skulls, attacks, minions, stuns), one boss at a time: of two, a weaker newcomer is left out and a stronger one waits for the first to die.
+- `crowd`: `{op,count,gap?,moab_gap?,speed?,health?,cash?,endless?,amount?,calm?,push?}` turns each bloon a round sends into `count` (to 50). Together they pay
   what the one paid; lives are `count` times as many, so a leaked crowd costs the same share. A group is made
   longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class). Bosses stay single.
+  `amount` (10 to 500, default 100): that per cent of the bloons come, paying the same together (lives stay as they
+  were). `calm` (0, 1 or 2): with `endless`, the longer pause before a boss or tenth round: none, as usual, twice.
 - `squad`: `{op,id,base,set?,radius,share,price?,roster,upgrades,crosspath?}` adds a shop tower that is a whole group
   of the game's towers: bought, aimed, upgraded and sold as one. Every member is a real tower that aims, fires,
   buffs and uses its abilities as if it had been placed; its pops are the squad's. Each `roster` entry is
-  `{tower,count,tiers,count_by,tiers_by,reach?}`: six counts and six tier states (`"302"`), taken by the squad's
-  own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
+  `{tower,count,tiers,count_by,tiers_by,reach?,helped?}`: six counts and six tier states (`"302"`), taken by the squad's
+  own tier on path `count_by` and `tiers_by`. A `helped` entry stands at its tier 1 state while its own path is at 0
+  and another at 3 or more. A squad's Beast Handlers merge their beasts by themselves, and members that wait for a
+  point or follow the mouse (mortars, helicopters, Dartlings) aim at the crowd. `upgrades` names up to five upgrades a path (`text` gives what the
   player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
   A squad has at most 200 members. `top`: per cent on its members' fourth and fifth tiers. `sight`: how far every
   member that attacks sees at the least, so those in the middle see past the others.
@@ -330,7 +386,7 @@ mod.crowd(20, gap=0.03)
 mod.world(4, lanes=5, gap=11)
 ```
 
-[`tools/mod_examples/army-war`](../tools/mod_examples/army-war/mod.py) is the full example: six mixed squads
+Too Many Monkeys ([`tools/mod_examples/army-war`](../tools/mod_examples/army-war/mod.py)) is the full example: six mixed squads
 in place of the shop, crowds of twenty and maps four times larger. Its built `mod.json` is beside it: copy the
 folder into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
 
@@ -396,7 +452,14 @@ it with `{"$setting": "name"}` wherever a number goes in `set`/`patch` values an
 "content": [ { "op": "upgrade_rules", "max_paths": 3, "max_total": { "$setting": "max_tiers" } } ]
 ```
 
-A mod may have up to 16 of its own settings. The content is checked at each setting's default,
+Two more forms of the same whole numbers: `"switch": true` (with `min` 0, `max` 1, `step` 1) is
+an on/off switch, 0 off and 1 on; `"names": ["None", "Normal", "Long"]` gives each value from
+`min` a name, shown instead of the number and changed with - and + only. In the Python SDK:
+`mod.switch("fog", "Fog", default=True)` and `mod.setting(..., names=[...])`. Controls with the
+same `section` stand together; `settings.sections` (`mod.sections("Bosses", "Balance")` in the SDK) puts the headings
+in that order.
+
+A mod may have up to 32 of its own settings. The content is checked at each setting's default,
 lowest and highest value when the mod loads, so a range the content can't take (such as
 `max_total` up to 20) is reported then. A co-op room's host sends its own values to the room.
 
@@ -689,8 +752,9 @@ A script can be a Wasm module instead of Rhai source. Write it with `tools/modsd
 (example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
 
 ```text
-# in the example's folder
+cd tools/mod_examples/wasm-shield
 cargo build --release --target wasm32-unknown-unknown
+cd ../../..
 python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
     --out mods/wasm-shield/mod.json
 ```
@@ -1595,7 +1659,7 @@ All declared one-argument callbacks start subscribed for compatibility. Return a
 
 ```rhai
 fn on_toggle(ctx) {
-    this.enabled = !this.enabled;
+    this.enabled = this.enabled == false;   // unset at first: a hook starts on
     [#{op:"listen", event:"before_fire", enabled:this.enabled}]
 }
 ```

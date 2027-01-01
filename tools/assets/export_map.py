@@ -583,6 +583,7 @@ def main():
                               "renderHeightOffset": t.get("renderHeightOffset", 0.0),
                               "isInputBlocking": bool(t.get("isInputBlocking", 0)),
                               "isDisabled": bool(t.get("isDisabled", 0)),
+                              **({"doesNotHighlight": True} if t.get("doesNotHighlight") else {}),
                               "blockers": [(c["position"]["x"], -c["position"]["y"], c["radius"])
                                            for c in (t.get("blockerCircles") or [])] if t["isBlocker"] else [],
                               "points": rings[0], "holes": rings[1:]})

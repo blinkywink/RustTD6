@@ -140,7 +140,7 @@ def reason(error):
         return "BTD6 is still downloading or updating. Let Steam or Epic finish, then start RustTD6 again."
     if any(w in low for w in ("winerror 5]", "winerror 32]", "winerror 225", "permissionerror")):
         return "Windows or an antivirus program stopped RustTD6 from using one of its files. If it keeps happening, allow RustTD6's folder in your antivirus."
-    return "Something went wrong while reading BTD6. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC) and attach setup.log from RustTD6's folder."
+    return "Something went wrong while reading BTD6. If it keeps happening, ask for help on Discord (discord.gg/5QGNUVRWfX) and attach setup.log from RustTD6's folder."
 
 
 def failed(out, error):

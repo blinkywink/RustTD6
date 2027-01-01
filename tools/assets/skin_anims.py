@@ -50,8 +50,12 @@ def write(out, v, n, idx, w, mats):
 
 def read(folder):
     """(v, n, idx, w, mats) of a model's skin.bin."""
+    return parse((Path(folder) / "skin.bin").read_bytes())
+
+
+def parse(data):
+    """`read` of a skin.bin's bytes."""
     import zstandard
-    data = (Path(folder) / "skin.bin").read_bytes()
     magic, nv, slots, frames, k, size = HEADER.unpack_from(data)
     if magic != MAGIC:
         raise ValueError("not a skin.bin")

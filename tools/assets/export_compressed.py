@@ -359,10 +359,10 @@ def main():
     global AA
     if args.game:
         AA = Path(args.game) / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64"
-    from concurrent.futures import ProcessPoolExecutor
+    from worker_pool import pool as worker_pool
     if args.mips:
         files = sorted(b for d in args.dirs for b in (OUT / d).rglob("*.bct"))
-        with ProcessPoolExecutor(workers()) as pool:
+        with worker_pool(workers()) as pool:
             # Copies (same .bct and PNG bytes: each model's copy of a shared texture) are encoded
             # once; every copy gets the result.
             scan_total = max(1, len(files)) * 2
@@ -391,7 +391,7 @@ def main():
     pngs = sorted(p for d in args.dirs for p in (OUT / d).rglob("*.png")
                   if p.parent.name in ("tex", "shared_textures") and (args.force or not p.with_suffix(".bct").exists()))
     n = 0
-    with ProcessPoolExecutor(workers()) as pool:
+    with worker_pool(workers()) as pool:
         # Byte-identical files (most: each model's copy of a shared texture; 5,159 PNGs were 1,295
         # files) are decoded once, their keys given to every copy in the same order.
         digests = list(pool.map(file_digest, pngs, chunksize=64))
@@ -425,7 +425,7 @@ def main():
         parts = max(1, min(8, size // (100 << 20)))
         jobs[b] = [((b, part, parts), size) for part in range(parts)]
     order = sorted((job for parts in jobs.values() for job in parts), key=lambda j: -j[1])
-    with ProcessPoolExecutor(workers(), initializer=_init, initargs=((set(by_rgb), set(by_rgba), sizes),)) as pool:
+    with worker_pool(workers(), initializer=_init, initargs=((set(by_rgb), set(by_rgba), sizes),)) as pool:
         futures = {job: pool.submit(bundle_matches, job) for job, _ in order}
         for bi, bundle in enumerate(bundles, 1):
             results = [futures.pop(job).result() for job, _ in jobs[bundle]]

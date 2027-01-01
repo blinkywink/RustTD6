@@ -161,7 +161,7 @@ impl Game {
     fn saved_model(&self, s: &ProjSave) -> Option<Proj> {
         let id = s.model.as_str();
         if let Some(p) = self.power_projectiles.get(id) {
-            return Some(p.clone());
+            return Some(self.power_dressed(id, p.clone()));
         }
         if id == "ProjectileModel_RoadSpikes" {
             return self.pre_game_prep.as_ref().map(|x| (*x.1).clone());
@@ -263,11 +263,13 @@ impl Game {
             return;
         }
         let Some(brews) = self.perma_brews() else { return };
+        // (RemovePermaBrew.LateSetSaveMetaData @0x1810b2720: they are on its list again.)
+        let from = self.towers.iter().find(|t| t.sub.is_none() && t.tiers[0] >= 5 && self.def_kind(t.def) == "Alchemist").map_or(0, |t| t.id);
         let (added, added_step) = (self.sim_elapsed, self.steps as u64);
         for t in self.towers.iter_mut().filter(|t| towers.contains(&t.id)) {
             for brew in &brews {
                 if !t.brews.iter().any(|b| b.brew.id == brew.id) {
-                    t.brews.push(ActiveBrew { brew: brew.clone(), shots_left: brew.shots.dmax(1), frames_left: f32::INFINITY, added, added_step });
+                    t.brews.push(ActiveBrew { brew: brew.clone(), shots_left: brew.shots.dmax(1), frames_left: f32::INFINITY, added, added_step, from });
                 }
             }
         }
@@ -394,8 +396,8 @@ mod tests {
         let perma = g.perma_brews().unwrap();
         let ad = g.towers[alch].def;
         let short = g.tower_tiers[ad].as_ref().unwrap().tiers["300"].attacks.iter().find_map(|a| a.brew.clone().filter(|b| b.kind == "berserk")).unwrap();
-        g.land_brew(id1, &perma[0]);
-        g.land_brew(id2, &short);
+        g.land_brew(id1, &perma[0], g.towers[alch].id);
+        g.land_brew(id2, &short, g.towers[alch].id);
         assert_eq!((g.towers[d1].brews.len(), g.towers[d2].brews.len()), (1, 1));
         let s = saved(&g);
         assert_eq!(s.perma_brews, vec![id1]);

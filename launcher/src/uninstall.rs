@@ -113,12 +113,15 @@ pub fn removal_problem(dir: &Path) -> Option<String> {
     None
 }
 
+/// The repair program beside the launcher.
+pub const REPAIR: &str = if cfg!(windows) { "Repair RustTD6.exe" } else if cfg!(target_os = "macos") { "Repair RustTD6.command" } else { "repair-rusttd6.sh" };
+
 /// Whether the top-level `name` in `dir` was made by RustTD6. Common names count only when what's in them is ours.
 fn is_ours(dir: &Path, name: &str) -> bool {
     let at = dir.join(name);
     match name {
         crate::GAME | crate::LAUNCHER | "rrbtd6.json" | "rrbtd6.json.new" | "local_extracted" | ".launcher.lock" | "rusttd6.png" | "BTD6_VERSION"
-            | "mods_btd6_community" | "maps_btd6_community" | "community_challenges" | "python-runtime.zip" | "python.new" => true,
+            | "mods_btd6_community" | "maps_btd6_community" | "community_challenges" | "python-runtime.zip" | "python.new" | REPAIR | ".repair_failures" => true,
         "version.json" => std::fs::read_to_string(at).is_ok_and(|t| t.contains("assets_revision") || t.contains("\"build\"")),
         "setup.log" => std::fs::read(at).is_ok_and(|t| String::from_utf8_lossy(&t).contains("RustTD6 launcher")),
         "tools" => at.join("extract_all.py").is_file(),

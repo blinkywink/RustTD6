@@ -23,7 +23,7 @@ pub struct Parts {
     /// Seconds per part of the frame (`tag`), in `SECTIONS`' order.
     pub sections: [f64; SECTIONS.len()],
 }
-pub const SECTIONS: [&str; 9] = ["other", "map", "towers", "bloons", "projectiles", "particles", "2d", "hud", "end"];
+pub const SECTIONS: [&str; 10] = ["other", "prepare", "map", "towers", "bloons", "projectiles", "particles", "2d", "hud", "end"];
 struct Row {
     frame: u32,
     p: Parts,
@@ -52,7 +52,7 @@ pub fn start() {
     if crate::bench::args().is_none() { return; }
     let Some(path) = std::env::var_os("RRBTD6_FRAME_PARTS") else { return };
     macroquad::frame_parts::turn_on();
-    // (RRBTD6_TIMING too: each frame over 12 ms with its graphics calls by kind, after the assets that held it up.)
+    // (RRBTD6_TIMING too: each frame over 8 ms with its graphics calls by kind, after the assets that held it up.)
     if std::env::var_os("RRBTD6_TIMING").is_some() { macroquad::miniquad::gpu_mem::TIMED.store(true, std::sync::atomic::Ordering::Relaxed); }
     L.with(|l| *l.borrow_mut() = Some(Log { path: path.into(), now: Parts::default(), rows: Vec::with_capacity(1 << 16), gpu: Default::default(), notes: Vec::new(), alt: std::env::var_os("RRBTD6_ALT_POSE").is_some(), alt_pool: std::env::var_os("RRBTD6_ALT_POOL").is_some(), alt_copy: std::env::var_os("RRBTD6_ALT_COPY").is_some(), alt_reuse: std::env::var_os("RRBTD6_ALT_REUSE").is_some(), alt_share: std::env::var_os("RRBTD6_ALT_SHARE").is_some(), section: (0, None) }));
 }
@@ -76,6 +76,10 @@ pub fn timed<R>(part: impl FnOnce(&mut Parts) -> &mut f64, f: impl FnOnce() -> R
     add(|p| *part(p) += t.elapsed().as_secs_f64());
     r
 }
+/// Something a scripted run does in this frame (bench::Event): a line `# event <row> <what>`.
+pub fn event(what: &str) {
+    L.with(|l| if let Some(l) = l.borrow_mut().as_mut() { eprintln!("event {} {what}", l.rows.len()); l.notes.push(format!("# event {} {what}", l.rows.len())); });
+}
 /// The frame is on the screen: `cpu` until its end, `flip` in next_frame, `wall` all of it.
 pub fn frame(cpu: f64, flip: f64, wall: f64, game: &crate::game::Game) {
     L.with(|l| {
@@ -87,9 +91,10 @@ pub fn frame(cpu: f64, flip: f64, wall: f64, game: &crate::game::Game) {
         let mut p = std::mem::take(&mut l.now);
         if macroquad::miniquad::gpu_mem::TIMED.load(std::sync::atomic::Ordering::Relaxed) {
             let calls = macroquad::miniquad::gpu_mem::times();
-            if wall > 0.012 {
+            if wall > 0.008 {
                 let calls: Vec<String> = calls.iter().filter(|c| c.1.1 > 0.0003).map(|(k, (n, s))| format!("{k} {n}x {:.1}", s * 1e3)).collect();
-                eprintln!("slow frame {} wall {:.1} cpu {:.1} submit {:.1} round {}: {}", l.rows.len(), wall * 1e3, cpu * 1e3, submit * 1e3, game.round + 1, calls.join(", "));
+                eprintln!("slow frame {} wall {:.1} cpu {:.1} submit {:.1} wait {:.1} load {:.1} round {} [{}]: {}", l.rows.len(), wall * 1e3, cpu * 1e3, submit * 1e3, p.wait * 1e3, p.load * 1e3, game.round + 1,
+                    SECTIONS.iter().zip(p.sections).filter(|s| s.1 > 0.001).map(|(n, s)| format!("{n} {:.1}", s * 1e3)).collect::<Vec<_>>().join(", "), calls.join(", "));
             }
         }
         p.cpu = cpu;

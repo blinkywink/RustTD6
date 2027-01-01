@@ -19,11 +19,14 @@ transform curves (attributes 1-4), a node's channels carry the clip's GameObject
 Renderer m_Enabled (6: MeshRenderer, SkinnedMeshRenderer, SpriteRenderer) and material property
 curves (7, with "prop" the property name and "comp" 0-3 a colour component, -1 a float; Unity binds
 them by crc32(name) & 0x0FFFFFFF with the component in the top 4 bits, 4-7 r g b a, 8 a float; a
-SpriteRenderer's m_Color is "prop" "m_Color"). PPtr curves (material / sprite swaps) are left. Covered Garden's
+SpriteRenderer's m_Color is "prop" "m_Color"). A BoxCollider's m_Enabled (8: what a tap can hit) goes on
+the rig's first node, "prop" the box's scene path. PPtr curves (material / sprite swaps) are left. Covered Garden's
 pond fish and lily pads, every map's swaying trees and bushes. An Animator whose controller has more
 than one state also gets "controller" (controller() below: states, transitions, params and each
 clip's channels per node), its rig exported even when the default state stands still, for the
-triggered clips (map_motion.rs Driver). Proprietary data: local use only.
+triggered clips (map_motion.rs Driver). An object a script of the game moves (CustomRotationSimple,
+CustomRotationAnimator, CustomMoveAnimator, CustomScaleAnimator) or whose texture one scrolls (ScrollTexture) has "scripts" on its rig (script_of()),
+"node" its index; one no Animator plays under is a rig without a clip. Proprietary data: local use only.
 """
 import glob
 import json
@@ -76,6 +79,8 @@ def channels_of(clip_tree):
             continue
         if tid == 1 and attr == M_ISACTIVE:
             out[(path, 5)] = {"attribute": 5, "curves": [curves[ci]]}
+        elif tid == 65 and attr == M_ENABLED:  # BoxCollider
+            out[(path, 8)] = {"attribute": 8, "curves": [curves[ci]]}
         elif tid in RENDERERS and attr == M_ENABLED:
             out[(path, 6)] = {"attribute": 6, "curves": [curves[ci]]}
         elif tid == 212 and attr in M_COLOR:
@@ -156,6 +161,34 @@ def differs(node, attr, chs):
     return False
 
 
+def script_of(af, t):
+    """A CustomRotationSimple, CustomRotationAnimator, CustomMoveAnimator or CustomScaleAnimator that runs, as
+    map_motion.rs's Script (without its node); else None. The game's code is named at export_particles.py's anim_node,
+    move_node and spin_node."""
+    if not t.get("m_Enabled", 1) or not t.get("isEnabled", 1) or not t.get("isPlaying", 1):
+        return None
+    if "rotationAxis" in t and "minStartingOffset" in t:
+        lo, hi = sorted((t["minStartingOffset"], t["maxStartingOffset"]))
+        return {"kind": "spin", "speed": t["speed"], "axis": [t["rotationAxis"][k] for k in "xyz"], "angle": lo, "angle_range": hi - lo,
+                "world": not t["useLocalCoordinates"]} if t["speed"] else None
+    if "horizontal" in t and "flipUVX" in t and "rate" in t:
+        # ScrollTexture (Start @0x18182d210, Update @0x18182d220): the material's _ScrollX or _ScrollY, from min on, back to min past max.
+        return {"kind": "scroll", "speed": t["rate"], "range": [t["min"], t["max"]], "scroll": [int(not t["horizontal"]), int(t["flipUVX"]), int(t["flipUVY"])]}
+    if "curve" not in t or "speedMultiplier" not in t:
+        return None
+    keys = [[k["time"], k["value"], k["inSlope"], k["outSlope"]] for k in t["curve"]["m_Curve"]]
+    out = {"curve": [[a if abs(a) < 1e30 else 0.0 for a in row] for row in keys], "duration": t["duration"], "speed": t["speedMultiplier"],
+           "loop": bool(t["loop"])}
+    if "rotationsPerDuration" in t:
+        return dict(out, kind="turn", rotations=t["rotationsPerDuration"], angle=t.get("angleOffset", 0.0), axis=[[1, 0, 0], [0, 1, 0], [0, 0, 1]][t.get("axis", 0)],
+                    world=not t.get("useLocalCoordinateSustem", 1), angle_range=360.0 if t.get("randomizeAngle") else 0.0,
+                    speed_range=[t["randomSpeedMultiplierRange"][k] for k in ("min", "max")] if t.get("randomizeSpeed") else None)
+    if "startOffset" in t and "endOffset" in t:
+        return dict(out, kind="move", start=[t["startOffset"][k] for k in "xyz"], end=[t["endOffset"][k] for k in "xyz"])
+    s = em.resolve(af, t["m_Script"])
+    return dict(out, kind="scale") if s is not None and s.read_typetree()["m_ClassName"] == "CustomScaleAnimator" else None
+
+
 def main():
     keys = KEYS or sorted(d[4:] for d in os.listdir(os.path.join(L, "models")) if d.startswith("map_"))
     for key in keys:
@@ -210,6 +243,11 @@ def export(key, env, out_dir, prefab=None):
 
     # (And Three Mines Around's miners, shown while an ore vein is mined: map.json's start_anims.)
     sold = em.sold_roots(env) | em.created_roots(env, (em.STARTED,)) | em.switched_roots(env) if not prefab else set()
+    em.ANIMATED_ROOTS.clear()
+    if not prefab:
+        em.POSED.clear()
+        em.ANIMATED_ROOTS.update(em.animated_roots(env, em.resolve) - sold)
+        em.POSED.update(em.rect_places(env))
     # HolidaySkin objects (export_model.EVENTS): shown by a Map Decorations setting, so exported
     # when any setting shows them (their model parts carry "events").
     em.EVENTS.clear()
@@ -236,18 +274,21 @@ def export(key, env, out_dir, prefab=None):
         return None
 
     def info(tid):
-        names, active = [], True
+        # (Off only until an Animator switches it on: active, and its rig says when.)
+        names, active, first = [], True, tid
         while tid:
             t = tt(transforms[tid])
             g = tt(gos[t["m_GameObject"]["m_PathID"]])
             names.append(g["m_Name"])
             active &= bool(g["m_IsActive"])
             tid = t["m_Father"]["m_PathID"]
-        return "/".join(reversed(names)), active
+        return "/".join(reversed(names)), active or em.hidden_by_animator(af, first)
 
     # What plays: (GameObject, clip object, speed, random start, speed range).
     plays = {}
     controllers = {}
+    avatars = set()  # GameObjects whose Animator has an avatar
+    turned = []  # RotateObjectOnClick's objects (map_props.rs Turns)
     for o in objs:
         if o.type.name != "MonoBehaviour":
             continue
@@ -255,6 +296,8 @@ def export(key, env, out_dir, prefab=None):
             s = tt(o)
         except Exception:
             continue
+        if {"activationLockTime", "axis", "angle", "curve"} <= s.keys():
+            turned.append(info(go_tr[s["m_GameObject"]["m_PathID"]])[0])
         if "dontPlayOnInit" not in s or "animationClip" not in s or s["dontPlayOnInit"] or not s.get("m_Enabled", 1):
             continue
         clip = em.resolve(o.assets_file, s["animationClip"])
@@ -267,6 +310,8 @@ def export(key, env, out_dir, prefab=None):
             continue
         a = tt(o)
         g = a["m_GameObject"]["m_PathID"]
+        if a["m_Avatar"]["m_PathID"]:
+            avatars.add(g)
         if g in plays or not a.get("m_Enabled", 1):
             continue
         ctl = em.resolve(o.assets_file, a["m_Controller"])
@@ -315,8 +360,14 @@ def export(key, env, out_dir, prefab=None):
         clip = state_clip(st)
         # The controller's state machine (layer 0), for triggered clips (map_motion.rs Driver:
         # PlayAnimationAction / PlayAnimationOnClick call Animator.SetTrigger).
-        if len(states) > 1 or sm.get("m_AnyStateTransitionConstantArray"):
+        # "layers": the override layers over it (P-MAPLAYERS: Polyphemus' force field, Tinkerton's three robots' ways, Hedge's
+        # butterflies, Encrypted's creature, Dark Dungeons' slime).
+        over_it = [sms[la["m_StateMachineIndex"]]["data"] for la in (x["data"] for x in ct["m_Controller"]["m_LayerArray"][1:])
+                   if la["m_DefaultWeight"] == 1.0 and la.get("(int&)m_LayerBlendingMode", 0) == 0 and la["m_StateMachineIndex"] > 0]
+        over_it = [s for s in over_it if s["m_StateConstantArray"]]
+        if len(states) > 1 or sm.get("m_AnyStateTransitionConstantArray") or over_it:
             controllers[g] = controller(ct, sm, [state_clip(s["data"]) for s in states])
+            controllers[g]["layers"] = [controller(ct, s, [state_clip(x["data"]) for x in s["m_StateConstantArray"]]) for s in over_it]
         if clip is not None or g in controllers:
             plays[g] = (clip, st.get("m_Speed", 1.0), False, None)
 
@@ -334,7 +385,30 @@ def export(key, env, out_dir, prefab=None):
         mine.append(p)
         slots[i] = base
         p["index"] = i
-    taken = set()
+    def subtree(tid, path):
+        """The nodes under transform `tid`, itself first: (nodes, {transform id: index}, {path hash: index})."""
+        nodes, ids, hashes = [], {}, {}
+        stack = [(tid, None)]
+        while stack:
+            t_id, parent = stack.pop()
+            t = tt(transforms[t_id])
+            p, _ = info(t_id)
+            index = len(nodes)
+            ids[t_id] = index
+            hashes[zlib.crc32(p[len(path):].lstrip("/").encode())] = index
+            place = em.posed(af, t_id)
+            at = place[:3, 3].tolist() if place is not None else [t["m_LocalPosition"][a] for a in "xyz"]
+            nodes.append({"path": p, "parent": parent, "position": at,
+                          "rotation": [t["m_LocalRotation"][a] for a in "xyzw"], "scale": [t["m_LocalScale"][a] for a in "xyz"],
+                          "rest": em.world_matrix(af, t_id).T.flatten().tolist(), "channels": [], "tid": t_id})
+            if prefab and not tt(gos[t["m_GameObject"]["m_PathID"]])["m_IsActive"]:
+                nodes[-1]["inactive"] = True
+            if (af.name, t["m_GameObject"]["m_PathID"]) in em.ANIMATED_ROOTS:
+                nodes[-1]["inactive"] = True
+            stack.extend((c["m_PathID"], index) for c in reversed(t["m_Children"]) if c["m_PathID"] in transforms)
+        return nodes, ids, hashes
+
+    taken, meshes = set(), {}
     # The rigs: each playing GameObject's subtree with the clip's channels.
     rigs = []
     for g, (clip_obj, speed, rand, rng) in plays.items():
@@ -348,38 +422,41 @@ def export(key, env, out_dir, prefab=None):
         if not active and under_sold is None:
             continue
         clip, chans = channels_of(clip_obj.read_typetree()) if clip_obj is not None else (None, {})
-        nodes, ids, hashes = [], {}, {}
-        stack = [(tid, None)]
-        while stack:
-            t_id, parent = stack.pop()
-            t = tt(transforms[t_id])
-            p, _ = info(t_id)
-            index = len(nodes)
-            ids[t_id] = index
-            hashes[zlib.crc32(p[len(path):].lstrip("/").encode())] = index
-            nodes.append({"path": p, "parent": parent, "position": [t["m_LocalPosition"][a] for a in "xyz"],
-                          "rotation": [t["m_LocalRotation"][a] for a in "xyzw"], "scale": [t["m_LocalScale"][a] for a in "xyz"],
-                          "rest": em.world_matrix(af, t_id).T.flatten().tolist(), "channels": [], "tid": t_id})
-            if prefab and not tt(gos[t["m_GameObject"]["m_PathID"]])["m_IsActive"]:
-                nodes[-1]["inactive"] = True
-            stack.extend((c["m_PathID"], index) for c in reversed(t["m_Children"]) if c["m_PathID"] in transforms)
+        nodes, ids, hashes = subtree(tid, path)
+        # An Animator above its model: its avatar's skeleton is found further down, and the clips' paths start there
+        # (Resort's umbrellas, recording prop_1_resort).
+        bound_by = set(h for h, _ in chans) | {h for m in ([controllers[g], *controllers[g]["layers"]] if g in controllers else [])
+                                               for obj in m["clip_objs"] for h, _ in channels_of(obj.read_typetree())[1]}
+        if g in avatars and bound_by and not bound_by & hashes.keys():
+            for base in sorted({n["path"] for n in nodes[1:]}, key=lambda p: p.count("/")):
+                below = {zlib.crc32(n["path"][len(base) + 1:].encode()): i for i, n in enumerate(nodes) if n["path"].startswith(base + "/")}
+                if bound_by & below.keys():
+                    print("  from its avatar's root:", path, "->", base[len(path) + 1:], len(bound_by & below.keys()), "of", len(bound_by), flush=True)
+                    hashes = below
+                    break
         animated = False
         # Every transform channel the clip binds in the subtree (Unity writes constant ones too).
         for (h, _), ch in chans.items():
             if h in hashes:
                 node = nodes[hashes[h]]
+                if ch["attribute"] == 8:
+                    nodes[0]["channels"].append({**ch, "prop": node["path"], "comp": -1})
+                    continue
                 node["channels"].append(dict(ch))
                 attr, cs = ch["attribute"], ch["curves"]
                 animated |= shows(ch) if attr > 4 else (moves(cs) or differs(node, attr, cs))
         # The controller's other clips: per clip, the channels it binds per transform id.
         ctrl, extra = controllers.get(g), []
-        if ctrl is not None:
-            for obj in ctrl["clip_objs"]:
+        for machine in [ctrl, *ctrl["layers"]] if ctrl is not None else []:
+            for obj in machine["clip_objs"]:
                 c2, ch2 = channels_of(obj.read_typetree())
                 bound = {}
                 for (h, _), ch in ch2.items():
                     if h in hashes:
                         node = nodes[hashes[h]]
+                        if ch["attribute"] == 8:
+                            bound.setdefault(nodes[0]["tid"], []).append({**ch, "prop": node["path"], "comp": -1})
+                            continue
                         bound.setdefault(node["tid"], []).append(dict(ch))
                         attr, cs = ch["attribute"], ch["curves"]
                         animated |= shows(ch) if attr > 4 else (moves(cs) or differs(node, attr, cs))
@@ -387,10 +464,35 @@ def export(key, env, out_dir, prefab=None):
         if animated:
             rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": clip, "speed": speed, "rand": rand, "rng": rng,
                          "ctrl": ctrl, "extra": extra, "sold": under_sold})
+    # What a script moves (Town Centre's windmill, Cargo's boats, every map's flowers and hedge leaves): on the rig
+    # that has the node already, else on one of its own.
+    scripts = {}
+    for o in objs if not prefab else ():
+        if o.type.name != "MonoBehaviour":
+            continue
+        try:
+            t = tt(o)
+            sc = script_of(o.assets_file, t)
+        except Exception:
+            continue
+        tid = sc and go_tr.get((t.get("target") or t["m_GameObject"])["m_PathID"], go_tr.get(t["m_GameObject"]["m_PathID"]))
+        if tid:
+            scripts.setdefault(tid, []).append(sc)
+    for tid in sorted(scripts, key=lambda t: info(t)[0].count("/")):
+        if any(tid in q["ids"] for q in rigs):
+            continue
+        path, active = info(tid)
+        # (One without a part of the model: an effect's, export_particles.py moves it.)
+        if not event_active(tid, active) or not any(p and (p + "/").startswith(path + "/") for p in by_path):
+            continue
+        nodes, ids, _ = subtree(tid, path)
+        rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": None, "speed": 1.0, "rand": False, "rng": None,
+                     "ctrl": None, "extra": [], "sold": None})
     # Nested rigs (Trickytracks' grass: an AnimLayer Animator above each Grass@Wave one; Tinkerton's
     # orange tree inside its clickable group): each transform belongs to its innermost rig, which
     # poses it on the world of its enclosing rig's node ("within": [rig, node]). The enclosing
-    # clip's channels on the inner subtree move to the inner rig where it doesn't bind them.
+    # clip's channels on the inner subtree move to the inner rig where it doesn't bind them; an enclosing
+    # controller goes along whole ("outer": Encrypted's coffins hang in the pose of the map's secret, and fall with it).
     rigs.sort(key=lambda r: r["path"].count("/"))  # enclosing rigs first
     depth = [r["path"].count("/") for r in rigs]
 
@@ -400,7 +502,7 @@ def export(key, env, out_dir, prefab=None):
     for i, r in enumerate(rigs):
         for n in r["nodes"]:
             o = owner(n["tid"])
-            if o == i or not n["channels"]:
+            if o == i or not n["channels"] or r["ctrl"] is not None:
                 continue
             inner = rigs[o]["nodes"][rigs[o]["ids"][n["tid"]]]
             bound = {(c["attribute"], c.get("prop"), c.get("comp")) for c in inner["channels"]}
@@ -427,7 +529,53 @@ def export(key, env, out_dir, prefab=None):
         if r["within"] is not None:
             o, father = r["within"]
             r["within"] = [o, rigs[o]["ids"][father]]
+    for r in rigs:
+        r["scripts"] = [dict(sc, node=r["ids"][t], path=info(t)[0]) for t, scs in scripts.items() if t in r["ids"] for sc in scs]
     out, skipped, worst = [], 0, 0.0
+    # Nodes that share their path (Ascent's three HedgeLeaf (2)): "slots", which of the parts there are whose.
+    shared = {}
+    for o in objs if not prefab else ():
+        if o.type.name == "MeshRenderer" and tt(o).get("m_Enabled", 1) and (t := go_tr.get(tt(o)["m_GameObject"]["m_PathID"])):
+            shared.setdefault(info(t)[0], []).append(t)
+    own_slots = {}
+    # (A sprite's part names its transform: export_map_sprites.py.)
+    sprites = {}
+    for q in meta["parts"]:
+        if q.get("sprite"):
+            sprites.setdefault(q["path"], []).append(q)
+    for qs in sprites.values():
+        for q in qs if len(qs) > 1 else ():
+            own_slots[q["id"]] = [slots[q["index"]]]
+    for p, ts in shared.items():
+        mine = [q for q in by_path.get(p, []) if not q.get("skinned") and not q.get("sprite")]
+        if len(ts) < 2 or not mine or not any(t in r["ids"] for r in rigs for t in ts):
+            continue
+        for q in mine:
+            verts, best = static[q["voff"]:q["voff"] + q["vcount"], :3], (0.01, None)
+            for t in ts:
+                f = [af.objects[c["component"]["m_PathID"]] for c in tt(gos[tt(transforms[t])["m_GameObject"]["m_PathID"]])["m_Component"]
+                     if c["component"]["m_PathID"] in af.objects]
+                mf = next((c for c in f if c.type.name == "MeshFilter"), None)
+                mesh = mf and em.resolve(af, tt(mf)["m_Mesh"])
+                if not mesh:
+                    continue
+                if mesh.path_id not in meshes:
+                    h = MeshHandler(mesh.read())
+                    h.process()
+                    meshes[mesh.path_id] = (np.asarray(h.m_Vertices, dtype=float).reshape(-1, 3), h.get_triangles())
+                vs, tris = meshes[mesh.path_id]
+                w = (np.c_[vs, np.ones(len(vs))] @ em.world_matrix(af, t).T)[:, :3]
+                for sub in tris:
+                    used = np.unique(np.asarray(sub, dtype=np.int64))
+                    if len(used) == len(verts) and len(used):
+                        e = float(np.max(np.abs(w[used] - verts)))
+                        best = min(best, (e, t), key=lambda x: x[0])
+            if best[1] is not None:
+                own_slots.setdefault(best[1], []).extend(range(slots[q["index"]], slots[q["index"]] + (q["icount"] + 4997) // 4998))
+            else:
+                print("  warning: whose part at", p, flush=True)
+        for t in ts:
+            own_slots.setdefault(t, [])
     for r in rigs:
         nodes, ids = r["nodes"], r["ids"]
         parts = []
@@ -504,11 +652,15 @@ def export(key, env, out_dir, prefab=None):
         t = tt(transforms[r["tid"]])
         clip = r["clip"]
         for n in nodes:
-            del n["tid"]
+            t_id = n.pop("tid")
+            if t_id in own_slots:
+                n["slots"] = own_slots[t_id]
         entry = {"rig": {"nodes": nodes, "parent": em.world_matrix(af, t["m_Father"]["m_PathID"]).T.flatten().tolist(),
                          "start": clip.start if clip else 0.0, "stop": clip.stop if clip else 0.0,
                          "looped": clip.loop if clip else False, "speed": r["speed"]},
                  "parts": parts, "random_start": r["rand"], "speed_range": r["rng"], "within": r["within"]}
+        if r["scripts"]:
+            entry["scripts"] = r["scripts"]
         if r["sold"] is not None:
             # "sold": hidden and still until a sale shows its root (map.json removeables'
             # sold_anims path) at an authored world pose; "below" is the rig's parent in that root's
@@ -516,14 +668,33 @@ def export(key, env, out_dir, prefab=None):
             root_tid, root_path = r["sold"]
             below = np.linalg.inv(em.world_matrix(af, root_tid)) @ em.world_matrix(af, t["m_Father"]["m_PathID"])
             entry["sold"] = {"path": root_path, "below": below.T.flatten().tolist()}
-        if r["ctrl"] is not None:
+        if r["ctrl"] is not None or r["within"] is not None:
             # "controller": the state machine with its clips' channels per node of this rig (only
             # the nodes it owns), for map_motion.rs's Driver.
-            ctrl = {k: v for k, v in r["ctrl"].items() if k != "clip_objs"}
-            ctrl["clips"] = [{"start": c.start, "stop": c.stop, "looped": c.loop,
-                              "nodes": [[i, chs] for tid, chs in bound.items() if (i := r["ids"].get(tid)) is not None]}
-                             for c, bound in r["extra"]]
-            entry["controller"] = ctrl
+            def bound_here(q):
+                return [{"start": c.start, "stop": c.stop, "looped": c.loop,
+                         "nodes": [[i, chs] for tid, chs in bound.items() if (i := r["ids"].get(tid)) is not None]}
+                        for c, bound in q["extra"]]
+
+            def written(machine, clips):
+                mine = [clips.pop(0) for _ in machine["clip_objs"]]
+                return {**{k: v for k, v in machine.items() if k not in ("clip_objs", "layers")}, "clips": mine}
+
+            def whole(q):
+                clips = bound_here(q)
+                out = written(q["ctrl"], clips)
+                if q["ctrl"]["layers"]:
+                    out["layers"] = [written(m, clips) for m in q["ctrl"]["layers"]]
+                return out
+            if r["ctrl"] is not None:
+                entry["controller"] = whole(r)
+            # (The nearest enclosing one that binds any of its nodes.)
+            o = r["within"]
+            while o is not None and "outer" not in entry:
+                q = rigs[o[0]]
+                if q["ctrl"] is not None and any(c["nodes"] for c in bound_here(q)):
+                    entry["outer"] = {"rig": o[0], "controller": whole(q)}
+                o = q["within"]
         out.append(entry)
     # A skinned mesh with bones in more than one rig (none owns them all) stays static.
     for r_obj in smrs:
@@ -540,12 +711,14 @@ def export(key, env, out_dir, prefab=None):
     listing = os.path.join(out_dir, "motion_paths.json")
     if out:
         json.dump(out, open(target, "w"), allow_nan=False, separators=(",", ":"))
-        json.dump(sorted({n["path"] for o in out for n in o["rig"]["nodes"]} | {p["path"] for o in out for p in o["parts"]}),
-                  open(listing, "w"), separators=(",", ":"))
-    else:
-        for f in (target, listing):
-            if os.path.exists(f):
-                os.remove(f)
+    elif os.path.exists(target):
+        os.remove(target)
+    turned = {p for p in (info(t)[0] for t in transforms) if any(p == q or p.startswith(q + "/") for q in turned)} if turned else set()
+    moving = {n["path"] for o in out for n in o["rig"]["nodes"]} | {p["path"] for o in out for p in o["parts"]} | turned
+    if moving:
+        json.dump(sorted(moving), open(listing, "w"), separators=(",", ":"))
+    elif os.path.exists(listing):
+        os.remove(listing)
     print(key, len(out), "animated objects,", sum(len(o["parts"]) for o in out), "skinned parts,",
           skipped, "skipped; rest error", round(worst, 6), flush=True)
 

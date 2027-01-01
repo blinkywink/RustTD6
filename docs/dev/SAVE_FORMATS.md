@@ -8,7 +8,7 @@ back the same. A format change adds a fixture there; older fixtures are never re
 | File | Version mark | Versions read | Fixtures |
 |---|---|---|---|
 | In-game save, `saves/<map>.json` and the Custom match save (`saved_games.rs`) | `format` | 1 (two shapes: the earliest without mods or bloons, and with them), 2, 3 | `game-format-1-early.json`, `game-format-1.json`, `game-format-2.json`, `game-format-3.json` |
-| Profile, `local-profile.json` (`local_profile.rs`) | a flag per migration: `money_migrated`, `starter_money`, `ranks_migrated` | trophy era (no flags), before ranks, current | `profile-trophies.json`, `profile-before-ranks.json`, with `profile-ranks.json` as stand-in rank data |
+| Profile, `local-profile.json` (`local_profile.rs`) | a flag per migration: `money_migrated`, `starter_money`, `ranks_migrated`, `overall_migrated` | trophy era (no flags), before ranks, current | `profile-trophies.json`, `profile-before-ranks.json`, with `profile-ranks.json` as stand-in rank data |
 | Custom match presets, `custom_presets.json` (`presets.rs`) | the shape | 0 (a bare list), 1 (`list`, no mods), 2 (`mods`, `selected`), 3 (`map`) | `presets-0.json` to `presets-3.json` |
 | Co-op rejoin ticket, `coop-rejoin.json` (`coop/src/lib.rs` `Ticket`) | the fields | 1 (`invite`, `slot`, `key`), 2 (`secret`), 3 (`hosts`) | `coop-rejoin-1.json` to `coop-rejoin-3.json` |
 | Mod choices in `settings.json`: `mods`, `mod_switches`, `mod_settings` (`modding.rs`) | none: each key read on its own | current | `settings-mods.json` |

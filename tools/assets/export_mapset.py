@@ -25,7 +25,9 @@ ms = obj.assets_file.objects[gd["mapSet"]["m_PathID"]].read_typetree()
 # end): the map select leaves them out, the Custom match's map picker lists them, as the Challenge
 # Editor's (DailyChallenge.MapSelectPanel.Open) lists MapSet.GetStandardAndCompletedBrowserMaps:
 # the standard maps and the browser-only ones completed, never BaseEditorMap (@0x18163f200).
-maps = [{"id": m["id"], "difficulty": m["difficulty"], "music": m.get("mapMusic"), **({"browser": True} if m.get("isBrowserOnly") else {})}
+# coopMapDivisionType (CoopDivision), the division a co-op lobby starts the map on, as "division"; left out for 0, Free For All.
+maps = [{"id": m["id"], "difficulty": m["difficulty"], "music": m.get("mapMusic"), **({"browser": True} if m.get("isBrowserOnly") else {}),
+         **({"division": m["coopMapDivisionType"]} if m.get("coopMapDivisionType") else {})}
         for m in ms["Maps"]["items"] if not m.get("isDebug") and m["id"] != "BaseEditorMap"]
 # Map select image (MapImages atlas). Most are MapSelect<Id>Button / <Id>MapButton; a few names
 # differ from the id (the mapSprite reference isn't resolvable offline).

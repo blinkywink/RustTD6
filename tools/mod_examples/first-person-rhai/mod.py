@@ -1,8 +1,8 @@
 # First Person (Rhai presentation): the twin of tools/mod_examples/first-person (same rules, art and
 # shader) with its presentation module written in Rhai (present.rhai) instead of Wasm, for
 # comparing the two engines' presentation modules. The sim module is the same Rust source as
-# ../first-person/sim, built here with its `twin` feature (it only changes the prop assets' mod id). A Rhai
-# sim script cannot have a presentation module: it has no `publish` / `to_present`. Enable one of the two,
+# ../first-person/sim, built here with its `twin` feature (it only changes the prop assets' mod id). (A Rhai
+# sim script can have a presentation module too: see leak-insurance-rhai.) Enable one of the two,
 # not both (they claim the same keys and cameras).
 # Build: cargo build --release --target wasm32-unknown-unknown (here), then
 #   python -I tools/modsdk.py build tools/mod_examples/first-person-rhai/mod.py --out tools/mod_examples/first-person-rhai/out/mod.json

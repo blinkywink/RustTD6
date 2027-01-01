@@ -129,6 +129,8 @@ pub(crate) struct RigidNodeData {
     pub(crate) rest:[f32;16], pub(crate) channels:Vec<Channels>,
     /// Off in the prefab, for a clip to switch on (boss_world.rs's scenes).
     #[serde(default)] pub(crate) inactive:bool,
+    /// Which of the model's parts at `path` are its own, when several objects share the path.
+    #[serde(default)] pub(crate) slots:Option<Vec<usize>>,
 }
 #[derive(serde::Deserialize)]
 pub(crate) struct RigidData {pub(crate) nodes:Vec<RigidNodeData>,pub(crate) parent:[f32;16],pub(crate) start:f32,pub(crate) stop:f32,pub(crate) looped:bool,pub(crate) speed:f32}
@@ -188,8 +190,10 @@ pub(crate) fn sample(keys:&[[f32;5]], time:f32) -> Option<f32> {
 const SEASONAL:&str="MainMenuWorld/Seasonal";
 /// Seasonal click animations drawn only while playing (not at rest).
 const HIDDEN_AT_REST:[&str;1]=["Christmas/PineTreeVariationSnow (3)/BoomerangPopUpChristmas"];
-const REMOVED:[&str;5]=["MainMenuWorld/Interactive/DailyChest ","MainMenuWorld/Interactive/PatchQuestMonkeyGroup",
-    "MainMenuWorld/Interactive/GiftBox","MainMenuWorld/Interactive/QuestMonkey",SEASONAL];
+const REMOVED:[&str;8]=["MainMenuWorld/Interactive/DailyChest ","MainMenuWorld/Interactive/PatchQuestMonkeyGroup",
+    "MainMenuWorld/Interactive/GiftBox","MainMenuWorld/Interactive/QuestMonkey",SEASONAL,
+    // (What the chest and the quest monkey stand on, and the chest's shadow.)
+    "MainMenuWorld/Interactive/ChestPlatform","MainMenuWorld/Interactive/QuestPlatform","MainMenuWorld/Interactive/RadialShadow (2)"];
 fn removed(path:&str)->bool{REMOVED.iter().any(|r|path.starts_with(r))}
 
 #[derive(Default)]

@@ -38,6 +38,17 @@ impl Game {
         self.earn(if self.double_cash { v + v } else { v })
     }
 
+    /// P-OWNERCASH (VERIFIED-DECOMP 58.2): what a tower's own behaviour pays goes to the player who has it, not to all of them: Simulation.AddCash
+    /// with the tower's owner (+0xb8) in GiveCashOnPop.PreDegrade @0x18132eeb0 and CashIncrease.OnBloonDamaged @0x181030eb0;
+    /// DistributeCash's staged pops, a round's bonus and shared pickups call AddSharedCash (@0x180beeb80). Recording coop_bosses/coop2_diamondback_normal_t1 rt 497: + 13 and + 12. RRBTD6_NO_OWNERCASH.
+    pub(super) fn earn_own_x2(&mut self, tower: Option<u64>, v: f64) -> f64 {
+        if self.coop_wallets.is_some() && tower.is_some() && !env_flag!("RRBTD6_NO_OWNERCASH") {
+            self.coop_credit_x2(tower, v);
+            return v.dmax(0.0);
+        }
+        self.earn_x2(v)
+    }
+
 }
 
 impl Game {

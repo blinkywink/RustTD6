@@ -116,7 +116,7 @@ impl Hud {
         let hero = game.tower_defs[game.towers[t].def].0.clone();
         let level = game.towers[t].tiers[0] as usize;
         let base = screen.data[&hero].clone();
-        let skin = game.hero_skin.as_ref()
+        let skin = game.skin_of(t)
             .and_then(|id| base["skins"].as_array()?.iter().find(|s| s["id"].as_str() == Some(id)))
             .cloned().unwrap_or_else(|| base.clone());
 

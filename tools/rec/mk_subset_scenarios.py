@@ -15,9 +15,9 @@ import random
 HERE = os.path.dirname(os.path.abspath(__file__))
 SC = os.path.join(HERE, "..", "mod", "scenarios")
 BITS = [32, 30, 22, 22, 13, 15]
-TOWERS = ["alchemist", "bananafarm", "beasthandler", "bombshooter", "boomerangmonkey", "dartlinggunner", "dartmonkey",
+TOWERS = ["alchemist", "bananafarm", "beasthandler", "bloonscrapper", "bombshooter", "boomerangmonkey", "dartlinggunner", "dartmonkey",
           "desperado", "druid", "engineermonkey", "gluegunner", "helipilot", "icemonkey", "mermonkey", "monkeyace",
-          "monkeybuccaneer", "monkeysub", "monkeyvillage", "mortarmonkey", "ninjamonkey", "snipermonkey", "spikefactory",
+          "monkeybuccaneer", "monkeysub", "monkeyvillage", "mortarmonkey", "ninjamonkey", "skywarden", "snipermonkey", "spikefactory",
           "supermonkey", "tackshooter", "wizardmonkey"]
 POP = "ffffffff,3fffffff,3fffff,3fffff,1fff,7fff"
 

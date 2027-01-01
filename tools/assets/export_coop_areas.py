@@ -1,7 +1,7 @@
 """Export the co-op map divisions (Game.coopLayouts) from the UI scenes bundle.
 
 Usage:
-    tools/.venv/Scripts/python.exe tools/assets/export_coop_areas.py <game install> <out json>
+    tools/.venv/Scripts/python.exe tools/assets/export_coop_areas.py <game install> <out json> [--marks]
 
 The game's co-op areas are the same for every map: seven CoopAreaDivisionType objects
 (CoOpHorizontal, ...), each with CoopAreaLayout children (layout: AreaLayoutType PLAYERS_2 /
@@ -9,6 +9,7 @@ PLAYERS_4 / ...) whose CoopArea children (player: P1..P4) carry Area polygons
 (Game.GetCoopAreaLayoutsForDivision @0x181365820 picks the division's layouts; MapLoader builds
 CoopAreaModels from them). Points are written as export_map.py writes map areas: Unity world
 (x, z + y / tan 60), the frame the clone's map polygons use.
+--marks: only the areas' CoopAreaMarks, {division: {layout: {player: [x, z]}}}: where that player's emotes show.
 Proprietary data: keep the output in local_extracted/.
 """
 import glob
@@ -36,6 +37,11 @@ def main():
     path = glob.glob(os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full", "ui_scenes_all_*.bundle"))[0]
     env = UnityPy.load(path)
     objs = {(o.assets_file.name, o.path_id): o for o in env.objects}
+    marks = "--marks" in sys.argv
+    scripts = {}
+    if marks:
+        for f in glob.glob(os.path.join(os.path.dirname(path), "*_monoscripts_*.bundle")):
+            scripts.update({o.path_id: o.read().m_ClassName for o in UnityPy.load(f).objects if o.type.name == "MonoScript"})
     cache = {}
 
     def tt(f, pid):
@@ -93,6 +99,9 @@ def main():
                     info["layout"] = ct["layout"]
                 elif ck == ["player"]:
                     info["player"] = ct["player"]
+                elif scripts.get(ct["m_Script"]["m_PathID"]) == "CoopAreaMark":
+                    p = world(f, tr_pid, (0.0, 0.0, 0.0))
+                    info["mark"] = [round(p[0], 4), round(p[2] + p[1] * tilt, 4)]
                 elif "polygons" in ct:
                     rings = []
                     for poly in ct["polygons"]:
@@ -111,6 +120,13 @@ def main():
             lay = next((n for n in sub if "layout" in n), None)
             if lay is None:
                 continue
+            if marks:
+                at, who = result.setdefault(name, {}).setdefault(str(lay["layout"]), {}), None
+                for n in sub:
+                    who = n.get("player", who)
+                    if "mark" in n and who is not None:
+                        at[str(who)] = n["mark"]
+                continue
             players = [{"player": n["player"], "name": n["name"], "polygons": n.get("polygons", [])} for n in sub if "player" in n]
             # Polygons may sit on the CoopArea's children rather than on it.
             if any(not p["polygons"] for p in players):
@@ -123,9 +139,14 @@ def main():
                     elif "polygons" in n and cur is not None:
                         cur["polygons"] += n["polygons"]
             layouts.append({"name": lay["name"], "layout": lay["layout"], "active": lay["active"], "players": players})
+        if marks:
+            continue
         result[name] = {"division": t["divisionType"], "object": go["m_Name"], "layouts": layouts}
     os.makedirs(os.path.dirname(out), exist_ok=True)
     json.dump(result, open(out, "w"), indent=1)
+    if marks:
+        print(sum(len(at) for d in result.values() for at in d.values()), "marks")
+        return
     for k, v in result.items():
         print(k, [(l["name"], l["layout"], [(p["name"], len(p["polygons"])) for p in l["players"]]) for l in v["layouts"]])
 

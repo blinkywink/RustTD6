@@ -43,7 +43,7 @@ impl Game{
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor.take(){self.coop_free[s as usize%4]=std::mem::take(&mut self.free_towers);self.coop_discounts[s as usize%4]=std::mem::take(&mut self.sim_discounts);}}
         self.coop_restore_cash();
     }
-    pub(super) fn cash_owner(&self,id:u64)->Option<u8>{
+    pub(crate) fn cash_owner(&self,id:u64)->Option<u8>{
         let w=self.coop_wallets.as_ref()?;
         if let Some(s)=w.owners.get(&id){return Some(*s);}
         let mut parent=id;
@@ -180,19 +180,25 @@ impl Game{
     pub(crate) fn cash_for_tower(&self,id:u64)->f64{
         self.cash_owner(id).and_then(|s|self.coop_wallets.as_ref().map(|w|w.balances[s as usize])).unwrap_or(self.cash)
     }
+    /// The profile's Cash Generated: what each wallet got since it held `had` (after its loan's share).
+    pub(super) fn life_paid(&mut self,had:[f64;rrbtd6_coop::MAX_PLAYERS]){
+        let Some(w)=&self.coop_wallets else{return;};
+        for (l,(now,had)) in self.life.iter_mut().zip(w.balances.iter().zip(had)){l.cash+=(now-had).dmax(0.0);}
+    }
+    pub(super) fn wallets_now(&self)->[f64;rrbtd6_coop::MAX_PLAYERS]{self.coop_wallets.as_ref().map_or([0.0;rrbtd6_coop::MAX_PLAYERS],|w|w.balances)}
     pub(crate) fn coop_credit(&mut self,owner:Option<u64>,amount:f64){
-        self.coop_save_actor();let slot=owner.and_then(|id|self.cash_owner(id));
+        self.coop_save_actor();let had=self.wallets_now();let slot=owner.and_then(|id|self.cash_owner(id));
         if let Some(w)=&mut self.coop_wallets{let value=amount*self.cash_mult;if let Some(s)=slot{w.credit(s,value);}else{w.shared(value);}}
-        self.coop_restore_cash();
+        self.life_paid(had);self.coop_restore_cash();
     }
     /// AddCash / AddSharedCash with allowDoubleCash: the owner's share, or each player's share of a
     /// shared amount, doubled for a player with Double Cash (P-DOUBLECASH).
     pub(super) fn coop_credit_x2(&mut self,owner:Option<u64>,amount:f64){
-        self.coop_save_actor();let slot=owner.and_then(|id|self.cash_owner(id));let dbl=self.coop_double;
+        self.coop_save_actor();let had=self.wallets_now();let slot=owner.and_then(|id|self.cash_owner(id));let dbl=self.coop_double;
         if let Some(w)=&mut self.coop_wallets{let value=amount*self.cash_mult;
             if let Some(s)=slot{w.credit(s,if dbl[s as usize%4]{value+value}else{value});}
             else{let share=value/w.players.len() as f64;for i in 0..w.players.len(){let p=w.players[i];w.credit(p,if dbl[p as usize%4]{share+share}else{share});}}}
-        self.coop_restore_cash();
+        self.life_paid(had);self.coop_restore_cash();
     }
     pub(super) fn earn_for(&mut self,owner:u64,amount:f64){
         if self.coop_wallets.is_some(){self.coop_credit(Some(owner),amount);}else{self.earn(amount);}
@@ -201,17 +207,17 @@ impl Game{
     /// player's loan takes its share (P-LOANLIST, `earn`).
     pub(super) fn add_cash_for(&mut self,id:u64,amount:f64){
         if self.coop_wallets.is_none(){self.add_cash(amount);return;}
-        self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
+        self.coop_save_actor();let had=self.wallets_now();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=slot{w.credit(s,amount);}else{w.shared(amount);}}
-        self.coop_restore_cash();
+        self.life_paid(had);self.coop_restore_cash();
     }
     /// ImfLoan.HasImfLoanDebt (VERIFIED-DECOMP 58.2 @0x181169ec0): a loan tower `id` made is still owed.
     pub(super) fn owes_loan(&self,id:u64)->bool{
         self.coop_wallets.as_ref().map_or(&self.loans,|w|&w.loans).iter().any(|l|l.tower==id)
     }
     pub(super) fn coop_loan(&mut self,id:u64,amount:f64,repayment:f64){
-        self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
-        if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,id,amount,repayment);}self.coop_restore_cash();
+        self.coop_save_actor();let had=self.wallets_now();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
+        if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,id,amount,repayment);}self.life_paid(had);self.coop_restore_cash();
     }
     /// A pickup's cash to its owner. VERIFIED-DECOMP P-CASHDOUBLEABLE: Cash.Pickup (58.2 @0x180fbf2c0) and Exhausted
     /// (@0x180fbec90) hand CashModel.isDoubleable (+0x4b) to AddCash as allowDoubleCash, and show their text x2 for a
@@ -278,7 +284,7 @@ impl Game{
         assert!(g.coop_wallets.as_mut().unwrap().remove(1));g.coop_init_cash(vec![0]).unwrap();
         assert_eq!(g.match_players(),2);assert_ne!(g.coop_digest(),both);
     }
-    #[test]
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_coop_match_starts_with_the_games_total_for_its_players(){
         for (players,total) in [(1,650.0),(2,1100.0),(3,1500.0),(4,1800.0)]{
             let mut g=tests_support::game();g.cash=650.0;g.coop_stock_cash=Some((false,1.0));

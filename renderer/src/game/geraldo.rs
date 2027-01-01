@@ -44,6 +44,41 @@ pub struct Wander {
     idle: (i32, i32),
     /// The step it was last processed in.
     at: Option<u64>,
+    /// startPosition, where this walk began.
+    start: [f32; 2],
+    /// WanderModel.MotionCurve's keys (time, value, inSlope, outSlope).
+    curve: Vec<[f32; 4]>,
+    /// PetRabbitMerge.isMerging (P-RABBITHOP).
+    merging: bool,
+    /// Its mergingRabbits as the merge target (isMergeTarget): the others still on their way (P-RABBITHOP).
+    merge: Option<Vec<u64>>,
+}
+
+/// P-WERELEAP: TargetWererabbit's teleportAwayAt, nextAttackAt, idleAt (-1: none yet) and previousPosition.
+#[derive(Clone, Debug, Default, rrbtd6_snap::Snap)]
+pub struct Were {
+    away: i64,
+    attack: i64,
+    idle: i64,
+    prev: [f32; 2],
+    /// The weapon's place among his.
+    weapon: usize,
+    /// The step it was last processed in.
+    at: Option<u64>,
+}
+
+/// The Pet Rabbit's WanderModel.MotionCurve in 58.2.
+const RABBIT_CURVE: [[f32; 4]; 4] = [[0.0, 0.0, 0.0, 0.0], [0.15, 0.1, 1.054_084_7, 1.054_084_7], [0.85, 0.9, 1.062_913_4, 1.062_913_4], [1.0, 1.0, 0.0, 0.0]];
+
+impl Wander {
+    /// SwitchState(Movement) / SetMovementTarget (VERIFIED-DECOMP 58.2 @0x180e2c7b0): off to `target` from where it is.
+    fn walk_to(&mut self, target: [f32; 2]) {
+        self.start = self.pos;
+        self.target = target;
+        self.elapsed = 0;
+        self.total = (((target[0] - self.pos[0]).powi(2) + (target[1] - self.pos[1]).powi(2)).sqrt() / self.speed * 60.0) as i32;
+        self.state = 3;
+    }
 }
 
 /// A tower model's AttackModels, its abilities' ActivateAttacks' too.
@@ -69,6 +104,31 @@ impl Game {
     /// (@0x180c34d90) gives it the simulation's synced random: Next(240, 600) as it is placed and at the end of each walk, two
     /// NextDoubles per try for a spot. Recordings cov_shop/cov_geraldo_3 rt 120, _4 and _5 rt 520: later draws of every tower
     /// were one off. RRBTD6_NO_RABBITWANDER.
+    /// The level of Geraldo's item a sub-tower is of (TowerSaveDataModel +0x88), while its model is the item's own.
+    pub(crate) fn item_level_of(&self, spec: &std::sync::Arc<crate::data::SubTowerSpec>) -> Option<u32> {
+        self.geraldo_items.iter().chain(self.worn.iter().flat_map(|w| w.items.iter())).flat_map(|it| &it.towers).find(|(_, s)| std::sync::Arc::ptr_eq(s, spec)).map(|x| x.0)
+    }
+
+    /// Item tower `name` of a level (GeraldoItemModel.GetGeraldoItemTowerModel), or his level's; a Wererabbit.
+    pub(crate) fn item_tower(&self, name: &str, id: &str, level: Option<u32>) -> Option<std::sync::Arc<crate::data::SubTowerSpec>> {
+        let hit = |s: &std::sync::Arc<crate::data::SubTowerSpec>| s.name == name && s.id == id;
+        self.items_worn().iter().find_map(|it| {
+            let own = || it.towers.iter().filter(|x| hit(&x.1));
+            level
+                .and_then(|l| own().find(|x| x.0 == l).map(|x| x.1.clone()))
+                .or_else(|| self.for_level(&it.towers).filter(hit))
+                .or_else(|| own().next().map(|x| x.1.clone()))
+                .or_else(|| it.merge.as_ref().map(|m| m.1.clone()).filter(hit))
+        })
+    }
+
+    /// A pet rabbit made by a load wanders on (Wander has nothing in the save: OnPlace again).
+    pub(crate) fn item_restored(&mut self, name: &str) {
+        if let Some(i) = self.geraldo_items.iter().position(|it| it.kind == "rabbit" && it.towers.iter().any(|x| x.1.name == name)) {
+            self.wander_start(i);
+        }
+    }
+
     fn wander_start(&mut self, i: usize) {
         if env_flag!("RRBTD6_NO_RABBITWANDER") {
             return;
@@ -77,10 +137,11 @@ impl Game {
         // (The 58.2 values where game.json hasn't got them.)
         let (speed, inner, outer) = (or(self.param(i, "wanderSpeed"), 90.0), or(self.param(i, "wanderInner"), 15.0), or(self.param(i, "wanderOuter"), 70.0));
         let idle = ((or(self.param(i, "wanderIdleMin"), 4.0) * 60.0) as i32, (or(self.param(i, "wanderIdleMax"), 10.0) * 60.0) as i32);
+        let curve = self.geraldo_items[i].params.get("wanderCurve").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| RABBIT_CURVE.to_vec());
         let left = self.synced_range(idle.0, idle.1);
         let Some(tw) = self.towers.last_mut() else { return };
         let pos = tw.pos;
-        tw.wander = Some(Box::new(Wander { pos, target: pos, state: 1, left, elapsed: 0, total: 0, speed, inner, outer, idle, at: None }));
+        tw.wander = Some(Box::new(Wander { pos, target: pos, state: 1, left, elapsed: 0, total: 0, speed, inner, outer, idle, at: None, start: pos, curve, merging: false, merge: None }));
     }
 
     /// Wander.Process (@0x180c34210), once a frame in the tower's turn.
@@ -102,24 +163,201 @@ impl Game {
             2 => {
                 let home = self.towers[t].pos;
                 if let Some(target) = self.wander_target(&w, home) {
-                    w.target = target;
-                    w.elapsed = 0;
-                    w.total = ((target[0] - w.pos[0]).dhypot(target[1] - w.pos[1]) / w.speed * 60.0) as i32;
-                    w.state = 3;
+                    w.walk_to(target);
                 }
             }
             _ => {
                 let old = w.elapsed;
                 w.elapsed += 1;
                 if old > w.total {
-                    // (motionCurve ends at 1: it stands on the target.)
-                    w.pos = w.target;
+                    // (Wander.Process 58.2 @0x180e2c1f0 leaves it where the last frame of the walk put it, start + (target - start), which can
+                    // be a rounding step off the target.)
+                    if env_flag!("RRBTD6_NO_RABBITHOP") {
+                        w.pos = w.target;
+                    }
                     w.left = self.synced_range(w.idle.0, w.idle.1);
                     w.state = 1;
+                } else {
+                    let k = crate::pets::curve(&w.curve, (w.elapsed as f32 / w.total as f32).clamp(0.0, 1.0));
+                    w.pos = [w.start[0] + (w.target[0] - w.start[0]) * k, w.start[1] + (w.target[1] - w.start[1]) * k];
                 }
             }
         }
         self.towers[t].wander = Some(w);
+    }
+
+    /// VERIFIED-DECOMP P-RABBITHOP: PetRabbitMerge.Process (58.2 @0x1810a78e0), once a frame in the rabbit's turn. CheckToStartMerge
+    /// (@0x1810a6fe0): with mergeAmountRequired rabbits of its owner's not merging yet, the first of the sorted list stays and every other
+    /// pet walks to its Position (Wander.SetMovementTarget @0x180e2c7b0). The target destroys each whose pet is no longer walking, and once
+    /// it is alone the Wererabbit is made at its place and it goes too. Recording cov_shop/cov_geraldo_rabbits4 rt 7795: the fourth,
+    /// 5216, is the target (VERIFIED-RECORDING: the newest first), 552 goes at 7803, 2665 at 7814, 878 at 7828 with Wererabbit 5257 at
+    /// 5216's -80.82, -46.9; each arrival draws its idle time. RRBTD6_NO_RABBITHOP: all at once as the last is placed.
+    pub(super) fn rabbit_merge(&mut self, t: usize) {
+        if env_flag!("RRBTD6_NO_RABBITHOP") {
+            return;
+        }
+        let Some((merging, name, parent)) = self.towers[t].wander.as_ref().zip(self.towers[t].sub.as_ref()).map(|(w, s)| (w.merging, s.spec.name.clone(), s.parent)) else { return };
+        let Some((need, _)) = self.geraldo_items.iter().find(|it| it.kind == "rabbit" && it.towers.iter().any(|x| x.1.name == name)).and_then(|it| it.merge.clone()) else { return };
+        if !merging {
+            let owner = self.item_owner(parent);
+            let mut free: Vec<usize> = (0..self.towers.len())
+                .filter(|&o| self.towers[o].wander.as_ref().is_some_and(|w| !w.merging) && self.towers[o].sub.as_ref().is_some_and(|s| s.parent == parent || self.item_owner(s.parent) == owner))
+                .collect();
+            if free.len() as u32 >= need.dmax(1) {
+                free.sort_by_key(|&o| std::cmp::Reverse(self.towers[o].id));
+                let to = self.towers[free[0]].pos;
+                for (k, &o) in free.iter().enumerate() {
+                    if let Some(w) = self.towers[o].wander.as_mut() {
+                        w.merging = true;
+                        if k > 0 {
+                            w.walk_to(to);
+                        }
+                    }
+                }
+                let rest = free[1..].iter().map(|&o| self.towers[o].id).collect();
+                if let Some(w) = self.towers[free[0]].wander.as_mut() {
+                    w.merge = Some(rest);
+                }
+                // (effectDuringMerge: BunnyTransform, there until the Wererabbit is.)
+                if let Some(fx) = self.geraldo_items.iter().find(|it| it.kind == "rabbit").and_then(|it| it.params.get("merge_fx")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    let fx = fx.to_string();
+                    self.place_fx.push((to, fx, 1.0));
+                }
+            }
+        }
+    }
+
+    /// (P-RABBITHOP: the target's part, after the towers' turns, so that none is taken out of the list while they run.)
+    pub(super) fn rabbit_merge_end(&mut self) {
+        let Some(t) = self.towers.iter().position(|o| o.wander.as_ref().is_some_and(|w| w.merge.is_some())) else { return };
+        let Some(rest) = self.towers[t].wander.as_mut().and_then(|w| w.merge.take()) else { return };
+        let Some((name, parent)) = self.towers[t].sub.as_ref().map(|s| (s.spec.name.clone(), s.parent)) else { return };
+        let Some((_, were)) = self.geraldo_items.iter().find(|it| it.kind == "rabbit" && it.towers.iter().any(|x| x.1.name == name)).and_then(|it| it.merge.clone()) else { return };
+        let me = self.towers[t].id;
+        let mut left = Vec::new();
+        for id in rest {
+            match self.towers.iter().find(|o| o.id == id).and_then(|o| o.wander.as_ref()).map(|w| w.state) {
+                Some(3) => left.push(id),
+                Some(_) => self.destroy_sub(id),
+                None => {}
+            }
+        }
+        let Some(t) = self.towers.iter().position(|o| o.id == me) else { return };
+        if !left.is_empty() {
+            if let Some(w) = self.towers[t].wander.as_mut() {
+                w.merge = Some(left);
+            }
+            return;
+        }
+        let (def, p) = (self.towers[t].def, self.towers[t].pos);
+        self.spawn_sub_as(def, were, p, parent, false);
+        if let Some(tw) = self.towers.last_mut() {
+            tw.were = Some(Box::new(Were { away: -1, attack: -1, idle: -1, prev: p, weapon: 0, at: None }));
+        }
+        self.destroy_sub(me);
+    }
+
+    /// TargetWererabbit.Zip (58.2 @0x181133f50): turned the way he goes, he is there at once.
+    fn were_zip(&mut self, t: usize, to: [f32; 2]) {
+        let tw = &mut self.towers[t];
+        let r = RAD2DEG * crt_atan2(to[0] - tw.pos[0], tw.pos[1] - to[1]);
+        tw.game_rot = Some(r);
+        tw.angle = (r - 90.0) * DEG2RAD;
+        // (P-POSITIONTOWER: rabbits4 rt 8944, from 22.72594 to -22.9 he stands at -22.899998.)
+        tw.pos = super::powers::position_tower(tw.pos, to);
+    }
+
+    /// A spot `lo` to `hi` from `around` in any direction, on the map; up to positionInCircleMaxAttempts (100) tries, each two draws.
+    fn were_spot(&mut self, around: [f32; 2], lo: i32, hi: i32) -> Option<[f32; 2]> {
+        for _ in 0..100 {
+            let r = self.synced_range(lo, hi) as f32;
+            let turn = (self.synced_double() * 360.0) as f32;
+            // Vector2.Rotate (58.2 @0x181285890) of (0, r).
+            let (sn, cs) = crt_sin_cos(DEG2RAD * -turn);
+            let p = [around[0] - sn * r, around[1] - cs * r];
+            if on_map(p, 0.0) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    /// VERIFIED-DECOMP P-WERELEAP: TargetWererabbit.GetTarget (58.2 @0x181132e30) puts the Wererabbit on his target as he throws; the weapon
+    /// rests (WererabbitEmission.Emit @0x180f442e0 pauses it) until twice its rate has gone by. Recording cov_shop/cov_geraldo_rabbits4 rt 7840:
+    /// the blast at Green 5274's spot, its eject 7 up (4.04 further on in y). RRBTD6_NO_WERELEAP: he stays, the blast is on the target.
+    pub(super) fn were_leap(&mut self, t: usize, w: usize, target: [f32; 2], eject_z: f32, first: usize) {
+        if env_flag!("RRBTD6_NO_WERELEAP") {
+            return;
+        }
+        let (now, idle) = (self.round_clock, self.were_idle());
+        let prev = self.towers[t].pos;
+        self.were_zip(t, target);
+        let at = self.towers[t].pos;
+        let z = self.terrain_height(target, true);
+        for pr in &mut self.projectiles[first..] {
+            pr.pos = [at[0], at[1] + eject_z / TAN60];
+            pr.z = z + eject_z;
+        }
+        let st = &mut self.towers[t].weapons[w];
+        let rate = st.rate_frames;
+        st.paused = true;
+        self.towers[t].were = Some(Box::new(Were { away: now + rate, attack: now + 2 * rate, idle: now + idle, prev, weapon: w, at: Some(self.sim_elapsed as u64) }));
+    }
+
+    /// TargetWererabbitModel.timeUntilIdle in frames (2 s in 58.2, where game.json hasn't got it).
+    fn were_idle(&self) -> i64 {
+        let s = self.geraldo_items.iter().find(|it| it.kind == "rabbit").and_then(|it| it.params.get("wereIdle")).and_then(|v| v.as_f64()).filter(|&s| s > 0.0).unwrap_or(2.0);
+        (s as f32 * 60.0) as i64
+    }
+
+    /// TargetWererabbit.Process (58.2 @0x1811335d0), once a frame in his turn, by Simulation.roundTime (+0x38; recording rt 8848 to 8896, a round
+    /// between them: 48 in round time): his rate after a leap he is off again to a spot 0.4 to 0.9 of
+    /// his range away, as long after that the weapon may throw; timeUntilIdle later without a new leap he goes back near Geraldo, as he does
+    /// when he has been idle for as long outside Geraldo's range (CheckIfStuck @0x181132a20). (P-WERELEAP.)
+    pub(super) fn were_step(&mut self, t: usize) {
+        let step = self.sim_elapsed as u64;
+        let Some(mut w) = self.towers[t].were.take().filter(|_| !env_flag!("RRBTD6_NO_WERELEAP")) else { return };
+        if w.at == Some(step) {
+            self.towers[t].were = Some(w);
+            return;
+        }
+        w.at = Some(step);
+        let (now, idle) = (self.round_clock, self.were_idle());
+        let mut rate = 0;
+        if let Some(st) = self.towers[t].weapons.get_mut(w.weapon) {
+            rate = st.rate_frames;
+            if now == w.attack {
+                st.last = -rate;
+                st.paused = false;
+            }
+        }
+        if w.away == now {
+            let range = self.tier(t).map_or(0.0, |x| x.range);
+            if let Some(p) = self.were_spot(self.towers[t].pos, (range * 0.4) as i32, (range * 0.9) as i32) {
+                w.prev = p;
+            }
+            self.were_zip(t, w.prev);
+            w.idle = now + idle;
+        }
+        let parent = self.towers[t].sub.as_ref().map(|s| s.parent).and_then(|id| self.towers.iter().position(|o| o.id == id));
+        if let Some(g) = parent {
+            // (GetTarget goes by Geraldo's targeting.)
+            self.towers[t].target = self.towers[g].target;
+            let (home, range) = (self.towers[g].pos, self.tier(g).map_or(0.0, |x| x.range));
+            if self.rounds_active() && now - w.away >= rate && now - w.attack >= rate && now - w.idle >= idle {
+                let d = [home[0] - self.towers[t].pos[0], home[1] - self.towers[t].pos[1]];
+                if d[0] * d[0] + d[1] * d[1] >= range * range {
+                    w.idle = now;
+                }
+            }
+            if w.idle == now {
+                let radius = self.tower_defs[self.towers[g].def].1.radius as f64;
+                let p = self.were_spot(home, (radius * 0.5 + radius) as i32, (range * 0.5) as i32).unwrap_or(home);
+                self.were_zip(t, p);
+                w.prev = p;
+            }
+        }
+        self.towers[t].were = Some(w);
     }
 
     /// Wander.FindTargetPosition (@0x180c33730), StayInArea on.
@@ -154,11 +392,21 @@ impl Game {
             }
         }
         let back = [start[0] - target[0], start[1] - target[1]];
-        let len = back[0].dhypot(back[1]);
+        // (Vector2.Normalized 58.2 @0x181285590, get_Magnitude @0x181285aa0: the length in single precision.)
+        let len = if env_flag!("RRBTD6_NO_RABBITHOP") { back[0].dhypot(back[1]) } else { (back[0] * back[0] + back[1] * back[1]).sqrt() };
         if len > 0.0 {
             target = [target[0] + back[0] / len * 5.0, target[1] + back[1] / len * 5.0];
         }
         let d = [target[0] - start[0], target[1] - start[1]];
+        #[cfg(test)]
+        if env_flag!("DBGRABBIT") {
+            eprintln!("DBGRABBIT rt {} pos {:?} home {home:?} start {start:?} target {target:?} back {back:?} len {len:?} d2 {:?}", self.round_clock, w.pos, d[0] * d[0] + d[1] * d[1]);
+        }
+        // (DBGRABBITMIN: another limit, to get past a spot whose last digit differs: cov_shop/cov_geraldo_rabbits4 rt 5584, 99.99998 in ours, taken there.)
+        #[cfg(test)]
+        if let Some(min) = std::env::var("DBGRABBITMIN").ok().and_then(|v| v.parse::<f32>().ok()) {
+            return (d[0] * d[0] + d[1] * d[1] >= min).then_some(target);
+        }
         (d[0] * d[0] + d[1] * d[1] >= 100.0).then_some(target)
     }
 
@@ -200,6 +448,15 @@ impl Game {
 
     pub fn geraldo_items(&self) -> &[GeraldoItem] {
         &self.geraldo_items
+    }
+
+    /// The items as the acting player's Geraldo has them: his skin's looks (CosmeticHelper.ApplyCoopPlayerCosmeticsToGeraldoItemModel).
+    fn items_worn(&self) -> &[GeraldoItem] {
+        let player = self.item_player();
+        match self.worn.iter().find(|w| w.slot == player && !w.items.is_empty()) {
+            Some(w) => &w.items,
+            None => &self.geraldo_items,
+        }
     }
 
     /// Stock of item `i` (each player's shop starts with every item's startingQuantity).
@@ -405,13 +662,10 @@ impl Game {
         match it.kind.as_str() {
             "tower" => self.for_level(&it.towers).is_some_and(|spec| {
                 self.land_clear(p, spec.radius)
-                    && !self.towers.iter().any(|t| {
-                        let r = spec.radius + self.tower_defs[t.def].1.radius;
-                        t.sub.is_none() && (t.pos[0] - p[0]).powi(2) + (t.pos[1] - p[1]).powi(2) < r * r
-                    })
+                    && !self.towers.iter().any(|t| t.sub.is_none() && self.on_tower(t, p, spec.radius))
             }),
             "track" => self.for_level(&it.projectiles).is_some() && self.track_within(p, 10.0),
-            "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
+            "sauce" => match (self.tower_under(p), self.for_level(&it.towers)) {
                 (Some(t), Some(spec)) => self.item_sub_ok(t) && self.item_takes(i, t)
                     && !self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == self.towers[t].id && s.spec.name == spec.name)),
                 _ => false,
@@ -421,12 +675,12 @@ impl Game {
                 (gp[0] - p[0]).powi(2) + (gp[1] - p[1]).powi(2) <= r * r
             },
             "rejuv" => true,
-            "cape" => self.tower_at(p).is_some_and(|t| {
+            "cape" => self.tower_under(p).is_some_and(|t| {
                 self.item_takes(i, t) && self.tower_defs[self.towers[t].def].0 == it.params.get("targetTowerBaseId").and_then(|v| v.as_str()).unwrap_or("DartMonkey")
                     && (0..3).all(|k| self.towers[t].tiers[k] as f32 <= self.param(i, &format!("path{}TierMax", k + 1)))
                     && self.tower_defs.iter().any(|(n, _)| n == it.params.get("resultingTowerName").and_then(|v| v.as_str()).unwrap_or("SuperMonkey"))
             }),
-            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_at(p).is_some_and(|t| self.item_sub_ok(t) && self.item_takes(i, t)),
+            "pickles" | "stone" | "potion" | "fertilizer" => self.tower_under(p).is_some_and(|t| self.item_sub_ok(t) && self.item_takes(i, t)),
             _ => false,
         }
     }
@@ -508,7 +762,7 @@ impl Game {
     /// CreateEffectOnGeraldoItem.Activate (VERIFIED-DECOMP 58.2 @0x1812df6b0): its effect where the item is used, whatever its other
     /// behaviours made of it (display only).
     fn item_use_fx(&mut self, i: usize, p: [f32; 2]) {
-        for fx in self.geraldo_items[i].use_fx.clone() {
+        for fx in self.items_worn()[i].use_fx.clone() {
             self.place_fx.push((p, fx, 1.0));
         }
     }
@@ -583,7 +837,7 @@ impl Game {
 
     /// Item `i`'s own Activate at `p`: false (nothing done) when its spot doesn't take it.
     fn item_effect(&mut self, i: usize, p: [f32; 2]) -> bool {
-        let it = self.geraldo_items[i].clone();
+        let it = self.items_worn()[i].clone();
         let Some(g) = self.geraldo() else { return false };
         let gid = self.towers[g].id;
         // Tower items may go on any player's tower: JarOfPicklesBehavior.IsTowerValid
@@ -593,10 +847,7 @@ impl Game {
             "tower" => match self.for_level(&it.towers) {
                 // HYPOTHESIS P-ITEMTOWER: placed like a land tower of its footprint, owned by
                 // Geraldo (pops credited to him when its model says so).
-                Some(spec) if self.land_clear(p, spec.radius) && !self.towers.iter().any(|t| {
-                    let r = spec.radius + self.tower_defs[t.def].1.radius;
-                    t.sub.is_none() && (t.pos[0] - p[0]).powi(2) + (t.pos[1] - p[1]).powi(2) < r * r
-                }) => {
+                Some(spec) if self.land_clear(p, spec.radius) && !self.towers.iter().any(|t| t.sub.is_none() && self.on_tower(t, p, spec.radius)) => {
                     self.spawn_sub(spec, p, gid, false);
                     true
                 }
@@ -630,7 +881,7 @@ impl Game {
             // TechBot / GenieBottle yes; a Paragon, a Beast Handler pet, DungeonStatue,
             // Spirit-Tower, TranceTotem no (pets and the Spirit are sub-towers here); else
             // without one behaviour type (unresolved; STAND-IN: any other tower).
-            "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
+            "sauce" => match (self.tower_under(p), self.for_level(&it.towers)) {
                 (Some(t), Some(spec))
                     if self.item_sub_ok(t)
                         && !self.paragon_rooted(t)
@@ -645,7 +896,7 @@ impl Game {
             },
             // PetRabbitBehavior: a pet rabbit on land or track (its footprint blocks nothing);
             // PetRabbitMergeModel: once there are enough they become a Wererabbit.
-            // HYPOTHESIS P-RABBITMERGE: the Wererabbit appears where the last rabbit went.
+            // (P-RABBITHOP, `rabbit_merge`; with its switch, where the last rabbit went.)
             // PetRabbitBehavior.CheckLocation (@0x180fa5330): within Geraldo's range (his
             // towerModel.range, squared distance) as well as Map.CanPlace.
             "rabbit" => match self.for_level(&it.towers) {
@@ -658,7 +909,7 @@ impl Game {
                     let name = spec.name.clone();
                     self.spawn_sub(spec, p, gid, false);
                     self.wander_start(i);
-                    if let Some((n, were)) = it.merge.clone() {
+                    if let Some((n, were)) = it.merge.clone().filter(|_| env_flag!("RRBTD6_NO_RABBITHOP")) {
                         let rabbits: Vec<usize> = (0..self.towers.len())
                             .filter(|&t| self.towers[t].sub.as_ref().is_some_and(|s| s.parent == gid && s.spec.name == name))
                             .collect();
@@ -687,11 +938,11 @@ impl Game {
             // tower is there (the Dart Monkey / tier checks are only its CheckLocation's, the
             // shop's): recording geraldo_item_WornHerosCape_r40 aims it at Geraldo, who becomes a
             // Super Monkey.
-            "cape" => match self.tower_at(p) {
+            "cape" => match self.tower_under(p) {
                 Some(t) => self.cape_change(i, t),
                 None => false,
             },
-            "pickles" | "stone" | "potion" | "fertilizer" => match self.tower_at(p) {
+            "pickles" | "stone" | "potion" | "fertilizer" => match self.tower_under(p) {
                 Some(t) if self.item_sub_ok(t) => {
                     let mut rounds = self.param(i, "rounds").dmax(1.0);
                     // See Invisibility Potion: lasts roundsUpgradedTo from upgradeV2At.
@@ -791,7 +1042,7 @@ impl Game {
         // Beast Handler's pets as with P-STUNPET. Recording cov_shop/cov_geraldo_0: a Jar of Pickles at rt 1320, the Microraptor
         // bites every 68 frames from its bite of 1295, not 51. RRBTD6_NO_ITEMSUBS.
         let t = match self.towers[t].sub.as_ref() {
-            Some(s) if (s.pet || !s.spec.no_parent_mutators) && !env_flag!("RRBTD6_NO_ITEMSUBS") => self.towers.iter().position(|o| o.id == s.parent).unwrap_or(t),
+            Some(s) if (s.pet || !s.spec.no_parent_mutators) && !env_flag!("RRBTD6_NO_ITEMSUBS") => self.tower_by_id(s.parent).unwrap_or(t),
             _ => t,
         };
         // Co-op: the level of the buyer's Geraldo (GeraldoItemBehavior.GetGeraldo(inputId)).

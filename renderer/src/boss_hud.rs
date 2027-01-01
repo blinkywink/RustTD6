@@ -207,6 +207,8 @@ impl BossHud {
         if game.sim_elapsed != p.step {
             if game.sim_elapsed < p.step {
                 *p = Play::default();
+                // (A match begun again: <Initialise>d__95 @0x180ec7c60 sets the text anew, before any round runs.)
+                self.arrival = None;
             }
             p.step = game.sim_elapsed;
             p.clock += crate::particles::real_clock_dt(p.step).unwrap_or(1.0 / 60.0);

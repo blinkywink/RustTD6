@@ -18,7 +18,9 @@ pub const SCALE_MIN: f32 = 0.2;
 /// shows no title for it to go in), so the menu's row numbers still map to the right settings.
 const ROW_OFFSET: usize = if cfg!(target_os = "macos") { 1 } else { 0 };
 /// The controller's rows come after ours, from this one (controller/rows.rs has them and saves them).
-const CONTROLLER: usize = 27;
+const CONTROLLER: usize = if cfg!(target_os = "ios") { 27 } else { 29 };
+/// The row that opens the logs folder: nothing to remember, so its switch stays off. (None on iOS: no folder to open.)
+pub const OPEN_LOGS: usize = 28 - ROW_OFFSET;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -103,6 +105,9 @@ pub struct Advanced {
     /// Map Decorations (ours; DEVIATIONS.md): a DECORATIONS index, the holiday event whose map
     /// and home island decorations show (Auto: by today's date). Display only, per player.
     pub decorations: u8,
+    /// Discord status (ours; DEVIATIONS.md, discord_status.rs): what you're doing, on your Discord
+    /// profile. Not on iOS, where the row isn't shown.
+    pub discord_status: bool,
     /// The first version's setting (2026-12-18, an index into None, Christmas, Halloween, Easter,
     /// Fireworks): read once into `decorations`, never written.
     #[serde(skip_serializing)]
@@ -222,7 +227,7 @@ impl Default for Advanced {
             show_mods:false,all_mods_off:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
             big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
-            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, decorations: 0, map_decorations: None }
+            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, discord_status: true, decorations: 0, map_decorations: None }
     }
 }
 
@@ -365,6 +370,12 @@ impl Advanced {
             Row::Dropdown("Map Decorations", self.decorations as usize, DECORATIONS.iter().map(|(l, _)| l.to_string()).collect(),
                 "Shows a holiday event's decorations on the maps and the home island, as BTD6 does during that event. Auto follows today's date. Display only: other players see their own choice."),
         ];
+        // Discord's local connection doesn't exist on iOS, nor a folder window: no such rows there.
+        #[cfg(not(target_os = "ios"))]
+        {
+            rows.push(Row::Toggle("Discord status", self.discord_status, "Shows what you are doing in RustTD6 on your Discord profile (the screen, or the map, mode, round and number of players). Needs Discord open on this computer. No names, room codes or join button."));
+            rows.push(Row::Toggle("Open Logs Folder",false,"Opens the folder with the game's log and crash reports. Send game.log along when you report a problem."));
+        }
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
         rows.extend(crate::controller::rows::rows());
@@ -393,6 +404,8 @@ impl Advanced {
             23 => self.pause_unfocused = !self.pause_unfocused,
             24 => self.other_pictures = !self.other_pictures,
             25 => self.custom_match_button = !self.custom_match_button,
+            #[cfg(not(target_os = "ios"))]
+            27 => self.discord_status = !self.discord_status,
             i => if let Some(i) = i.checked_sub(CONTROLLER) { crate::controller::rows::toggle(i) },
         }
         self.disable_hidden_features();

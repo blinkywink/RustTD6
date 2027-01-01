@@ -34,8 +34,8 @@ for hero in HEROES:
         print(hero, "no portraits")
         continue
     jobs.append({"out": out, "paths": files, "rename_hero": hero})
-    # Adora's as a Sun God (AdoraSunGodTransformationModel.portraitRef), under its own name.
-    gods = [p for p in paths if p.startswith(d) and p.endswith("SunGod.png") and "/" not in p[len(d):]]
+    # Adora's as a Sun God and dark (AdoraSunGodTransformationModel.portraitRef, portraitDarkRef), under their own names.
+    gods = [p for p in paths if p.startswith(d) and p.endswith(("SunGod.png", "SunGodVengeful.png")) and "/" not in p[len(d):]]
     if gods:
         jobs.append({"out": out, "paths": gods})
 

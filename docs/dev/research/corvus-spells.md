@@ -1,7 +1,7 @@
 # Corvus's spells (P-CORVUSSPELLS, BTD6 58.2)
 
 Code: `renderer/src/game/corvus.rs` (the manager, the calls, the spells), data: each Corvus tier's
-`spells` (`data::CorvusSpell`, game_data 79). No recording casts a spell yet; the rules come from the
+`spells` (`data::CorvusSpell`, game_data 79). Recordings that cast them: `ctl_corvus_*` (2026-12-29). The rules come from the
 58.2 decompile (`CorvusManager`, `CorvusSpell` and one class per spell).
 
 ## Interface for the UI

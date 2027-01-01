@@ -55,7 +55,7 @@ SECTIONS = [
     ("If you can't join", [
         ("", "The Co-op screen tells you what is wrong, such as a different version or an expired code. The "
              '<a href="/#faq">FAQ</a> explains how to fix it, and you can ask on '
-             '<a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a> if it still '
+             '<a href="https://discord.gg/5QGNUVRWfX" target="_blank" rel="noopener">Discord</a> if it still '
              "doesn't work."),
     ]),
 ]

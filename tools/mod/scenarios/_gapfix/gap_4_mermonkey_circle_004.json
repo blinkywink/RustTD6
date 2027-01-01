@@ -1,0 +1,40 @@
+{
+ "name": "gap_4_mermonkey_circle_004",
+ "map": "Logs",
+ "difficulty": "Medium",
+ "mode": "Standard",
+ "round": 35,
+ "frames": 420,
+ "cash": 10000000,
+ "fast": false,
+ "seed": 699336078,
+ "quit": true,
+ "towers": [
+  {
+   "id": "Mermonkey-004",
+   "x": -40,
+   "y": 40
+  }
+ ],
+ "visual_seed": 1,
+ "start_phase": 40,
+ "full_textures": true,
+ "shots": [
+  90,
+  150,
+  400
+ ],
+ "select": [
+  {
+   "tower": 0,
+   "frame": 100,
+   "close": 200,
+   "shot_after": 20
+  },
+  {
+   "tower": 0,
+   "frame": 300,
+   "shot_after": 20
+  }
+ ]
+}

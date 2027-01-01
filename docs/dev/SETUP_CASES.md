@@ -68,6 +68,10 @@ release's setup, so `tools/old_launcher.py` makes up for part of it (only for an
 - The next update of that install, one export step newer: 59 minutes, 14.4 GB beside the install at the peak, 10 of 10 player
   files kept, the first match plays. In the middle the launcher and all its programs were frozen together for 11 minutes, as
   sleep does, and went on. It began with 6 GB left by an update that had been stopped, which it removed.
+- A real setup and update on Linux (a container on the slow mini PC, low priority, install path with spaces and non-Latin
+  letters): setup killed after 251 minutes, then started again: 174 minutes, 15.1 GB at the peak, 4.7 GB after, no `game/mk`.
+  The update, killed after 35 minutes and started again: 211 minutes, 14.5 GB beside the install at the peak, 4.7 GB after,
+  10 of 10 player files kept both times. The first match's picture was right after the setup and after the update.
 - An update whose programs were frozen while the launcher ran on: given up after 3 minutes (now 10), the old version played.
   Its exporters outlived it and kept files open (`stop` in `main.rs` now ends the whole tree first; removing retries 20 s).
 - Uninstall from start to end: Windows (the folder, the Apps entry and the uninstaller's own copy are gone, the backup is there;
@@ -79,7 +83,87 @@ release's setup, so `tools/old_launcher.py` makes up for part of it (only for an
 
 ## Not tested
 
-- A real extraction with these changes on macOS and Linux.
+- A real extraction with these changes on macOS.
 - A real sleep during setup (above all one that cuts off a download), a real antivirus block, a real full disk on Windows or macOS.
 - macOS: the update and the uninstall. The game there runs from `/Applications/RustTD6.app`.
 - "Uninstall RustTD6" on a real Linux desktop.
+
+## When a change to setup or an exporter is done
+
+Only after one whole setup has run to its end with it, on real BTD6 files, and once more after being cut in the middle.
+Tests of the changed parts are not enough: 4bcd4b3fe passed them all, and stopped every setup at 56 % (2026-12-29,
+found by a whole run on the Mac before anything was published).
+Before every hand-in: `sh tools/check.sh --setup --only setup` (`tools/setup_try.py`, 20 to 30 minutes): a small setup to its
+end (every step really starts, with a few of each long list), then an update of it from `pubsync`, whose files must be the
+same as the fresh ones. Harmless leftovers are listed with their reason in `tools/setup_leftovers.txt`. It doesn't show
+output that is wrong in both, nor a step number that should have been raised. It uses a developer's folder (`.git`), where only
+the changed steps run again. A player's update never does that: data from other tools or another BTD6 is deleted and exported
+again from nothing (`start_clean`), so files that updates kept or lost are a matter of developer folders only.
+
+## Workers left behind
+
+Stopping setup in the launcher ends its whole process group (Windows: the tree). But when setup itself was killed or crashed,
+the workers of Python's process pools stayed for ever, on Windows, macOS and Linux: each holds the other end of the pipe it
+waits on. `tools/assets/worker_pool.py` ends them with the program that started them; `test_worker_pool.py` really kills one.
+Use it instead of `ProcessPoolExecutor` in every exporter.
+
+## Faster extraction, same output (2026-12-29)
+
+Each part compared old against new on a Windows PC in use, every output file byte for byte (`claude/setup-speed`).
+No whole setup has been timed with them yet: that needs a free machine.
+
+| Part | Before | After | Compared |
+| --- | --- | --- | --- |
+| Effects, 91 jobs on 3 workers | 549 s, largest process 6.9 GB | 292 s, 1.3 GB | 13,114 files |
+| Capes and hair (`export_inner_clips.py`), 4 workers | 303 s | 101 s | 10,043 files |
+| Packing (`pack_storage.py`), 12 threads (8: 158 s, 4: 286 s) | 297 s, 1.4 GB | 115 s, 2.0 GB | 56,766 files |
+| 300 tower models, one process | 164 s | 90 s | 2,428 files |
+| Linking identical files | 23 s | 15 s | contents and link groups |
+
+- What made it slow: Python's garbage collection while a game file loads (now off for the load, in
+  `unitypy_lowmem.py`, so for every exporter), and shared game files opened again for each bundle (effects).
+- Workers follow the real core count (`model_batch.cores`): PCs without hyperthreading got half too few.
+- Kept on purpose: the forced disk write (`os.fsync`) of each file the last steps replace. Without it a power
+  cut can lose a file whose step already counts as done.
+
+## Healthy-install list and repair (plan, 2026-12-30)
+
+- A new data pack is laid over the install; when its display plans name other models than the old pack's, everything is
+  exported again (data_pack.plans_changed: exporters keep a model that exists, so its data alone would show old models).
+  A pack whose download failed during setup and came at a later start is laid then; if it names other models, the next
+  setup or repair exports everything again (`late` in hosted_data_applied.json).
+- This machine's record (`.extract_files.json`, written by setup): every file under the generated folders, the step that
+  made it and its size. A file missing, or of another size (emptied, cut short), reruns that step, then the steps over
+  everything; still wrong after one more run, setup names the file and stops. No loop.
+- Release list (`tools/install_list.json.gz`, names and steps only, from a fresh setup, for one BTD6 build): catches what a
+  piecemeal update never made, and says what is extra. Without a matching build it is ignored.
+- The contents (`tools/content_list.json.gz`, tools/content_check.py): a short fingerprint per file of the release's clean
+  setup, of what it holds and not of its bytes (pictures by pixels, text without line endings, calculated numbers rounded),
+  as other computers pack the same files otherwise. Compared at the end of a setup or update that made files, and whenever
+  Repair RustTD6 is started by hand; never at an ordinary start. What differs is made again: by its steps, then with its
+  folder, then in a clean setup (once per file; after a clean setup only by its steps, and not at all when over 200
+  differ). What still differs is noted (`.extract_accepted`) and told in one line. Only for the BTD6 build of the list.
+  Made again for each release: a clean setup, then `python tools/content_check.py write <local_extracted> tools/content_list.json.gz`.
+- An ordinary start waits for no check: the game opens at once, and about 10 s after its menu shows a process of its own at
+  the lowest priority reads names, sizes and changed contents (main.rs check_behind). It repairs and removes nothing under
+  the running game; it leaves a note (`.check_files`) and the next start looks and repairs.
+- A start looks before the game opens only with a reason (check_first): that note, a crash, a start that never reached the
+  menu (`logs/starting`, which the game removes), an update or setup cut short, or one of the few files without which the
+  game shows nothing (NEEDED). Then: a missing or damaged file runs setup; two failures for the same file are said once,
+  then left; extra files go without setup, only with a list for the same build (`.extract_list_key`, written when every
+  step finished), never over 2%, never through a link; what the game writes while playing is in PLAY_MADE. No list =
+  nothing removed. Setup removes extras by the same rules.
+- While files are prepared again (at a start or by Repair RustTD6) the window says so: "Repairing RustTD6", why, and that saves,
+  settings and mods are safe, over the usual progress (ui::repairing). No file names there; they are in setup.log.
+- "Repair RustTD6" beside the launcher (Windows: a copy of it; else a script, `--repair`): the full check (also files
+  the list has and the disk lacks), repairs, says what it did, does not start the game. No button in the game.
+- An install older than the record: an empty file the release list doesn't mark as empty is damaged; one cut short before
+  the first record can't be told.
+- Contents: setup ends by noting each file's CRC-32, size and time (`.extract_sums`, this machine's own, so platforms
+  and BTD6 copies needn't be byte-equal). A start reads only files with another time: right = the new time is noted,
+  wrong = named in `.extract_damaged` and made again by setup. Over 200 MB to read (a copied or restored install: every
+  time is new) is always left to the check behind the game.
+  Equal files are one file with many names, but Windows shows a change only on the name it was made under: every
+  file that had the same contents as a damaged one is read too.
+- "Repair RustTD6" reads every file. Limit: damage that changes neither size nor time (a failing disk) is found only
+  there; damage done before setup finished is in the checksums and isn't found at all.

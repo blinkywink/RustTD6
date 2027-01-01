@@ -11,11 +11,14 @@ music / avatar / banner / emote items the menus already read. Writes
 with each change's fields as the game stores them (GUID references as {"guidRef": ...}; managed
 references such as a pet's behaviours resolved inline). Proprietary data: local use only.
 """
+import functools
 import json
 import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from export_checkpoint import finished  # noqa: E402
 import UnityPy
 
 # Assets.Scripts.Data.TrophyStore.TrophyItemType, in declaration order (Invalid is not stored).
@@ -43,6 +46,17 @@ def resolve_references(tree):
     return walk(tree)
 
 
+@functools.cache
+def exact(root):
+    """Which of several same-named prefabs a GUID means (the catalog's own paths)."""
+    from catalog_bin import AssetPaths
+    return AssetPaths(root)
+
+
+# Every prefab under CosmeticMoabs that holds a ParticleSystem (58.2).
+FIERY_BLIMPS = ("DdtSleigh", "DdtCamoSleigh", "MoabMaulerSkin", "ZomgJackOLantern")
+
+
 def export_bloon_skins(game, root, items, names):
     """The MOAB-class skins' models (BloonAssetChange swap targets) to models/bloons/<name>, as
     export_bloon_models.py exports the originals (existing exports are kept)."""
@@ -58,13 +72,16 @@ def export_bloon_skins(game, root, items, names):
                 continue
             for swap in c["change"].get("prefabSwaps", []):
                 name = names.get(swap["swapToo"]["guidRef"])
-                found = sorted(by_name.get(name or "", []))
+                found = sorted(exact(root).only(swap["swapToo"]["guidRef"], by_name.get(name or "", []), lambda c: c[0]))
                 if not found:
                     print("bloon skin prefab not found:", name, flush=True)
                     continue
                 path, bundle = found[0]
                 out = str(root / "models/bloons" / name)
                 jobs[out] = [out, bundle.rsplit("_", 1)[0], path]
+                # The looks with particle systems of their own (engine flames, a lantern's glow), drawn as a boss's minion's: effects/sub_<name>.
+                if name.startswith(FIERY_BLIMPS) and not (root / "effects" / f"sub_{name}" / "effect.json").exists():
+                    WORK["particles"].add("sub:" + path)
     print(len(jobs), "bloon skin models", flush=True)
     WORK["models"].update(jobs)
 
@@ -105,7 +122,7 @@ def export_decals(game, root, items, names):
                 continue
             for layer in c["change"].get("bloonOverlayLayers", []):
                 guid = layer["decal"]["guidRef"]
-                found = sorted(by_name.get(names.get(guid, ""), []))
+                found = sorted(exact(root).only(guid, by_name.get(names.get(guid, ""), [])))
                 if found:
                     plan[guid] = {"name": names[guid], "prefab": found[0]}
                 else:
@@ -115,7 +132,7 @@ def export_decals(game, root, items, names):
     __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
     (plans / "TrophyDecals.json").write_text(json.dumps(prefer("TrophyDecals", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
-    todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
+    todo = [n for n in wanted if not finished(root / "models/projectiles" / n)]
     print(len(wanted), "decals,", len(todo), "to export", flush=True)
     if todo:
         WORK["projectiles"].update(todo)
@@ -156,7 +173,7 @@ def export_tower_effects(game, root, items, names):
             if c["type"] != "TowerAssetChange" or not c["change"] or c["change"].get("exclusivity") not in (0, 2):
                 continue
             for swap in c["change"].get("prefabSwaps", []):
-                found = sorted(by_name.get(names.get(swap["swapToo"]["guidRef"], ""), []))
+                found = sorted(exact(root).only(swap["swapToo"]["guidRef"], by_name.get(names.get(swap["swapToo"]["guidRef"], ""), [])))
                 if found:
                     wanted.add(found[0])
     todo = sorted(p for p in wanted if not (root / "effects" / Path(p).stem / "effect.json").exists())
@@ -183,7 +200,7 @@ def export_projectile_skins(game, root, items, names):
                 continue
             for swap in c["change"].get("prefabSwaps", []):
                 original, guid = names.get(swap["original"]["guidRef"]), swap["swapToo"]["guidRef"]
-                found = sorted(by_name.get(names.get(guid, ""), []))
+                found = sorted(exact(root).only(guid, by_name.get(names.get(guid, ""), [])))
                 if original in displays and found:
                     plan[guid] = {"name": names[guid], "prefab": found[0]}
     # Their effect swaps (ExplosionMedium -> PupmkinExplosionMedium): where the original is an exported
@@ -195,7 +212,7 @@ def export_projectile_skins(game, root, items, names):
                 continue
             for swap in c["change"].get("prefabSwaps", []):
                 original = names.get(swap["original"]["guidRef"])
-                found = sorted(by_name.get(names.get(swap["swapToo"]["guidRef"], ""), []))
+                found = sorted(exact(root).only(swap["swapToo"]["guidRef"], by_name.get(names.get(swap["swapToo"]["guidRef"], ""), [])))
                 if original and found and (root / "effects" / original / "effect.json").exists():
                     effects.add(found[0])
     todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
@@ -207,7 +224,7 @@ def export_projectile_skins(game, root, items, names):
     __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
     (plans / "TrophyProjectiles.json").write_text(json.dumps(prefer("TrophyProjectiles", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
-    todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
+    todo = [n for n in wanted if not finished(root / "models/projectiles" / n)]
     print(len(wanted), "projectile skin displays,", len(todo), "to export", flush=True)
     if todo:
         WORK["projectiles"].update(todo)
@@ -223,7 +240,7 @@ def export_projectile_skins(game, root, items, names):
                 continue
             for swap in ch.get("prefabSwaps", []):
                 original, target = names.get(swap["original"]["guidRef"]), names.get(swap["swapToo"]["guidRef"])
-                found = sorted(by_name.get(target or "", []))
+                found = sorted(exact(root).only(swap["swapToo"]["guidRef"], by_name.get(target or "", [])))
                 if not (original and found):
                     continue
                 tower = ch.get("towerId") or ""
@@ -254,16 +271,20 @@ def export_pets(game, root, items, names):
             if c["type"] != "TowerPet" or not c["change"]:
                 continue
             name = names.get(c["change"]["display"]["guidRef"])
-            found = sorted(by_name.get(name or "", []))
+            found = sorted(exact(root).only(c["change"]["display"]["guidRef"], by_name.get(name or "", [])))
             if found:
                 out = str(root / "models/pets" / name)
                 jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
                 meta = Path(out, "meta.json")
                 try:
-                    stale = meta.is_file() and not json.loads(meta.read_text(encoding="utf-8")).get("vertex_outline")
+                    made = json.loads(meta.read_text(encoding="utf-8")) if meta.is_file() else None
+                    # (The Possum's two bodies, switched by its clips: both showed.)
+                    # (The Chameleon at its prefab root's own scale, 1.106 times too large.)
+                    stale = made is not None and (not made.get("vertex_outline") or name == "PossumDisplay" and not made.get("switched")
+                                                  or name == "PetChameleonDisplay" and not made.get("root_unscaled"))
                 except ValueError:
                     stale = True
-                if stale and "--effects-only" not in sys.argv:
+                if stale and "--after-pending" not in sys.argv:
                     # Exported before outline.bin had the outline pass's vertex colour rule (no
                     # outlines): made again.
                     meta.unlink()
@@ -273,7 +294,7 @@ def export_pets(game, root, items, names):
                 print("pet prefab not found:", name, flush=True)
             for b in c["change"].get("behaviours", []):
                 if b.get("class") in ("PetCreateEffectOnPlace", "PetCreateEffectOnSell"):
-                    fx = sorted(by_name.get(names.get(b["effect"]["guidRef"], ""), []))
+                    fx = sorted(exact(root).only(b["effect"]["guidRef"], by_name.get(names.get(b["effect"]["guidRef"], ""), [])))
                     if fx:
                         effects.add(fx[0])
     print(len(jobs), "pets", flush=True)
@@ -299,7 +320,7 @@ def export_power_skins(game, root, items, names):
     plan, effects = {}, set()
 
     def display(guid):
-        found = sorted(by_name.get(names.get(guid, ""), []))
+        found = sorted(exact(root).only(guid, by_name.get(names.get(guid, ""), [])))
         if found:
             plan[guid] = {"name": names[guid], "prefab": found[0]}
     for changes in items.values():
@@ -311,7 +332,7 @@ def export_power_skins(game, root, items, names):
                 if original in displays:
                     display(guid)
                 elif names.get(original) and (root / "effects" / names[original] / "effect.json").exists():
-                    found = sorted(by_name.get(names.get(guid, ""), []))
+                    found = sorted(exact(root).only(guid, by_name.get(names.get(guid, ""), [])))
                     if found:
                         effects.add(found[0])
             for arr in c["change"].get("prefabArraySwaps", []):
@@ -322,7 +343,7 @@ def export_power_skins(game, root, items, names):
     __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
     (plans / "TrophyPowers.json").write_text(json.dumps(prefer("TrophyPowers", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
-    todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
+    todo = [n for n in wanted if not finished(root / "models/projectiles" / n)]
     print(len(wanted), "power skin displays,", len(todo), "to export", flush=True)
     if todo:
         WORK["projectiles"].update(todo)
@@ -336,7 +357,7 @@ def export_power_skins(game, root, items, names):
                 continue
             for swap in c["change"].get("prefabSwaps", []):
                 original, target = names.get(swap["original"]["guidRef"]), names.get(swap["swapToo"]["guidRef"])
-                found = sorted(by_name.get(target or "", []))
+                found = sorted(exact(root).only(swap["swapToo"]["guidRef"], by_name.get(target or "", [])))
                 if not (original and found):
                     continue
                 for tower in towers:
@@ -361,46 +382,67 @@ def export_power_skins(game, root, items, names):
         WORK["particles"].update(todo_fx)
 
 
-def export_emotes(game, root, items, names):
+# The clip an emote's display plays as it starts (PlayInteractableAudio.playOnStart; Sleighbells: the event at the start of BellsRingAnim), read
+# from the 58.2 prefabs under Emotes/EmotesGamespace.
+EMOTE_SOUNDS = {"EmoteAirHorn": "EmoteSoundAirhorn", "EmoteWarningSiren": "EmoteSoundSiren", "EmoteCrickets": "EmoteSoundCrickets",
+                "EmoteScream": "EmoteSoundHalloweenScream", "EmoteSleighbells": "UIChristmasSleigh"}
+
+
+def emote_list(env):
+    """GameData.emoteData (Assets.Scripts.Data.EmotesNS.Emotes): its emotes in their order, then standardHeroEmote (marked "hero")."""
+    for obj in env.objects:
+        node = getattr(obj.serialized_type, "node", None) if obj.type.name == "MonoBehaviour" else None
+        if node is None or not any(n.m_Name == "standardHeroEmote" for n in node.m_Children):
+            continue
+        tree = obj.read_typetree()
+        read = lambda p: obj.assets_file.objects[p["m_PathID"]].read_typetree()
+        return [read(p) for p in tree["emotes"]] + [dict(read(tree["standardHeroEmote"]), hero=True)]
+    raise ValueError("the game's emote list (Emotes) wasn't found")
+
+
+def export_emotes(game, root, items, names, emote_data):
     """The co-op emotes: each one's button (EmoteButton_<id>.json, the emotes panel) and display.
     A canvas emote (Emote.canvasEmote) shows its gamespace display on the UI canvas at its sender's
     spot (ui/prefabs/Emote_<id>.json, animations ui/runtime/Emote_<id>.json, and sprites); a
     full-screen one (fullscreenEmote: particles and animated sprites, EmotePlayerUi.ShowEmote's
     callback (VERIFIED-DECOMP @0x180aee250) parents it to the world emote layer at its own
     position) is exported as an effect (effects/<prefab>). game/emotes.json lists them:
-    [{"id", "item", "duration", "text"}] (text: a localisation key, or ""), with "effect" for the
-    full-screen ones. Two items sharing an id (Yeehaw is also "EmoteHappyHolidays" in the game's
-    data, where Emotes.GetEmote finds the first): only the first is listed."""
+    in the game's order [{"id", "items", "standard", "words", "duration", "text"}]: the Trophy Store items that give it
+    (two share one: Yeehaw is also "EmoteHappyHolidays"), whether everyone has it (standardEmote), textEmote, a localisation key or "",
+    with "effect" for the full-screen ones, "sound" for the ones that make one, "hero" for the player's hero (EmoteHeroData)."""
     import os
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
         if path.endswith(".prefab") and "/Emotes/" in path:
             by_name.setdefault(Path(path).stem, []).append(path)
-    emotes, dumps, runtime, seen = [], [], [], set()
+    given = {}
     for item, changes in items.items():
         for c in changes:
-            e = c["change"]
-            if c["type"] != "CoopEmote" or not e or not (e.get("canvasEmote") or e.get("fullscreenEmote")) or e["id"] in seen:
-                continue
-            display = [p for p in by_name.get(names.get(e["prefab"]["guidRef"], ""), []) if "/EmotesGamespace/" in p]
-            button = [p for p in by_name.get(names.get(e["uiPrefab"]["guidRef"], ""), []) if "/EmotesUI/" in p]
-            if not display or not button:
-                print("emote prefab not found:", e["id"], flush=True)
-                continue
-            seen.add(e["id"])
-            entry = {"id": e["id"], "item": item, "duration": e.get("displayDuration", 4.0),
-                     "text": e.get("textLocString", "") if e.get("textEmote") else ""}
-            dumps.append(f"{button[0]}=EmoteButton_{e['id']}")
-            if e.get("canvasEmote"):
-                dumps.insert(len(dumps) - 1, f"{display[0]}=Emote_{e['id']}")
-                runtime.append(f"prefab:{display[0]}=Emote_{e['id']}")
-            else:
-                entry["effect"] = Path(display[0]).stem
-                if not (root / "effects" / entry["effect"] / "effect.json").exists():
-                    WORK["particles"].add(display[0])
-            emotes.append(entry)
-    emotes.sort(key=lambda x: x["id"])
+            if c["type"] == "CoopEmote" and c["change"]:
+                given.setdefault(c["change"]["id"], []).append(item)
+    emotes, dumps, runtime = [], [], []
+    for e in emote_data:
+        display = [p for p in by_name.get(names.get(e["prefab"]["guidRef"], ""), []) if "/EmotesGamespace/" in p]
+        button = [p for p in by_name.get(names.get(e["uiPrefab"]["guidRef"], ""), []) if "/EmotesUI/" in p]
+        if not display or not button:
+            print("emote prefab not found:", e["id"], flush=True)
+            continue
+        entry = {"id": e["id"], "items": given.get(e["id"], []), "standard": bool(e.get("standardEmote")), "words": bool(e.get("textEmote")),
+                 "duration": e.get("displayDuration", 4.0), "text": e.get("textLocString", "") if e.get("textEmote") else ""}
+        if e["id"] in EMOTE_SOUNDS:
+            entry["sound"] = EMOTE_SOUNDS[e["id"]]
+        if e.get("hero"):
+            entry["hero"] = True
+        dumps.append(f"{button[0]}=EmoteButton_{e['id']}")
+        if e.get("canvasEmote"):
+            dumps.insert(len(dumps) - 1, f"{display[0]}=Emote_{e['id']}")
+            runtime.append(f"prefab:{display[0]}=Emote_{e['id']}")
+        else:
+            entry["effect"] = Path(display[0]).stem
+            if not (root / "effects" / entry["effect"] / "effect.json").exists():
+                WORK["particles"].add(display[0])
+        emotes.append(entry)
     (root / "game/emotes.json").write_text(json.dumps(emotes, indent=1), encoding="utf-8")
     print(len(emotes), "emotes,", sum("effect" in e for e in emotes), "full-screen", flush=True)
     if not emotes:
@@ -506,12 +548,14 @@ def run_work(game, root):
     def tool(argv, **kw):
         subprocess.run([sys.executable, "-X", "utf8", "-I", *map(str, argv)], check=True, **kw)
     tasks = []
-    if "--effects-only" in sys.argv:
-        # A later pass (extract_all's anim_states step): only the effects. Some are chosen by
-        # whether the effect they replace is exported (projectile and Power skins), and the
-        # pending_models step exports many of those after this script's first run.
-        for kind in ("models", "projectiles", "textures", "emotes"):
+    if "--after-pending" in sys.argv:
+        # A later pass (extract_all's anim_states step): only the effects and the models/extra skins. Some are
+        # chosen by whether what they replace is exported (projectile and Power skins; the Bloon Trap's coffin,
+        # the Buccaneer's hooks), and the pending_models step exports many of those after this script's first run.
+        for kind in ("projectiles", "textures", "emotes"):
             WORK[kind] = type(WORK[kind])()
+        extra = root / "models/extra"
+        WORK["models"] = {out: job for out, job in WORK["models"].items() if Path(out).parent == extra and not (Path(out) / "meta.json").exists()}
     if WORK["models"]:
         tasks.append(lambda: run(str(game), list(WORK["models"].values())))
     if WORK["particles"]:
@@ -584,6 +628,8 @@ def main():
         elif isinstance(value, list):
             for v in value:
                 collect(v)
+    emotes = emote_list(env)
+    collect(emotes)
     collect(out)
     dest = root / "game/trophy_changes.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -596,7 +642,7 @@ def main():
     export_projectile_skins(game, root, out, names)
     export_pets(game, root, out, names)
     export_power_skins(game, root, out, names)
-    export_emotes(game, root, out, names)
+    export_emotes(game, root, out, names, emotes)
     export_hero_animation_swaps(game, root, out, names)
     run_work(game, root)
     kinds = {}

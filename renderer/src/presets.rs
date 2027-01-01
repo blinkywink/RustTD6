@@ -20,6 +20,9 @@ pub struct Preset {
     /// (Default: a preset written by hand or before mods were saved with it.)
     #[serde(default)]
     pub mods: Vec<String>,
+    /// The difficulty and mode of a match alone (game.json's name); empty (a room's, an older preset): as they are.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
 }
 
 /// The presets file's content: the list, and the preset last applied (the one Save updates).
@@ -136,13 +139,15 @@ impl Presets {
     /// Save on the selected preset: the current setup written into it.
     /// A selected preset that's gone (deleted elsewhere) is unselected and `Unknown`: the caller
     /// asks for a name instead.
-    pub fn update_selected(&mut self, rules: Challenge, map: String, mods: Vec<String>) -> Result<(), Refused> {
+    /// `mode` `None` (a room): the preset keeps its own.
+    pub fn update_selected(&mut self, rules: Challenge, map: String, mods: Vec<String>, mode: Option<&str>) -> Result<(), Refused> {
         let name = self.selected.clone().ok_or(Refused::Unknown)?;
-        if self.at(&name).is_none() {
+        let Some(at) = self.at(&name) else {
             self.selected = None;
             return Err(Refused::Unknown);
-        }
-        self.overwrite(Preset { name, rules, map, mods })
+        };
+        let mode = mode.map_or_else(|| self.list[at].mode.clone(), str::to_owned);
+        self.overwrite(Preset { name, rules, map, mods, mode })
     }
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), Refused> {
         let to = to.trim();
@@ -175,7 +180,7 @@ mod tests {
     use super::*;
 
     fn setup(name: &str, cash: i64, mods: &[&str]) -> Preset {
-        Preset { name: name.into(), rules: Challenge { cash, ..Default::default() }, map: "MonkeyMeadow".into(), mods: mods.iter().map(|s| s.to_string()).collect() }
+        Preset { name: name.into(), rules: Challenge { cash, ..Default::default() }, map: "MonkeyMeadow".into(), mods: mods.iter().map(|s| s.to_string()).collect(), mode: String::new() }
     }
 
     #[test]
@@ -196,7 +201,7 @@ mod tests {
         assert_eq!(back.selected.as_deref(), Some("Rush"));
         assert!(back.apply("Nope").is_none());
         // Save on the selected preset writes the changes into it only.
-        back.update_selected(Challenge { cash: 900, ..Default::default() }, "Tinkerton".into(), vec!["c".into()]).unwrap();
+        back.update_selected(Challenge { cash: 900, ..Default::default() }, "Tinkerton".into(), vec!["c".into()], None).unwrap();
         assert_eq!(back.get("Rush").unwrap().rules.cash, 900);
         assert_eq!((back.get("Rush").unwrap().map.as_str(), back.get("Slow").unwrap().rules.cash), ("Tinkerton", 100));
         let _ = std::fs::remove_dir_all(&root);
@@ -211,7 +216,7 @@ mod tests {
         let mut rules = Challenge::default();
         rules.mod_settings.insert("ultimate-crosspathing".into(), [("max_tiers".to_owned(), 9.0)].into_iter().collect());
         let mut p = Presets::default();
-        p.save_new(Preset { name: "Cross".into(), rules: rules.clone(), map: String::new(), mods: vec!["ultimate-crosspathing".into()] }).unwrap();
+        p.save_new(Preset { name: "Cross".into(), rules: rules.clone(), map: String::new(), mods: vec!["ultimate-crosspathing".into()], mode: String::new() }).unwrap();
         p.save(&root).unwrap();
         let mut back = Presets::load(&root);
         assert_eq!(back.apply("Cross").unwrap().rules.mod_settings, rules.mod_settings);
@@ -238,7 +243,7 @@ mod tests {
         p.delete("C").unwrap();
         assert_eq!(p.selected, None);
         assert_eq!(p.delete("C"), Err(Refused::Unknown));
-        assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![]), Err(Refused::Unknown));
+        assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![], None), Err(Refused::Unknown));
     }
 
     fn temp(tag: &str) -> PathBuf {
@@ -255,7 +260,7 @@ mod tests {
         p.save_new(setup("B", 2, &[])).unwrap();
         p.save_new(setup("C", 3, &[])).unwrap();
         p.apply("B").unwrap();
-        p.update_selected(Challenge { cash: 20, ..Default::default() }, "Logs".into(), vec!["y".into()]).unwrap();
+        p.update_selected(Challenge { cash: 20, ..Default::default() }, "Logs".into(), vec!["y".into()], None).unwrap();
         assert_eq!(p.get("A").unwrap(), &setup("A", 1, &["x"]));
         assert_eq!(p.get("C").unwrap(), &setup("C", 3, &[]));
         let b = p.get("B").unwrap();
@@ -277,7 +282,7 @@ mod tests {
         let mut p = Presets::default();
         p.save_new(setup("A", 1, &[])).unwrap();
         p.selected = Some("Gone".into());
-        assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![]), Err(Refused::Unknown));
+        assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![], None), Err(Refused::Unknown));
         assert_eq!(p.selected, None);
         assert_eq!(p.get("A").unwrap(), &setup("A", 1, &[]));
     }
@@ -362,7 +367,7 @@ mod tests {
         rules.mod_settings.insert("ultimate-crosspathing".into(), [("max_tiers".to_owned(), 9.0), ("paths".to_owned(), 3.0)].into_iter().collect());
         rules.mod_settings.insert("versus-lanes".into(), [("lane_cash".to_owned(), 0.25)].into_iter().collect());
         assert!(rules.valid());
-        Preset { name: "Everything".into(), rules, map: "custommap:ABC123".into(), mods: vec!["ultimate-crosspathing".into(), "versus-lanes".into()] }
+        Preset { name: "Everything".into(), rules, map: "custommap:ABC123".into(), mods: vec!["ultimate-crosspathing".into(), "versus-lanes".into()], mode: "CHIMPS".into() }
     }
 
     #[test]

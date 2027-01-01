@@ -25,14 +25,14 @@ def hero_supports(kind, f, strings):
                 for b, m in (("MortarMonkey", [0, 0, 3]), ("WizardMonkey", [0, 3, 0]), ("TackShooter", [4, 0, 0]))]
     # Silas, level 5 (its filter, a tower with a Freeze or Chilled model, only matters for the icon).
     if kind == "FreezeDurationSupportModel":
-        return [dict(own, kind="freeze_time", mult=f["multiplier"], bases=["IceMonkey", "Druid", "Mermonkey", "Corvus", "Skywarden"])]
+        return [dict(own, kind="freeze_time", mult=f["multiplier"], icon_needs="freeze", bases=["IceMonkey", "Druid", "Mermonkey", "Corvus", "Skywarden"])]
     # Ezili, level 11 (EziliSupport.FilterTower @0x181050a70), in her range.
     if kind == "EziliSupportModel":
         return [dict(own, kind="necro_pierce", mult=f["necroPierceMultiplier"], id="EziliNecroPierce", bases=["WizardMonkey"])]
     # Benjamin, level 5 / 9: Banana Farms x-3-x+ (useTiers: a path tier of -1 asks for nothing).
     if kind == "BananaCashIncreaseSupportModel":
         tiers = [max(int(f.get(k) or 0), 0) for k in ("firstPathTier", "secondPathTier", "thirdPathTier")]
-        return [dict(own, kind="cash_bonus", mult=f["multiplier"], bases=["BananaFarm"], min_tiers=tiers if f.get("useTiers") else [0, 0, 0])]
+        return [dict(own, kind="cash_bonus", mult=f["multiplier"], icon_needs="cash", bases=["BananaFarm"], min_tiers=tiers if f.get("useTiers") else [0, 0, 0])]
     # Silas, level 2+: SilasIceFragments on the Ice Monkeys in his range (the tier's `ice_fragments`).
     if kind == "AddBehaviorToTowerTypeSupportModel" and f.get("mutationId") == "IceFragments":
         return [dict(own, kind="ice_fragments", id="IceFragments", bases=["IceMonkey"])]

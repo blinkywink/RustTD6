@@ -2914,6 +2914,7 @@ dependencies = [
 name = "rrbtd6-launcher"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "macroquad",
  "serde_json",
  "sha2 0.10.9",

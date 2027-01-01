@@ -12,8 +12,8 @@ real picture exists so far.
 
 | Screen | Real capture | Compared | Open differences |
 |---|---|---|---|
-| Main menu (MainMenuUI) | 2026-12-22 | no | - |
-| Map select (MapSelectUI) | 2026-12-22 | no | - |
+| Main menu (MainMenuUI) | 2026-12-22 (Christmas) | 2026-12-30 | matches with the clean setup of 2026-12-30: 13 fixed points of the island at 0 pixels (1920x1080, Christmas), trees, windmill and clouds move. Fixed: the clouds were grey-pink (their texture repeats in BTD6, ours was clamped). Off, Halloween, Easter, Fireworks, 4th of July, Bastille Day looked at (fairy lights, shadows, fountain streams in place), no real picture of them: BTD6 shows only the live event |
+| Map select (MapSelectUI) | 2026-12-22 | 2026-12-29 | matches: cards, dots, arrows, difficulty row, toggles; Custom Match is ours |
 | Difficulty select | 2026-12-23 (uip2) | 2026-12-23 | the real one had a saved game (Continue Saved Game card) and $XXXX rewards (not loaded yet at 4000 frames); otherwise matching |
 | Mode select | 2026-12-23 (uip2: Easy, buttons not shown yet) | 2026-12-23 | not comparable: the real frame shows no mode buttons; capture again later in the clip |
 | In-game HUD, top bar | 2026-12-22 (boss game, end frames) | 2026-12-23 | none: lives run under the coin as in the game; boss bar skulls match |
@@ -29,17 +29,17 @@ real picture exists so far.
 | Heroes | 2026-12-22 | 2026-12-28 | fixed: scroll bars, the list's soft edges, glow of the picked skin, name gradient, cost row |
 | Monkey Knowledge | 2026-12-22 | 2026-12-28 | matches; no "Respec All" and full counts: everything is unlocked |
 | Powers | 2026-12-22 (still opening) | 2026-12-28 | tabs, card and price row match where the real frame shows them |
-| Insta monkeys | 2026-12-22 | no | - |
-| Trophy store | 2026-12-22 | no | - |
+| Insta monkeys | 2026-12-22 (never loaded) | 2026-12-29 | not comparable: only the Powers tab with an empty item; capture again |
+| Trophy store | 2026-12-22 (wrong screen) | 2026-12-29 | not comparable: the clip still shows the main menu; capture again |
 | Achievements | 2026-12-22 | no | - |
 | Events | 2026-12-22 | no | - |
 | Upgrades (tower upgrade screen) | 2026-12-22 (unloaded placeholders: frame layout only) | 2026-12-28 (all 14 paragon pages, ours) | frame matches; all 14 draw with portrait, name, cost, no missing sprite; no ability badge on a paragon card is the game's (PopulateParagon @0x18054f690 gives it the base tower's abilities); no loaded real picture to diff against |
 | Co-op lobby | none | no | - |
-| Boss event screen | 2026-12-23 (uip2: no event data, challenge mode) | no | not comparable to our event-mode autotest |
+| Boss event screen | 2026-12-23 | 2026-12-27 | compared with real pictures |
 | Challenge screens | none | no | - |
 | Accessibility / Advanced | 2026-12-23 (uip2) | 2026-12-23 | two-pane layout and title are DEVIATIONS "Settings" |
 | Extra settings | 2026-12-23 (uip2) | 2026-12-23 | title banner (see below); Small Bosses row: ExtraSettingsScreen.Open shows each row by the profile's unlock (the capture profile lacks it; everything is unlocked here) |
-| Hotkeys | 2026-12-23 (uip2) | 2026-12-23 | fixed 2026-12-23: HotkeysData.Default keys and columns, red unbound buttons, PowersPatternBg; chords (755a736ea: HotkeysData.Default Ctrl / Shift chords, HotkeyButton modifier match); the three cursor toggles (Assets.Cursor configs: Normal 32 px, NOT MEASURED yet: the real cursor needs reading over the game window at 100 / 125 / 150 % and on a Retina Mac; Large 48, X-Large 76; misc_art 5) plus our size slider under them (an intended extra, DEVIATIONS: keep it; misc_art 6 HandCursorHD for sizes above 76) |
+| Hotkeys | 2026-12-23 (uip2) | 2026-12-23 | since 2026-12-30 also the rows HotkeysData.Default (58.2 @0x180decaf0) has below the abilities: the 14 Powers (Shift+1 to Shift+]), and in Advanced the 5 Pro Powers and "Tower Panel Inventory 1-16" (Geraldo's items, Corvus's spells; a loop at the end of Default), unbound; the list scrolls to its last row, Advanced open or closed (2fb6a918d; seen in our pictures); code only, the real picture ends at row 10 (scenario menu_hotkeys); fixed 2026-12-23: HotkeysData.Default keys and columns, red unbound buttons, PowersPatternBg; chords (755a736ea: HotkeysData.Default Ctrl / Shift chords, HotkeyButton modifier match); the three cursor toggles (Assets.Cursor configs: Normal 32 px, NOT MEASURED yet: the real cursor needs reading over the game window at 100 / 125 / 150 % and on a Retina Mac; Large 48, X-Large 76; misc_art 5) plus our size slider under them (an intended extra, DEVIATIONS: keep it; misc_art 6 HandCursorHD for sizes above 76) |
 | Language | 2026-12-23 (uip2) | 2026-12-23 | none after the backdrop fix |
 | Monkeys (collection) | 2026-12-23 (uip2) | 2026-12-28 | XP stays green (ours: a usage stat; BTD6's is grey unless it can buy an upgrade, MonkeyButton.Init @0x180c09600); the locked Desperado is profile state |
 | Play Social | 2026-12-23 (uip2) | 2026-12-28 | DEVIATIONS "Co-op" (Social screen); banner with soft edges (RectMask2D.m_Softness) |
@@ -89,3 +89,23 @@ a screen may stop at an earlier test, or look at the row around it. Found so: th
 mute button in BTD6 (`VolumeControl.SharedOnButtonPressed` @0x180f8db00: nothing, then back to the volume before; a slider dragged to nothing
 counts as muted), now built; the Content Browser's gear, now hidden. Leads that are fine: the invisible `PrevTabBtn`/`FakeToggle`/`ToggleContextBtn`
 (gamepad prompts), the HUD's hearts, cash and round number (buttons in the prefab, nothing on them), `LikeToggle` (no voting: DEVIATIONS).
+
+## Texts in all 22 languages (2026-12-29)
+
+`RRBTD6_TEXT_CHECK=15` in an automatic run (420 frames) shows one screen in every language, 15 frames each, and prints every text with how far
+it runs past its box; `tools/ui/text_check.py <logs>` lists those worse than in English. 41 screens, 14,592 texts. Fixed: Enable and All Mods
+in the Mod Manager (a long word was broken in Finnish, Russian and Thai: BTD6's least size there is 55, ours goes lower), and our own texts,
+which stayed in the old language on screens already built when the language changed (`lang.rs` build_display). Left as BTD6 has them: the
+Knowledge titles in German and Dutch, the Trophy Store tab "Game & UI" in Norwegian, the event line in Russian. Still English: the Mod Manager's
+lines about imports ("Not imported yet: ...") and its two group titles.
+
+## Every button, and what plays when it is pressed (2026-12-29)
+
+The table is `buttons.md` (made by `tools/ui/button_table.py` from the game's scenes and `tools/ui/press_all.py`'s runs; make it again, don't edit it).
+Found by it: the Trophy Store's filter row (`trophyStoreFilterData`, setup step profile_menu 3), Random selection on Favourites, the info button
+(ShowInfoPanel @0x180873be0, PopupScreen.popupImagesSR[29]) and the exclusive groups of items with a `walletIdOverride`; a second click on the selected
+Knowledge node closes its panel (BtnClicked @0x180b44760).
+
+The screens' own sounds are every caller of AudioFactory.PlaySoundFromUnity (@0x181882e60), read one by one; `ui_sound.rs` names the classes and each
+`ui_sound::play` the method. No click sound in BTD6: the Trophy Store's Favourites tab, Enable, Favourite and Random selection; the co-op lobby and players
+panel (ours still plays UIClick01 on the panel). Not wired, as nothing in ours calls it: AddPoint (Knowledge is all bought), friends, mail, purchases.

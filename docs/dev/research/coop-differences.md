@@ -13,7 +13,7 @@ Files are in renderer/src unless said otherwise.
 | Place | The real game in co-op | Ours | Our file:line | Noticeable |
 |---|---|---|---|---|
 | `<LoadGameEnumerator>d__8::MoveNext` @0x180841fd0 (starting cash) | With more than 1 player adds the mod `CoopStandardCash<N>`, or `CoopDeflationCash<N>` when the mods hold Deflation. Totals (modes.json): 1100 / 1500 / 1800 for 2 / 3 / 4 players, Deflation 24000 / 25500 / 28000, then split. Real game's log, couch co-op, 2 players, Easy, 2026-12-28: "coop cash as the game split it: 550 550". (That Half Cash's x0.5 still applies on top: inferred) | different: 650 (Deflation 20000) split, so 325 each with 2, 216-217 with 3, 162-163 with 4 | game/coop_cash.rs:12, coop/src/economy.rs:17; the mods are not in game.json | yes |
-| same (boss health) | Boss health x `BossSettings.coopHealthMultipliers[players]` (field +0x30; that the tested tag is the boss one: inferred). The values come from the server's settings; not in our data | missing | boss_event.rs:75 | yes |
+| same (boss health) | Every boss model (isBoss or tagged Boss, no fixed health): (int)(health x `BossSettings.coopHealthMultipliers[players]`), armour too (AddArmourLayer @0x1812ee7a0). 1 / 1.2 / 1.4 / 1.6 in NK's live event settings (events.json, 2026-12) | same since 2026-12-30 (P-BOSSCOOP) | game/boss_health.rs | yes |
 | `UI::ApplyFastTrack` @0x18084b0c0 | The first player's Fast Track counts, hero XP / players | same | main.rs:3320, 3347 | no |
 | `Simulation::DistributeCash` @0x180bf00e0 (Double Cash) | Each player's own Double Cash | same (double-cash-fast-track.md) | main.rs:3322, 3348 | no |
 | `UiCoopManager::ShowYourAreaOnLoadPopup` @0x180dab3f0 | "Co-op" popup with difficulty and mode after 1 s, not when rejoining | same | mode_popup.rs:23, 151 | no |
@@ -43,12 +43,14 @@ Files are in renderer/src unless said otherwise.
 | `CoopPlayerSliderPanel::ReceivedNotification` @0x180d7faf0, `MoneyReminderTimer` @0x180d7f260 | A cash request shows the notice and a glow; with the panel closed a 30 s reminder animation starts; opening the panel clears it | same timing (notice, glow, 30 s); where the reminder bubble sits and that its jiggle loops: stand-in | coop_hud.rs CashAsks | yes |
 | same (muted players) | A muted player's request shows and sounds nothing | same | coop_hud.rs CashAsks | yes |
 | `CoopPlayerSliderPanel::AnimateIn` @0x180d7e6a0 | Request button off in Deflation (a second condition from coopGame not resolved) | same for Deflation (the second condition not resolved) | coop_hud.rs | yes |
-| `UiCoopManager::ShowNetworkWarningForSelfAsync` @0x180dab340 | Low-connection icon on the HUD for a while after a latency warning | missing: we have the ping, but the game's warning threshold and icon are not read | coop_session.rs latency | yes |
+| `UiCoopManager::ShowNetworkWarningForSelfAsync` @0x180dab340 | Low-connection icon on the HUD for a while after a latency warning | same since 2026-12-30: over 2 s, until 5 s after the last | coop_hud.rs low_connection_icon | yes |
 | `UiCoopManager::PlayerLeftGame` @0x180daa900, `PlayerRemovedFromGame` @0x180daaa70, `PlayerRejoinedGame` @0x180daaa00 | Message board, sound when someone goes | same | main.rs:9441-9485 | no |
-| `EmotesManager::EmoteClicked` @0x180e4cc60, `ReceiveMessage` @0x180e4d5e0 | Emotes, not from muted players | same (COOP.md) | coop_hud.rs:167-193 | no |
+| `EmotesManager::EmoteClicked` @0x180e4cc60, `ReceiveMessage` @0x180e4d5e0 | Emotes: the 22 standard ones and the players' hero faces for everyone, the Trophy Store's when enabled; words first, bought before standard; one at a time per player; not from muted players; the panel closes on a send | same since 2026-12-30 (before: only Trophy Store ones, a new one replaced the last, no emote sounds) | coop_emotes.rs | yes |
 | `CoopInGamePlayerPanel::Initialise` @0x180d63360, `RemoveClicked` @0x180d63c30 | Player rows, host mark, Remove for one who is gone | same | coop_hud.rs:121-150 | no |
 | `NetworkedUnityToSimulation::SendCash_Impl` @0x1807f4310 | Giving cash | same (COOP.md) | coop_hud.rs:152-156 | no |
 | `UiCoopManager::OnEnterTowerPlacementMode` @0x180daa600 | Players button slides away while placing | same (with the upgrade panel too: on purpose) | coop_hud.rs | no |
+| Click sounds of the players panel: `UiCoopManager::OnCoopButtonClicked` @0x180daa5e0, `CoopPlayerSliderPanel::OnRequestActionClicked` @0x180d7f890, `SwitchPanels` @0x180d7fdf0, `CloseMenu` @0x180d7e960, `CoopInGamePlayerPanel::MuteButtonClicked` @0x180d63930, `GiveCashClicked` @0x180d631f0, `EmotesManager::EmoteClicked` @0x180e4cc60 | No click sound: no handler plays one and the prefab's buttons carry no call | ours clicks (UIClick01), but for Give | coop_hud.rs `ui_sound::play("MenuManager.buttonClickSound"` | yes |
+| `CoopInGamePlayerPanel::Update` @0x180d63f70 | With a limit on towers a player's row shows how many monkeys they have left | same | coop_hud.rs | no |
 
 ## A teammate's tower selected
 
@@ -97,12 +99,12 @@ Files are in renderer/src unless said otherwise.
 | `CheckpointDefeatScreen::ShowPayToContinuePopup` @0x180b62780 | Too little Monkey Money: "Not enough Monkey Money!" instead of the store | on purpose (no store, no checkpoints) | docs/DEVIATIONS.md | no |
 | `UnityToSimulation::DrainXp` @0x1807d8030 | Couch co-op adds up all players' XP | on purpose (couch only) | - | no |
 | `PlayerStatsScreen` @0x180f60390 | Co-op pops counted apart | same | account_preview.rs:532 | no |
-| `InGame::SetRichPresenceStatus` @0x180ddf720 | Steam and Discord status shows the player count | missing (we set no status) | - | yes |
+| `InGame::SetRichPresenceStatus` @0x180ddf720 | Steam and Discord status shows the player count | Discord: the game's wording and the count (`discord_status.rs`, our extra lines in DEVIATIONS.md), no join or code; no Steam status | - | yes |
 
 ## Not covered
 
 - Couch-only code (ConsolePlayerMenu, CouchPlayerCash, gamepad menus): another work item.
 - Lobby and matchmaking screens beyond COOP.md.
-- The values of `coopHealthMultipliers`, and the second condition of the Request button.
+- The second condition of the Request button.
 - Differences that never test co-op or an owner in code (only in scenes, prefabs or animations) can't be found this way.
 - Nothing here was run or seen on screen, but for the starting cash line from the real game's log.

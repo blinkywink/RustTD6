@@ -82,6 +82,21 @@ pub fn drawn(shown: Rect, whole: Rect, list: Option<Rect>, name: &str) {
 
 const MOST: usize = 20_000;
 
+// The names behind the numbers, for the crawler (mod.rs) only.
+thread_local! { static NAMES: std::cell::RefCell<Option<std::collections::HashMap<u64, String>>> = const { std::cell::RefCell::new(None) }; }
+pub fn keep_names() { NAMES.with_borrow_mut(|n| { n.get_or_insert_default(); }); }
+/// The end of a button's name, and which of those with this name it is.
+pub fn named(id: u64) -> String {
+    NAMES.with_borrow(|names| {
+        let names = names.as_ref();
+        (1..200u64).find_map(|n| {
+            let name = names?.get(&id.wrapping_sub(n.wrapping_mul(0x9e37_79b9_7f4a_7c15)))?;
+            let from = name.rmatch_indices('/').nth(2).map_or(0, |(i, _)| i + 1);
+            Some(format!("{}#{n}", &name[from..]))
+        }).unwrap_or_else(|| "?".into())
+    })
+}
+
 fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str, card: Option<Rect>) {
     // (Lists scroll with the right stick; their scrollbars would only be in the way.)
     if name.contains("Scrollbar") { return; }
@@ -94,6 +109,7 @@ fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str, card: 
     let close = matches!(name.rsplit('/').next(), Some("CancelButton" | "CloseButton" | "Close" | "Cancel" | "CloseBtn" | "CancelBtn"));
     // (FNV-1a. `turn` makes it one of a kind.)
     let id = if drawn.is_some() { name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) } else { 0 };
+    if id != 0 { NAMES.with_borrow_mut(|n| if let Some(n) = n { n.entry(id).or_insert_with(|| name.to_owned()); }); }
     // (More than any screen has: whoever is drawing has stopped starting frames, as a loading screen might.)
     SEEN.with_borrow_mut(|s| if s.len() < MOST { s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")), card, page, picture: super::raw::picture_by_itself(last) }) });
 }

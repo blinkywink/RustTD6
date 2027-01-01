@@ -1514,10 +1514,6 @@ BOOKKEEPING = {"childDependants", "_name", "name"}
 ROUND_TYPES = {"RoundSetModel", "RoundModel", "BloonGroupModel"}
 # Fields that only change what is seen or heard.
 LOOKS = re.compile(r"display|^scale$|sprite|icon|portrait|effect|sound|assetid|mesh|animation|colou?r|description|locs", re.I)
-
-# TowerModel.ignoreBlockers only draws the range past the map's blockers (InputManager.GetRangeMeshes 58.2
-# @0x1812c2310, DroneSupport); the search for targets reads AttackModel.attackThroughWalls (Attack.InitTargetPathSegments @0x1810d8100).
-LOOKS_ONLY = {"TowerModel.ignoreBlockers"}
 # Fields BTD6 does nothing with. RandomArcEmission.Emit (58.2 @0x180f3b6d0) turns and stretches a vector by startOffset, then
 # passes BaseEmit the eject point as it came.
 IDLE = {"RandomArcEmissionModel.startOffset"}
@@ -1690,7 +1686,7 @@ def lost_note(lost):
     play, looks = [], False
     for key in sorted(lost, key=lambda k: (-lost[k], k)):
         typ, field = key.split(".", 1)
-        if LOOKS.search(field) or key in LOOKS_ONLY:
+        if LOOKS.search(field):
             looks = True
         else:
             play.append(f"{words(typ[:-len('Model')] if typ.endswith('Model') else typ)}: {words(field).lower()}")
@@ -4227,8 +4223,8 @@ def combine_mode(v):
 def segments_text(segs, where):
     """FieldKeyBuilder.ResolvedSegmentsText: per step its member ('?' for none), a hint, '.'. The
     hint is '{guid}' (ResolvedGuidText: the step's guid as ModelGuid text), else
-    '[whereEquals#dupIndex]' / '[whereEquals]', else '[whereIndex]'. Guids a mod made (seed and
-    recipe nodes) aren't built by the import (refused)."""
+    '[whereEquals#dupIndex]' / '[whereEquals]', else '[whereIndex]'. The guid of a node a mod made ('mod_...') is
+    compared by its text."""
     if not isinstance(segs, list):
         return ""
     out = []
@@ -4238,8 +4234,11 @@ def segments_text(segs, where):
         m = st.get("member")
         out.append(m if isinstance(m, str) else "?")
         g = st.get("guid")
-        hint = _guid_text(g, f"{where}: segment '{m}'") if isinstance(g, str) and g else None
-        if hint and int(hint, 16):
+        # (A node a mod made has its guid from this text, ModGuidScope.GuidOf: equal text, equal guid, which is all
+        # rule_skips compares.)
+        made = isinstance(g, str) and g.startswith("mod_")
+        hint = g if made else _guid_text(g, f"{where}: segment '{m}'") if isinstance(g, str) and g else None
+        if hint and (made or int(hint, 16)):
             out.append("{" + hint + "}")
         elif isinstance(st.get("whereEquals"), str) and st["whereEquals"]:
             di = st.get("dupIndex")
@@ -4822,10 +4821,13 @@ def prefab_names(root):
     prefabs, keyed = load("catalog_prefabs.json"), load("catalog_guids.json")
     plist = list(prefabs.items())
     shifted = {g: n2 for (g, _), (g2, n2) in zip(plist, plist[1:]) if g not in keyed and g2 in keyed and keyed[g2] != n2}
+    import case_names
+    twins = case_names.twins(load("all_container_paths.json"))
 
     def name(guid):
         n = keyed.get(guid or "") or shifted.get(guid or "") or prefabs.get(guid or "") or ""
-        return n[:-len(".prefab")] if n.endswith(".prefab") else ""
+        n = n[:-len(".prefab")] if n.endswith(".prefab") else ""
+        return twins.get(n, n)
     return name
 
 
@@ -5489,7 +5491,7 @@ def rename_strings(v, ren):
 
 # The folders of models/ whose models can stand in for another; a name in two is taken from the later one.
 # (renderer/src/mod_assets.rs borrow_models has the same list for shots.)
-MODEL_GROUPS = ("props", "pets", "air", "bosses", "bloons", "subtowers", "extra", "map_editor", "projectiles")
+MODEL_GROUPS = ("props", "pets", "air", "bosses", "bloons", "subtowers", "extra", "fans", "map_editor", "projectiles")
 
 
 def model_folders(root):
@@ -5575,7 +5577,7 @@ def content_edits(sets):
     for p, v in sets:
         whole = json.dumps(v)
         # (A tower's looks are merged into it, and the shipped data has none: nothing to copy onto.)
-        if isinstance(v, (dict, list)) and len(whole) > 200 and not p.endswith("/visuals"):
+        if isinstance(v, (dict, list)) and len(whole) > 200 and not p.endswith(("/visuals", "/arms")):
             best = None
             for sp, sv in seen[-64:]:
                 if type(sv) is type(v) and (sv.keys() == v.keys() if isinstance(v, dict) else len(sv) == len(v)):
@@ -6222,7 +6224,7 @@ class Importer:
         return None
 
     def shown_shot(self, guid):
-        """`shown_as`, for a shot: a prefab that is only particles is drawn as its effect ("as:effects/<name>")."""
+        """`shown_as`, or for a prefab that is only particles its effect ("as:effects/<name>")."""
         if s := self.shown_as(guid):
             return s
         n = os.path.splitext(self.catalog("catalog_guids").get(guid) or self.catalog("catalog_prefabs").get(guid) or "")[0]
@@ -6262,6 +6264,41 @@ class Importer:
         return {r["f"]["id"]: (r["f"].get("display"), list(states(r["f"].get("damageDisplayStates"))))
                 for r in model.objs.values() if r["type"] == "BloonModel" and r["f"].get("id")}
 
+    def arms(self, model):
+        """tower name -> [[attack, GUID]]: what its attacks show on the tower (AttackModel's DisplayModel: a Robo Monkey's
+        arms, a Dartling's gun), the attack by its place among the tower's, as models/<tower>/tiers/attack.json has them."""
+        def nodes(v):
+            box = model.values.get(v["$ref"]) if isinstance(v, dict) else None
+            return [r for x in (box or {}).get("items") or () if (r := model.objs.get(x))]
+        out = {}
+        for r in model.objs.values():
+            if r["type"] == "TowerModel" and r["f"].get("_name"):
+                attacks = [b for b in nodes(r["f"].get("behaviors")) if b["type"] in ("AttackModel", "AttackAirUnitModel")]
+                out[r["f"]["_name"]] = [[i, x["f"]["display"]] for i, a in enumerate(attacks) for x in nodes(a["f"].get("behaviors"))
+                                        if x["type"] == "DisplayModel" and x["f"].get("display")]
+        return out
+
+    def arm_edits(self, data, arms, clones, missed=lambda key: None):
+        """[(path, {tier: [[attack, model]]})] for the towers whose attacks a mod shows otherwise than the tower they come from."""
+        sources = dict(clones.values())
+        out = []
+        for tid, tt in (data.get("tower_tiers") or {}).items():
+            tiers = {}
+            for k, t in (tt.get("tiers") or {}).items():
+                name = t.get("name") if isinstance(t, dict) else None
+                if name not in arms:
+                    continue
+                source = sources[tid] + name[len(tid):] if tid in sources and name.startswith(tid) else name
+                if arms[name] == self._base_arms.get(source):
+                    continue
+                shown = [[i, self.shown_as(g)] for i, g in arms[name]]
+                if any(s is None for _, s in shown):
+                    missed("AttackModel.DisplayModel.display")
+                tiers[k] = [[i, s] for i, s in shown if s and s != "as:projectiles/Empty"]
+            if tiers:
+                out.append((f"/tower_tiers/{tid}/arms", tiers))
+        return out
+
     def show_bloons(self, modded, bloons, missed=lambda key: None):
         """What a mod's changed bloons are drawn as, in place: BloonModel.display and its damage states' (Bloon.UpdateDisplay,
         58.2 @0x1812f5830). One of the flat bloons' own layers, or a model; one that isn't exported keeps the bloon's own."""
@@ -6283,7 +6320,7 @@ class Importer:
             if guid != was[0]:
                 if guid in self._flat:
                     b["model"], b["display"] = None, layers(guid)
-                elif s := self.shown_as(guid):
+                elif s := self.shown_shot(guid):
                     b["model"] = s.removeprefix("as:bloons/").removeprefix("as:bosses/")
                 else:
                     missed("BloonModel.display")
@@ -6331,6 +6368,7 @@ class Importer:
             self._base = self.compile(model)
             self._base_icons = self.icons(model)
             self._base_bloons = self.bloon_displays(model)
+            self._base_arms = self.arms(model)
             if self.build is build_json:
                 self._base_rules = self.rules(model)
         # The match's model has mode, difficulty and Monkey Knowledge first and the mods' changes after them
@@ -6372,7 +6410,7 @@ class Importer:
             if items:
                 versions.append((self._base_mk, self.compile(model, reads, items, undo)))
             self.last_lost = lost_writes(model, writes, reads)
-            icons, bloon_looks = self.icons(model), self.bloon_displays(model)
+            icons, bloon_looks, arms = self.icons(model), self.bloon_displays(model), self.arms(model)
             for k in SHOWN_HERE:  # (read here, not by build_game_data.py: the ones that can't be shown are noted below)
                 self.last_lost.pop(k, None)
             names = {copy: ops.get("displayName") for rid, ops in model.family_ops.items()
@@ -6436,7 +6474,8 @@ class Importer:
         found = []
         for base, data in versions:
             note = [] if found else [missed]  # (what can't be shown counts once)
-            looks = take_looks(data, self.shown_as, self.shown_shot, self.known_displays(), *note) + self.icon_edits(data, icons, *note)
+            looks = take_looks(data, self.shown_shot, self.shown_shot, self.known_displays(), *note) + self.icon_edits(data, icons, *note)
+            looks += self.arm_edits(data, arms, clones, *note)
             family = family_edits(base, data, clones, model.family_subs)
             sets = [(p, v) for p, v in diff(base, data) if not shop_synced(data, p)]
             sets += family[1] + looks + round_sets_sets + rule_sets  # (the `round_set` edits come first in the manifest)

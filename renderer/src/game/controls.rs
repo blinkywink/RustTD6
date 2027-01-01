@@ -202,7 +202,9 @@ impl Game {
             return false;
         }
         if self.totem_defs.iter().any(|x| x.0 == self.towers[t].def) {
-            return self.recharge_totem(t);
+            let done = self.recharge_totem(t);
+            self.named_sound(t, "CreateSoundOnMonkeyMoneyActivated.sound", Room::plain("MonkeyMoneyActivated", 1));
+            return done;
         }
         let Some((name, most, have)) = self.charging(t) else { return false };
         if have == 0 {
@@ -210,6 +212,8 @@ impl Game {
         } else {
             self.clear_cooldown(t, &name);
         }
+        // (CreateSoundOnMonkeyMoneyActivated 58.2 @0x181041eb0.)
+        self.named_sound(t, "CreateSoundOnMonkeyMoneyActivated.sound", Room::plain("MonkeyMoneyActivated", 1));
         true
     }
 
@@ -275,13 +279,14 @@ impl Game {
         tw.sor_absorbed = now;
     }
 
-    /// VERIFIED-DECOMP P-TEMPLEREACH: the towers a temple takes stand within the range (+0x64) of the tower's own model (Tower
+    /// OFF (RRBTD6_TEMPLEREACH=1), the recording is against it: in ctl_temple_village a Dart 66.7 from a 3-0-0 Super Monkey with a
+    /// Village beside it stays when the Sun Temple is bought. The reading of the code behind it: the towers a temple takes stand within the range (+0x64) of the tower's own model (Tower
     /// +0x1a0, StartSacrifice 58.2 @0x181073f00), which UpgradeTower (@0x180e26990) has mutated already (UpdateRootModel
     /// @0x181277920; RangeSupport.MutatorTower.Mutate @0x1810a3210): a Village's range counts, and the Sun Temple's own earned one
     /// for the True Sun God; not a timed one, gone just before (Mutable.RemoveMutator @0x181277250 mutates again at once).
-    /// RRBTD6_NO_TEMPLEREACH: the plain model's 65.
+    /// Without the switch: the plain model's 65.
     pub(crate) fn temple_reach(&self, t: usize, base: &Tier, earned: &[crate::data::TempleGroup]) -> f32 {
-        if env_flag!("RRBTD6_NO_TEMPLEREACH") {
+        if !env_flag!("RRBTD6_TEMPLEREACH") {
             return base.range;
         }
         self.compute_buff_raw(t).range(Self::temple_tier(base, earned).range)

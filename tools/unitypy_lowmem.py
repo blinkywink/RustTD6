@@ -8,6 +8,8 @@ $RRBTD6_BUNDLE_CACHE and parses each inner file from disk (UnityPy reads it lazi
 Activated in every tools/ process by sitecustomize.py when RRBTD6_BUNDLE_CACHE is set
 (tools/extract_all.py sets it). The cache is game data: it lives under local_extracted/.
 """
+import functools
+import gc
 import mmap
 import os
 import sys
@@ -252,6 +254,27 @@ def _serialized_init(self, reader, parent=None, name=None, **kwargs):
 
 _original_serialized_init = serialized_module.SerializedFile.__init__
 serialized_module.SerializedFile.__init__ = _serialized_init
+
+
+# ---- no garbage collection while a file loads ------------------------------------------------
+# A big bundle's table makes 600,000 objects that all stay: the collector walked them again and again
+# meanwhile and found nothing, half of every load (asset_references and its dependencies on a PC:
+# 2.9 s -> 1.5 s). Nothing is freed later than before: it runs on as soon as the load is done.
+def _without_gc(load):
+    @functools.wraps(load)
+    def wrapped(*args, **kwargs):
+        if not gc.isenabled():
+            return load(*args, **kwargs)
+        gc.disable()
+        try:
+            return load(*args, **kwargs)
+        finally:
+            gc.enable()
+    return wrapped
+
+
+_environment_module = sys.modules["UnityPy.environment"]
+_environment_module.Environment.load_file = _without_gc(_environment_module.Environment.load_file)
 
 
 # ---- one parse per distinct type tree --------------------------------------------------------

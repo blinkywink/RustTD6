@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import data_pack  # noqa: E402
@@ -54,6 +55,76 @@ class DataPackTests(unittest.TestCase):
             self.assertFalse((dst / "display_plans/NewTower.json").exists())
             self.assertEqual((dst / "catalog_sprites.json").read_text(), "index")
             self.assertEqual((dst / "settings.json").read_text(), "mine")
+
+    def test_a_new_export_gets_into_the_next_pack_though_the_last_one_removed_it(self):
+        try:
+            import zstandard  # noqa: F401
+        except ImportError:
+            self.skipTest("zstandard")
+        with tempfile.TemporaryDirectory() as t:
+            dev, install, old, new = Path(t, "dev"), Path(t, "install"), Path(t, "old.zst"), Path(t, "new.zst")
+
+            def put(root, *names):
+                for rel in names:
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(rel)
+            put(dev, "game/game.json")
+            data_pack.build(dev, old)
+            put(dev, "ui/prefabs/New.json", "ui/prefabs/DevOnly.json")
+            put(install, "game/game.json", "ui/prefabs/New.json")
+            config = Path(t, "hosted_data.json")
+            config.write_text(json.dumps({"sha256": "a", "name": "p"}))
+            with patch.object(data_pack, "CONFIG", config), patch.object(data_pack, "ensure_pack", lambda root: old):
+                data_pack.fetch(install)
+                self.assertFalse((install / "ui/prefabs/New.json").exists())
+                data_pack.fetch(install)  # (again, with nothing to remove: the note stays)
+            self.assertEqual(data_pack.left_out(install), {"ui/prefabs/New.json"})
+            # The old pack fails its trial, and no release list comes from this install.
+            self.assertEqual([p for p in data_pack.test(old, install, dev, Path(t, "work")) if "lacks" in p],
+                             ["setup makes it, the pack lacks it: ui/prefabs/New.json"])
+            ic = data_pack.install_check
+            (install / ic.RECORD).write_text(json.dumps({"game/game.json": ["game_data", 14]}))
+            (install / ic.KEY).write_text("1:2:3")
+            self.assertEqual(ic.main(["write", str(install), str(Path(t, "list.gz"))]), 1)
+            self.assertFalse(Path(t, "list.gz").exists())
+            data_pack.build(dev, new, install)
+            with patch.object(data_pack, "CONFIG", config), patch.object(data_pack, "ensure_pack", lambda root: new):
+                data_pack.fetch(install)
+            self.assertTrue((install / "ui/prefabs/New.json").is_file())
+            self.assertFalse((install / "ui/prefabs/DevOnly.json").exists())
+            self.assertEqual(ic.left_out(install), set())
+            self.assertEqual(data_pack.test(new, install, dev, Path(t, "work")), [])
+            self.assertEqual(ic.main(["write", str(install), str(Path(t, "list.gz"))]), 0)
+
+    def test_a_pack_that_came_after_the_models_marks_them_for_the_next_setup(self):
+        try:
+            import zstandard  # noqa: F401
+        except ImportError:
+            self.skipTest("zstandard")
+        for theirs, late in (("Smaller.prefab", True), ("Cluster.prefab", False), ("NotInThisGame.prefab", False)):
+            with self.subTest(theirs), tempfile.TemporaryDirectory() as t:
+                dev, install, pack, config = Path(t, "dev"), Path(t, "install"), Path(t, "p.zst"), Path(t, "hosted_data.json")
+                for root, prefab in ((dev, theirs), (install, "Cluster.prefab")):
+                    (root / "display_plans").mkdir(parents=True)
+                    (root / "display_plans/base.json").write_text(json.dumps({"projectiles": {"Bomb": {"prefab": prefab, "bundle": "b"}}}))
+                (install / "all_container_paths.json").write_text(json.dumps({"Smaller.prefab": "b", "Cluster.prefab": "b"}))
+                data_pack.build(dev, pack)
+                config.write_text(json.dumps({"sha256": "a" * 64, "name": "p"}))
+                sys.path.insert(0, str(Path(data_pack.__file__).parent / "assets"))
+                import hosted_plans
+                with patch.object(data_pack, "CONFIG", config), patch.object(hosted_plans, "ROOT", install):
+                    # Setup without the download: the plan writers use their own and leave the note.
+                    with patch.object(data_pack, "ensure_pack", lambda root: None):
+                        hosted_plans._cache.clear()
+                        hosted_plans.prefer("base", {})
+                        data_pack.fetch(install)
+                    self.assertTrue((install / data_pack.NO_PLANS).is_file())
+                    with patch.object(data_pack, "ensure_pack", lambda root: pack):
+                        for _ in range(2):  # (a second fetch keeps the mark)
+                            data_pack.fetch(install)
+                            self.assertEqual(data_pack.plans_changed(install, data_pack.pack_number("a" * 64)), late)
+                    hosted_plans._cache.clear()
+                self.assertFalse((install / data_pack.NO_PLANS).exists())
 
     def test_a_pack_never_holds_saves_backups_or_dumps(self):
         try:
@@ -251,13 +322,101 @@ class DataPackTests(unittest.TestCase):
             touched = grad.copy()
             for x in range(5):
                 touched.putpixel((x, 0), (0, 0, 0))
-            touched.save(theirs / "sprites/IconNew.png")
+            (theirs / "sprites/moved").mkdir()
+            touched.save(theirs / "sprites/moved/Icon.png")
             Image.new("RGB", (64, 32), (200, 10, 10)).save(theirs / "sprites/Red.png")
             report = data_pack.relink(theirs, manifest)
             self.assertEqual(report["by_look"], 1)
             self.assertTrue((theirs / "sprites/Icon.png").is_file())
             self.assertFalse((theirs / "sprites/Other.png").exists())
             self.assertEqual(report["still_missing_files"], ["sprites/Other.png"])
+            self.assertEqual([(i["path"], i["from"], i["confidence"]) for i in report["used"]],
+                             [("sprites/Icon.png", "sprites/moved/Icon.png", "strong")])
+            # A new list decides afresh: the same answer again, nothing left from the first time.
+            self.assertEqual(data_pack.relink(theirs, manifest)["used"], report["used"])
+            # Only a similar name: listed as uncertain, not used.
+            (theirs / "sprites/moved/Icon.png").rename(theirs / "sprites/Icon2.png")
+            report = data_pack.relink(theirs, manifest)
+            self.assertEqual((report["used"], [(w["path"], w["seen"]) for w in report["weak"]]),
+                             ([], [("sprites/Icon.png", "sprites/Icon2.png")]))
+            self.assertFalse((theirs / "sprites/Icon.png").exists())
+
+    def test_relink_never_takes_a_sibling_and_never_half_an_asset(self):
+        def write(root, files):
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+        with tempfile.TemporaryDirectory() as t:
+            ours, theirs = Path(t, "ours"), Path(t, "theirs")
+            tex = {f"tex/{i}.png": f"picture {i}" for i in range(9)}
+            write(ours, {**{f"effects/BossStandard/{k}": v for k, v in tex.items()}, "effects/BossStandard/effect.json": "standard",
+                         "models/Old/meta.json": "old", "models/Old/skin.bin": "old skin", "effects/Stays/effect.json": "one"})
+            manifest = data_pack.art_manifest(ours)
+            # Removed, while a sibling with the same pictures and an unrelated model with the same file names were added.
+            write(theirs, {**{f"effects/BossElite/{k}": v for k, v in tex.items()}, "effects/BossElite/effect.json": "elite",
+                           "models/New/meta.json": "new", "models/New/skin.bin": "new skin", "effects/Stays/effect.json": "two"})
+            report = data_pack.relink(theirs, manifest, compare=True)
+            self.assertEqual(report["used"], [])
+            self.assertFalse((theirs / "effects/BossStandard/tex/0.png").exists())
+            self.assertFalse((theirs / "models/Old/meta.json").exists())
+            self.assertEqual(report["still_missing"], 12)
+            self.assertEqual(report["changed_files"], ["effects/Stays/effect.json"])  # same name, other content: said
+
+    def test_a_new_asset_never_takes_a_known_ones_name(self):
+        ours = "Assets/Monkeys/Druid/Bolt.prefab"
+        cases = {"new beside ours": ({ours: "b", "Assets/A/Bolt.prefab": "b"}, ["Assets/A/Bolt.prefab"]),
+                 "ours moved": ({"Assets/A/Bolt.prefab": "b"}, []),
+                 "another name": ({ours: "c", "Assets/A/Bolt2.prefab": "b"}, []),
+                 "nothing new": ({ours: "b"}, [])}
+        for case, (index, left_out) in cases.items():
+            self.assertEqual(data_pack.drop_newcomers(index, [ours]), left_out, case)
+        # The pack has the list, and an install without a pack is left as it is.
+        with tempfile.TemporaryDirectory() as t:
+            root, pack = Path(t, "src"), Path(t, "p.tar.zst")
+            (root / "game").mkdir(parents=True)
+            (root / "game/game.json").write_text("{}")
+            index = root / "all_container_paths.json"
+            index.write_text(json.dumps({ours: "b"}))
+            data_pack.build(root, pack)
+            self.assertEqual(data_pack.check(pack), [])
+            index.write_text(json.dumps({ours: "b", "Assets/A/Bolt.prefab": "b"}))
+            with patch.object(data_pack, "ensure_pack", lambda out: None):
+                self.assertEqual(data_pack.keep_known(root), [])
+            with patch.object(data_pack, "ensure_pack", lambda out: pack):
+                self.assertEqual(data_pack.keep_known(root), ["Assets/A/Bolt.prefab"])
+            self.assertEqual(json.loads(index.read_text()), {ours: "b"})
+
+    def test_the_player_gets_one_plain_line(self):
+        report = {"still_missing_files": ["models/Dart/meta.json", "models/Dart/tex/0.png", "effects/Boom/effect.json",
+                                          "ui/portraits/A.png", "ui/portraits/B.png"]}
+        self.assertEqual(data_pack.missing_line("58.3", report),
+                         "BTD6 58.3 moved or removed 1 effect, 1 model and 2 pictures; RustTD6 plays without them until its next update")
+        self.assertIsNone(data_pack.missing_line("58.3", {}))
+
+    def test_a_new_list_never_removes_what_setup_exported_since(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "sprites/New.png").parent.mkdir(parents=True)
+            (root / "sprites/New.png").write_text("picture")
+            manifest = {"files": {"sprites/Old.png": data_pack.content_hash(root / "sprites/New.png")}}
+            self.assertEqual(data_pack.relink(root, manifest)["by_content"], 1)
+            (root / "sprites/Old.png").unlink()
+            (root / "sprites/Old.png").write_text("the real one")
+            data_pack.relink(root, manifest)
+            self.assertEqual((root / "sprites/Old.png").read_text(), "the real one")
+
+    def test_a_relinked_file_stays_when_its_source_is_gone(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "models/Spike/tex").mkdir(parents=True)
+            (root / "models/Spike/tex/a.bct").write_bytes(b"blocks")
+            manifest = {"files": {"models/shared_textures/ab.bct": data_pack.content_hash(root / "models/Spike/tex/a.bct")}}
+            self.assertEqual(data_pack.relink(root, manifest)["by_content"], 1)
+            # (The model is exported again, and uses the shared one now.)
+            (root / "models/Spike/tex/a.bct").unlink()
+            for listed in (manifest, {"files": {"models/other/tex/b.bct": "0"}}):
+                data_pack.relink(root, listed)
+                self.assertEqual((root / "models/shared_textures/ab.bct").read_bytes(), b"blocks")
 
     def test_hosted_pack_was_built_by_these_export_tools(self):
         """tools/hosted_data.json's pack takes its art list from an install these tools made: after
@@ -265,6 +424,27 @@ class DataPackTests(unittest.TestCase):
         cfg = json.loads(data_pack.CONFIG.read_text(encoding="utf-8"))
         self.assertEqual(cfg.get("tools"), data_pack.tools_fingerprint(),
                          "export tools changed since the hosted pack was built: run sh tools/publish_data.sh")
+
+    def test_the_release_list_is_from_a_setup_with_this_pack_and_these_steps(self):
+        """install_check.py writes the list only when the pack held every data file setup made: with the
+        list's build id naming this pack and these step versions, no release goes out with a pack that
+        lacks a screen. After publishing the pack: a clean setup, then `install_check.py write`."""
+        import gzip
+        import extract_all
+        path = data_pack.CONFIG.with_name(data_pack.install_check.LIST)
+        self.assertTrue(path.is_file(), "no tools/install_list.json.gz: make a clean setup with this pack, then install_check.py write")
+        build = json.loads(gzip.decompress(path.read_bytes()))["build"]
+        self.assertEqual(build.rsplit(":", 1)[-1], extract_all.asset_revision(), "the release list is from another data pack or other export steps")
+
+    def test_the_content_list_is_from_these_steps_this_pack_and_the_supported_btd6(self):
+        """Another release's list is never compared with (content_check.py): a wrong file would go unseen."""
+        import content_check
+        import extract_all
+        root = data_pack.CONFIG.parents[1]
+        key = content_check.load(data_pack.CONFIG.with_name(content_check.LIST)).get("key")
+        self.assertIsNotNone(key, "no tools/content_list.json.gz: make a clean setup, then content_check.py write")
+        self.assertEqual((key["steps"], key["pack"]), (extract_all.asset_revision(), json.loads(data_pack.CONFIG.read_text(encoding="utf-8"))["sha256"]))
+        self.assertTrue(key["btd6"].startswith((root / "BTD6_VERSION").read_text().strip() + "."), key)
 
     def test_plans_follow_our_prefabs_where_the_install_still_has_them(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))

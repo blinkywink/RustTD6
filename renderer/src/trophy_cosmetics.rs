@@ -9,9 +9,7 @@ use serde_json::Value;
 /// The enabled items' changes, in profile order (the game gathers the profile's enabled item ids;
 /// later ones overwrite earlier ones where they change the same thing).
 fn enabled_changes(root: &Path) -> (Vec<Value>, HashMap<String, String>) {
-    let profile = crate::local_profile::get(root);
-    let ids: Vec<String> = profile.trophy_items.iter().filter(|(_, flags)| flags.0).map(|(id, _)| id.clone()).collect();
-    changes_of(root, &ids)
+    changes_of(root, &crate::local_profile::enabled_trophy_items(root))
 }
 
 /// The changes of items `ids`, in that order (another co-op player's enabled items).
@@ -24,8 +22,11 @@ fn changes_of(root: &Path, ids: &[String]) -> (Vec<Value>, HashMap<String, Strin
     (changes, names)
 }
 
-/// The local player's enabled items that change towers (props, pets), for their co-op profile.
-pub fn tower_item_ids(root: &Path) -> Vec<String> {
+/// The kinds of items the other players of a co-op match see.
+const SHARED: [&str; 7] = ["Prop", "TowerPet", "TowerAssetChange", "PowerAssetChange", "BloonAssetChange", "BloonDecal", "BloonPopEffect"];
+
+/// The local player's enabled items that change what the others see, for their co-op profile.
+pub fn shared_item_ids(root: &Path) -> Vec<String> {
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Vec<String>)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
@@ -34,7 +35,7 @@ pub fn tower_item_ids(root: &Path) -> Vec<String> {
     }
     let Some(data) = std::fs::read_to_string(root.join("game/trophy_changes.json")).ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return Vec::new() };
-    let ids: Vec<String> = enabled.iter().filter(|id| data["items"][id.as_str()].as_array().is_some_and(|v| v.iter().any(|c| c["type"] == "Prop" || c["type"] == "TowerPet")))
+    let ids: Vec<String> = enabled.iter().filter(|id| data["items"][id.as_str()].as_array().is_some_and(|v| v.iter().any(|c| SHARED.iter().any(|t| c["type"] == *t))))
         .take(256).cloned().collect();
     *cache = Some((enabled, ids.clone()));
     ids
@@ -60,49 +61,144 @@ pub fn player_tower_cosmetics(root: &Path, ids: &[String]) -> (std::sync::Arc<Ha
     (props, pets)
 }
 
-/// Bloon skins: CosmeticHelper.AddBloonAssetChange (VERIFIED-DECOMP @0x18105a850) keeps one change
-/// per BloonAssetChange.bloonId (dictionary insert, overwriting: the last enabled one wins), and that
-/// bloon's displays are swapped by its prefabSwaps (original -> swapToo). Here: the bloon's model and
-/// damage-state models by prefab name. A skin whose models weren't exported (an install older than
-/// the step that exports them) is left out rather than drawing nothing.
-pub fn apply_bloon_skins(root: &Path, data: &mut crate::data::GameData) {
-    let (changes, names) = enabled_changes(root);
-    let exported = |name: &str| root.join("models/bloons").join(name).join("meta.json").is_file();
-    for (id, swaps) in bloon_skins(&changes, &names, exported) {
-        let Some(bloon) = data.bloons.get_mut(&id) else { continue };
-        let swap = |m: &mut String| if let Some(to) = swaps.get(m.as_str()) { *m = to.clone(); };
-        if let Some(m) = bloon.model.as_mut() { swap(m); }
-        for d in &mut bloon.damage_models { swap(&mut d.model); }
-    }
+/// What one player's Trophy Store items do to the bloons (CosmeticHelper.ApplyCosmeticsToBloonModels, VERIFIED-DECOMP 58.2 @0x18139c760).
+#[derive(Default)]
+pub struct PlayerLooks {
+    /// Bloon id -> its plain models' replacements.
+    skins: HashMap<String, HashMap<String, String>>,
+    /// Overlay class -> (its layer, the decal's prefab).
+    pub decals: HashMap<String, (i32, String)>,
+    pub pops: PopFx,
+    /// The pop effects' sounds: a bloon's own (None: that effect brings none), else the global one's.
+    own_sounds: HashMap<String, Option<PopSounds>>,
+    global_sound: Option<PopSounds>,
 }
 
-/// The pop effect every bloon shows instead of the Pop flipbook, if an enabled item sets one:
-/// CosmeticHelper.AddBloonPopFX (VERIFIED-DECOMP @0x18105ac00) stores an applyGlobal change's id as
-/// globalBloonPopFX, the last enabled one winning. Its popFX prefab is exported to effects/<name>
-/// (a particle effect); None when none is enabled or it isn't exported yet. Cached on the enabled
-/// items, so it's cheap per frame.
-pub fn global_pop_fx(root: &Path) -> Option<String> {
-    static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Option<String>)>> = std::sync::Mutex::new(None);
-    let enabled = crate::local_profile::enabled_trophy_items(root);
-    let mut cache = CACHE.lock().unwrap();
-    if let Some((ids, fx)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
-        let _ = ids;
-        return fx.clone();
-    }
-    let (changes, names) = enabled_changes(root);
-    let fx = global_pop(&changes, &names, |n| crate::packed::exists(&root.join("effects").join(n).join("effect.json")));
-    *cache = Some((enabled, fx.clone()));
-    fx
-}
-
-fn global_pop(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<String> {
-    let mut fx = None;
-    for c in changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)) {
-        if let Some(name) = c["change"]["popFX"]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)) {
-            fx = Some(name.clone());
+impl PlayerLooks {
+    fn new(root: &Path, ids: &[String]) -> Self {
+        let (changes, names) = changes_of(root, ids);
+        let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
+        let pops: Vec<&Value> = changes.iter().filter(|c| c["type"] == "BloonPopEffect").map(|c| &c["change"]).collect();
+        let own = pops.iter().filter(|c| c["applyGlobal"].as_i64() != Some(1)).flat_map(|c| pop_bloons(c));
+        PlayerLooks {
+            skins: bloon_skins(&changes, &names, |n| root.join("models/bloons").join(n).join("meta.json").is_file()),
+            decals: decals_of(&changes, &names),
+            pops: pop_fx_of(&changes, &names, |n| crate::packed::exists(&root.join("effects").join(n).join("effect.json"))),
+            own_sounds: own.map(|b| (b.to_owned(), pop_sounds(&pops, b, &names, audio))).collect(),
+            global_sound: pop_sounds(&pops, "\0", &names, audio),
         }
     }
-    fx
+
+    fn is_empty(&self) -> bool {
+        self.skins.is_empty() && self.decals.is_empty() && self.pops.is_empty()
+    }
+}
+
+/// The match's players' bloon looks, in the order of their slots (CosmeticHelper.SetCosmeticsForCoopPlayer, VERIFIED-DECOMP 58.2
+/// @0x1813a3970, for each player as the match is made; one with nothing equipped counts, one who leaves keeps theirs). Alone: one player.
+/// Only looks: the simulation gives a bloon its number (`game::Bloon::look`) and never reads what it stands for.
+#[derive(Default)]
+pub struct BloonLooks {
+    ids: Vec<Vec<String>>,
+    players: Vec<PlayerLooks>,
+}
+
+impl BloonLooks {
+    pub fn new(root: &Path, ids: Vec<Vec<String>>) -> Self {
+        BloonLooks { players: ids.iter().map(|i| PlayerLooks::new(root, i)).collect(), ids }
+    }
+
+    /// `now`, or the looks of `ids` (each player's items) if they are others.
+    pub fn of_players(now: &std::sync::Arc<Self>, root: &Path, players: &[&[String]]) -> std::sync::Arc<Self> {
+        if now.ids.len() == players.len() && now.ids.iter().zip(players).all(|(a, b)| a == b) {
+            return now.clone();
+        }
+        std::sync::Arc::new(Self::new(root, players.iter().map(|p| p.to_vec()).collect()))
+    }
+
+    /// Any player wears any.
+    pub fn any(&self) -> bool {
+        self.players.iter().any(|p| !p.is_empty())
+    }
+
+    /// The looks of a bloon numbered `look`: the players take turns (GetBloonModel, VERIFIED-DECOMP 58.2 @0x1813a1d50: number %
+    /// players). None: the plain model, also for a bloon that takes no looks.
+    pub fn of(&self, look: Option<i32>, base: &str) -> Option<&PlayerLooks> {
+        let look = look.filter(|_| !self.players.is_empty() && takes_looks(base))?;
+        self.players.get(look.rem_euclid(self.players.len() as i32) as usize)
+    }
+
+    /// The model shown for bloon `id`'s plain model `name`.
+    pub fn model<'a>(&'a self, look: Option<i32>, id: &str, base: &str, name: &'a str) -> &'a str {
+        self.of(look, base).and_then(|p| p.skins.get(id)?.get(name)).map_or(name, String::as_str)
+    }
+
+    /// The sound of a pop, `plain` with the look's clips and delays.
+    pub fn pop_sound(&self, look: Option<i32>, base: &str, plain: &crate::data::PopSound) -> crate::data::PopSound {
+        let mut out = plain.clone();
+        if let Some((names, frames, frames_ff)) = self.of(look, base).and_then(|p| p.own_sounds.get(base).unwrap_or(&p.global_sound).as_ref()) {
+            out.names = names.clone();
+            out.frames = frames.unwrap_or(out.frames);
+            out.frames_ff = frames_ff.unwrap_or(out.frames_ff);
+        }
+        out
+    }
+
+    /// Adds what `models` become in any player's looks (to load ahead).
+    pub fn add_models(&self, models: &mut Vec<String>) {
+        let more: Vec<String> = self.players.iter().flat_map(|p| p.skins.values()).flatten()
+            .filter(|(from, _)| models.contains(from)).map(|(_, to)| to.clone()).collect();
+        models.extend(more);
+    }
+}
+
+/// The bloons whose models take looks, by base id (58.2 game model: BloonModel.disallowCosmetics is off for these; every boss, its
+/// minions and the other special bloons refuse).
+pub fn takes_looks(base: &str) -> bool {
+    matches!(base, "Bad" | "Bfb" | "Black" | "Blue" | "Ceramic" | "Ddt" | "Green" | "Lead" | "Moab" | "Pink" | "Purple" | "Rainbow" | "Red"
+        | "TestBloon" | "TestBloonMoab" | "UndeadBfb" | "UndeadMoab" | "UndeadZomg" | "White" | "Yellow" | "Zebra" | "Zomg")
+}
+
+/// The enabled items' pop effects shown instead of the Pop flipbook: one for every bloon, and the bloons with their own.
+#[derive(Debug, Default, PartialEq)]
+pub struct PopFx {
+    global: Option<String>,
+    own: HashMap<String, Option<String>>,
+}
+
+impl PopFx {
+    pub fn is_empty(&self) -> bool {
+        self.global.is_none() && self.own.is_empty()
+    }
+
+    /// The effect of a bloon by its base id. CosmeticHelper.ApplyCosmeticsToBloonModels (VERIFIED-DECOMP 58.2 @0x18139c760) looks
+    /// its type up in the per-bloon effects, and takes the global one only when it has none there.
+    pub fn of(&self, base: &str) -> Option<&str> {
+        self.own.get(base).unwrap_or(&self.global).as_deref()
+    }
+}
+
+/// CosmeticHelper.AddBloonPopFX (VERIFIED-DECOMP 58.2 @0x181397f80): an applyGlobal change is the global one, any other goes to each of
+/// its bloonIds (comma separated), the last enabled one winning. The popFX prefab is exported to effects/<name>; an effect that isn't
+/// exported yet is left out.
+fn pop_fx_of(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> PopFx {
+    let mut out = PopFx::default();
+    for change in changes.iter().filter(|c| c["type"] == "BloonPopEffect").map(|c| &c["change"]) {
+        let Some(name) = change["popFX"]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)) else { continue };
+        if change["applyGlobal"].as_i64() == Some(1) {
+            out.global = Some(name.clone());
+        } else {
+            for id in pop_bloons(change) {
+                out.own.insert(id.to_owned(), Some(name.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The bloons a pop effect that isn't for all of them names.
+fn pop_bloons(change: &Value) -> impl Iterator<Item = &str> {
+    change["bloonIds"].as_str().unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// Decals: overlay class ("Red", "RedRegrow", "Moab"...) -> (BloonDecal.layer, decal prefab name).
@@ -110,20 +206,6 @@ fn global_pop(changes: &[Value], names: &HashMap<String, String>, exported: impl
 /// the decal's id for each of its bloonOverlayLayers, overwriting: per class the last enabled decal
 /// wins. Its prefabs are exported to models/projectiles/<name> like the bloon overlays. Cached on the
 /// enabled items.
-pub fn bloon_decals(root: &Path) -> std::sync::Arc<HashMap<String, (i32, String)>> {
-    type Decals = std::sync::Arc<HashMap<String, (i32, String)>>;
-    static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Decals)>> = std::sync::Mutex::new(None);
-    let enabled = crate::local_profile::enabled_trophy_items(root);
-    let mut cache = CACHE.lock().unwrap();
-    if let Some((_, decals)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
-        return decals.clone();
-    }
-    let (changes, names) = enabled_changes(root);
-    let decals = std::sync::Arc::new(decals_of(&changes, &names));
-    *cache = Some((enabled, decals.clone()));
-    decals
-}
-
 fn decals_of(changes: &[Value], names: &HashMap<String, String>) -> HashMap<String, (i32, String)> {
     let mut out = HashMap::new();
     for c in changes.iter().filter(|c| c["type"] == "BloonDecal") {
@@ -261,16 +343,24 @@ pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
         return skins.clone();
     }
     let parsed = cached_changes(root);
-    let index: HashMap<String, Value> = std::fs::read_to_string(root.join("models/projectiles/index.json")).ok()
-        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
-    let sprite = |n: &str| root.join("sprites/TrophyPowers").join(format!("{n}.png")).is_file();
-    let skins = std::sync::Arc::new(power_skins_of(&parsed.0, &parsed.1, |g| index.contains_key(g), effect, sprite));
+    let skins = std::sync::Arc::new(exported_power_skins(root, &parsed.0, &parsed.1));
     *cache = Some((enabled, skins.clone()));
     skins
 }
 
-fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: impl Fn(&str) -> bool, effect: impl Fn(&str) -> bool, sprite: impl Fn(&str) -> bool) -> HashMap<String, PowerSkin> {
+fn exported_power_skins(root: &Path, changes: &[Value], names: &HashMap<String, String>) -> HashMap<String, PowerSkin> {
+    if !changes.iter().any(|c| c["type"] == "PowerAssetChange") {
+        return HashMap::new();
+    }
+    let index: HashMap<String, Value> = std::fs::read_to_string(root.join("models/projectiles/index.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
+    let sprite = |n: &str| root.join("sprites/TrophyPowers").join(format!("{n}.png")).is_file();
+    let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
+    power_skins_of(changes, names, |g| index.contains_key(g), effect, sprite, audio)
+}
+
+fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: impl Fn(&str) -> bool, effect: impl Fn(&str) -> bool, sprite: impl Fn(&str) -> bool, audio: impl Fn(&str) -> bool) -> HashMap<String, PowerSkin> {
     let mut out = HashMap::new();
     for c in changes.iter().filter(|c| c["type"] == "PowerAssetChange") {
         let change = &c["change"];
@@ -300,6 +390,13 @@ fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: i
                 None => skin.icon = Some(to.clone()),
             }
         }
+        // Its own sounds (GetAllPowerModels' audioSwaps): the clips the Power's behaviours, or the tower it places, name.
+        for s in change["audioSwaps"].as_array().into_iter().flatten() {
+            let clip = |k: &str| s[k]["guidRef"].as_str().and_then(|g| names.get(g));
+            if let (Some(from), Some(to)) = (clip("original"), clip("swapToo").filter(|t| audio(t))) {
+                skin.swaps.insert(from.clone(), to.clone());
+            }
+        }
         for arr in change["prefabArraySwaps"].as_array().into_iter().flatten() {
             let piles: Vec<String> = arr["swapToos"].as_array().into_iter().flatten().filter_map(|g| g["guidRef"].as_str().map(str::to_owned)).collect();
             if !piles.is_empty() && piles.iter().all(|g| display(g)) {
@@ -309,65 +406,6 @@ fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: i
         out.insert(power.to_owned(), skin);
     }
     out
-}
-
-/// The model folders a Power tower's skin renames (its tier index and attack displays), for tower
-/// `name` (its Power's id): where the replacement was exported beside the original.
-pub fn power_tower_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
-    power_skins(root).get(name).map(|s| s.models.iter().filter(|(_, to)| tiers.join(to).join("meta.json").is_file())
-        .map(|(f, t)| (f.clone(), t.clone())).collect()).unwrap_or_default()
-}
-
-/// A number that changes when the enabled Power skins, hero animation swaps or projectile skins do
-/// (the tower visuals reload then).
-pub fn power_skin_signature(root: &Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, u64)>> = std::sync::Mutex::new(None);
-    let enabled = crate::local_profile::enabled_trophy_items(root);
-    if let Some((_, sig)) = CACHE.lock().unwrap().as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
-        return *sig;
-    }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let skins = power_skins(root);
-    let mut keys: Vec<_> = skins.iter().map(|(k, v)| (k.clone(), { let mut m: Vec<_> = v.models.iter().collect(); m.sort(); format!("{m:?}") })).collect();
-    keys.sort();
-    keys.hash(&mut h);
-    animation_swap_ids(&cached_changes(root).0).hash(&mut h);
-    // (And the projectile skins, whose model swaps rename tower model folders.)
-    cached_changes(root).0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1))
-        .filter_map(|c| c["change"]["id"].as_str()).collect::<Vec<_>>().hash(&mut h);
-    let sig = h.finish();
-    *CACHE.lock().unwrap() = Some((enabled, sig));
-    sig
-}
-
-/// The enabled changes that swap a hero's clips (animationSwaps), by id: their models are
-/// exported as <level>@<id> (export_trophy_changes.py).
-fn animation_swap_ids(changes: &[Value]) -> Vec<String> {
-    changes.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["animationSwaps"].as_array().is_some_and(|a| !a.is_empty()))
-        .filter_map(|c| c["change"]["id"].as_str().map(str::to_owned)).collect()
-}
-
-/// A hero's model folders while its kept Place & Upgrade change swaps its placement / upgrade
-/// clips (TowerAssetChange.animationSwaps through the Animator's override controller: Pat's Super
-/// Jump...): each level's folder to the one exported with the swapped clips, where it was.
-pub fn hero_animation_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
-    let parsed = cached_changes(root);
-    let Some(id) = animation_swap_change(&parsed.0, name) else { return HashMap::new() };
-    std::fs::read_dir(tiers).into_iter().flatten().flatten().filter_map(|e| {
-        let dir = e.file_name().to_string_lossy().into_owned();
-        let to = format!("{dir}@{id}");
-        (!dir.contains('@') && tiers.join(&to).join("meta.json").is_file()).then_some((dir, to))
-    }).collect()
-}
-
-/// The model folders tower `name`'s projectile skin renames (Superstorm -> ChristmasSuperStorm,
-/// Buckshot -> EasterEggBuckshot): TowerAssetChange swaps prefab references in the tower's own
-/// models (ApplyCosmeticsToGameModel), here where the replacement was exported beside the original.
-pub fn tower_skin_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
-    let parsed = cached_changes(root);
-    let exported = |n: &str| tiers.join(n).join("meta.json").is_file();
-    slot_swaps(&parsed.0, &parsed.1, name, 0, &[1], exported).into_iter().filter(|(from, _)| exported(from)).collect()
 }
 
 /// The id of the change hero `name` keeps that swaps its clips (the last kept slot's, as
@@ -389,140 +427,129 @@ fn set_flag(name: &str) -> u32 {
     }
 }
 
-/// The effect prefab names a tower's placement and upgrade effects are swapped to (PlacementEffect
-/// -> PlacementEffectBats...), for tower `id` in set `set` (flags). CosmeticHelper.AddTowerAssetChange
-/// (VERIFIED-DECOMP @0x18105b3e0) files each change under its exclusivity slot (0 placement,
-/// 1 projectile, 2 placement + upgrade effects, 3 cosmetic) of every tower it covers (towerId, else
-/// each tower in applyTowerSets), keeping a slot's first change. Here the placement slots (0, 2).
-/// A change for one skin (skinId) only while the tower shows that skin: INFERRED that our heroes and
-/// towers show their default skin, whose id is the tower's.
-pub fn tower_effect_swaps(root: &Path, id: &str, set: u32) -> HashMap<String, String> {
-    let parsed = cached_changes(root);
-    let exported = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
-    effect_swaps(&parsed.0, &parsed.1, id, set, exported)
-}
-
-fn effect_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
-    slot_swaps(changes, names, id, set, &[0, 2], exported)
-}
-
-/// Seconds a newly made tower stays hidden while its placement item's effect plays (Brickell's
-/// Aerial Deployment 4.8 s...). DisplayModel.ApplyTowerAssetChange (VERIFIED-DECOMP @0x18111d2a0)
-/// sets the tower and attack displays' delayedReveal (DisplayModel_TowerDisplay /
-/// DisplayModel_AttackDisplay, unless lockDisplayDelayModification) to the change's;
-/// DisplayBehavior.Initialise (@0x181028850) copies it to the node's delayTillReveal when the display
-/// is made, Scene.PresentModels (@0x18150e410) counts it down by Time.deltaTime and
-/// DisplayNode.get_Active (@0x180fa0940) hides the node while it's above 0. INFERRED: the kept
-/// changes apply in slot order, so the last slot with a change sets it.
-pub fn tower_reveal_delay(root: &Path, id: &str, set: u32) -> f32 {
-    let parsed = cached_changes(root);
-    reveal_delay(&parsed.0, id, set)
-}
-
 fn reveal_delay(changes: &[Value], id: &str, set: u32) -> f32 {
     kept_slots(changes, id, set).iter().flatten().last().and_then(|c| c["delayedReveal"].as_f64()).unwrap_or(0.0) as f32
 }
 
-/// Projectile skins (the projectile slot, 1): a tower's projectile display names swapped
-/// (Dart -> Snowball...), the replacements in models/projectiles. Built once per frame; each tower
-/// kind's swaps are worked out on first use.
-pub struct ProjectileSkins {
-    parsed: std::sync::Arc<(Vec<Value>, HashMap<String, String>)>,
-    root: std::path::PathBuf,
-    any: bool,
-    towers: std::cell::RefCell<HashMap<(String, u32), HashMap<String, String>>>,
+/// Every player's `TowerLooks` (Game::wear_looks), only of those with any. The slot is None outside co-op.
+#[derive(Default)]
+pub struct MatchLooks {
+    ids: Vec<(Option<u8>, Vec<String>)>,
+    pub players: Vec<(Option<u8>, std::sync::Arc<TowerLooks>)>,
 }
 
-impl ProjectileSkins {
-    pub fn new(root: &Path) -> Self {
-        let parsed = cached_changes(root);
-        let any = parsed.0.iter().any(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1));
-        ProjectileSkins { parsed, root: root.to_owned(), any, towers: Default::default() }
+impl MatchLooks {
+    /// `now`, or the looks of `players` (their items) if they are others.
+    pub fn of_players(now: &std::sync::Arc<Self>, root: &Path, players: &[(Option<u8>, &[String])]) -> std::sync::Arc<Self> {
+        if now.ids.len() == players.len() && now.ids.iter().zip(players).all(|(a, b)| a.0 == b.0 && a.1 == b.1) {
+            return now.clone();
+        }
+        std::sync::Arc::new(MatchLooks {
+            ids: players.iter().map(|(s, i)| (*s, i.to_vec())).collect(),
+            players: players.iter().filter_map(|(s, i)| Some((*s, std::sync::Arc::new(TowerLooks::new(root, i)?)))).collect(),
+        })
     }
-    /// The display tower `id` (in set `set`) shows instead of projectile display `name`, if any.
-    pub fn get(&self, id: &str, set: u32, name: &str) -> Option<String> {
-        if !self.any {
+}
+
+/// What one player's items change on their towers and Powers (TowerAssetChange, PowerAssetChange).
+pub struct TowerLooks {
+    root: std::path::PathBuf,
+    changes: Vec<Value>,
+    names: HashMap<String, String>,
+    pub powers: HashMap<String, PowerSkin>,
+    /// The swaps of each tower's shots, extra displays and placement effects, worked out on first use.
+    tables: std::sync::Mutex<HashMap<(u8, String, u32), std::sync::Arc<HashMap<String, String>>>>,
+}
+
+impl TowerLooks {
+    /// None: nothing of the kind among `ids`.
+    pub fn new(root: &Path, ids: &[String]) -> Option<Self> {
+        let (mut changes, names) = changes_of(root, ids);
+        changes.retain(|c| c["type"] == "TowerAssetChange" || c["type"] == "PowerAssetChange");
+        if changes.is_empty() {
             return None;
         }
-        let mut towers = self.towers.borrow_mut();
-        let swaps = towers.entry((id.to_owned(), set)).or_insert_with(|| {
-            let exported = |n: &str| self.root.join("models/projectiles").join(n).is_dir();
-            slot_swaps(&self.parsed.0, &self.parsed.1, id, set, &[1], exported)
-        });
-        swaps.get(name).cloned()
+        Some(TowerLooks { powers: exported_power_skins(root, &changes, &names), root: root.to_owned(), changes, names, tables: Default::default() })
     }
-}
 
-/// The projectile skins' effect swaps (ExplosionMedium -> PupmkinExplosionMedium...) written into the
-/// game data: TowerAssetChange swaps prefab references in the tower's own models (the game's
-/// ApplyCosmeticsToGameModel), so here the effect names in game.json's tower_tiers[tower] that both
-/// sides of a swap name (an exported effect each). None when no enabled skin swaps an effect (the
-/// 70 MB game.json isn't touched then).
-pub fn tower_effects(root: &Path) -> Option<impl FnOnce(&str) -> Option<String> + '_> {
-    let parsed = cached_changes(root);
-    let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
-    let extra = |n: &str| root.join("models/extra").join(n).join("meta.json").is_file();
-    let mut per_tower: Vec<(String, HashMap<String, String>)> = Vec::new();
-    for c in parsed.0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1)) {
-        let Some(id) = c["change"]["towerId"].as_str().filter(|t| !t.is_empty()) else { continue };
-        if per_tower.iter().any(|(t, _)| t == id) {
-            continue;
-        }
-        let mut swaps: HashMap<String, String> = slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], effect).into_iter().filter(|(from, _)| effect(from)).collect();
-        // And its models/extra displays' (the Buccaneer's hooks, the Bloon Trap...), named in the
-        // tower's data as the effects are.
-        swaps.extend(slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], extra).into_iter().filter(|(from, _)| extra(from) && !effect(from)));
-        if !swaps.is_empty() {
-            per_tower.push((id.to_owned(), swaps));
-        }
+    fn effect(&self, n: &str) -> bool {
+        crate::packed::exists(&self.root.join("effects").join(n).join("effect.json"))
     }
-    // Power skins: the placed items' displays and pile sprites (game.json power_projectiles).
-    let powers = power_skins(root);
-    // Tower sounds: audio swaps of the changes each tower keeps, in any slot (Snowflakes' placing
-    // sounds for every monkey), the clips in audio/. Needs the towers' sets, so only looked at when
-    // an enabled change swaps a sound.
-    let sounds = parsed.0.iter().any(|c| c["type"] == "TowerAssetChange" && c["change"]["audioSwaps"].as_array().is_some_and(|a| !a.is_empty()));
-    if per_tower.is_empty() && powers.values().all(|s| s.swaps.is_empty() && s.piles.is_none()) && !sounds {
-        return None;
+    fn extra(&self, n: &str) -> bool {
+        self.root.join("models/extra").join(n).join("meta.json").is_file()
     }
-    Some(move |json: &str| {
-        let mut v: Value = serde_json::from_str(json).ok()?;
-        if sounds {
-            let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
-            let sets: Vec<(String, u32)> = v["shop"].as_array().into_iter().chain(v["heroes"].as_array()).flatten()
-                .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["set"].as_u64()? as u32))).collect();
-            for (id, set) in &sets {
-                let found = slot_audio(&parsed.0, &parsed.1, id, *set, audio);
-                if found.is_empty() {
-                    continue;
-                }
-                match per_tower.iter_mut().find(|(t, _)| t == id) {
-                    Some((_, swaps)) => swaps.extend(found),
-                    None => per_tower.push((id.clone(), found)),
-                }
-            }
+
+    fn table(&self, kind: u8, id: &str, set: u32) -> std::sync::Arc<HashMap<String, String>> {
+        self.tables.lock().unwrap().entry((kind, id.to_owned(), set)).or_insert_with(|| {
+            let swaps = |slots: &[usize], exported: &dyn Fn(&str) -> bool| slot_swaps(&self.changes, &self.names, id, set, slots, exported);
+            std::sync::Arc::new(match kind {
+                0 => swaps(&[1], &|n| self.root.join("models/projectiles").join(n).is_dir()),
+                1 => swaps(&[1], &|n| self.extra(n)),
+                _ => swaps(&[0, 2], &|n| self.effect(n)),
+            })
+        }).clone()
+    }
+
+    /// The display tower `id` (in set `set`) shows instead of projectile display `name` (Dart -> Snowball...), if any: the projectile
+    /// slot (1), the replacements in models/projectiles.
+    pub fn shot(&self, id: &str, set: u32, name: &str) -> Option<String> {
+        let swaps = self.table(0, id, set);
+        // (A same-named prefab's own folder, <name>_<GUID's first 8>: tools/assets/shot_names.py; the skins name the prefab.)
+        let base = name.rsplit_once('_').filter(|(_, g)| g.len() == 8 && g.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).map_or(name, |(n, _)| n);
+        swaps.get(name).or_else(|| swaps.get(base)).cloned()
+    }
+    /// The same for a display of models/extra (the full Bloon Traps).
+    pub fn extra_shot(&self, id: &str, set: u32, name: &str) -> Option<String> {
+        self.table(1, id, set).get(name).cloned()
+    }
+
+    /// The effect a placement or upgrade shows instead of `fx` (PlacementEffect -> PlacementEffectBats...) for tower `id` in set
+    /// `set` (flags). CosmeticHelper.AddTowerAssetChange (VERIFIED-DECOMP @0x18105b3e0) files each change under its exclusivity slot
+    /// (0 placement, 1 projectile, 2 placement + upgrade effects, 3 cosmetic) of every tower it covers (towerId, else each tower in
+    /// applyTowerSets), keeping a slot's first change. Here the placement slots (0, 2). A change for one skin (skinId) only while the
+    /// tower shows that skin: INFERRED that our heroes and towers show their default skin, whose id is the tower's.
+    pub fn placement_fx(&self, id: &str, set: u32, fx: &str) -> Option<String> {
+        self.table(2, id, set).get(fx).cloned()
+    }
+
+    /// Seconds a newly made tower stays hidden while its placement item's effect plays (Brickell's Aerial Deployment 4.8 s...).
+    /// DisplayModel.ApplyTowerAssetChange (VERIFIED-DECOMP @0x18111d2a0) sets the tower and attack displays' delayedReveal
+    /// (DisplayModel_TowerDisplay / DisplayModel_AttackDisplay, unless lockDisplayDelayModification) to the change's;
+    /// DisplayBehavior.Initialise (@0x181028850) copies it to the node's delayTillReveal when the display is made, Scene.PresentModels
+    /// (@0x18150e410) counts it down by Time.deltaTime and DisplayNode.get_Active (@0x180fa0940) hides the node while it's above 0.
+    /// INFERRED: the kept changes apply in slot order, so the last slot with a change sets it.
+    pub fn reveal_delay(&self, id: &str, set: u32) -> f32 {
+        reveal_delay(&self.changes, id, set)
+    }
+
+    /// The names swapped in tower `id`'s own data: its shots' effects (ExplosionMedium -> PupmkinExplosionMedium...) and extra displays
+    /// (the Buccaneer's hooks, the Bloon Trap...) where both sides are exported, its sounds in any slot (Snowflakes' placing sounds for
+    /// every monkey), and a Power tower's skin.
+    pub fn names(&self, id: &str, set: u32) -> HashMap<String, String> {
+        let extra = |n: &str| self.extra(n) && !self.effect(n);
+        let mut out: HashMap<String, String> = slot_swaps(&self.changes, &self.names, id, set, &[1], |n| self.effect(n)).into_iter().filter(|(from, _)| self.effect(from)).collect();
+        out.extend(slot_swaps(&self.changes, &self.names, id, set, &[1], |n| self.extra(n)).into_iter().filter(|(from, _)| extra(from)));
+        out.extend(slot_audio(&self.changes, &self.names, id, set, |n| self.root.join("audio").join(format!("{n}.ogg")).is_file()));
+        out.extend(self.powers.get(id).into_iter().flat_map(|p| p.swaps.clone()));
+        out
+    }
+
+    /// The model folders (under `tiers`) tower `name` is drawn with instead: a Power tower's skin (Banana Farmer costumes, the Retro Tech
+    /// Bot...), a hero's clips (Pat's Super Jump: each level's model exported with them as <level>@<id>), a projectile skin's own model
+    /// (Superstorm -> ChristmasSuperStorm).
+    pub fn models(&self, name: &str, tiers: &Path) -> HashMap<String, String> {
+        let exported = |n: &str| tiers.join(n).join("meta.json").is_file();
+        let mut out: HashMap<String, String> = self.powers.get(name).into_iter().flat_map(|s| &s.models).filter(|(_, to)| exported(to)).map(|(f, t)| (f.clone(), t.clone())).collect();
+        if let Some(id) = animation_swap_change(&self.changes, name) {
+            out.extend(std::fs::read_dir(tiers).into_iter().flatten().flatten().filter_map(|e| {
+                let dir = e.file_name().to_string_lossy().into_owned();
+                let to = format!("{dir}@{id}");
+                (!dir.contains('@') && exported(&to)).then_some((dir, to))
+            }));
         }
-        for (id, swaps) in &per_tower {
-            if let Some(tiers) = v.get_mut("tower_tiers").and_then(|t| t.get_mut(id.as_str())) {
-                rename(tiers, swaps);
-            }
-        }
-        for (id, skin) in powers.iter().filter(|(_, s)| !s.swaps.is_empty() || s.piles.is_some()) {
-            // (The Power tower's portrait, for one that places a tower.)
-            if let Some(t) = v.get_mut("power_towers").and_then(|t| t.get_mut(id.as_str())) {
-                rename(t, &skin.swaps);
-            }
-            if let Some(p) = v.get_mut("power_projectiles").and_then(|t| t.get_mut(id.as_str())) {
-                rename(p, &skin.swaps);
-                if let (Some(piles), Some(list)) = (&skin.piles, p.get_mut("pierce_sprites")) {
-                    if list.as_array().is_some_and(|l| l.len() == piles.len()) {
-                        *list = Value::from(piles.clone());
-                    }
-                }
-            }
-        }
-        serde_json::to_string(&v).ok()
-    })
+        out.extend(slot_swaps(&self.changes, &self.names, name, 0, &[1], exported).into_iter().filter(|(from, _)| exported(from)));
+        out
+    }
 }
 
 pub(crate) fn rename(v: &mut Value, swaps: &HashMap<String, String>) {
@@ -618,30 +645,14 @@ fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set:
     out
 }
 
-/// The global pop effect's sounds (BloonPopFX.popSound1..4, soundEffectTimeDelay / FF) on every
-/// bloon's pop sounds when the enabled pop item has them (the same item as global_pop_fx: the last
-/// enabled applyGlobal one). A delay of -1 keeps the bloon's own. INFERRED: the item's sounds replace
-/// each bloon's PopEffectModel sounds, as its effect replaces the Pop flipbook.
-pub fn apply_pop_sounds(root: &Path, data: &mut crate::data::GameData) {
-    let parsed = cached_changes(root);
-    let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
-    let Some((names, frames, frames_ff)) = pop_sounds(&parsed.0, &parsed.1, audio) else { return };
-    for b in data.bloons.values_mut() {
-        if let Some(p) = b.pop_sound.as_mut() {
-            p.names = names.clone();
-            if let Some(f) = frames {
-                p.frames = f;
-            }
-            if let Some(f) = frames_ff {
-                p.frames_ff = f;
-            }
-        }
-    }
-}
+/// A pop effect's sounds (BloonPopFX.popSound1..4, soundEffectTimeDelay / FF) on the bloons that show it (`PopFx::of`).
+/// CosmeticHelper.ApplyPopFXToBloonModel (VERIFIED-DECOMP 58.2 @0x18139dea0): each sound the item has replaces the bloon's own, and a
+/// delay below 0 keeps the bloon's.
+type PopSounds = (Vec<String>, Option<u32>, Option<u32>);
 
-fn pop_sounds(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<(Vec<String>, Option<u32>, Option<u32>)> {
-    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).next_back()?;
-    let change = &change["change"];
+fn pop_sounds(changes: &[&Value], base: &str, names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<PopSounds> {
+    let global = |c: &&&Value| c["applyGlobal"].as_i64() == Some(1);
+    let change = changes.iter().rfind(|c| !global(c) && pop_bloons(c).any(|b| b == base)).or_else(|| changes.iter().rfind(global))?;
     let clips: Vec<String> = (1..=4).filter_map(|i| change[format!("popSound{i}")]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)).cloned()).collect();
     if clips.is_empty() {
         return None;
@@ -650,6 +661,11 @@ fn pop_sounds(changes: &[Value], names: &HashMap<String, String>, exported: impl
     Some((clips, delay("soundEffectTimeDelay"), delay("soundEffectTimeDelayFF")))
 }
 
+/// Bloon skins: CosmeticHelper.AddBloonAssetChange (VERIFIED-DECOMP @0x18105a850) keeps one change
+/// per BloonAssetChange.bloonId (dictionary insert, overwriting: the last enabled one wins), and that
+/// bloon's displays are swapped by its prefabSwaps (original -> swapToo). Here: the bloon's model and
+/// damage-state models by prefab name. A skin whose models weren't exported (an install older than
+/// the step that exports them) is left out rather than drawing nothing.
 /// bloon id -> {original prefab name: skin prefab name}, the last change per bloon winning.
 fn bloon_skins(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> HashMap<String, HashMap<String, String>> {
     let mut per_bloon = HashMap::new();
@@ -686,14 +702,19 @@ mod tests {
         assert!(!skins["Bad"].contains_key("BadDamageState3D1"));
     }
     #[test]
-    fn the_last_enabled_global_pop_effect_wins() {
+    fn a_bloons_own_pop_effect_goes_before_the_last_global_one() {
         let names: HashMap<String, String> = [("p", "BonePop"), ("q", "PinataPop"), ("r", "HeartsPop")]
             .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        let pop = |g: &str, global: i64| json!({"type": "BloonPopEffect", "change": {"applyGlobal": global, "popFX": {"guidRef": g}}});
-        assert_eq!(global_pop(&[pop("p", 1), pop("q", 0)], &names, |_| true).as_deref(), Some("BonePop"));
-        assert_eq!(global_pop(&[pop("p", 1), pop("r", 1)], &names, |_| true).as_deref(), Some("HeartsPop"));
-        assert_eq!(global_pop(&[pop("p", 1), pop("r", 1)], &names, |n| n != "HeartsPop").as_deref(), Some("BonePop"));
-        assert_eq!(global_pop(&[pop("q", 0)], &names, |_| true), None);
+        let pop = |g: &str, global: i64| json!({"type": "BloonPopEffect", "change": {"applyGlobal": global, "bloonIds": "Bad", "popFX": {"guidRef": g}}});
+        let of = |c: &[Value], ok: fn(&str) -> bool, b: &str| pop_fx_of(c, &names, ok).of(b).map(str::to_owned);
+        assert_eq!(of(&[pop("p", 1), pop("r", 1)], |_| true, "Red").as_deref(), Some("HeartsPop"));
+        assert_eq!(of(&[pop("p", 1), pop("r", 1)], |n| n != "HeartsPop", "Red").as_deref(), Some("BonePop"));
+        // The BAD's own (the Pinata skin's) goes before the global one, whichever is enabled last; no other bloon shows it.
+        for c in [[pop("p", 1), pop("q", 0)], [pop("q", 0), pop("p", 1)]] {
+            assert_eq!(of(&c, |_| true, "Bad").as_deref(), Some("PinataPop"));
+            assert_eq!(of(&c, |_| true, "Red").as_deref(), Some("BonePop"));
+        }
+        assert_eq!(of(&[pop("q", 0)], |_| true, "Red"), None);
     }
     #[test]
     fn the_last_enabled_decal_per_overlay_class_wins() {
@@ -739,12 +760,12 @@ mod tests {
         let hero = |to: &str, skin: &str| json!({"type": "TowerAssetChange", "change": {"towerId": "Quincy", "applyTowerSets": "", "skinId": skin, "exclusivity": 0,
             "prefabSwaps": [{"original": {"guidRef": "h"}, "swapToo": {"guidRef": to}}]}});
         let changes = [set_change("b", "Primary,Military,Magic,Support"), set_change("g", "Primary"), hero("c", "Cyber Quincy"), hero("q", "Quincy")];
-        let dart = effect_swaps(&changes, &names, "DartMonkey", 1, |_| true);
+        let dart = slot_swaps(&changes, &names, "DartMonkey", 1, &[0, 2], |_| true);
         assert_eq!(dart["UpgradeEffect"], "UpgradeEffectBats");
-        let quincy = effect_swaps(&changes, &names, "Quincy", 16, |_| true);
+        let quincy = slot_swaps(&changes, &names, "Quincy", 16, &[0, 2], |_| true);
         assert_eq!(quincy.get("HeroPlacementEffect").map(String::as_str), Some("QuincyFireworks"));
         assert!(!quincy.contains_key("UpgradeEffect"));
-        assert!(effect_swaps(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
+        assert!(slot_swaps(&changes, &names, "DartMonkey", 1, &[0, 2], |_| false).is_empty());
     }
     #[test]
     fn a_heros_placement_item_delays_its_reveal() {
@@ -763,7 +784,6 @@ mod tests {
         let changes = [change("PatFusty", 0, "PatFustyPlacementSuperjump", true), change("PatFusty", 0, "Other", true), change("Quincy", 0, "QuincyPlain", false)];
         assert_eq!(animation_swap_change(&changes, "PatFusty").as_deref(), Some("PatFustyPlacementSuperjump"));
         assert_eq!(animation_swap_change(&changes, "Quincy"), None);
-        assert_eq!(animation_swap_ids(&changes), ["PatFustyPlacementSuperjump", "Other"]);
     }
     #[test]
     fn projectile_skins_use_only_the_projectile_slot() {
@@ -792,9 +812,17 @@ mod tests {
             .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         let skin = |to: &str| json!({"type": "PowerAssetChange", "change": {"powerId": "MonkeyBoost", "prefabArraySwaps": [],
             "prefabSwaps": [{"original": {"guidRef": "e"}, "swapToo": {"guidRef": to}}, {"original": {"guidRef": "g1"}, "swapToo": {"guidRef": "g2"}}]}});
-        let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true, |_| true);
+        let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true, |_| true, |_| true);
         assert_eq!(skins["MonkeyBoost"].swaps["MonkeyBoostFullScreen"], "MonkeyBoostSugarRushFullScreen");
         assert_eq!(skins["MonkeyBoost"].swaps["g1"], "g2");
+    }
+    #[test]
+    fn power_skins_bring_their_sounds() {
+        let names: HashMap<String, String> = [("c", "PlaceCrate"), ("p", "PlaceCashPinata")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let skin = json!({"type": "PowerAssetChange", "change": {"powerId": "CashDrop", "audioSwaps": [{"original": {"guidRef": "c"}, "swapToo": {"guidRef": "p"}}]}});
+        let skins = |ok: bool| power_skins_of(std::slice::from_ref(&skin), &names, |_| false, |_| false, |_| false, |_| ok);
+        assert_eq!(skins(true)["CashDrop"].swaps["PlaceCrate"], "PlaceCashPinata");
+        assert!(skins(false)["CashDrop"].swaps.is_empty());
     }
     #[test]
     fn tower_sounds_follow_the_kept_changes_in_any_slot() {
@@ -813,10 +841,27 @@ mod tests {
         let item = |sounds: bool, d: i64| json!({"type": "BloonPopEffect", "change": {"applyGlobal": 1, "soundEffectTimeDelay": d, "soundEffectTimeDelayFF": -1,
             "popSound1": {"guidRef": if sounds { "c1" } else { "" }}, "popSound2": {"guidRef": if sounds { "c2" } else { "" }},
             "popSound3": {"guidRef": ""}, "popSound4": {"guidRef": ""}}});
-        let (clips, f, ff) = pop_sounds(&[item(false, -1), item(true, 20)], &names, |_| true).unwrap();
+        let (silent, loud) = (item(false, -1)["change"].clone(), item(true, 20)["change"].clone());
+        let (clips, f, ff) = pop_sounds(&[&silent, &loud], "Red", &names, |_| true).unwrap();
         assert_eq!(clips, vec!["PopConfetti01", "PopConfetti02"]);
         assert_eq!((f, ff), (Some(20), None));
-        assert!(pop_sounds(&[item(true, 20), item(false, -1)], &names, |_| true).is_none());
+        assert!(pop_sounds(&[&loud, &silent], "Red", &names, |_| true).is_none());
+        let mut own = loud.clone();
+        own["applyGlobal"] = json!(0);
+        own["bloonIds"] = json!("Bad");
+        assert!(pop_sounds(&[&own], "Bad", &names, |_| true).is_some() && pop_sounds(&[&own], "Red", &names, |_| true).is_none());
+    }
+    #[test]
+    fn players_take_turns_and_one_without_items_counts() {
+        let sepia = || PlayerLooks { skins: HashMap::from([("Moab".to_owned(), HashMap::from([("Moab3D".to_owned(), "MoabSepia".to_owned())]))]), ..Default::default() };
+        let looks = BloonLooks { ids: Vec::new(), players: vec![sepia(), PlayerLooks::default(), PlayerLooks::default()] };
+        let shown = |look, base| looks.model(look, "Moab", base, "Moab3D");
+        assert_eq!([0, 1, 2, 3, 4].map(|i| shown(Some(i), "Moab")), ["MoabSepia", "Moab3D", "Moab3D", "MoabSepia", "Moab3D"]);
+        assert_eq!((shown(None, "Moab"), shown(Some(0), "Bloonarius")), ("Moab3D", "Moab3D"), "a plain model, and a bloon that takes no looks");
+        assert_eq!(BloonLooks::default().model(Some(3), "Moab", "Moab", "Moab3D"), "Moab3D");
+        let mut models = vec!["Moab3D".to_owned()];
+        looks.add_models(&mut models);
+        assert_eq!(models, ["Moab3D", "MoabSepia"]);
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {

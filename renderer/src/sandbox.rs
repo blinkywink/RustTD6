@@ -307,6 +307,10 @@ impl Hud {
     /// `hide` is temporary placement blocking, preserving the user's open state.
     pub fn draw_sandbox(&mut self, game: &crate::game::Game, full: R, canvas_h: f32, s: f32, hide: bool, out: &mut Vec<Action>) {
         let powers_open = self.powers.open;
+        // The Powers slide out over the list, toggles and fields: a press there is theirs alone, as Unity gives it to the
+        // graphic on top (BloonMenu.TogglePowers 58.2 @0x180eb4f50 only opens the panel, the list stays behind it). The
+        // buttons beside it stay in reach, of a controller too.
+        let covered = powers_open || self.powers.changed.is_some();
         let ui = &mut self.sandbox;
         if ui.powers_open != powers_open {
             ui.powers_open = powers_open;
@@ -350,7 +354,7 @@ impl Hud {
             crate::frontend::apply_animation(m, &ui.runtime, "AbilityPanelFlipIcons", flip_clip, None);
         }
         // Text fields: click to edit, type digits (and "." for spacing), Enter / click away ends.
-        let clicked_field = [Field::Count, Field::Spacing, Field::Round].into_iter().find(|&f| m.clicked(field_path(f)));
+        let clicked_field = [Field::Count, Field::Spacing, Field::Round].into_iter().find(|&f| !covered && m.clicked(field_path(f)));
         if is_mouse_button_pressed(MouseButton::Left) {
             ui.editing = clicked_field;
             if let Some(f) = clicked_field {
@@ -396,7 +400,7 @@ impl Hud {
         // Variant toggles.
         for (name, flag) in [("CamoToggle", &mut ui.camo), ("Regen Toggle", &mut ui.regrow), ("Fortified Toggle", &mut ui.fortified)] {
             let p = format!("{MENU}/Toggles/{name}");
-            if m.clicked(&p) {
+            if !covered && m.clicked(&p) {
                 *flag = !*flag;
             }
             // Toggle.graphic is the On image, drawn over Off.
@@ -419,13 +423,13 @@ impl Hud {
             }
             return;
         }
-        let in_view = m.in_view("SandboxContainer/Layout/BloonsScroll/Viewport", mouse_position().into());
+        let in_view = !covered && m.in_view("SandboxContainer/Layout/BloonsScroll/Viewport", mouse_position().into());
         for name in &ui.bloons {
             if in_view && m.clicked(&format!("{LIST}/{name}")) {
                 acts.push(SandboxAction::Spawn { bloon: name.into(), camo: ui.camo, regrow: ui.regrow, fortified: ui.fortified, count, spacing });
             }
         }
-        if m.clicked(&format!("{}/Go", field_path(Field::Round))) {
+        if !covered && m.clicked(&format!("{}/Go", field_path(Field::Round))) {
             acts.push(SandboxAction::SetRound(ui.round.parse().unwrap_or(1)));
         }
         // BloonMenu.TogglePowers (@0x180b5e500): SBPowersBtn opens or closes the Powers menu.
@@ -445,7 +449,7 @@ impl Hud {
         let view = m.rect("SandboxContainer/Layout/BloonsScroll");
         let over = view.is_some_and(|r| r.contains(mouse_position().into()));
         let wheel = crate::hud::wheel_notches();
-        if over && wheel != 0.0 {
+        if over && wheel != 0.0 && !covered {
             let content = ui.bloons.len().div_ceil(3) as f32 * 180.0;
             let max = view.map_or(0.0, |r| (content - r.h / s).max(0.0));
             ui.scroll = (ui.scroll - wheel * 100.0).clamp(0.0, max);

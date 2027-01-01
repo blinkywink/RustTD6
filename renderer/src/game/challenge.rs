@@ -108,6 +108,13 @@ pub(super) fn apply_bloons(bloons: &mut HashMap<String, crate::data::BloonDef>, 
                 b.speed = 1.0;
             }
         }
+        // bossSpeedMultiplier (VERIFIED-DISASM b__81_4 @0x18140a9b0): the bosses and everything tagged Boss or Rock.
+        if on(c.boss_speed) && (b.is_boss || tagged(b, "Boss") || tagged(b, "Rock")) && !env_flag!("RRBTD6_NO_BOSSEVENTMODS") {
+            b.speed *= mult(c.boss_speed);
+            if b.speed <= 0.0 {
+                b.speed = 1.0;
+            }
+        }
         // healthMultipliers.bloons: Math.Floor, at least 1; not MOABs, Leads or fixed health.
         if on(c.bloon_health) && !b.is_moab && !tagged(b, "Moabs") && !tagged(b, "Lead") && b.max_health > 1 && !b.is_fixed_max_health {
             b.max_health = ((b.max_health as f64 * mult(c.bloon_health) as f64).floor() as i32).max(1);
@@ -119,27 +126,30 @@ pub(super) fn apply_bloons(bloons: &mut HashMap<String, crate::data::BloonDef>, 
     }
 }
 
-/// allCamo / allRegen: the rounds' bloons renamed to their Regrow / Camo variant (base +
-/// "Regrow" + "Fortified" + "Camo"); only the twelve bloon colours take them. A MOAB's children
+/// allCamo / allRegen / allFortified (AddCamoRegenToBloonString 58.2 @0x1813d98c0): the rounds' bloons renamed to their Regrow / Camo variant (base +
+/// "Regrow" + "Fortified" + "Camo"); only the twelve bloon colours take Camo and Regrow, only Lead, Ceramic and the MOABs Fortified. A MOAB's children
 /// become four of its converted first child. Freeplay groups aren't renamed.
 pub(super) fn apply_variants(d: &mut GameData, c: &Challenge) {
-    if !c.all_camo && !c.all_regen {
+    if !c.all_camo && !c.all_regen && !c.all_fortified {
         return;
     }
     const COLOURS: [&str; 12] = ["Red", "Blue", "Green", "Yellow", "Pink", "Black", "White", "Purple", "Zebra", "Lead", "Rainbow", "Ceramic"];
+    const FORTIFIED: [&str; 7] = ["Lead", "Ceramic", "Moab", "Bfb", "Zomg", "Ddt", "Bad"];
     let convert = |id: &str, bloons: &HashMap<String, crate::data::BloonDef>| -> String {
-        if !COLOURS.iter().any(|k| id.contains(k)) {
+        let coloured = COLOURS.iter().any(|k| id.contains(k));
+        let fortify = c.all_fortified && FORTIFIED.iter().any(|k| id.contains(k));
+        if !coloured && !fortify {
             return id.to_owned();
         }
         let base = id.replace("Regrow", "").replace("Fortified", "").replace("Camo", "");
         let mut out = base;
-        if c.all_regen || id.contains("Regrow") {
+        if (c.all_regen && coloured) || id.contains("Regrow") {
             out.push_str("Regrow");
         }
-        if id.contains("Fortified") {
+        if fortify || id.contains("Fortified") {
             out.push_str("Fortified");
         }
-        if c.all_camo || id.contains("Camo") {
+        if (c.all_camo && coloured) || id.contains("Camo") {
             out.push_str("Camo");
         }
         if bloons.contains_key(&out) { out } else { id.to_owned() }
@@ -183,8 +193,12 @@ impl Game {
     pub(crate) fn challenge_room(&self, def: usize) -> Option<usize> {
         let c = self.challenge.as_ref()?;
         let id = &self.tower_defs[def].0;
-        let placed = self.towers.iter().filter(|t| t.def == def && t.sub.is_none()).count();
-        let total = self.towers.iter().filter(|t| t.sub.is_none() && t.paragon.is_none()).count();
+        // (Co-op: Simulation.DistributeInventory @0x180bf03d0 makes every player a TowerInventory of their own, with all of the
+        // rules' maximums, and HasInventory counts in the buyer's.)
+        let who = self.coop_wallets.as_ref().and_then(|w| w.actor).or(self.coop_view);
+        let theirs = |id: u64| self.coop_wallets.is_none() || self.cash_owner(id) == who;
+        let placed = self.towers.iter().filter(|t| t.def == def && t.sub.is_none() && theirs(t.id)).count();
+        let total = self.towers.iter().filter(|t| t.sub.is_none() && t.paragon.is_none() && theirs(t.id)).count();
         let mut room = if c.towers.is_empty() {
             usize::MAX
         } else {
@@ -198,6 +212,14 @@ impl Game {
             room = room.min((c.max_towers as usize).saturating_sub(total));
         }
         Some(room)
+    }
+
+    /// UnityToSimulation.GetRemainingTowersForPlayer @0x1807dc4b0: the towers `player` may still place under the rules' Max
+    /// Monkeys (none: no such limit, IsTowerInventoryLimitedForPlayer @0x1807defe0).
+    pub(crate) fn challenge_left(&self, player: u8) -> Option<usize> {
+        let max = self.challenge.as_ref()?.max_towers;
+        let placed = self.towers.iter().filter(|t| t.sub.is_none() && t.paragon.is_none() && self.cash_owner(t.id) == Some(player)).count();
+        (max > 0).then(|| (max as usize).saturating_sub(placed))
     }
 
     /// The highest tier a path allows (5 - blocked).
@@ -219,7 +241,14 @@ impl Game {
     }
 
     /// maxParagons (UpgradeButton.GetUpgradeStatus): -1 any, 0 none, else at most that many.
-    pub(crate) fn challenge_paragon_ok(&self) -> bool {
+    /// TowerData.restrictParagon: none of that tower (TowerInventory.IsParagonLocked 58.2 @0x1812ea4b0,
+    /// VERIFIED-DISASM: as many Paragons of it as towerTierMaxes' sixth tier allows; INFERRED that restrictParagon
+    /// makes that 0). P-RESTRICTPARAGON.
+    pub(crate) fn challenge_paragon_ok(&self, t: usize) -> bool {
+        if let (Some(c), Some(tw)) = (self.challenge.as_ref(), self.towers.get(t))
+            && c.no_paragon.iter().any(|n| *n == self.tower_defs[tw.def].0) && !env_flag!("RRBTD6_NO_RESTRICTPARAGON") {
+            return false;
+        }
         match self.challenge.as_ref().map(|c| c.max_paragons) {
             None | Some(-1) => true,
             Some(n) => (self.towers.iter().filter(|t| t.paragon.is_some()).count() as i32) < n.max(0),
@@ -255,6 +284,24 @@ mod tests {
         let mut d: GameData = serde_json::from_str(&std::fs::read_to_string(p).expect("game.json")).unwrap();
         d.mode = "Medium".into();
         d
+    }
+
+    /// A save's towers load whatever the rules' maximum and least cash say now: they stood when it was written.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_save_loads_past_the_tower_max_and_least_cash() {
+        let mut g = Game::new(data());
+        g.cash = 100_000.0;
+        let dart = g.tower_defs.iter().position(|d| d.0 == "DartMonkey").unwrap();
+        place_near(&mut g, dart, 200.0);
+        place_near(&mut g, dart, 400.0);
+        let save = crate::saved_games::snapshot(&g, "tutorial", "Medium", None, "test");
+        let mut d = data();
+        d.challenge = Some(Challenge { max_towers: 1, special: 1, special_amount: 1, ..Default::default() });
+        let mut loaded = Game::new(d);
+        crate::saved_games::restore(&mut loaded, &save).unwrap();
+        assert_eq!(loaded.towers.len(), 2);
+        assert!(!loaded.place(dart, [0.0, 0.0]), "and the rules hold again after the load");
     }
 
     #[test]
@@ -375,7 +422,19 @@ mod tests {
         assert!(g.upgrade(a, 0));
         // Least cash 2000: what's spent counts; nothing past it.
         assert!(g.challenge_cash() < 2000.0);
-        assert!(!g.challenge_paragon_ok());
+        assert!(!g.challenge_paragon_ok(0));
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn all_fortified_takes_lead_ceramic_and_moabs_only() {
+        let mut d = data();
+        let plain: Vec<String> = d.rounds.iter().flatten().map(|g| g.bloon.clone()).collect();
+        apply_variants(&mut d, &Challenge { all_fortified: true, all_camo: true, ..Default::default() });
+        for (from, to) in plain.iter().zip(d.rounds.iter().flatten().map(|g| &g.bloon)) {
+            let want = match from.as_str() { "Red" => "RedCamo", "Lead" => "LeadFortifiedCamo", "Moab" => "MoabFortified", "Bad" => "BadFortified", _ => continue };
+            assert_eq!(to, want, "{from}");
+        }
     }
 
     #[test]
@@ -421,6 +480,29 @@ mod tests {
         assert!(g.upgrade(a, 1) && g.upgrade(a, 1));
         assert!(g.challenge_path_locked(a, 1) && g.next_upgrade(a, 1).is_none(), "path 2 stops at tier 2");
         assert!(!g.challenge_path_locked(a, 0));
+    }
+
+    /// The editor's limits for the newest towers too: one Beast Handler and one Bloonscrapper, path 2
+    /// up to tier 2, path 3 none. (Not path 1: the Beast Handler's fish are locked without water in range.)
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn limits_hold_for_beast_handler_and_bloonscrapper() {
+        for id in ["BeastHandler", "Bloonscrapper"] {
+            let mut d = data();
+            d.challenge = Some(Challenge { towers: vec![ChallengeTower { tower: id.into(), max: 1, blocked: [0, 3, 5] }], ..Default::default() });
+            let mut g = Game::new(d);
+            g.cash = 1e9;
+            assert!(!g.shop.is_empty() && g.shop.iter().all(|s| s.id == id), "{id}: the only shop button");
+            let def = g.tower_defs.iter().position(|(x, _)| x == id).unwrap();
+            assert_eq!(g.challenge_room(def), Some(1), "{id}");
+            let t = place_near(&mut g, def, 200.0);
+            assert_eq!(g.challenge_room(def), Some(0), "{id}: one at most");
+            assert!(g.challenge_path_locked(t, 2) && g.next_upgrade(t, 2).is_none(), "{id}: path 3 blocked");
+            assert!(g.upgrade(t, 1) && g.upgrade(t, 1), "{id}: path 2 to tier 2");
+            assert!(g.challenge_path_locked(t, 1) && g.next_upgrade(t, 1).is_none(), "{id}: path 2 stops at tier 2");
+            assert_eq!(g.challenge_room(def), Some(0), "{id}: its beasts or helpers don't free a place");
+            assert!(!g.challenge_path_locked(t, 0), "{id}: path 1 open");
+        }
     }
 
     #[test]

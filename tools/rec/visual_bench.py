@@ -3,7 +3,10 @@
     python tools/rec/visual_bench.py gen <out dir> [--towers a,b] [--heroes] [--paragons]     scenario files (one per tower and tier)
     python tools/rec/visual_bench.py gen-abilities <out dir> --data <game.json> [--towers a,b]   every ability of the tier 5s, paragons and
                                                                                  heroes (level 20), cast at a fixed step, pictures until it is over
+    python tools/rec/visual_bench.py gen-skins <out dir> --data <game.json> [--towers a,b]    every hero skin (game/hero_skins.json beside the
+                                                                                 game.json): each level with a model of its own, and level 20's abilities
     python tools/rec/visual_bench.py ours <rec dir> <out dir> <exe folder> <exe>  our pictures of the same moments
+                                                                                 (--scenes <dir>: the tower menus of the scenes' `select` too)
     python tools/rec/visual_bench.py fires <rec dir> <ours dir>                   beside each recording, when ours (VB_DUMP=1) first asks for each effect: the next
                                                                                  `ours` then waits as long for its first load as the real game did
     python tools/rec/visual_bench.py table <rec dir> <ours dir> [--limit <table of two real runs>]   worst first
@@ -106,6 +109,29 @@ def gen_abilities(out, data, towers):
     print(n, "scenes")
 
 
+def gen_skins(out, data, towers):
+    """The same scenes for each skin, worn in the recorder's memory only (`skins`): the first level each of the skin's models shows at,
+    and every ability at level 20."""
+    import tempfile
+    os.makedirs(out, exist_ok=True)
+    skins = json.load(open(os.path.join(os.path.dirname(data), "hero_skins.json"), encoding="utf-8"))
+    n = 0
+    for hero in [h for h in HEROES if h in skins and (not towers or h in towers)]:
+        index = json.load(open(os.path.join(os.path.dirname(os.path.dirname(data)), "models", hero, "tiers", "index.json"), encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            gen_abilities(tmp, data, [hero])
+            cast = [json.load(open(f, encoding="utf-8")) for f in glob.glob(os.path.join(tmp, "*.json"))]
+        for skin, swaps in skins[hero].items():
+            short = re.sub(r"\W|SkinName$", "", skin)
+            looks = [(index.get(f"{k}00"), k) for k in range(1, 21)]
+            levels = [k for i, (m, k) in enumerate(looks) if m not in [x[0] for x in looks[:i]]]
+            for s in [scene(hero, f"skin_{hero}_{short}_l{k:02}", hero, k) for k in levels] + [dict(c, name=f"skin_{hero}_{short}_abilities") for c in cast]:
+                s["skins"] = {hero: skin}
+                json.dump(s, open(os.path.join(out, s["name"] + ".json"), "w", newline="\n"), indent=1)
+                n += 1
+    print(n, "skin scenes")
+
+
 def moments(rec):
     """{shot: sim step} and the sim step of the visual restart."""
     at = {}
@@ -113,8 +139,14 @@ def moments(rec):
         if l.startswith("VT "):
             f = l.split()
             at[int(f[1])] = int(f[-1])
-    first = next((int(l.split()[1]) for l in open(rec, errors="replace") if l.startswith("F ")), None)
+    first, count = next(((int(l.split()[1]), int(l.split()[2])) for l in open(rec, errors="replace") if l.startswith("F ")), (None, 0))
     start = first
+    if not at and first is not None:
+        # A recording without a visual seed only says at which recorded frame each picture was taken. RRBTD6_SHOT_LATE: steps later than that.
+        late = first - count + 1 + int(os.environ.get("RRBTD6_SHOT_LATE", "0"))
+        for l in open(rec[:-4] + ".fx", errors="replace"):
+            if l.startswith("# shot "):
+                at[int(l.split()[2])] = int(l.split()[3]) + late
     for l in open(rec[:-4] + ".fx", errors="replace"):
         if l.startswith("VC "):   # shot, clock, drawn frames since the restart (one step each)
             _, s, _, n = l.split()
@@ -172,6 +204,19 @@ def first_waits(fx):
     for k in [k for k in waits if k.startswith("sub_")]:
         waits.setdefault("display:" + k[4:], max(waits[k] - 1, 0))
     return waits
+
+
+def spirit_picks(fx):
+    """The attacks of Corvus's Spirit in a recording's .fx, a random pick of two each time: "step 0|1,..." for RRBTD6_REAL_PICKS."""
+    step, out = 0, {}
+    for line in open(fx, errors="replace"):
+        if line.startswith("VT "):
+            step = int(line.split()[-1])
+        elif line.startswith("VA ") and "SpiritAttack" in line[:600]:
+            f = line[:600].split()
+            if len(f) > 8 and f[6] == "1" and f[8] in ("SpiritAttack1", "SpiritAttack2"):
+                out[step - round(float(f[4]) * float(f[5]) * 60 + 0.59)] = int(f[8][-1]) - 1
+    return ",".join(f"{k} {v}" for k, v in sorted(out.items()))
 
 
 def ages(fx, real):
@@ -277,11 +322,37 @@ def fires(recs, dumps):
                     w = vt - round(float(p[4]) * float(p[5]) * 60) - first[n][1]
                     if first[n][0] not in first_wait and 0 <= w <= 6:
                         first_wait[first[n][0]] = w
+        # (Sub-towers there from the recorder's restart: their looping clip's clock, `VS`, starts as they come.)
+        born, vt = {l.split()[2] for l in open(fx, errors="replace") if l.startswith("D ") and int(l.split()[1]) <= 41}, None
+        for line in open(rec, errors="replace") if born else ():
+            p = line.split()
+            if p[:1] == ["VT"]:
+                vt = int(p[-1])
+                if vt > 100:
+                    break
+            elif p[:1] == ["VS"] and "/Objects/" in p[1]:
+                n = p[1].split("/Objects/")[1].split("(Clone)")[0]
+                if n in born and "/" in p[1].split("/Objects/")[1]:
+                    born.discard(n)
+                    w = vt - round(float(p[2]) * 60) - 40
+                    if 0 < w <= 12:
+                        first_wait["start:" + n] = w
+        # (The Diamondback's entrance is one big prefab, 7 steps where it wasn't loaded yet; its snake's clip runs in step 41 at once else.)
+        vt = None
+        for line in open(rec, errors="replace"):
+            p = line.split()
+            if p[:1] == ["VT"]:
+                vt = int(p[-1])
+            elif p[:1] == ["VA"] and "PlaceVFX" in p[1] and p[1].endswith("/AnimLayer"):
+                w = vt - round(float(p[4]) * float(p[5]) * 60) - 40
+                if 0 < w <= 12:
+                    first_wait["snake:" + p[1].split("/")[-2].split("(Clone)")[0]] = w
+                break
         # (A picture made with waits already keeps them.)
         waits = {k: w for k, w in first_waits(rec).items() if re.sub(r"^(proj|fx)_", "", k) in off or k.startswith("display:")} | first_wait
         for k, c in off.items():
             (d, n), wait = c.most_common(1)[0], first[k][2]
-            if d and n * 2 > sum(c.values()) and 0 <= wait - d <= 6:
+            if d and n * 2 >= sum(c.values()) and 0 <= wait - d <= (12 if "PlaceVFX" in k else 6):
                 waits[first[k][0]] = wait - d
         p = os.path.join(recs, name + ".waits.json")
         if waits:
@@ -313,7 +384,23 @@ def visual_seed(fx):
     return max(votes, key=votes.get, default=1)
 
 
-def ours(recs, out, folder, exe):
+def selects(rec, at, scenes):
+    """RRBTD6_PLAY_SELECT for a scene whose tower menu is opened `n` steps before each picture (Scenario.select); y is the other way up."""
+    p = os.path.join(scenes, os.path.basename(rec)[:-4] + ".json")
+    if not os.path.exists(p):
+        return ""
+    sc = json.load(open(p, encoding="utf-8"))
+    out = []
+    for s in sc.get("select", []):
+        t = sc["towers"][s["tower"]]
+        shot = next((x for x in sorted(at) if x >= s["frame"]), None)
+        if shot is not None:
+            step = at[shot] - (shot - s["frame"])
+            out.append(f"{step}:{t['x']}:{-t['y']}:{step + s.get('close', s['frame'] + 120) - s['frame']}")
+    return ",".join(out)
+
+
+def ours(recs, out, folder, exe, scenes=None):
     out, folder = os.path.abspath(out), os.path.abspath(folder)
     os.makedirs(out, exist_ok=True)
     for rec in sorted(glob.glob(os.path.join(recs, "*.rec"))):
@@ -325,10 +412,26 @@ def ours(recs, out, folder, exe):
             continue
         env = dict(os.environ, RRBTD6_SIMSHOTS=",".join(map(str, sorted(want.values()))), RRBTD6_SIMFRAMES=str(max(want.values()) + 1),
                    RRBTD6_AUTOTEST=os.path.join(out, name + ".tmp.png"), RRBTD6_WINDOW="1920x1080", RRBTD6_SPEED="1", RRBTD6_PLAY_REC=os.path.abspath(rec),
-                   RRBTD6_PLAY_LEAD="100000", RRBTD6_REC_DATA=os.path.join(folder, "local_extracted"), RRBTD6_MAP=sc, RRBTD6_NOSELECT="1",
+                   RRBTD6_PLAY_LEAD="100000", RRBTD6_REC_DATA=os.path.join(folder, "local_extracted"), RRBTD6_MAP=sc, RRBTD6_NOSELECT="1", RRBTD6_NO_FOCUS="1",
                    RRBTD6_DECORATIONS="3", RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED=str(visual_seed(rec[:-4] + ".fx")), RRBTD6_VISUAL_START=str(start))
+        if scenes and selects(rec, at, scenes):
+            env["RRBTD6_PLAY_SELECT"] = selects(rec, at, scenes)
+        # VB_HALF=1: a real set taken with the Half bundles (a scene without full_textures, or a batch before 2026-12-30 whose first scene
+        # had none): against ours at full size every pixel of the map differs a little and only some 23 % are the same.
+        if os.environ.get("VB_HALF"):
+            env.pop("RRBTD6_NO_MIPS")
+            env["RRBTD6_HALF_TEXTURES"] = "1"
+        worn = re.search(r"^# trophy .* worn (\w+=.+)$", open(rec, errors="replace").read(1 << 20), re.M)
+        if worn:
+            env["RRBTD6_HERO_SKIN"] = worn.group(1).strip().replace(" worn ", ",")
+        # (The Trophy Store items a scene wears, by name: its scenario, put beside the recording.)
+        if os.path.exists(rec[:-4] + ".json"):
+            env["RRBTD6_TROPHIES"] = ",".join(json.load(open(rec[:-4] + ".json")).get("trophy") or [])
         if os.environ.get("VB_DUMP"):
             env["RRBTD6_FXDUMP"] = os.path.join(out, name + ".fx")
+        picks = spirit_picks(rec[:-4] + ".fx") if os.path.exists(rec[:-4] + ".fx") else ""
+        if picks:
+            env["RRBTD6_REAL_PICKS"] = picks
         if os.path.exists(rec[:-4] + ".fx"):
             env["RRBTD6_REAL_PLACES"] = os.path.abspath(rec[:-4] + ".fx")
         t0 = shader_time(rec[:-4] + ".fx")
@@ -346,9 +449,20 @@ def ours(recs, out, folder, exe):
             env["RRBTD6_SPIN_OFFSET"] = str(SPIN[name])
         with open(os.path.join(out, name + ".log"), "w") as log:
             try:
-                subprocess.run([os.path.join(folder, exe)], cwd=folder, env=env, stdout=log, stderr=log, timeout=2400)
+                run_aside([os.path.join(folder, exe)], 2400, cwd=folder, env=env, stdout=log, stderr=log)
             except subprocess.TimeoutExpired:
                 print(name, "stopped after 40 minutes: its pictures so far are kept")
+        # A replay that couldn't start leaves an ordinary match on the screen: no pictures then.
+        with open(os.path.join(out, name + ".log"), errors="replace") as log:
+            text = log.read()
+        if "thread 'replay'" in text:
+            why = text.split("thread 'replay'", 1)[1].split("\n")[1:2]
+            print(name, "NOT DRAWN, the replay stopped:", *why)
+            for e in want.values():
+                p = os.path.join(out, f"{name}.tmp_{e}.png")
+                if os.path.exists(p):
+                    os.remove(p)
+            continue
         for s, e in want.items():
             p = os.path.join(out, f"{name}.tmp_{e}.png")
             if os.path.exists(p):
@@ -356,6 +470,50 @@ def ours(recs, out, folder, exe):
         if os.path.exists(os.path.join(out, name + ".tmp.png")):
             os.remove(os.path.join(out, name + ".tmp.png"))
         print(name, len(want))
+
+
+def run_aside(cmd, timeout, **kw):
+    """Runs our game with its window on the second screen and without the focus (the owner works on the main one). It starts hidden
+    (the program's first ShowWindow follows the start information), is moved, and only then shown. With one screen it stays hidden."""
+    if sys.platform != "win32":
+        return subprocess.run(cmd, timeout=timeout, **kw)
+    import ctypes
+    import time
+    from ctypes import wintypes as w
+    u = ctypes.WinDLL("user32")
+    u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # (real pixels on both screens)
+    u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
+    spots = []
+    each = ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
+    u.EnumDisplayMonitors(None, None, each(lambda m, d, r, l: spots.append((r[0].left, r[0].top)) or True), 0)
+    spots = [p for p in spots if p != (0, 0)]
+    start = subprocess.STARTUPINFO()
+    start.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    start.wShowWindow = 0
+    game = subprocess.Popen(cmd, startupinfo=start, **kw)
+    end, placed = time.time() + timeout, not spots
+    while game.poll() is None:
+        if time.time() > end:
+            game.kill()
+            game.wait()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if not placed:
+            found = []
+
+            def look(h, _):
+                pid, name = w.DWORD(), ctypes.create_unicode_buffer(64)
+                u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                u.GetWindowTextW(h, name, 64)
+                if pid.value == game.pid and name.value.startswith("RustTD6"):
+                    found.append(h)
+                return True
+            u.EnumWindows(ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)(look), 0)
+            for h in found:
+                u.SetWindowPos(h, None, spots[0][0] + 10, spots[0][1] + 10, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
+                u.EnableWindow(h, False)  # (keys typed on the PC never reach it)
+                u.ShowWindow(h, 4)  # SHOWNOACTIVATE
+                placed = True
+        time.sleep(0.05 if not placed else 0.5)
 
 
 def field(f):
@@ -418,15 +576,17 @@ def table(real, mine, limit):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    opt = {k: a[a.index(k) + 1] for k in ("--towers", "--limit", "--data") if k in a}
+    opt = {k: a[a.index(k) + 1] for k in ("--towers", "--limit", "--data", "--scenes") if k in a}
     if a[:1] == ["fires"]:
         fires(a[1], a[2])
     elif a[:1] == ["gen"]:
         gen(a[1], set(opt.get("--towers", "").split(",")) - {""}, "--heroes" in a, "--paragons" in a)
     elif a[:1] == ["gen-abilities"]:
         gen_abilities(a[1], opt["--data"], set(opt.get("--towers", "").split(",")) - {""})
+    elif a[:1] == ["gen-skins"]:
+        gen_skins(a[1], opt["--data"], set(opt.get("--towers", "").split(",")) - {""})
     elif a[:1] == ["ours"]:
-        ours(*a[1:5])
+        ours(*a[1:5], opt.get("--scenes"))
     elif a[:1] == ["table"]:
         table(a[1], a[2], opt.get("--limit"))
     else:

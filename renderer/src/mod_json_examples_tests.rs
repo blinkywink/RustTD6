@@ -11,7 +11,7 @@ fn folder(id: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods/examples").join(id)
 }
 
-fn stand_in() -> Value {
+pub(crate) fn stand_in() -> Value {
     let p = json!({"pierce":1,"radius":3,"damage":1,"immune":0,"speed":400,"lifespan":1.0});
     let tier = json!({"range":32,"attacks":[{"range":32,"camo":false,"weapons":[{"rate":0.95,"emission":{"kind":"Single"},"projectile":p,"crit":null}]}]});
     // (As build_game_data.py writes a mode: `round_set` is always there, null for the standard rounds.)

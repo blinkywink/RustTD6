@@ -85,6 +85,39 @@ class TextureTests(unittest.TestCase):
             self.assertFalse(tex.exists())
             self.assertEqual(json.loads(a.read_bytes())["parts"][0]["texture"],old)
 
+    def test_a_model_written_again_uses_the_shared_file_that_only_its_bct_is_left_of(self):
+        with tempfile.TemporaryDirectory() as d:
+            model(d,"a");model(d,"b");storage.compact(d)
+            shared,=(Path(d)/storage.SHARED).glob("*.png")
+            shared.rename(shared.with_suffix(".bct"))
+            c,own,_=model(d,"c")
+            storage.compact(d)
+            self.assertFalse(own.exists())
+            self.assertEqual(json.loads(c.read_bytes())["parts"][0]["texture"],"../"+storage.SHARED+"/"+shared.name)
+            self.assertEqual(shared.read_bytes(),b"identical png bytes")
+
+    def test_a_lost_shared_file_comes_back_with_one_of_its_models(self):
+        with tempfile.TemporaryDirectory() as d:
+            model(d,"a");b,_,_=model(d,"b");storage.compact(d)
+            shared=next((Path(d)/storage.SHARED).iterdir());shared.unlink()
+            for f in (Path(d)/"a").rglob("*.*"):f.unlink()
+            (Path(d)/"a/tex").rmdir();(Path(d)/"a").rmdir();a,ta,_=model(d,"a")
+            storage.compact(d)
+            self.assertTrue(shared.is_file());self.assertFalse(ta.exists())
+            self.assertEqual(json.loads(a.read_bytes())["parts"][0]["texture"],json.loads(b.read_bytes())["parts"][0]["texture"])
+
+    def test_a_shared_file_linked_from_a_models_own_texture_doesnt_take_that_away(self):
+        # (Repair, 2026-12-31: the hosted data's link of map_cargo's texture; the release list names the model's own file.)
+        with tempfile.TemporaryDirectory() as d:
+            models=Path(d)/"models";a,own,_=model(models,"a");old=a.read_bytes()
+            sha=storage.digest(own);(models/storage.SHARED).mkdir()
+            (models/storage.SHARED/(sha+".bct")).write_bytes(b"compressed")
+            (Path(d)/"relink_report.json").write_text(json.dumps({"used":[{"path":f"models/{storage.SHARED}/{sha}.bct","from":"models/a/tex/a.bct"}]}))
+            storage.compact(models)
+            self.assertTrue(own.exists());self.assertEqual(a.read_bytes(),old)
+            model(models,"b");storage.compact(models)  # two of them are shared as in a clean setup
+            self.assertFalse(own.exists());self.assertTrue((models/storage.SHARED/(sha+".png")).is_file())
+
     def test_path_escape_and_corrupt_shared_file_keep_sources(self):
         with tempfile.TemporaryDirectory() as d:
             a,ta,ma=model(d,"a");_,tb,_=model(d,"b")

@@ -13,7 +13,7 @@ mod match_flow;
 pub mod fuzz;
 pub mod economy;
 pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT,Desync,MAX_RESYNCS};
-pub use transport::{Client, Options};
+pub use transport::{Client, Options, LOADING};
 use serde::{Deserialize,Serialize};
 
 /// 24: lobby profiles carry Monkey Knowledge (a match runs with every player's).
@@ -48,7 +48,9 @@ use serde::{Deserialize,Serialize};
 /// starts with the game's co-op cash; an older build would desync.
 /// 44: TowerChange::Pursuit, Jump, ToggleAbility and Recharge; an older build can't decode them.
 /// 45: a room's imported mods play as one combined mod (mod_merge.rs), up to 8 MiB each; stored ability charges are kept per ability.
-pub const VERSION:u32=45;
+/// 46: the match's state holds each Dartling barrel's own aim (Tower::gun_ptr); an older build can't decode it and aims otherwise.
+/// 47: the profiles name the bloon looks too, and the match's state holds each bloon's emission index and look (Bloon::emission, look).
+pub const VERSION:u32=47;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -83,7 +85,17 @@ pub struct Challenge{
     /// BloonModifiers and the tower sliders, percent.
     pub bloon_speed:u32,pub moab_speed:u32,pub bloon_health:u32,pub moab_health:u32,pub regrow_rate:u32,
     pub ability_cooldown:u32,pub removable_cost:u32,
+    /// bossSpeedMultiplier / healthMultipliers.boss, percent: boss events set them, the editor doesn't.
+    pub boss_speed:u32,pub boss_health:u32,
+    /// The towers with TowerData.restrictParagon: they can't become a Paragon.
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub no_paragon:Vec<String>,
     pub all_camo:bool,pub all_regen:bool,
+    /// bloonModifiers.allFortified (58.2; no editor button).
+    pub all_fortified:bool,
+    /// DailyChallengeModel.seed: the match's random seed (GameModel.randomSeed), the same for everyone who plays these rules. None: a new one each match.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub seed:Option<i32>,
     /// (disableInstas: no Insta Monkeys, the Powers still there; only community challenges have it apart.)
     pub disable_instas:bool,
     pub disable_mk:bool,pub disable_selling:bool,pub disable_powers:bool,pub no_continues:bool,
@@ -136,7 +148,8 @@ pub struct ChallengeTower{
 pub const REMOVABLE_DISABLED:u32=1200;
 impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
-    all_camo:false,all_regen:false,disable_instas:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
+    boss_speed:100,boss_health:100,no_paragon:Vec::new(),
+    all_camo:false,all_regen:false,all_fortified:false,seed:None,disable_instas:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
     cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new(),
     mod_settings:std::collections::BTreeMap::new(),boss:None}}}
 impl Challenge{
@@ -144,10 +157,12 @@ impl Challenge{
     pub fn valid(&self)->bool{
         let r=|v:u32,lo:u32,hi:u32|v>=lo&&v<=hi;
         r(self.bloon_speed,5,500)&&r(self.moab_speed,5,500)&&r(self.bloon_health,10,2000)&&r(self.moab_health,5,2000)
+            &&r(self.boss_speed,1,10_000)&&r(self.boss_health,1,10_000)
+            &&self.no_paragon.len()<=128&&self.no_paragon.iter().all(|n|n.len()<=64&&n.chars().all(|c|c.is_ascii_alphanumeric()))
             &&r(self.regrow_rate,5,1500)&&r(self.ability_cooldown,5,500)&&self.removable_cost<=REMOVABLE_DISABLED
             &&self.cash>=-1&&self.cash<=9_999_999&&self.lives>=-1&&self.lives<=9_999_999&&self.max_lives>=-1&&self.max_lives<=9_999_999
             &&self.start_round>=-1&&self.start_round<=300&&self.end_round>=-1&&self.end_round<=300
-            &&self.max_towers>=-1&&self.max_towers<=99&&self.max_paragons>=-1&&self.special<3
+            &&self.max_towers>=-1&&self.max_towers<=9999&&self.max_paragons>=-1&&self.special<3
             &&self.round_sets.len()<=16&&self.round_sets.iter().all(|n|!n.is_empty()&&n.len()<=64&&n.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'))
             &&self.mod_settings.len()<=32&&self.mod_settings.iter().all(|(id,v)|!id.is_empty()&&id.len()<=64&&v.len()<=64
                 &&v.iter().all(|(k,x)|!k.is_empty()&&k.len()<=64&&x.is_finite()))
@@ -210,6 +225,9 @@ pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub
     /// match runs with every player's together (UI.<LoadGameEnumerator>d__7 adds each player's
     /// requestedMods to the match's activeMods), for everyone's towers.
     #[serde(default)]pub knowledge:Vec<String>,
+    /// The skin they have on for that hero, empty for the default one: for its picture, the heroes' answers (CreateSoundOnTowerPlace
+    /// goes by the owner's skin) and the Sword of Power's rate (Game::picked_skin): the match keeps the one it started with.
+    #[serde(default,skip_serializing_if="String::is_empty")]pub skin:String,
     /// Their custom profile pictures (pictures.rs), by hash; `avatar` / `banner` then hold the
     /// matching sprite name. Left out when there are none, so an older client reads the entry as
     /// before (and one that doesn't know them shows the default art).
@@ -222,7 +240,28 @@ pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub
 impl PlayerProfile{
     fn valid(&self)->bool{
         (self.avatar_pic.is_empty()||pictures::valid_digest(&self.avatar_pic))&&(self.banner_pic.is_empty()||pictures::valid_digest(&self.banner_pic))&&
-        self.medal<6&&self.trophies.len()<=256&&self.knowledge.len()<=512&&[&self.hero,&self.avatar,&self.banner].into_iter().chain(&self.trophies).chain(&self.knowledge).all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
+        self.medal<6&&self.trophies.len()<=256&&self.knowledge.len()<=512&&Self::hero_id(&self.hero)&&Self::skin_id(&self.skin)&&
+        [&self.avatar,&self.banner].into_iter().chain(&self.trophies).chain(&self.knowledge).all(|s|Self::item_id(s))
+    }
+    fn item_id(s:&str)->bool{s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b))}
+    /// (As Action::Place takes them: a mod's hero may have a dot.)
+    fn hero_id(s:&str)->bool{s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))}
+    /// BTD6's own skin ids have spaces ("Wolfpack Quincy", "Biker Bones").
+    fn skin_id(s:&str)->bool{s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))}
+    /// Takes out what the room would refuse and returns it, for the sender's log. The room refuses a profile whole: with
+    /// "Wolfpack Quincy" on, its player had no hero in the match, no Knowledge and no picture, and nothing said why (2026-12-30).
+    pub fn keep_valid(&mut self)->Vec<String>{
+        let mut out=Vec::new();
+        for (s,ok) in [(&mut self.hero,Self::hero_id as fn(&str)->bool),(&mut self.skin,Self::skin_id),(&mut self.avatar,Self::item_id),(&mut self.banner,Self::item_id)]{
+            if !ok(s){out.push(std::mem::take(s));}
+        }
+        for s in [&mut self.avatar_pic,&mut self.banner_pic]{if !s.is_empty()&&!pictures::valid_digest(s){out.push(std::mem::take(s));}}
+        for (list,most) in [(&mut self.trophies,256),(&mut self.knowledge,512)]{
+            list.retain(|s|{let ok=Self::item_id(s);if !ok{out.push(s.clone());}ok});
+            if list.len()>most{out.extend(list.drain(most..));}
+        }
+        if self.medal>5{out.push(format!("medal {}",self.medal));self.medal=0;}
+        out
     }
 }
 /// The Monkey Knowledge a co-op match runs with: every player's, each item once, sorted (the same
@@ -385,8 +424,10 @@ enum Wire{
         #[serde(default)]ahead:Vec<Frame>,
         /// The hash of every frame before `next_frame` this player has (transport `frames_hash`).
         #[serde(default)]frames:Option<[u8;32]>,
-        /// Sent by a host that lost every player, looking for one who took the match over.
+        /// Sent by a host that misses players, looking for one of them hosting the match too.
         #[serde(default)]host:bool,
+        /// With `host`: how many play on with it since the one asked was lost, itself included. 0: it has been told the other's match goes on.
+        #[serde(default)]side:u8,
         #[serde(default)]build:Option<Build>},
     Resume{sequence:u64},
     /// Host to a guest whose state digest for `frame` differed from the host's: rebuild the game
@@ -488,8 +529,10 @@ impl State{
             for p in &mut room.players{p.ready=false;}return self.put(room);}
         Ok(())
     }
-    fn profile(&mut self,slot:u8,profile:PlayerProfile)->Result<(),String>{
-        if !profile.valid(){return Err("Invalid player profile".into());}
+    /// (An odd field goes, never the whole profile with its hero.)
+    fn profile(&mut self,slot:u8,mut profile:PlayerProfile)->Result<(),String>{
+        let out=profile.keep_valid();
+        if !out.is_empty(){eprintln!("co-op: left out of player {slot}'s profile: {:?}",out.iter().take(8).map(|s|s.chars().take(80).collect::<String>()).collect::<Vec<_>>());}
         let i=self.room.players.iter().position(|p|p.slot==slot).ok_or("Player has left")?;
         if self.room.players[i].profile!=profile{let mut room=self.room.clone();room.players[i].profile=profile;return self.put(room);}Ok(())
     }
@@ -508,7 +551,7 @@ impl State{
         let back:Challenge=serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.boss,Some(boss.clone()));
         // (No boss: not written, and an older room's rules read as no boss.)
-        assert!(!serde_json::to_string(&Challenge::default()).unwrap().contains("boss"));
+        assert!(!serde_json::to_string(&Challenge::default()).unwrap().contains("\"boss\":"));
         for bad in [ChallengeBoss{family:"".into(),..boss.clone()},ChallengeBoss{family:"Ly ch".into(),..boss.clone()},
                     ChallengeBoss{rounds:vec![],..boss.clone()},ChallengeBoss{rounds:vec![1;6],..boss.clone()},ChallengeBoss{rounds:vec![-1],..boss.clone()}]{
             assert!(!Challenge{boss:Some(bad),..Default::default()}.valid());
@@ -583,9 +626,22 @@ impl State{
         let mk=|k:&[&str]|PlayerProfile{knowledge:k.iter().map(|x|x.to_string()).collect(),..Default::default()};
         s.profile(0,mk(&["MoreCash","MasterDoubleCross"])).unwrap();s.profile(1,mk(&["MoreCash","QuickHands"])).unwrap();
         assert_eq!(match_knowledge(&s.room),vec!["MasterDoubleCross","MoreCash","QuickHands"]);
-        assert!(s.profile(1,mk(&["bad id"])).is_err(),"spaces aren't item ids");
-        assert!(s.profile(1,mk(&[&"x".repeat(65)])).is_err(),"too long");
-        assert!(s.profile(1,PlayerProfile{knowledge:vec!["A".into();513],..Default::default()}).is_err(),"too many");
+        // BTD6's own skin ids have spaces; anything else odd is left out by its sender, not the whole profile.
+        let hero=|skin:&str|PlayerProfile{hero:"Quincy".into(),skin:skin.into(),..mk(&["MoreCash","QuickHands"])};
+        for skin in ["Wolfpack Quincy","Cyber Quincy","Biker Bones","Sentai Captain Churchill",""]{
+            s.profile(1,hero(skin)).unwrap();let p=&s.room.players.iter().find(|p|p.slot==1).unwrap().profile;assert_eq!((p.hero.as_str(),p.skin.as_str()),("Quincy",skin));
+        }
+        let mut odd=PlayerProfile{skin:"../x".into(),trophies:vec!["Good".into(),"b/d".into()],medal:9,..hero("")};
+        // (The host does the same with an older client's: the hero stays.)
+        s.profile(1,odd.clone()).unwrap();let p=&s.room.players.iter().find(|p|p.slot==1).unwrap().profile;
+        assert_eq!((p.hero.as_str(),p.skin.as_str(),p.medal,p.trophies.len(),p.knowledge.len()),("Quincy","",0,1,2));
+        assert_eq!(odd.keep_valid(),vec!["../x".to_owned(),"b/d".into(),"medal 9".into()]);
+        assert_eq!(odd,PlayerProfile{trophies:vec!["Good".into()],..hero("")});s.profile(1,odd).unwrap();
+        s.profile(1,mk(&["MoreCash","QuickHands"])).unwrap();
+        let mut left=|k:PlayerProfile|{s.profile(1,k).unwrap();s.room.players.iter().find(|p|p.slot==1).unwrap().profile.knowledge.len()};
+        assert_eq!(left(mk(&["bad id","MoreCash"])),1,"spaces aren't item ids");
+        assert_eq!(left(mk(&[&"x".repeat(65)])),0,"too long");assert_eq!(left(mk(&["a\n","a\u{0}"])),0,"control characters");
+        assert_eq!(left(PlayerProfile{knowledge:vec!["A".into();513],..Default::default()}),512,"too many");
     }
     #[test]fn a_room_entry_without_pictures_reads_both_ways_and_picture_hashes_are_checked(){
         // An older client's entry (no picture fields) reads as no pictures; ours leaves empty ones out.
@@ -599,8 +655,10 @@ impl State{
         assert_eq!(serde_json::from_str::<PlayerProfile>(&json).unwrap(),with);
         let mut s=State::new(Settings::default(),"Host").unwrap();
         s.profile(0,with).unwrap();
-        assert!(s.profile(0,PlayerProfile{avatar_pic:"../../x".into(),..Default::default()}).is_err());
-        assert!(s.profile(0,PlayerProfile{banner_pic:d.to_uppercase(),..Default::default()}).is_err());
+        // (An odd one goes, the player stays.)
+        for p in [PlayerProfile{avatar_pic:"../../x".into(),level:3,..Default::default()},PlayerProfile{banner_pic:d.to_uppercase(),level:3,..Default::default()}]{
+            s.profile(0,p).unwrap();assert_eq!(s.room.players[0].profile,PlayerProfile{level:3,..Default::default()});
+        }
     }
     /// Rules, mods and profiles that don't fit one message together are refused, the room staying as it was.
     #[test]fn a_room_too_large_for_a_message_is_refused(){

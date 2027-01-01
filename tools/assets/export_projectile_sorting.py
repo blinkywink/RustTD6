@@ -1,7 +1,7 @@
 """Export how each projectile display is sorted: local_extracted/models/projectiles/sorting.json.
 
 Usage:
-    tools/.venv/Scripts/python.exe tools/assets/export_projectile_sorting.py <game install>
+    tools/.venv/Scripts/python.exe tools/assets/export_projectile_sorting.py <game install> [--only <name>...]
 
 {name: [[kind, layer, order, raise, add, twice], ...]}: every active renderer of the prefab, depth first (sprites in
 the order export_projectiles.py's layers.json lists them):
@@ -18,6 +18,10 @@ the order export_projectiles.py's layers.json lists them):
 
 models/projectiles/sprite_displays.json: the displays the game turns to face its camera (UnityDisplayNode.isSprite, 58.2
 Initialize @0x181514830: an enabled SpriteRenderer on the root, or the root's tag Sprite), the others lie on the ground.
+
+models/projectiles/sprite_depths.json: {name: [z per drawn sprite, as "s" above]} of the displays with one that isn't at 0: how far
+its place in the prefab is towards the camera (sprite displays, which face it: along their normal) or up (the others). Unity
+draws sprites of one layer and order from the farthest: an undead bloon's glow stands 2.3 behind the bloon.
 
 And local_extracted/models/ropes/: ropes.json {display name: {png, w, h, pivot, along}} for the takedown hooks'
 CreateRopeEffectModel displays (Chain, MonkeyPirateHook...): the chain's material texture, which the game puts on a
@@ -112,6 +116,42 @@ def renderers(root):
     return out
 
 
+def depths(root, facing):
+    """Each drawn sprite's place along the display's own normal (the root's rotation is the display's, export_projectiles.py)."""
+    af = root.assets_file
+    out = []
+
+    def turn(q, v):
+        x, y, z, w = q
+        t = (2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0]))
+        return (v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0])
+
+    def walk(go_id, axis, at):
+        # (at: its place along the normal; axis: the normal in this node's space, scaled as it is.)
+        go = af.objects[go_id].read_typetree()
+        if not go.get("m_IsActive", 1):
+            return
+        comps = [o for o in (af.objects.get(c["component"]["m_PathID"]) for c in go["m_Component"]) if o is not None]
+        for o in comps:
+            if o.type.name == "SpriteRenderer":
+                t = o.read_typetree()
+                sp = t["m_Sprite"]
+                if t.get("m_Enabled", 1) and sp["m_PathID"] and sp["m_FileID"] == 0 and sp["m_PathID"] in af.objects \
+                        and (t.get("m_Color") or {}).get("a", 1.0) > 0.001:
+                    out.append(round(at, 4) + 0.0)
+        for o in comps:
+            if o.type.name in ("Transform", "RectTransform"):
+                for ch in o.read_typetree()["m_Children"]:
+                    t = af.objects[ch["m_PathID"]].read_typetree()
+                    p, r, s = t["m_LocalPosition"], t["m_LocalRotation"], t["m_LocalScale"]
+                    a = turn((-r["x"], -r["y"], -r["z"], r["w"]), axis)
+                    walk(t["m_GameObject"]["m_PathID"], (a[0] * s["x"], a[1] * s["y"], a[2] * s["z"]),
+                         at + axis[0] * p["x"] + axis[1] * p["y"] + axis[2] * p["z"])
+
+    walk(root.path_id, (0.0, 0.0, -1.0) if facing else (0.0, 1.0, 0.0), 0.0)
+    return out
+
+
 def is_sprite(root):
     go = root.read_typetree()
     comps = [root.assets_file.objects.get(c["component"]["m_PathID"]) for c in go["m_Component"]]
@@ -180,11 +220,13 @@ def ropes(index):
 def main():
     index = json.load(open("local_extracted/all_container_paths.json"))
     by_bundle = {}
-    for f in sorted(glob.glob("local_extracted/display_plans/*.json")):
-        for p in json.load(open(f))["projectiles"].values():
-            if p["prefab"] in index:
-                by_bundle.setdefault(index[p["prefab"]], {})[p["name"]] = p["prefab"]
-    out, facing = {}, []
+    import shot_names
+    # --only <name>...: just these displays, merged into the files there (export_hero_skins.py).
+    only = set(sys.argv[3:]) if sys.argv[2:3] == ["--only"] else None
+    for p in shot_names.load().values():
+        if p["prefab"] in index and (only is None or p["name"] in only):
+            by_bundle.setdefault(index[p["prefab"]], {})[p["name"]] = p["prefab"]
+    out, facing, deep = {}, [], {}
     env = None
     for bundle, names in sorted(by_bundle.items()):
         env = None
@@ -198,10 +240,24 @@ def main():
                 out[name] = renderers(root)
                 if is_sprite(root):
                     facing.append(name)
+                d = depths(root, name in facing[-1:])
+                if any(d):
+                    deep[name] = d
+    sprite_file = os.path.join(os.path.dirname(OUT), "sprite_displays.json")
+    depth_file = os.path.join(os.path.dirname(OUT), "sprite_depths.json")
+    count = len(out)
+    if only is not None and os.path.exists(OUT):
+        out = {**json.load(open(OUT)), **out}
+        facing += [n for n in json.load(open(sprite_file)) if n not in only]
+        if os.path.exists(depth_file):
+            deep = {**{n: d for n, d in json.load(open(depth_file)).items() if n not in only}, **deep}
     json.dump(dict(sorted(out.items())), open(OUT + ".tmp", "w"), separators=(",", ":"))
     os.replace(OUT + ".tmp", OUT)
-    json.dump(sorted(facing), open(os.path.join(os.path.dirname(OUT), "sprite_displays.json"), "w"), indent=0)
-    print(f"projectile sorting: {len(out)} displays")
+    json.dump(sorted(facing), open(sprite_file, "w"), indent=0)
+    json.dump(dict(sorted(deep.items())), open(depth_file, "w"), separators=(",", ":"))
+    print(f"projectile sorting: {count} displays")
+    if only is not None:
+        return
     env = table = root = None
     gc.collect()
     ropes(index)

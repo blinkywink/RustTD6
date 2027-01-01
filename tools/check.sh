@@ -1,13 +1,15 @@
 #!/bin/sh
-# check.sh [--rust] [--only <pattern>]: run the unit tests with short output (one line per test file;
+# check.sh [--rust] [--setup] [--only <pattern>]: run the unit tests with short output (one line per test file;
 # the tail of the log only for a failure). Full logs: $TMPDIR/rrbtd6_check/<name>.log.
 # --rust adds `cargo test -j 2 --bin btd6-game` (about 3 min; without local_extracted/ the tests that
-# need the game's data are skipped). Exit status: number of failures.
+# need the game's data are skipped). --setup adds a small whole setup on the installed BTD6 (tools/setup_try.py):
+# always before handing in a change to setup or an exporter; a heavy job, so through the PC's line. Exit status: number of failures.
 cd "$(dirname "$0")/.." || exit 1
-rust=0; only=""
+rust=0; setup=0; only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rust) rust=1 ;;
+    --setup) setup=1 ;;
     --only) shift; only="$1" ;;
   esac
   shift
@@ -41,5 +43,8 @@ if [ "$rust" = 1 ]; then
     fails=$((fails + 1)); echo "FAIL cargo test (log $logs/cargo.log)"
     grep -E "^test .* FAILED|panicked|^error" "$logs/cargo.log" | head -20 | sed 's/^/    /'
   fi
+fi
+if [ "$setup" = 1 ]; then
+  $py -X utf8 -I tools/setup_try.py || fails=$((fails + 1))
 fi
 exit $fails

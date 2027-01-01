@@ -29,6 +29,8 @@ pub enum Kind {
     /// UiCoopManager.ShowYourAreaOnLoadPopup: FirstTimePanel with CoOpIcon & CoopTriggerText.
     Coop { title: String, body: String },
     Apopalypse,
+    /// A menu's info popup (PopupScreen.ShowEventPopup without a delay): title, text and the popupImagesSR sprite.
+    Info { title: String, body: String, image: &'static str },
 }
 
 /// What the popup gives back on the frame its button is pressed.
@@ -154,6 +156,13 @@ impl ModePopup {
         self.enqueue(Kind::Coop { title, body });
     }
 
+    /// TrophyStoreScreen.ShowInfoPanel (VERIFIED-DECOMP @0x180873be0): TrophyStoreInfoHeader / TrophyStoreInfoBody / OK,
+    /// popupImagesSR[29] (the prefab's MainMenuUiAtlas[TrophyStoreBtn]).
+    pub fn trophy_info(&mut self) {
+        let (title, body) = (self.text("TrophyStoreInfoHeader"), self.text("TrophyStoreInfoBody"));
+        self.enqueue(Kind::Info { title, body, image: "TrophyStoreBtn" });
+    }
+
     fn enqueue(&mut self, kind: Kind) {
         if self.open.is_none() {
             self.prepare_open(kind);
@@ -165,12 +174,12 @@ impl ModePopup {
     fn prepare_open(&mut self, kind: Kind) {
         let (title, body) = match &kind {
             Kind::Event { key, body, .. } => (self.text(&format!("{key}title")), body.clone().unwrap_or_else(|| self.text(&format!("{key}description")))),
-            Kind::Coop { title, body } => (title.clone(), body.clone()),
+            Kind::Coop { title, body } | Kind::Info { title, body, .. } => (title.clone(), body.clone()),
             Kind::Apopalypse => (self.text("et_apopalypsetitle"), self.text("et_apopalypsedescription")),
         };
         let ok = self.loc.get("OK").cloned().unwrap_or_else(|| "OK".to_owned());
         let (node, rt, prefix, icon) = match &kind {
-            Kind::Event { image, .. } => (self.event.as_mut(), &self.event_rt, "AnimatedObject", *image),
+            Kind::Event { image, .. } | Kind::Info { image, .. } => (self.event.as_mut(), &self.event_rt, "AnimatedObject", *image),
             Kind::Coop { .. } => (self.event.as_mut(), &self.event_rt, "AnimatedObject", "CoOpIcon"),
             Kind::Apopalypse => (self.apop.as_mut(), &self.apop_rt, "AnimatedObject", "ApopalypseBtn"),
         };
@@ -195,7 +204,7 @@ impl ModePopup {
         let open = self.open.as_mut()?;
         let apop = open.kind == Kind::Apopalypse;
         let is_coop = matches!(open.kind, Kind::Coop { .. });
-        let delay = if apop { 0.0 } else if is_coop { COOP_DELAY } else { EVENT_DELAY };
+        let delay = if apop || matches!(open.kind, Kind::Info { .. }) { 0.0 } else if is_coop { COOP_DELAY } else { EVENT_DELAY };
         let opened = *open.opened.get_or_insert(now);
         let t = (now - opened - delay) as f32;
         if t < 0.0 {

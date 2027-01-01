@@ -65,7 +65,7 @@ fn wrapped_lines(text:&str,per_line:usize)->usize{
     text.split('\n').map(|para|{
         let (mut lines,mut len)=(1usize,0usize);
         for word in para.split_whitespace(){
-            let n=word.chars().count();
+            let n=word.chars().map(|c|if matches!(c,'\u{1100}'..='\u{11ff}'|'\u{2e80}'..='\u{d7ff}'|'\u{ff00}'..='\u{ff60}'){2}else{1}).sum::<usize>();
             if len==0{len=n;}else if len+1+n<=per_line{len+=1+n;}else{lines+=1;len=n;}
             while len>per_line{lines+=1;len-=per_line;}
         }
@@ -75,6 +75,7 @@ fn wrapped_lines(text:&str,per_line:usize)->usize{
 /// A box tall enough for `text` at `size` in `width` (body font glyphs average under half the
 /// size across; lines 1.3 sizes apart), with the box's text also shrinking to fit if not.
 fn text_height(text:&str,width:f32,size:f32)->f32{
+    let text=&*crate::lang::display(text);
     let per_line=((width/(size*0.5)).floor() as usize).max(8);
     wrapped_lines(text,per_line) as f32*size*1.3+24.0
 }
@@ -114,6 +115,11 @@ impl Card{
     }
     /// Can't be switched on (and isn't): greyed with its reason.
     fn blocked(&self)->bool{self.id.is_none()||self.error.is_some()}
+}
+/// "Works only partly in RustTD6. ..." of an imported mod's description, when it has it.
+fn partly(description:&str)->Option<&str>{
+    description.strip_prefix("Works only partly in RustTD6.")?;
+    Some(description.split(" Made with BTD6's Mod Editor;").next().unwrap_or(description))
 }
 /// The code of a community download, from the source path the import recorded.
 fn community_code(source:&Path)->Option<String>{
@@ -617,17 +623,36 @@ impl RowProtos<'_>{
             }
             // The label, the number field and - / + at the right end.
             let mut row=block();row.name=key.into();row.rt.size=vec2(DW,170.0);row.le_pref=row.rt.size;
+            // (A switch: the label and the game's own toggle, itself the + of an off one and the - of an on one.)
+            if control.switch {
+                let mut name=self.text("Value",label,160.0,false);
+                place(&mut name,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(DW-380.0,160.0));
+                if let Some(t)=&mut name.txt{t.auto=true;t.min=38.0;t.max=55.0;}row.children.push(name);
+                let on=value!=0.0;
+                let mut toggle=native_switch(on);toggle.name=if on{"Minus"}else{"Plus"}.into();toggle.button=true;
+                place(&mut toggle,vec2(0.0,0.5),vec2(0.5,0.5),vec2(DW-170.0,0.0),vec2(300.0,165.0));
+                row.children.push(toggle);
+                children.push(row);
+                if let Some(about)=&control.description{
+                    let mut line=self.para(&format!("About_{key}"),about,42.0,0.0);
+                    if let Some(t)=&mut line.txt{t.color=Color::from_rgba(212,230,250,255);}
+                    children.push(line);
+                }
+                continue;
+            }
             let input_x=DW-710.0;
             let mut label=self.text("Value",label,160.0,false);
             place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(input_x-300.0-40.0,160.0));
             if let Some(t)=&mut label.txt{t.auto=true;t.min=38.0;t.max=55.0;}row.children.push(label);
-            let mut input=panel("Input",vec2(600.0,140.0),Color::from_rgba(118,172,230,255));
+            // (Named values can't be typed: - and + only.)
+            let named=control.names.get(((value-control.min)/control.step) as usize);
+            let mut input=panel(if named.is_some(){"Choice"}else{"Input"},vec2(600.0,140.0),Color::from_rgba(118,172,230,255));
             if let Some(img)=&mut input.img{img.ppum=3.0;}
             place(&mut input,vec2(0.0,0.5),vec2(0.5,0.5),vec2(input_x,0.0),vec2(600.0,140.0));
             let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
             backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-10.0,-10.0);
             if let Some(img)=&mut backing.img{img.ppum=3.0;}input.children.push(backing);
-            let mut number=self.text("Text",&super::account_preview::number(value),120.0,false);
+            let mut number=self.text("Text",&named.cloned().unwrap_or_else(||super::account_preview::number(value)),120.0,false);
             place(&mut number,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(550.0,120.0));
             if let Some(t)=&mut number.txt{t.h=2;t.auto=true;t.min=36.0;t.max=60.0;}
             input.children.push(number);row.children.push(input);
@@ -832,7 +857,7 @@ impl Browser {
             actions.children.insert(at,gear);
         }
         // ("All Mods" on one line, as the game shows it; this font's glyphs run a little wider.)
-        if let Some(t)=mm.find_mut("Panel/AllModsToggle/Anim/TxtOn").and_then(|n|n.txt.as_mut()){t.wrap=false;t.min=36.0;}
+        if let Some(t)=mm.find_mut("Panel/AllModsToggle/Anim/TxtOn").and_then(|n|n.txt.as_mut()){t.wrap=false;t.min=22.0;}
         mm.name="ModManager".into();mm.active=false;
         let Some(base)=node.find_mut(BASE) else{return false};
         base.children.retain(|c|c.name!="ModManager");
@@ -940,6 +965,8 @@ impl Browser {
             let usable=card.id.is_some()&&(card.error.is_none()||on);
             row.set_active(&format!("{b}/ActionButtons/ModEnabledToggle/InsertImage/Tick"),on);
             row.set_text(&format!("{b}/ActionButtons/ModEnabledToggle/Text"),if on{"Enabled"}else{"Enable"});
+            // (On one line, smaller where a language's word is long: at the game's least size it broke within the word.)
+            if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle/Text")).and_then(|n|n.txt.as_mut()){t.wrap=false;t.min=26.0;}
             if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle"))&& !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}
             for (name,allowed) in [("MoveUpButton",k>0&&self.rows[ids[k-1]].btd6==card.btd6),("MoveDownButton",k+1<ids.len()&&self.rows[ids[k+1]].btd6==card.btd6)]{
                 if let Some(n)=row.find_mut(&format!("{b}/ListOrderButtons/{name}")){n.button=allowed;if !allowed{n.alpha=0.4;}}
@@ -1328,6 +1355,9 @@ impl Browser {
                 else { "Loading mod preview...".to_owned() }
             }),
         };
+        // (What the import had to leave out comes first: official_mods.py lost_note.)
+        let desc=match self.rows.iter().find(|r|r.community.as_deref()==Some(code.as_str())).and_then(|r|partly(&r.description)){
+            Some(note)=>format!("{note}\n\n{desc}"),None=>desc};
         node.set_text(&format!("{c}/DescriptionColumn/ModDescription/DescriptionInput/Text Area/Text"),&desc);
         // Mod Info (PlayerContentInfo): the maker, the version, the upvotes and the share code.
         let info=format!("{c}/PlayModeStuff/PlayerContentInfo");
@@ -1347,7 +1377,7 @@ impl Browser {
             let mut items:Vec<Node>=changes.iter().filter(|(k,_)|!matches!(k.as_str(),"operations"|"rules")).enumerate().map(|(i,(k,n))|{
                 let mut it=t.clone();it.name=format!("I{i}");it.active=true;
                 let label=match k.as_str(){"rounds"=>"Round sets","knowledge"=>"Knowledge","towers"=>"Towers","bloons"=>"Bloons","heroes"=>"Heroes","powers"=>"Powers",o=>o};
-                it.set_text("ItemLbl",&format!("{label}: {n}"));
+                it.set_text("ItemLbl",&format!("{}: {n}",crate::lang::display(label)));
                 it.set_sprite("Icon",Some(match k.as_str(){"towers"=>"000-DartMonkey","bloons"=>"Red","heroes"=>"QuincyIcon","powers"=>"MonkeyBoostIcon","knowledge"=>"KnowledgeIcon",_=>MODS_BUTTON_SPRITE}));
                 it
             }).collect();
@@ -1763,10 +1793,10 @@ impl Browser {
                 self.extra.rules_detail.get_or_insert_with(||super::event_details::Detail::new(&root,"community")).fill(node,&base,&view);
                 let detail=self.extra.rules_detail.as_ref();
                 let names=|key:&str,fallback:&str|detail.map(|d|d.text(key,fallback).to_owned()).unwrap_or_else(||fallback.to_owned());
-                let mut line=format!("{} \u{2022} Code {code}",crate::community_index::details_line_with(body,&names));
+                let mut line=format!("{} \u{2022} {}",crate::community_index::details_line_with(body,&names),crate::lang::ours_fmt("Code {0}",&[&code]));
                 // (The card's own fields: the maker, plays and win rate.)
                 let info=crate::card_info::info(&root,&code,false);
-                if let Some(c)=&info.creator{line=format!("By {c} \u{2022} {line}");}
+                if let Some(c)=&info.creator{line=format!("{} \u{2022} {line}",crate::lang::ours_fmt("By {0}",&[c]));}
                 if let Some(e)=&self.extra.chal_error{line=e.clone();}
                 (body["name"].as_str().map(str::to_owned).or(listed).unwrap_or_else(||code.clone()),line)
             }
@@ -1902,7 +1932,9 @@ impl Browser {
             }
             for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame"]{card.set_active(&format!("{b}/{part}"),false);}
             card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),self.extra.favourites.mods.contains_key(&m.id));
-            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&cm::count(m.upvotes));
+            // (An added mod the loaded list doesn't have: its upvotes aren't known.)
+            let likes=if m.upvotes==0&&m.created.is_empty(){"-".to_owned()}else{cm::count(m.upvotes)};
+            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&likes);
             cards.push(card);
         }
         let shown_none=cards.is_empty();
@@ -2185,7 +2217,7 @@ impl Browser {
     /// it's a problem, whether it's running (a spinner).
     fn import_status(&self)->Option<(String,bool,bool)>{
         let waiting:Vec<&str>=self.rows.iter().filter(|c|c.pending).map(|c|c.name.as_str()).collect();
-        let names=|v:&[&str]|{let mut s=v.iter().take(3).copied().collect::<Vec<_>>().join(", ");if v.len()>3{s.push_str(&format!(" and {} more",v.len()-3));}s};
+        let names=|v:&[&str]|{let mut s=v.iter().take(3).copied().collect::<Vec<_>>().join(", ");if v.len()>3{s=crate::lang::ours_fmt("{0} and {1} more",&[&s,&(v.len()-3)]);}s};
         if crate::official_mods::running(){
             let (stage,secs)=crate::official_mods::progress();
             let mut s=format!("Importing BTD6 mods... {secs} s");
@@ -2258,7 +2290,7 @@ impl Browser {
             }
             let can_reset=card.error.is_none()&&(!card.settings.is_empty()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
             let mut version=if card.version.is_empty(){if card.btd6{crate::lang::ours("BTD6 mod")}else{crate::lang::ours("Local mod")}}else{format!("{} {}",crate::lang::ours("Version"),card.version)};
-            if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} Code {code}"));}
+            if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} {}",crate::lang::ours_fmt("Code {0}",&[code])));}
             // ("BTD6 Mod Editor" is what every import carries, not who made it.)
             if !card.author.is_empty()&& !card.btd6{version.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),card.author));}
             let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)))
@@ -2269,7 +2301,7 @@ impl Browser {
             // (Pending and greyed BTD6 mods: where the import stands, in plain words.)
             if card.pending{
                 let state=if crate::official_mods::running(){"Importing it now; it can be switched on when that's done."}
-                    else if !self.root.join("game_model/sim_guids.bytes").is_file(){"It can't be imported: this install's game data is older than BTD6 58.0. Run setup again."}
+                    else if !self.root.join("game_model/sim_guids.bytes").is_file(){"BTD6 mods can't be imported: this install's game data is older than BTD6 58.0. Run setup again."}
                     else{"Not imported yet. Press Reload Mods to import it."};
                 children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
                 children.push(self.para("ImportState",state,50.0,0.0));
@@ -2749,7 +2781,7 @@ impl Browser {
         }
     }
 }
-fn open_folder(path:&Path)->Result<(),String>{
+pub(crate) fn open_folder(path:&Path)->Result<(),String>{
     std::fs::create_dir_all(path).map_err(|_|"Could not create the Mods folder.".to_owned())?;
     #[cfg(target_os="windows")] let mut command=std::process::Command::new("explorer.exe");
     #[cfg(target_os="macos")] let mut command=std::process::Command::new("open");
@@ -3455,6 +3487,11 @@ mod tests {
         node.find_mut(&format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Background")).unwrap().screen=Rect::new(100.0,100.0,400.0,400.0);
         assert!(browser.click(&mut node,vec2(10.0,10.0)));
         assert!(browser.extra.cb_page_of.is_none());
+
+        // An added mod's page says what the import left out.
+        assert_eq!(super::partly("Works only partly in RustTD6. Without effect: Range Mod: additive. Made with BTD6's Mod Editor; imported by RustTD6. Fun"),
+            Some("Works only partly in RustTD6. Without effect: Range Mod: additive."));
+        assert_eq!(super::partly("Made with BTD6's Mod Editor; imported by RustTD6."),None);
 
         // ContentBrowser grid cards clip clicks to ScrollArea/Viewport.
         let vp_path=format!("{BASE}/ContentBrowser/Container/CenterGroup/VerticalLayout/ScrollArea/Viewport");

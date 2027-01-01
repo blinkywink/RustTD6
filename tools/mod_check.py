@@ -11,6 +11,7 @@ import re
 import sys
 
 SCHEMA = Path(__file__).resolve().parents[1] / "mods" / "mod.schema.json"
+SCHEMA_URL = "https://raw.githubusercontent.com/blinkywink/RustTD6/main/mods/mod.schema.json"
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 
 
@@ -186,6 +187,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         schema = json.loads(args.schema.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        # (An installed game has this tool but no schema.)
+        print(f"mod_check: the list of allowed fields is missing: {args.schema}\n"
+              f"  Save {SCHEMA_URL} there, or name your copy with --schema", file=sys.stderr)
+        return 2
     except (OSError, ValueError) as error:
         print(f"mod_check: can't read the schema {args.schema}: {error}", file=sys.stderr)
         return 2

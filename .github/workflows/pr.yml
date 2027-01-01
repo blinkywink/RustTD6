@@ -310,7 +310,8 @@ jobs:
       - name: Pack and start the AppImage
         run: sh tools/package_appimage.sh target/debug/rrbtd6-launcher target/debug/btd6-game "$RUNNER_TEMP/RustTD6-x86_64.AppImage"
 
-  # The site still builds, and the generated docs pages are the ones committed.
+  # The site still builds, and the generated docs pages are the ones committed (from 1.0 on: the website
+  # doesn't change before that, so until then its pages may be older than the mod docs they are made from).
   website:
     needs: changes
     if: needs.changes.outputs.website == 'true'
@@ -325,6 +326,10 @@ jobs:
           python3 website/build_docs.py
           if [ -n "$(git status --porcelain)" ]; then
             git status --short
+            if grep -q '^0\.' VERSION; then
+              echo "::notice::website/build_docs.py changes the files above; the website is frozen until 1.0, so that is not an error yet."
+              exit 0
+            fi
             echo "::error::website/build_docs.py changes these files. Run it and commit the result."
             exit 1
           fi

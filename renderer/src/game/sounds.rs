@@ -18,6 +18,8 @@ pub(crate) struct Room {
     volume: f32,
     /// Of a tower that isn't the hero: the picked skin's clips don't replace it.
     unskinned: bool,
+    /// Co-op: of this player's hero (slot + 1; 0: no one's), whose skin's clips replace it.
+    player: u8,
 }
 
 const fn hash_on(mut h: u64, s: &str) -> u64 {
@@ -38,12 +40,12 @@ impl Room {
     /// AudioManagerSim.PlaySound: a group without a limiter.
     pub(crate) const fn plain(group: &str, limit: i32) -> Self {
         let g = hash(group);
-        Self { group: g, key: g, limit, frames: -1, frames_ff: -1, voice: false, volume: 1.0, unskinned: false }
+        Self { group: g, key: g, limit, frames: -1, frames_ff: -1, voice: false, volume: 1.0, unskinned: false, player: 0 }
     }
 
     /// AudioLimiterManager.PlaySound.
     pub(crate) const fn limited(group: &str, key: &str, limit: i32, frames: i32) -> Self {
-        Self { group: hash(group), key: hash(key), limit, frames, frames_ff: frames, voice: false, volume: 1.0, unskinned: false }
+        Self { group: hash(group), key: hash(key), limit, frames, frames_ff: frames, voice: false, volume: 1.0, unskinned: false, player: 0 }
     }
 
     /// Heard in its own clip whatever skin the hero wears.
@@ -112,6 +114,10 @@ impl Room {
     pub(crate) const POWER: Self = Self::plain("PowerupSounds", 1);
     pub(crate) const ITEM: Self = Self::plain("HeroSpeech", 1);
     pub(crate) const VINE_BLAST: Self = Self::limited("VineRuptureProjectileSound", "VineRuptureProjectileSound", 1, 5);
+    /// MoabBarrageBloonBehavior.CheckExplosionTick: its towerName + "DoTSounds" for the group and the key.
+    pub(crate) const BARRAGE: Self = Self::limited("DoTSounds", "DoTSounds", 2, 5).of("CaptainChurchill", true);
+    /// SilasTrackTarget.PlaySound: one of its five as a shot sets off after its wait.
+    pub(crate) const SILAS: Self = Self::limited("SilasAutoAttackSounds", "SilasAutoAttackSounds", 5, 2);
     pub(crate) const VINE: Self = Self::limited("JunglePop", "JunglePop", 1, 1);
     pub(crate) const BLOON_HIT: Self = Self::limited("DS", "BloonDamageSounds", 1, 5);
     pub(crate) const BOSS_SPAWN: Self = Self::limited("BossSpawn", "BossSpawn", 1, 5);
@@ -149,6 +155,8 @@ pub struct SoundState {
     pub mute: bool,
     /// What the hero's skin replaces: {clip: its own} (`set_hero_skin`).
     skin: std::sync::Arc<FastMap<String, String>>,
+    /// The same per player in co-op (`set_player_skin_sounds`).
+    player_skin: [std::sync::Arc<FastMap<String, String>>; 4],
     /// By limiter key: the frame it played and the first at which it may again.
     shut: FastMap<u64, (u64, u64)>,
     /// By hero: CreateSoundOnSelected's (selectCounter, the frame its timer lets the next line through, selectTimer).
@@ -188,18 +196,27 @@ impl Game {
         self.hero_skin = skin;
     }
 
+    /// Co-op: what player `slot`'s hero's skin replaces, for the sounds of that player's hero only.
+    pub fn set_player_skin_sounds(&mut self, slot: u8, hero: &str, skin: &str, swaps: &serde_json::Value) {
+        let map = swaps[hero][skin].as_object();
+        self.snd.player_skin[slot as usize % 4] = std::sync::Arc::new(map.into_iter().flatten().filter_map(|(a, b)| Some((a.clone(), b.as_str()?.to_owned()))).collect());
+    }
+
     /// `room` for a sound of tower `t`'s: a skin replaces only the clips of the hero's own model (and its sub-towers'), not the same
     /// clip played by another tower.
     pub(crate) fn skin_room(&self, mut t: usize, room: Room) -> Room {
         while let Some(parent) = self.towers[t].sub.as_ref().and_then(|s| self.towers.iter().position(|o| o.id == s.parent)) {
             t = parent;
         }
-        if self.hero_def(self.towers[t].def).is_some() { room } else { room.unskinned() }
+        if self.hero_def(self.towers[t].def).is_none() {
+            return room.unskinned();
+        }
+        Room { player: self.cash_owner(self.towers[t].id).map_or(0, |s| s % 4 + 1), ..room }
     }
 
     /// Starts `name` if its limiter key is open. The queue holds what its group could still play.
     pub(crate) fn start_sound(&mut self, name: &str, room: Room, delay: f32) {
-        let skin = self.snd.skin.clone();
+        let skin = match room.player { 0 => &self.snd.skin, n => &self.snd.player_skin[n as usize - 1] }.clone();
         let name = skin.get(name).filter(|_| !room.unskinned).map_or(name, String::as_str);
         if name.is_empty() || self.snd.mute {
             return;
@@ -333,8 +350,8 @@ impl Game {
             _ => Room::limited("HeroAbilitySound", "HeroAbilitySound", 1, 15).spoken(),
         };
         let mut lines = a.voice.clone();
-        // (AdoraTransformSound: the transformed Adora's own.)
-        if self.towers[t].sun_god {
+        // (AdoraTransformSound: the dark Adora's own.)
+        if self.towers[t].vengeful {
             let own = [("Long", "3"), ("Blood", "7"), ("Ball", "10")].iter().find(|x| a.name.contains(x.0))
                 .map_or(Vec::new(), |x| self.named_of(t, &[&format!("AdoraTransformSound.newUltimate{}Sound", x.1)]));
             if !own.is_empty() {
@@ -351,18 +368,26 @@ impl Game {
         self.sound(pick(&s), room);
     }
 
+    /// TowerModel.skinName of the hero tower `t`: its owner's pick in co-op.
+    pub(crate) fn picked_skin(&self, t: usize) -> Option<&String> {
+        match self.cash_owner(self.towers[t].id) {
+            Some(slot) if self.coop_wallets.is_some() => self.player_skins.get(slot as usize).and_then(|s| s.as_ref()),
+            _ => self.hero_skin.as_ref(),
+        }
+    }
+
     /// CreateSoundOnTowerPlace.PlayReactionVoice (VERIFIED-DECOMP 58.2 @0x181043c80), the first that answers: a tower of the type stands,
-    /// not the one placed, its owner's skin for it the line's (`hero_skin`; in co-op nobody's is known here, so none answers). A hero
+    /// not the one placed, its owner's skin for it the line's (`hero_skin`; in co-op `player_skins`). A hero
     /// placed in the default skin says nothing. (Alternative lines: Adora's once she is dark, Dan D's in his transformed model.)
     pub(crate) fn react_voice(&mut self, t: usize) {
         let s = self.tier_sounds(t);
-        if s.react.is_empty() || self.hero_skin.is_none() {
+        if s.react.is_empty() || self.hero_skin.is_none() && self.player_skins.is_empty() {
             return;
         }
         for [kind, skin, line, alt] in &s.react {
             let there = (0..self.towers.len()).find(|&o| o != t && self.towers[o].sub.is_none() && self.tower_defs[self.towers[o].def].0 == *kind);
-            let Some(o) = there.filter(|_| self.hero_skin.as_ref() == Some(skin)) else { continue };
-            let line = if (self.towers[o].sun_god || self.towers[o].morph.is_some()) && !alt.is_empty() { alt } else { line };
+            let Some(o) = there.filter(|&o| self.picked_skin(o) == Some(skin)) else { continue };
+            let line = if (self.towers[o].vengeful || self.towers[o].morph.is_some()) && !alt.is_empty() { alt } else { line };
             self.start_sound(line, Room::speech("HeroReactSpeech", 20).own_group(), s.react_delay);
             return;
         }
@@ -402,6 +427,7 @@ mod tests {
 
     /// A limiter key shuts for its frames of the simulation, a full group keeps the newest, and one without a limit takes all.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_group_is_limited_as_the_game_does() {
         let mut g = super::super::tests_support::game();
         g.sfx.clear();
@@ -427,6 +453,7 @@ mod tests {
 
     /// An older time than the last sound's (a loaded save, a replayed step) doesn't keep the key shut.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn going_back_in_time_opens_the_limiter() {
         let mut g = super::super::tests_support::game();
         g.sfx.clear();
@@ -440,13 +467,28 @@ mod tests {
         assert!(heard(&mut g).is_empty());
     }
 
+    /// Each kind of sound is on the slider BTD6 58.2 puts it on (AudioFactory.ExecuteTask @0x181897e00: type 2 is the
+    /// hero's, everything else the effects').
+    #[test]
+    fn each_kind_of_sound_has_its_own_slider() {
+        for (kind, room) in [("a hero's line", Room::speech("BloonLeakSpeech", 1)), ("a MOAB warning", Room::ENTER), ("a line in a skin's clip", Room::UPGRADE.spoken())] {
+            assert!(room.voice, "{kind}");
+        }
+        let effects = [("placement", Room::PLACE), ("level up jingle", Room::UPGRADE), ("an ability's own sound", Room::ABILITY),
+            ("an attack", Room::fire("")), ("a hit", Room::HIT), ("a Geraldo item", Room::ITEM), ("a Corvus spell", Room::spell(1)),
+            ("a sale", Room::SELL), ("a boss", Room::BOSS_SPAWN), ("victory", Room::VICTORY), ("a pet", Room::PET)];
+        for (kind, room) in effects {
+            assert!(!room.voice, "{kind}");
+        }
+    }
+
     /// Quincy in a skin: his clips are the skin's, one it doesn't name stays, and another tower's same clip stays.
     #[test]
     fn a_skin_replaces_the_clips_it_names() {
         let mut g = super::super::tests_support::game();
         g.sfx.clear();
-        let swaps = serde_json::json!({"Quincy": {"CyberQuincySkinName": {"A": "B", "Gone": ""}}});
-        g.set_hero_skin(Some("Quincy"), Some("CyberQuincySkinName".into()), &swaps);
+        let swaps = serde_json::json!({"Quincy": {"Cyber Quincy": {"A": "B", "Gone": ""}}});
+        g.set_hero_skin(Some("Quincy"), Some("Cyber Quincy".into()), &swaps);
         for name in ["A", "C", "Gone"] {
             g.start_sound(name, Room::UPGRADE, 0.0);
         }

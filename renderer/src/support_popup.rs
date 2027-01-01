@@ -113,14 +113,17 @@ impl Hud {
 }
 
 /// Opens the official webstore in the default browser.
-pub fn open_webstore() {
+pub fn open_webstore() { open_link(WEBSTORE); }
+/// Opens an https address in the default browser. The address is one argument, never a command line.
+pub fn open_link(url: &str) {
+    if !crate::mailbox::link_ok(url) { return eprintln!("not an address to open: {url}"); }
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(WEBSTORE).spawn();
+    let r = std::process::Command::new("explorer").arg(url).spawn();
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(WEBSTORE).spawn();
+    let r = std::process::Command::new("open").arg(url).spawn();
     #[cfg(not(any(windows, target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(WEBSTORE).spawn();
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
     if let Err(e) = r {
-        eprintln!("couldn't open {WEBSTORE}: {e}");
+        eprintln!("couldn't open {url}: {e}");
     }
 }

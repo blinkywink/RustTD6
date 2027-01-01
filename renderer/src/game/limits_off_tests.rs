@@ -24,7 +24,7 @@ fn stacking_brews_add_up_and_stay() {
         let dart = g.tower_defs.iter().position(|(n, _)| n == "Dart").unwrap();
         assert!(g.place_at(dart, [-34.0, -10.0], false));
         let (id, before) = (g.towers[0].id, g.compute_buffs()[0].damage_add);
-        for _ in 0..thrown { g.land_brew(id, &brew(stack)); }
+        for _ in 0..thrown { g.land_brew(id, &brew(stack), 0); }
         g.step();
         g.step();
         assert_eq!(g.towers[0].brews.len(), on, "stack {stack}");

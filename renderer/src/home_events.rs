@@ -177,9 +177,34 @@ pub(super) fn detail(root:&Path,key:&str)->Option<Value>{
     Some(serde_json::json!({"event":row,"body":body,"challenge":challenge,"title":row["name"],"revision":state.data["checkedAt"]}))
 }
 
+/// What the boss event's page and the boss picker count down (BossEventScreen.Update @0x180d23ee0,
+/// BossSelectButton.Update @0x180d3da70), in seconds: to the event's end less its canStartUpTo
+/// (BossEventMetadata, "01:00:00"), the last moment a game can be started; in that last hour to the end itself.
+pub(super) fn boss_time_left(detail:&Value,now:u64)->Option<u64>{
+    let event=&detail["event"];
+    let left=event["end"].as_u64()?.saturating_sub(now)/1000;
+    let early=event["metadata"]["canStartUpTo"].as_str().and_then(span).unwrap_or(0);
+    Some(if left>early{left-early}else{left})
+}
+/// A TimeSpan as .NET writes it, "[days.]hours:minutes:seconds", in seconds.
+fn span(text:&str)->Option<u64>{
+    let (days,clock)=text.split_once('.').filter(|(d,_)|!d.contains(':')).unwrap_or(("0",text));
+    let mut parts=clock.split(':');
+    let mut n=||parts.next()?.split('.').next()?.parse::<u64>().ok();
+    Some(days.parse::<u64>().ok()?*86400+n()?*3600+n()?*60+n()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_boss_event_counts_down_to_its_last_start(){
+        let d=|early:Value|serde_json::json!({"event":{"end":10_000_000u64,"metadata":{"canStartUpTo":early}}});
+        assert_eq!(boss_time_left(&d("01:00:00".into()),0),Some(6400));
+        assert_eq!(boss_time_left(&d("01:00:00".into()),7_000_000),Some(3000),"the last hour: to the end");
+        assert_eq!(boss_time_left(&d(Value::Null),0),Some(10_000));
+        assert_eq!((span("1.02:00:03"),span("00:30:00"),span("soon")),(Some(93_603),Some(1800),None));
+    }
     #[test] fn expired_upcoming_or_wrong_platform_is_not_active(){
         let row=serde_json::json!({"start":100,"end":200,"skusSelected":[]});
         assert!(!active(&row,99));assert!(active(&row,100));assert!(!active(&row,200));

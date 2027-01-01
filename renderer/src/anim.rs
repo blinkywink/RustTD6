@@ -120,6 +120,33 @@ precision mediump float;
 varying lowp vec4 color;
 void main() { gl_FragColor = vec4(color.rgb, 1.0); }"#;
 
+/// The blimps' stencil (NinjaKiwi/BTD6/3DMoab*: Ref 3, Comp NotEqual): they draw only where no blimp has left its mark, and `mark` theirs.
+pub(crate) fn blimp_stencil(mark: bool) -> miniquad::StencilState {
+    stencil(miniquad::CompareFunc::NotEqual, 3, if mark { miniquad::StencilOp::Replace } else { miniquad::StencilOp::Keep }).unwrap()
+}
+
+/// The outline of an effect's solid part (particles.rs), drawn after its body: like the game's, only where no body shows.
+pub(crate) fn part_outline_material() -> Material {
+    load_material(ShaderSource::Glsl { vertex: OUTLINE_VS, fragment: OUTLINE_FS }, MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_test: Comparison::LessOrEqual,
+            depth_write: false,
+            stencil_test: stencil(miniquad::CompareFunc::GreaterOrEqual, 1, miniquad::StencilOp::Keep).map(|mut s| {
+                (s.front.test_mask, s.back.test_mask) = (!UNDER_MARK as u32 & 0xff, !UNDER_MARK as u32 & 0xff);
+                s
+            }),
+            ..Default::default()
+        },
+        uniforms: vec![UniformDesc::new("Forward", UniformType::Float3)],
+        ..Default::default()
+    }).expect("part outline shader")
+}
+
+/// A body's stencil mark, for materials made elsewhere.
+pub(crate) fn body_stencil() -> Option<miniquad::StencilState> {
+    stencil(miniquad::CompareFunc::Always, 2, miniquad::StencilOp::Replace)
+}
+
 /// Whether `draw_meshes` writes the outlines' depth too (`Shaders::outline_depth`): only when something could cover them after.
 static OUTLINE_DEPTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_outline_depth(on: bool) {
@@ -167,7 +194,8 @@ impl Shaders {
                     // (The colour is covered by the bodies drawn after it; the depth comes last, so it needs the test: no outline over another
                     // body, and so nothing there that the sun god's glow stops at. Real vqd_Phayze_1395, the golden plane's wing.)
                     // (The colour takes away an `under` display's mark: no shadow comes over the outline.)
-                    stencil_test: if color { stencil(miniquad::CompareFunc::Always, 0, miniquad::StencilOp::Replace) } else {
+                    // (Nor does one come over a blimp, whose mark 3 it can't pass: real vis_boss_diamondback_t5 600, the boss over a ZOMG.)
+                    stencil_test: if color { stencil(miniquad::CompareFunc::NotEqual, 3, miniquad::StencilOp::Zero) } else {
                         stencil(miniquad::CompareFunc::GreaterOrEqual, 1, miniquad::StencilOp::Keep).map(|mut s| {
                             (s.front.test_mask, s.back.test_mask) = (!UNDER_MARK as u32 & 0xff, !UNDER_MARK as u32 & 0xff);
                             s
@@ -349,13 +377,15 @@ struct Part<T = Texture2D> {
     toggle: Option<std::sync::Arc<Toggle>>,
     /// Its place in meta.json's "parts" (a boss's rig names its parts by it).
     index: usize,
+    /// Switched off by the effect that holds the model (`AnimModel::switch_off`).
+    off: bool,
 }
 
 impl Part {
     /// Whether it is drawn now: eyelids only in a blink, switched lights only while on.
     fn shown(&self, blink: bool) -> bool {
         let p = self;
-        (blink || !p.blink_only) && p.toggle.as_ref().is_none_or(|t| t.visible(TOGGLE_CLOCK.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)))))
+        !p.off && (blink || !p.blink_only) && p.toggle.as_ref().is_none_or(|t| t.visible(TOGGLE_CLOCK.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)))))
     }
 }
 
@@ -444,6 +474,8 @@ pub struct AnimModel {
     pub rig_pose: Option<crate::boss_look::Posed>,
     /// Seconds the display has existed, for its inner clip players (`Inner`); the game's clock when not set. Taken by `meshes`.
     pub inner_age: Option<f32>,
+    /// How the parts that only move when a shot calls them stand in the next draws (`run_triggers`), turn by turn; empty: at rest.
+    pub triggered: Vec<(Quat, Vec3)>,
     /// MonkeyAnimationController.animationStates' clip names in order (states.json,
     /// export_anim_states.py): Weapon.SetAnimation's state n plays states[n].
     states: Vec<Option<String>>,
@@ -479,6 +511,13 @@ pub struct PosedMesh{
     owed:Option<(u32,u32)>,
     /// An outline whose vertices also are its body's, and that body (which has none itself): the outline's `owed`.
     shared:Option<(u32,u32)>,
+}
+
+impl PosedMesh{
+    /// One posed elsewhere (a projectile's model).
+    pub fn plain(vertices:Vec<Vertex>,indices:std::sync::Arc<[u16]>,texture:Option<Texture2D>)->Self{
+        Self{vertices,indices,texture,cull:CullFace::Nothing,bare:false,under:false,owed:None,shared:None}
+    }
 }
 
 const POSE_POOL_BYTES:usize=4*1024*1024;
@@ -791,6 +830,8 @@ struct Turns {
     list: Vec<(Vec<usize>, Quat, crate::render3d::TweenAnim)>,
     /// The turns that are a helicopter's rotors.
     rotors: Vec<Option<Rotor>>,
+    /// The ones that only move when a state's event trigger calls them: its number and the script.
+    triggers: Vec<Option<(i32, Called)>>,
     /// The space each one turns in, per body frame, turn by turn.
     anchors: Vec<Affine3A>,
 }
@@ -802,6 +843,31 @@ struct Rotor {
     /// The grandparent's yaw in the prefab (degrees), per body frame: the Special Poperations' front mount stands at 121.6 at rest and at
     /// 128 in its attack clip.
     grand: Vec<f32>,
+}
+
+/// A script an event trigger calls (an Apache's guns).
+enum Called {
+    /// SpinUpDisplayModel (VERIFIED-DECOMP 58.2, SpinUp @0x1805278c0, Update @0x180527950): speeds (degrees a second) that rise by the
+    /// accelerations while it spins up and fall by them after, between their bounds; the local Euler angles are what they add up to.
+    SpinUp { start: Vec3, min: Vec3, max: Vec3, accel: Vec3, down_after: Option<f32> },
+    /// CustomMoveAnimator (@0x18051c2a0): from its place + the first offset to its place + the second, by the curve cut at 0 and 1.
+    Shift(Vec3, Vec3),
+}
+
+/// How a display's called scripts stand (`AnimModel::run_triggers`).
+#[derive(Default)]
+pub struct Triggered {
+    step: Option<u64>,
+    turns: Vec<Moving>,
+}
+
+#[derive(Default, Clone)]
+struct Moving {
+    speed: Vec3,
+    angle: Vec3,
+    up: bool,
+    /// Seconds since the last SpinUp, or since the curve began.
+    clock: f32,
 }
 
 thread_local! {
@@ -847,12 +913,21 @@ impl Turns {
             let grand: Vec<f32> = t["grand"].as_array()?.iter().map(|g| g.as_f64().unwrap_or(0.0) as f32).collect();
             (grand.len() == body_frames).then_some(Rotor { rps: t["rps"].as_f64()? as f32, start: t["start"].as_f64()? as f32, grand })
         }).collect();
-        Some(Self { list, rotors, anchors })
+        let v3 = |v: &serde_json::Value| { let c = |i: usize| v[i].as_f64().unwrap_or(0.0) as f32; vec3(c(0), c(1), c(2)) };
+        let triggers = j["turns"].as_array()?.iter().map(|t| {
+            let (n, up) = (t["trigger"].as_i64()? as i32, &t["spin_up"]);
+            Some((n, if up.is_object() {
+                Called::SpinUp { start: v3(&up["start"]), min: v3(&up["min"]), max: v3(&up["max"]), accel: v3(&up["accel"]), down_after: up["down_after"].as_f64().map(|x| x as f32) }
+            } else {
+                Called::Shift(v3(&t["shift"][0]), v3(&t["shift"][1]))
+            }))
+        }).collect();
+        Some(Self { list, rotors, triggers, anchors })
     }
 
     /// Each part's moves `t` seconds after its display was made, on the body's frames `f0` and `f1` (and those of a crossfade).
     /// `yaw`: the display's heading, `spun`: the seconds its rotors have turned.
-    fn pose(&self, t: f32, (yaw, spun): (f32, f32), (f0, f1, u): (usize, usize, f32), blend: Option<(usize, usize, f32, f32)>) -> Vec<(usize, Affine3A)> {
+    fn pose(&self, t: f32, (yaw, spun): (f32, f32), called: &[(Quat, Vec3)], (f0, f1, u): (usize, usize, f32), blend: Option<(usize, usize, f32, f32)>) -> Vec<(usize, Affine3A)> {
         let n = self.list.len();
         let mix = |a: Affine3A, b: Affine3A, u: f32| Affine3A { matrix3: a.matrix3 + (b.matrix3 - a.matrix3) * u, translation: a.translation + (b.translation - a.translation) * u };
         self.list.iter().enumerate().flat_map(|(k, (parts, rest, curve))| {
@@ -860,6 +935,10 @@ impl Turns {
             let mut space = at(f0, f1, u);
             if let Some((b0, b1, bu, w)) = blend {
                 space = mix(space, at(b0, b1, bu), w);
+            }
+            if self.triggers[k].is_some() {
+                let m = called.get(k).map_or(Affine3A::IDENTITY, |&(q, shift)| space * Affine3A::from_rotation_translation(q, shift) * space.inverse());
+                return parts.iter().map(move |&p| (p, m)).collect::<Vec<_>>();
             }
             let turn = match &self.rotors[k] {
                 Some(r) => {
@@ -873,7 +952,44 @@ impl Turns {
                 None => curve.turn(t.max(0.0)),
             };
             let m = space * Affine3A::from_quat(turn * *rest) * space.inverse();
-            parts.iter().map(move |&p| (p, m))
+            parts.iter().map(move |&p| (p, m)).collect()
+        }).collect()
+    }
+
+    /// The called scripts' Updates, one a step, up to step `now`. A new display's curve runs once by itself (resetOnEnable: Reset
+    /// @0x18051b9d0 sets it playing).
+    fn run(&self, st: &mut Triggered, log: &[(u64, i32)], now: u64) -> Vec<(Quat, Vec3)> {
+        const DT: f32 = 1.0 / 60.0;
+        if st.turns.len() != self.list.len() || st.step.is_none_or(|s| s > now) {
+            st.step = Some(now);
+            st.turns = self.triggers.iter().map(|c| match c {
+                Some((_, Called::SpinUp { start, min, max, .. })) => Moving { speed: start.clamp(*min, *max), ..Default::default() },
+                _ => Moving::default(),
+            }).collect();
+        }
+        for step in st.step.unwrap_or(now) + 1..=now {
+            for (m, c) in st.turns.iter_mut().zip(&self.triggers) {
+                let Some((n, c)) = c else { continue };
+                if log.iter().any(|e| e.0 == step && e.1 == *n) {
+                    (m.up, m.clock) = (true, 0.0);
+                }
+                if let Called::SpinUp { min, max, accel, down_after, .. } = c {
+                    m.speed = (m.speed + *accel * if m.up { DT } else { -DT }).clamp(*min, *max);
+                    m.angle = (m.angle + m.speed * DT).rem_euclid(Vec3::splat(360.0));
+                    m.up &= down_after.is_none_or(|d| m.clock + DT < d);
+                }
+                m.clock += DT;
+            }
+        }
+        st.step = Some(now);
+        st.turns.iter().zip(&self.triggers).zip(&self.list).map(|((m, c), (_, rest, curve))| match c {
+            // (localEulerAngles: about z, then x, then y. The script takes the rest rotation's place.)
+            Some((_, Called::SpinUp { .. })) => {
+                let a = m.angle * std::f32::consts::PI / 180.0;
+                (Quat::from_rotation_y(a.y) * Quat::from_rotation_x(a.x) * Quat::from_rotation_z(a.z) * *rest, Vec3::ZERO)
+            }
+            Some((_, Called::Shift(from, to))) => (Quat::IDENTITY, from.lerp(*to, curve.value(m.clock).clamp(0.0, 1.0))),
+            None => (Quat::IDENTITY, Vec3::ZERO),
         }).collect()
     }
 }
@@ -1442,12 +1558,32 @@ fn first_idle(now: f32) -> f32 {
     if now < 0.1 { 0.0 } else if crate::particles::visual_seed().is_some() { now - 1.0 / 60.0 } else { now }
 }
 
+/// A body's texture repeats (Unity's Wrap Mode; every tower's does) where its coordinates leave the picture: Joan of Arc Adora's gold is a
+/// second set beside the blue one, a whole picture further.
+fn repeating(tex: Option<Texture2D>, uv: &[Vec2]) -> Option<Texture2D> {
+    if let Some(t) = tex.as_ref().filter(|_| uv.iter().any(|v| v.min_element() < -0.01 || v.max_element() > 1.01)) {
+        unsafe { get_internal_gl() }.quad_context.texture_set_wrap(t.raw_miniquad_id(), miniquad::TextureWrap::Repeat, miniquad::TextureWrap::Repeat);
+    }
+    tex
+}
+
 /// A staged texture on the GPU, over several frames.
 async fn upload_staged(tex:Option<StagedTex>)->Option<Texture2D>{
     let mut t=tex?;
     if let Some(texture)=crate::render3d::cached_tex(&t.key).or_else(||crate::render3d::cache_tex_bct(&t.key,&t.path)){return Some(texture);}
     let img=match t.img.take(){Some(img)=>Some(img),None=>{let path=t.path.clone();crate::load_work::spawn(move||decode(&path)).await}};
     Some(crate::render3d::cache_tex_cooperative(&t.key,&img?).await)
+}
+
+/// RRBTD6_REAL_PICKS="step pick,..." (visual_bench.py): what the real game's random picks were in a recording (which of the Spirit's attacks
+/// follows the throw at that step).
+fn real_picks(step: u64) -> Option<usize> {
+    static AT: std::sync::OnceLock<Vec<(u64, usize)>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| {
+        let v = std::env::var("RRBTD6_REAL_PICKS").unwrap_or_default();
+        v.split(',').filter_map(|x| x.split_once(' ')).filter_map(|(s, t)| Some((s.parse().ok()?, t.parse().ok()?))).collect()
+    });
+    at.iter().find(|a| a.0.abs_diff(step) <= 1).map(|a| a.1)
 }
 
 impl AnimModel {
@@ -1457,13 +1593,20 @@ impl AnimModel {
         Some(Self::from_staged_cooperative(staged).await)
     }
 
+    /// The textures of these parts, and what the rig's clips change them to, repeat where a part reads past their edge.
+    fn repeat_textures(parts: &[Part], rig_tex: &[Option<Texture2D>]) {
+        for p in parts.iter().filter(|p| p.fx_spec.is_none()) {
+            for t in p.tex.iter().chain(rig_tex.iter().flatten()) { crate::render3d::repeat_past_edge(t, p.uv.iter().copied()); }
+        }
+    }
+
     /// Uploads a staged model's textures (mipmapped, as `load` always did).
     pub fn from_staged(st: Staged) -> Self {
         let parts = st
             .parts
             .into_iter()
             .map(|p| Part {
-                tex: p.tex.and_then(|t| crate::render3d::cache_tex(&t.key, t.img.as_ref(), &t.path)),
+                tex: repeating(p.tex.and_then(|t| crate::render3d::cache_tex(&t.key, t.img.as_ref(), &t.path)), &p.uv),
                 voff: p.voff,
                 vcount: p.vcount,
                 uv: p.uv,
@@ -1478,35 +1621,40 @@ impl AnimModel {
                 spin: p.spin,
                 toggle: p.toggle,
                 index: p.index,
+                off: false,
             })
             .collect::<Vec<_>>();
-        let fx = parts.iter().map(|p| p.fx_spec.as_ref().and_then(|s| make_fx(s))).collect();
+        let boss = st.rig.is_some();
+        let fx = parts.iter().map(|p| p.fx_spec.as_ref().and_then(|s| make_fx(s, if boss { CullFace::Nothing } else { p.cull }))).collect();
         let shadow = st.shadow.into_iter().map(|s| Shadow { tex: upload_shadow(&s.tex), size: s.size, pos: s.pos }).collect();
         let rig_fx = Self::rig_shaders(&st.rig);
-        let rig_tex = st.rig_tex.into_iter().map(|t| t.and_then(|t| crate::render3d::cache_tex(&t.key, t.img.as_ref(), &t.path))).collect();
-        Self { rig: st.rig.map(|r| r.1), rig_tex, rig_fx, rig_pose: None, shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, inner: st.inner, turns: st.turns, inner_age: None, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
+        let rig_tex = st.rig_tex.into_iter().map(|t| t.and_then(|t| crate::render3d::cache_tex(&t.key, t.img.as_ref(), &t.path))).collect::<Vec<_>>();
+        Self::repeat_textures(&parts, &rig_tex);
+        Self { rig: st.rig.map(|r| r.1), rig_tex, rig_fx, rig_pose: None, shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, inner: st.inner, turns: st.turns, inner_age: None, triggered: Vec::new(), states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
     }
 
     /// The rig's materials with a shader of their own.
     fn rig_shaders(rig: &Option<(std::path::PathBuf, std::sync::Arc<crate::boss_look::Rig>)>) -> Vec<Option<std::rc::Rc<crate::fx::Fx>>> {
-        rig.iter().flat_map(|(dir, r)| r.materials.iter().map(|m| m["shader_file"].is_string().then(|| make_fx(&std::sync::Arc::new((dir.clone(), m.clone())))).flatten())).collect()
+        rig.iter().flat_map(|(dir, r)| r.materials.iter().map(|m| m["shader_file"].is_string().then(|| make_fx(&std::sync::Arc::new((dir.clone(), m.clone())), CullFace::Nothing)).flatten())).collect()
     }
 
     async fn from_staged_cooperative(st:Staged)->Self{
         let mut budget=crate::load_work::Budget::new();let mut parts=Vec::with_capacity(st.parts.len());
         for p in st.parts{
-            let tex=upload_staged(p.tex).await;
+            let tex=repeating(upload_staged(p.tex).await,&p.uv);
             parts.push(Part{
                 tex,
                 voff:p.voff,vcount:p.vcount,uv:p.uv,chunks:p.chunks,outline:p.outline,
-                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,bare:p.bare,fx_spec:p.fx_spec,spin:p.spin,toggle:p.toggle,index:p.index,
+                outline_color:p.outline_color,vout:p.vout,blink_only:p.blink_only,cull:p.cull,bare:p.bare,fx_spec:p.fx_spec,spin:p.spin,toggle:p.toggle,index:p.index,off:p.off,
             });budget.checkpoint().await;
         }
-        let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s))).collect();
+        let boss=st.rig.is_some();
+        let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s,if boss{CullFace::Nothing}else{p.cull}))).collect();
         let mut shadow=Vec::new();for s in st.shadow{let tex=upload_shadow_cooperative(&s.tex).await;shadow.push(Shadow{tex,size:s.size,pos:s.pos});}
         let rig_fx=Self::rig_shaders(&st.rig);
         let mut rig_tex=Vec::new();for t in st.rig_tex{rig_tex.push(upload_staged(t).await);budget.checkpoint().await;}
-        Self{rig:st.rig.map(|r|r.1),rig_tex,rig_fx,rig_pose:None,shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,inner:st.inner,turns:st.turns,inner_age:None,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
+        Self::repeat_textures(&parts,&rig_tex);
+        Self{rig:st.rig.map(|r|r.1),rig_tex,rig_fx,rig_pose:None,shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,inner:st.inner,turns:st.turns,inner_age:None, triggered:Vec::new(),states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
     }
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
@@ -1615,10 +1763,12 @@ impl AnimModel {
                 // Wizard and Super Monkey name theirs "LOD_1": the blink material gives them away.
                 // (Only there: the Buccaneer's body, "MonkeyBodyGEO" / "MonkeyGeo", wears
                 // "BuccaneerMonkeyBlink" and is always shown: the home Halloween pop-up, Hot Shot.)
+                // (The Alchemist's big blue monkey and the pet kangaroo: EyesBlink.eyeMeshRenderer in their prefabs. Every other one of the
+                // game's, 890 in all on 2026-12-30, has a name the rule takes.)
                 blink_only: {
                     let n = name.to_lowercase();
                     let m = p["material"].as_str().unwrap_or("").to_lowercase();
-                    n.contains("eyelid") || n.contains("blink") || (n == "lod_1" && m.contains("blink"))
+                    n.contains("eyelid") || n.contains("blink") || ["alchemisttransformationgeo", "closedeyemesh"].contains(&n.as_str()) || ((n == "lod_1" || n.contains("eye")) && m.contains("blink")) // ("SheRaEyeGEO")
                 },
                 voff,
                 vcount,
@@ -1634,6 +1784,7 @@ impl AnimModel {
                 spin: spins.get(&part_index).copied(),
                 toggle: toggles.get(&part_index).cloned(),
                 index: part_index,
+                off: false,
             });
         }
         let clips: Vec<Clip> = anims
@@ -1686,7 +1837,9 @@ impl AnimModel {
         });
         let states: Vec<Option<String>> = std::fs::read_to_string(dir.join("states.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let state_flags: Vec<[i32; 3]> = std::fs::read_to_string(dir.join("state_flags.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let timeline = meta.get("timeline").filter(|t| t.is_object()).and_then(|t| {
+        // (The Master Builder's thrown sentries never play the unfolding: Sentry@Idle from the throw's first step in all 18 real captures.)
+        let folded = dir.components().any(|c| c.as_os_str().to_str().is_some_and(|n| n.starts_with("MasterBuilderSentry") && n.ends_with("Projectile")));
+        let timeline = meta.get("timeline").filter(|t| t.is_object() && !folded).and_then(|t| {
             let clip = |k: &str| t[k].as_str().and_then(|n| clips.iter().position(|c: &Clip| c.name == n));
             let f = |k: &str, d: f64| t[k].as_f64().unwrap_or(d) as f32;
             Some(Timeline {
@@ -1722,6 +1875,16 @@ impl AnimModel {
             p.vout = vec![([rgb[0], rgb[1], rgb[2], 255], 1.0); p.vcount].into();
         }
         self
+    }
+
+    /// Whether some of its parts only move when a shot calls them.
+    pub fn has_triggered(&self) -> bool {
+        self.turns.as_deref().is_some_and(|t| t.triggers.iter().any(|c| c.is_some()))
+    }
+
+    /// Those parts at step `now`, for the next draws: `st` is the display's own, `log` what its shots called at which step.
+    pub fn run_triggers(&mut self, st: &mut Triggered, log: &[(u64, i32)], now: u64) {
+        self.triggered = self.turns.as_deref().map(|t| t.run(st, log, now)).unwrap_or_default();
     }
 
     pub fn has_attach(&self) -> bool {
@@ -1924,6 +2087,72 @@ impl AnimModel {
         Some((idle, t.rem_euclid(self.clips[idle].duration.max(1.0 / 60.0))))
     }
 
+    /// Seconds since the last state above 0 was set, f32::MAX: none. MonkeyAnimationController.SetState (VERIFIED-DECOMP 58.2
+    /// @0x181871c70) writes timeOfLastAttack for every state its animationStates list has, not a shot's alone: an upgrade's state too,
+    /// so the gunner of a hero whose level just went up rests in AttackIdle (real skin_AdmiralBrickell_*_l20 120). The placement's is
+    /// in no such list. `show`: Tower::show's clip here and its time. RRBTD6_NO_UPGRADEREADY: shots alone.
+    pub fn since_state(&self, log: &[(u64, i32)], now: u64, show: Option<(usize, f32)>) -> f32 {
+        let shot = log.last().map_or(f32::MAX, |e| now.saturating_sub(e.0) as f32 / 60.0);
+        let listed = |c: usize| self.states.iter().skip(1).any(|s| s.as_ref() == Some(&self.clips[c].name));
+        show.filter(|&(c, _)| listed(c) && std::env::var_os("RRBTD6_NO_UPGRADEREADY").is_none()).map_or(shot, |(_, at)| shot.min(at.max(0.0)))
+    }
+
+    /// Corvus's Spirit (SpiritTower and its skins) has Unity's own Animator (controller Spirit, 58.2): State n goes from any state to its
+    /// clip at once, which ends in the idle, but for four that stay. State 3, an attack, is a stop on the way: SpiritAttack1 at speed 100
+    /// for one step, then AnimatorRandomIdleSelector's pick of the two attacks (1:1). An idle loop is followed by one of four variants
+    /// (1:1:1:1), then the idle again. (Real va_Corvus_l20: Attack1 at 0 at speed 100 in the shot's step, 0.0069 of either the step after.)
+    /// `log`: the states given (step, n); `show`: the placement clip; `id`: the tower. None: another kind of model.
+    pub fn spirit_pose(&self, log: &[(u64, i32)], now: u64, made: u64, show: Option<(usize, f32)>, id: u64) -> Option<(usize, f32)> {
+        let attacks = [self.named("SpiritAttack1")?, self.named("SpiritAttack2")?];
+        let variants = [self.named("SpiritIdleVariant3")?, self.named("SpiritIdleVariant1")?, self.named("SpiritIdleVariant2")?, self.named("SpiritIdleVariant4")?];
+        let idle = self.named("SpiritIdle")?;
+        // (A pick that stays the same from picture to picture; a recording's own where the comparison tells them.)
+        let pick = |from: u64, n: u64, of: u64| real_picks(from + n).unwrap_or_else(|| {
+            let x = (id ^ from.rotate_left(20) ^ n.rotate_left(44)).wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let x = (x ^ x >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let x = (x ^ x >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (x ^ x >> 31) as usize
+        }) % of as usize;
+        let mut rest = match log.iter().rev().find(|l| l.1 > 0 && l.0 <= now) {
+            Some(&(from, n)) => {
+                let t = (now - from) as f32 / 60.0;
+                let c = if n == 3 { attacks[pick(from, 0, 2)] } else { self.state_clip(n)? };
+                if n == 3 && now == from {
+                    return Some((attacks[0], 0.0));
+                }
+                let t = if n == 3 { t - self.clips[attacks[0]].duration / 100.0 } else { t };
+                // Echo, Trample, Ancestral Might and Recovery have no way out but the next state.
+                let stays = matches!(n, 6 | 8 | 14 | 16);
+                if stays && self.clips[c].looping {
+                    return Some((c, t.rem_euclid(self.clips[c].duration)));
+                }
+                if stays || t < self.clips[c].duration {
+                    return Some((c, t.min(self.clips[c].duration)));
+                }
+                let t = t - self.clips[c].duration;
+                if let (17, Some(held)) = (n, self.named("SpiritOverloadIdle")) {
+                    return Some((held, t.min(self.clips[held].duration)));
+                }
+                t
+            }
+            None => match show {
+                Some((c, t)) if t < self.clips[c].duration => return Some((c, t.max(0.0))),
+                Some((c, t)) => t - self.clips[c].duration,
+                None => (now.saturating_sub(made) + 1) as f32 / 60.0,
+            },
+        };
+        let from = now.saturating_sub((rest * 60.0) as u64);
+        for n in 0.. {
+            let c = if n % 2 == 0 { idle } else { variants[pick(from, n, 4)] };
+            let len = self.clips[c].duration.max(1.0 / 60.0);
+            if rest < len {
+                return Some((c, rest));
+            }
+            rest -= len;
+        }
+        None
+    }
+
     /// The one-off clip that plays now and its time (PlayableAnimator.Play @0x1815296e0): `show` (placement, upgrade) starts at once, a
     /// throw's state starts if what plays has ended or lets it in, else it is lost. None: idling.
     pub fn playing(&self, log: &[(u64, i32)], now: u64, show: Option<(usize, f32)>) -> Option<(usize, f32)> {
@@ -2023,7 +2252,15 @@ impl AnimModel {
 
     /// A Beast Handler bird's placement clip ("Poukai_Placement"): it has a plain Animator, no MonkeyAnimationController.
     pub fn bird_placement(&self) -> Option<usize> {
-        self.states.is_empty().then(|| self.clips.iter().position(|c| c.name.ends_with("_Placement"))).flatten()
+        self.states.is_empty().then(|| self.clips.iter().position(|c| c.name.ends_with("_Placement") || c.name == "Placement")).flatten()
+    }
+
+    /// The same of a Beast Handler's beast on the ground or in the water: a state of its own, no placementConfigs (real gap_2_tier_BeastHandler_b:
+    /// three dinosaurs 0.63 s into it at step 40, their Idle from its end at 61 on).
+    pub fn beast_placement(&self) -> Option<usize> {
+        let name = |n: &str| n == "Placement" || n.ends_with("_Placement") || n.ends_with("-Placement");
+        if self.clips.iter().any(|c| c.place) { return None; }
+        self.states.iter().flatten().find(|n| name(n)).and_then(|n| self.clips.iter().position(|c| &c.name == n))
     }
 
     /// The clip an ability's drone grows in with: its AbilityDroneController's entry state, which nothing but its end leaves (real
@@ -2054,6 +2291,11 @@ impl AnimModel {
     /// its AttackIdle of 119 steps is at 8.8e-8 s of its next loop at the 119th; our f32 clock was as much before it.)
     pub fn clip_duration(&self, c: usize) -> f32 {
         self.clips[c].duration - 1e-4
+    }
+
+    /// The parts (places in meta.json's "parts") left out until the next call.
+    pub fn switch_off(&mut self, off: &[usize]) {
+        for p in &mut self.parts { p.off = off.contains(&p.index); }
     }
 
     /// A projectile display with an Animator timeline: the clip and its time `age` seconds after
@@ -2087,6 +2329,20 @@ impl AnimModel {
     /// A display that came `start` seconds into its tower's life idles from then on.
     pub fn idle_since(&self, start: f32, tiers: [u8; 3]) -> IdlePick {
         IdlePick { clip: self.idle_clip(), start, ..IdlePick::of(None, tiers) }
+    }
+
+    /// Where a plain Animator leaves its entry clip `c` before the clip's end: (exit, fade) in seconds. The Dark Phoenix's controller (58.2
+    /// game files): PhoenixTransformation to PhoenixIdle at exit time 0.87394959, a fixed 0.25 s fade (real va_WizardMonkey_paragon: the
+    /// idle 51.6 steps after the display, 24 of 24 pictures).
+    pub fn entry_leave(&self, c: usize) -> Option<(f32, f32)> {
+        (self.states.is_empty() && self.clips[c].name == "PhoenixTransformation").then(|| (0.873_949_6 * self.clips[c].duration, 0.25))
+    }
+
+    /// The rest of that fade for the next draw, `t` seconds after the display was made.
+    pub fn entry_fade(&mut self, c: usize, t: f32) {
+        if let Some((exit, fade)) = self.entry_leave(c).filter(|l| t >= l.0 && t < l.0 + l.1) {
+            self.blend = Some((c, t.min(self.clip_duration(c)), 1.0 - (t - exit) / fade));
+        }
     }
 
     /// The idle to show and its time (MonkeyAnimationController, VERIFIED-DECOMP SelectIdleHighQuality
@@ -2258,7 +2514,7 @@ impl AnimModel {
             let (g0, g1, bu) = self.frame_pair(bc, bt);
             (g0, g1, bu, w.min(1.0))
         })).flatten();
-        let turns = self.turns.as_deref().map(|t| t.pose(age, (yaw, SPIN_AGE.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)))), (clip.offset + f0, clip.offset + f1, u), other)).unwrap_or_default();
+        let turns = self.turns.as_deref().map(|t| t.pose(age, (yaw, SPIN_AGE.with(|c| c.get()).unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)))), &self.triggered, (clip.offset + f0, clip.offset + f1, u), other)).unwrap_or_default();
         let inner = self.inner.clone();
         let inner = inner.as_deref().map(|i| (i, i.pose(age, (clip.offset + f0, clip.offset + f1, u), other)));
         // A crossfade's other pose: its frame pair and weight.
@@ -2398,7 +2654,13 @@ impl AnimModel {
                 let own = match &rig {
                     Some((_, r, p)) => if fx.reads_object() || fx.waves() { p.object(r, part.index) } else { None },
                     None if fx.waves() && part.vcount > 0 => data.skin.as_ref().and_then(|s| {
-                        let mix = |f: usize, g: usize, u: f32| Some(Vec3::from_array(s.skin.z_axis(f, part.voff)?).lerp(Vec3::from_array(s.skin.z_axis(g, part.voff)?), u));
+                        // (A bending part's object space is its root bone's, without its scale; a rigid part's its own transform's.)
+                        let wave = part.fx_spec.as_ref().and_then(|s| Some(<[f64; 4]>::try_from(s.1["wave"].as_array()?.iter().filter_map(|v| v.as_f64()).collect::<Vec<_>>()).ok()?.map(|v| v as f32)));
+                        let axis = |f: usize| match wave {
+                            Some([slot, x, y, z]) => s.skin.turned(f, slot as usize, [x, y, z]).map(|v| Vec3::from_array(v).normalize_or_zero()),
+                            None => s.skin.z_axis(f, part.voff).map(Vec3::from_array),
+                        };
+                        let mix = |f: usize, g: usize, u: f32| Some(axis(f)?.lerp(axis(g)?, u));
                         let mut z = mix(clip.offset + f0, clip.offset + f1, u)?;
                         if let Some((g0, g1, bu, w)) = blend_at {
                             z = z.lerp(mix(g0, g1, bu)?, w);
@@ -2427,7 +2689,7 @@ impl AnimModel {
                     // (A boss' see-through part takes its turn among the particle systems, by distance: real vq_Bloonarius 135, the
                     // entrance's fog over the roar's rings.)
                     let queue = if rig.is_some() && fx.queue >= 2500 { &FX_LATE } else { &FX_QUEUE };
-                    queue.with(|q| q.borrow_mut().push((fx.clone(), v, idx.to_vec(), object)));
+                    queue.with(|q| q.borrow_mut().push((fx.clone(), v, if mirror { idx.chunks(3).flat_map(|t| t.iter().rev().copied()).collect() } else { idx.to_vec() }, object)));
                     if !outline_vertices.is_empty() {
                         let v = if vs.is_empty() { outline_vertices.clone() } else { vs.iter().map(|&i| outline_vertices[i as usize]).collect() };
                         FX_OUTLINES.with(|q| q.borrow_mut().push((v, idx.clone())));
@@ -2485,16 +2747,26 @@ pub fn take_late_fx() -> Vec<FxItem> {
     FX_LATE.with(|q| std::mem::take(&mut *q.borrow_mut()))
 }
 
+pub fn push_late_fx(item: FxItem) {
+    FX_LATE.with(|q| q.borrow_mut().push(item));
+}
+
+pub fn clear_late_fx() {
+    FX_LATE.with(|q| q.borrow_mut().clear());
+}
+
 pub fn has_late_fx() -> bool {
     FX_LATE.with(|q| !q.borrow().is_empty())
 }
 
 /// The part's Fx: its shader from <local_extracted>/shaders (fx.rs looks two dirs above the
 /// models dir it's given), textures from the model dir.
-fn make_fx(spec: &(std::path::PathBuf, serde_json::Value)) -> Option<std::rc::Rc<crate::fx::Fx>> {
+/// (`cull`: the faces the game's shader leaves out. The Decryptor Corvus' arm has two shells inside out, of which only the far side shows as
+/// a coloured rim; the bosses' are all drawn.)
+fn make_fx(spec: &(std::path::PathBuf, serde_json::Value), cull: CullFace) -> Option<std::rc::Rc<crate::fx::Fx>> {
     let (dir, part) = spec;
     let root = dir.ancestors().find(|a| a.join("shaders").is_dir())?;
-    crate::fx::Fx::new(&root.join("models").join("_"), part, |f| {
+    crate::fx::Fx::culled(&root.join("models").join("_"), part, cull, |f| {
         let path = dir.join(f);
         let key = crate::render3d::tex_key(&path, false)?;
         crate::render3d::cache_tex(&key, None, &path)
@@ -3192,5 +3464,39 @@ mod boss_model_tests {
         let bad: Vec<String> = dirs.flatten().filter(|d| d.path().join("meta.json").is_file())
             .filter(|d| super::AnimModel::stage(&d.path()).is_none()).map(|d| d.file_name().to_string_lossy().into_owned()).collect();
         assert!(bad.is_empty(), "these don't load: {bad:?}");
+    }
+}
+
+#[cfg(test)]
+mod triggered_tests {
+    use super::*;
+    fn turn(j: &str) -> crate::render3d::TweenAnim { crate::render3d::TweenAnim::parse(&serde_json::from_str(j).unwrap()).unwrap() }
+    #[test]
+    fn an_apaches_guns_spin_up_and_kick() {
+        let still = r#"{"keys":[],"axis":[0,1,0]}"#;
+        let kick = r#"{"keys":[[0,0,4.9100661,4.9100661],[0.2653913,1.0098705,-1.3851423,-1.3851423],[1,0,-0.757403,-0.757403]],"duration":0.3,"loop":false,"axis":[0,1,0]}"#;
+        let t = Turns {
+            list: vec![(vec![0], Quat::IDENTITY, turn(still)), (vec![1], Quat::IDENTITY, turn(kick))],
+            rotors: vec![None, None],
+            triggers: vec![Some((3, Called::SpinUp { start: Vec3::ZERO, min: Vec3::ZERO, max: vec3(0.0, 0.0, 780.0), accel: vec3(0.0, 0.0, 330.0), down_after: Some(0.5) })),
+                Some((2, Called::Shift(Vec3::ZERO, vec3(0.0, 0.0, -2.5))))],
+            anchors: vec![Affine3A::IDENTITY; 2],
+        };
+        let mut st = Triggered::default();
+        // A new display's guns kick once by themselves; the nose gun waits for a shot.
+        t.run(&mut st, &[], 100);
+        let k = t.run(&mut st, &[], 105);
+        assert!((k[1].1.z + 2.5).abs() < 0.05, "{:?}", k[1]);
+        assert_eq!(st.turns[0].speed.z, 0.0);
+        assert_eq!(t.run(&mut st, &[], 130)[1].1.z, 0.0);
+        // One call: 30 steps up, then down again; calls that go on: up to 780 and no further.
+        t.run(&mut st, &[(131, 3)], 160);
+        assert!((st.turns[0].speed.z - 165.0).abs() < 6.0, "{}", st.turns[0].speed.z);
+        t.run(&mut st, &[(131, 3)], 200);
+        assert_eq!(st.turns[0].speed.z, 0.0);
+        for s in 201..400 { t.run(&mut st, &[(s, 3)], s); }
+        assert_eq!(st.turns[0].speed.z, 780.0);
+        // The wing guns' own trigger; the nose gun's is another.
+        assert!(t.run(&mut st, &[(401, 2)], 405)[1].1.z < -2.0);
     }
 }

@@ -1173,7 +1173,7 @@ pub fn uniform(decls: &[Decl], shared: &Shared, owner: &str, id: u32, v: [f32; 4
 
 /// The fragment prelude for a mod's data textures and uniforms (spec 3.3), declared only for
 /// the mod's own names.
-fn data_prelude(data: &[DataDecl], uniforms: &[String]) -> String {
+pub(crate) fn data_prelude(data: &[DataDecl], uniforms: &[String]) -> String {
     let mut d = String::new();
     for (k, t) in data.iter().enumerate() {
         let n = &t.name;

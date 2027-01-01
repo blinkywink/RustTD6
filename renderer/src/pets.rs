@@ -204,7 +204,7 @@ pub(crate) fn line_circle(s: [f32; 2], t: [f32; 2], c: [f32; 2], r: f32) -> (u8,
 }
 
 /// UnityEngine.AnimationCurve.Evaluate within its keys (cubic Hermite), held at the ends.
-fn curve(keys: &[[f32; 4]], t: f32) -> f32 {
+pub(crate) fn curve(keys: &[[f32; 4]], t: f32) -> f32 {
     let Some(first) = keys.first() else { return t };
     if keys.len() == 1 || t <= first[0] {
         return first[1];
@@ -264,7 +264,8 @@ impl Pet {
     /// startAtTower, else at the first of 100 FindInitialPosition tries that works (all failing:
     /// on the tower); then Idle.
     pub fn place(w: &Wander, tower: [f32; 2], areas: &MapAreas, rng: &mut Rng) -> Pet {
-        let mut pet = Pet { pos: tower, rotation: 0.0, state: State::None, elapsed: 0, total_movement: 0, total_rotation: 0, start: tower,
+        // (It faces the player until its first walk, as on pictures of 22 pets: the display isn't turned before.)
+        let mut pet = Pet { pos: tower, rotation: -90.0, state: State::None, elapsed: 0, total_movement: 0, total_rotation: 0, start: tower,
             target: tower, start_rotation: 0.0, target_rotation: 0.0, leave_idle_in: 0, age: 0, walk_age: 0, sell_fx: None,
             idle_frame: 0, idle_delay: 0, place_sound_in: None };
         if !w.start_at_tower {

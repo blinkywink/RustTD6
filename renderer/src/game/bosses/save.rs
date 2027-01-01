@@ -61,6 +61,9 @@ pub struct BossState {
     pub phayze: Option<(bool, bool)>,
     /// RedirectBloonSpawnAction.lastSpawningPosition: the path, the segment's distance, its point.
     pub redirect: Option<(u8, f32, [f32; 2])>,
+    /// The id of `redirect`'s path (P-SAVEPATHID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_path: Option<i64>,
     /// CreatePropsOnBloonAction.rockDataList: when made, the middle (y up).
     pub rocks: Vec<(u64, [f32; 2])>,
     /// FireballAction.fireBalls: position, target tower.
@@ -125,6 +128,7 @@ impl Game {
                 immunity: bg.immunity.1,
                 phayze: bg.phayze.on.then(|| (b.camo(&self.defs[b.kind]), bg.phayze.immune)),
                 redirect: bg.redirect_next.as_ref().map_or(bg.redirect, |n| n.0).filter(|r| r.0 == b.id).map(|r| (r.1, r.2, meta_point(r.3))),
+                redirect_path: bg.redirect_next.as_ref().map_or(bg.redirect, |x| x.0).filter(|r| r.0 == b.id).and_then(|r| self.save_path_id(r.1)),
                 rocks: bg.rocks.iter().map(|r| (r.0, meta_point(r.2))).collect(),
                 fireballs: bg.fireballs.iter().map(|f| (meta_point(f.0), f.1)).collect(),
                 heat: bg.heat.on.then(|| HeatSave { level: meta_float(bg.heat.level), active: bg.heat.active, cooldown: bg.heat.cooldown, last: bg.heat.last }),
@@ -206,6 +210,7 @@ impl Game {
 
     /// Puts a saved boss's state back on bloon `id`.
     fn boss_restore_current(&mut self, s: &BossState, id: u64) -> Result<(), String> {
+        let redirect = s.redirect.map(|(path, d, pt)| (self.load_path(s.redirect_path, path), d, pt));
         let missing = || "a boss bloon is missing".to_string();
         let j = bloon_idx(&self.bloons, &self.bidx, id).ok_or_else(missing)?;
         let kind = self.bloons[j].kind;
@@ -269,7 +274,7 @@ impl Game {
             bg.phayze.initial = camo;
             bg.phayze.immune = immune;
         }
-        bg.redirect = s.redirect.map(|(path, d, pt)| (id, path, d, pt));
+        bg.redirect = redirect.map(|(path, d, pt)| (id, path, d, pt));
         bg.fireballs = s.fireballs.clone();
         if let Some(h) = s.heat.as_ref().filter(|_| bg.heat.on) {
             (bg.heat.level, bg.heat.active, bg.heat.cooldown, bg.heat.last) = (h.level, h.active, h.cooldown, h.last);

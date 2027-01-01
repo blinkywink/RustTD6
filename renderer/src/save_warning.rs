@@ -7,12 +7,16 @@ const BASE:&str="AnimatedObject/Layout";
 pub(super) struct Warning {node:Option<Node>,pending:Option<(String,String)>,began:f64,backdrop:Option<crate::menus::Backdrop>,
     /// A saved game's mod choice (saved_games::mod_choice): Some(whether the save's mods can be used).
     mods_choice:Option<bool>,
+    /// Hotkeys' question about changes: both buttons answer.
+    keys:bool,
     /// A saved game that can't be read: Confirm starts fresh in its slot.
     fresh:bool}
 /// What a popup's buttons ask for.
 pub(super) enum Outcome{Play(String,String),
     /// Continue `map`'s save with its own mods (true) or the current ones.
     ContinueMods(String,bool),
+    /// Hotkeys: keep the changes (true) or go back to the keys before.
+    Keys(bool),
     /// Start fresh in the slot of a save that can't be read (saved_games::set_aside keeps the file).
     StartFresh(String)}
 impl Warning {
@@ -41,6 +45,10 @@ impl Warning {
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),ok);
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),cancel);
         self.pending=Some((map,mode));self.mods_choice=None;self.fresh=false;self.began=get_time();self.backdrop=None;true
+    }
+    /// Leaving Hotkeys with changes (HotkeysScreen.OverrideClose @0x1808ac710): Save or Revert.
+    pub fn open_keys(&mut self,root:&Path,title:&str,body:&str,revert:&str)->bool{
+        self.keys=self.open_overwrite(root,"keys".into(),String::new(),title,body,title,revert);self.keys
     }
     /// A save that can't be read (saved_games::UNREADABLE): Start Fresh moves it aside so the slot
     /// takes a new game; Cancel leaves it where it is.
@@ -102,6 +110,7 @@ impl Warning {
             }
             return None;
         }
+        if self.keys&&(confirm||cancel){self.backdrop=None;self.keys=false;self.pending=None;return Some(Outcome::Keys(confirm));}
         if self.fresh&&(confirm||cancel){
             self.backdrop=None;self.fresh=false;let pending=self.pending.take();
             return if confirm{pending.map(|(key,_)|Outcome::StartFresh(key))}else{None};
