@@ -45,7 +45,7 @@ whoever works on the code next.
 | [TOWERS](dev/TOWERS.md) | Tower accuracy checklist |
 | [BOSSES](dev/BOSSES.md) | Boss fights |
 | [CONTROLLER](dev/CONTROLLER.md) | Controller support |
-| [NOT_BUILT](dev/NOT_BUILT.md) | What BTD6 has that RustTD6 doesn't yet |
+| [NOT_BUILT](dev/NOT_BUILT.md) | What BTD6 has that RustTD6 doesn't |
 | [TO_TEST](dev/TO_TEST.md) | Changes still to be checked in the game |
 | [ISSUES](dev/ISSUES.txt) | Known issues |
 | [PROGRESS](dev/PROGRESS.md), [history/](dev/history/) | Project history and solved problems |

@@ -81,7 +81,7 @@
         <h3>Install on a Mac</h3>
         <ol>
           <li>Open <strong>RustTD6-macOS.dmg</strong> and drag RustTD6 into Applications.</li>
-          <li>The first time, right-click RustTD6 and choose <strong>Open</strong>.</li>
+          <li>If macOS blocks it the first time, go to System Settings, Privacy &amp; Security, and press <strong>Open Anyway</strong>.</li>
           <li>If the Windows files of BTD6 aren't there, it opens Steam's console. Paste this command there:
             <span class="copy-line"><code>download_depot 960090 960091</code><button class="copy" type="button" hidden>Copy</button></span></li>
         </ol>
@@ -101,8 +101,8 @@
   <section id="about" class="block">
     <h2>What is RustTD6?</h2>
     <div class="about-text">
-      <p>RustTD6 is a fan-made version of Bloons TD 6 that runs on its own engine, written from scratch in Rust. It reads the art, sounds and game data from your own copy of BTD6 and aims to play the same as the original.</p>
-      <p>It's free and open source. It's still in development, so some things don't match BTD6 yet.</p>
+      <p>RustTD6 is a fan-made version of Bloons TD 6 that runs on its own engine, written from scratch in Rust. It reads the art and sounds from your own copy of BTD6 and aims to play the same as the original.</p>
+      <p>It's free and open source, and there are versions for Windows, Mac and Linux.</p>
     </div>
   </section>
 
@@ -200,15 +200,15 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
       <div class="faq-col">
         <details name="faq">
           <summary>Do I need to own BTD6?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Yes. RustTD6 is free, but it doesn't include any of BTD6's files. It reads the art, sounds and game data from your own copy.</p>
+          <p>Yes. RustTD6 is free, but it doesn't include any of BTD6's art or sounds. Setup reads them from your own copy.</p>
         </details>
         <details name="faq">
           <summary>Will it run on my PC?<span class="plus" aria-hidden="true"></span></summary>
           <p>You need 64-bit Windows 10 or 11, a Mac with Apple Silicon or 64-bit Linux, with 8 GB of RAM and OpenGL 3.1 graphics. Setup needs 16 GB of free disk space, and about 4 GB stays in use. BTD6 has to be installed from Steam, or from Epic on Windows.</p>
         </details>
         <details name="faq">
-          <summary>Is it finished?<span class="plus" aria-hidden="true"></span></summary>
-          <p>No. Most recorded tower and hero tests already match BTD6, but no tower matches in all of them yet. Bosses, co-op and some game modes are also still being worked on. The <a href="/progress/">Progress</a> page shows how close each part is.</p>
+          <summary>How close is it to BTD6?<span class="plus" aria-hidden="true"></span></summary>
+          <p>RustTD6 is tested against thousands of matches recorded in BTD6. The <a href="/progress/">Progress</a> page shows the results for each tower, hero and map. The things that are different on purpose are <a href="https://github.com/blinkywink/rrbtd6/blob/main/docs/DEVIATIONS.md" target="_blank" rel="noopener">listed on GitHub</a>.</p>
         </details>
         <details name="faq">
           <summary>Why are some modes missing?<span class="plus" aria-hidden="true"></span></summary>
@@ -222,7 +222,7 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
         </details>
         <details name="faq">
           <summary>Why can't I join my friend in co-op?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Everyone needs the same version of RustTD6, the same version of BTD6 and the same operating system. The Co-op screen tells you what is different. If it's the RustTD6 version or the game data, restart RustTD6 on both computers. If the host can't be reached, ask them for a new code, or ask for help on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>.</p>
+          <p>Everyone needs the same version of RustTD6 and the same version of BTD6. It doesn't matter if you play on Windows, Mac or Linux. The Co-op screen tells you what is different. If it's the RustTD6 version or the game data, restart RustTD6 on both computers. If the host can't be reached, ask them for a new code, or ask for help on <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>.</p>
         </details>
         <details name="faq">
           <summary>Can I play it on a Mac or Linux?<span class="plus" aria-hidden="true"></span></summary>
@@ -230,7 +230,7 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
         </details>
         <details name="faq">
           <summary>Windows or my antivirus warned me. Is it safe?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Windows warns about programs that don't have a paid signing certificate, and RustTD6 doesn't have one yet. The code is open source on <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>, and every release is built automatically from it. If you see "Windows protected your PC", choose More info, then Run anyway. If your antivirus removes RustTD6, restore it and allow its folder.</p>
+          <p>Windows warns about programs that don't have a paid signing certificate, and RustTD6 doesn't have one. The code is open source on <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>, and every release is built automatically from it. If you see "Windows protected your PC", choose More info, then Run anyway. If your antivirus removes RustTD6, restore it and allow its folder.</p>
         </details>
         <details name="faq">
           <summary>Where can I get help or report a bug?<span class="plus" aria-hidden="true"></span></summary>

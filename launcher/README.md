@@ -39,7 +39,8 @@ A file lock keeps two launchers from updating or extracting at the same time.
 
 ## Network
 
-The launcher contacts GitHub for RustTD6's own files, and python.org and PyPI for Python and its packages. If the
+The launcher contacts GitHub for RustTD6's own files and for the game's numbers, text and layouts
+([`data_pack.py`](../tools/data_pack.py), no art or sounds), and python.org and PyPI for Python and its packages. If the
 player chooses to send a crash report, it goes to the service in [`web/rooms`](../web/rooms/README.md). The
 launcher never contacts Ninja Kiwi. The game itself uses Ninja Kiwi's public servers for community maps, mods
 and challenges, and only when the player browses or plays them.
