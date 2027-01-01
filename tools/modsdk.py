@@ -17,6 +17,24 @@ MAX_MOD_BYTES = 10 * 1024 * 1024
 MOD_TOO_BIG = "A mod is at most 10 MiB in all: manifest plus resources"
 
 
+def _text(path):
+    """A file of the mod as text; a ValueError that names it when it isn't UTF-8."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} isn't UTF-8 text; save it as UTF-8") from None
+
+
+def _socket(mod, asset):
+    """A baked model's `mod_socket` (its muzzle and release time)."""
+    path = mod.directory / "assets" / asset / "meta.json"
+    try:
+        meta = json.loads(_text(path))
+        return dict(meta.get("mod_socket", {}))
+    except (json.JSONDecodeError, RecursionError, AttributeError, TypeError, ValueError) as error:
+        raise ValueError(f"{path} is damaged ({error}); bake the model again with tools/mod_model.py") from None
+
+
 class Projectile:
     def __init__(self, path, fields):
         self.path, self.fields = path, fields
@@ -31,7 +49,9 @@ class Tower:
         if sum(v is not None for v in (before,after,index))>1:
             raise ValueError("Choose before, after, or index")
         categories={"primary":1,"military":2,"magic":4,"support":8}
-        if isinstance(category,str):category=categories[category.lower()]
+        if isinstance(category,str):
+            if category.lower() not in categories:raise ValueError(f"category is {', '.join(categories)}, not {category!r}")
+            category=categories[category.lower()]
         edit=dict(op="shop",tower=self.id)
         for key,value in [("before",before),("after",after),("index",index),("visible",visible),("category",category)]:
             if value is not None:edit[key]=value.id if isinstance(value,Tower) else value
@@ -45,12 +65,11 @@ class Tower:
     def model(self, asset, *, tiers=None):
         """Use a baked model and its Muzzle/release timing for the selected tiers."""
         token = self.mod.model(asset)
-        meta = json.loads((self.mod.directory / "assets" / asset / "meta.json").read_text(encoding="utf-8"))
-        socket = meta.get("mod_socket", {})
+        socket = _socket(self.mod, asset)
         muzzle, release = socket.get("muzzle", [0, 8, 5]), socket.get("release", .15)
         import math
-        if len(muzzle) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in muzzle) or not isinstance(release, (int, float)) or not math.isfinite(release) or not 0 <= release <= 5:
-            raise ValueError("Invalid exported muzzle or release timing")
+        if not isinstance(muzzle, list) or len(muzzle) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in muzzle) or not isinstance(release, (int, float)) or not math.isfinite(release) or not 0 <= release <= 5:
+            raise ValueError(f"assets/{asset}/meta.json has a muzzle that isn't three numbers or a release outside 0 to 5 seconds; bake the model again")
         if tiers is None:
             self.mod.manifest["content"].append(dict(op="tower_model", tower=self.id, asset=token, muzzle=muzzle, release=release))
             return self
@@ -88,7 +107,7 @@ class Tower:
             if value is not None:edit[key]=value
         if model is not None:
             edit["model"]=self.mod.model(model)
-            socket=json.loads((self.mod.directory/"assets"/model/"meta.json").read_text(encoding="utf-8")).get("mod_socket",{})
+            socket=_socket(self.mod,model)
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
         return self
@@ -256,7 +275,7 @@ class Mod:
         data = path.read_bytes()
         if len(data) > 16 * 1024: raise ValueError(f"assets/{rel} is over 16 KiB")
         if b"\0" in data: raise ValueError(f"assets/{rel} contains a NUL byte")
-        data.decode("utf-8")
+        _text(path)
         hooks = {"fragment": rel}
         shaders["targets"][target] = hooks
         files = {r for h in shaders["targets"].values() for r in h.values()}
@@ -453,8 +472,11 @@ class Mod:
         presentation module (api_version 2), as in `wasm_script`: its `publish(blob)` and `to_present(blob)`
         feed it, and a Rhai script may have a Rhai one."""
         if (source is None)==(file is None):raise ValueError("Supply source or file")
-        if file is not None:source=(self.directory/file).read_text(encoding="utf-8")
-        if not isinstance(source,str) or len(source.encode("utf-8"))>32768:raise ValueError("Script exceeds 32 KiB")
+        if not re.fullmatch(r"[A-Za-z0-9_:-]{1,160}" if present is None else r"[A-Za-z0-9_-]{1,59}",str(name)):raise ValueError(f"A script name is letters, digits, - and _, not {name!r}")
+        if file is not None:source=_text(self.directory/file)
+        if not isinstance(source,str):raise ValueError("source is the script's text; use file= for a file")
+        size=len(source.encode("utf-8","replace"))
+        if size>32768:raise ValueError(f"Script exceeds 32 KiB ({file or name} has {size:,} bytes); split it into several scripts")
         if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
         edit=dict(op="script",id=name,source=source,tick_interval=tick_interval)
         if present is not None: edit["present"]=self._present(name,present)
@@ -601,7 +623,9 @@ class Mod:
         if description: texts[f"{identifier} Description"] = description
         edit = dict(op="squad", id=identifier, base=base, radius=radius, share=share, price=price, roster=roster, upgrades=names)
         if category is not None:
-            edit["set"] = {"primary": 1, "military": 2, "magic": 4, "support": 8}[category] if isinstance(category, str) else category
+            categories = {"primary": 1, "military": 2, "magic": 4, "support": 8}
+            if isinstance(category, str) and category.lower() not in categories: raise ValueError(f"category is {', '.join(categories)}, not {category!r}")
+            edit["set"] = categories[category.lower()] if isinstance(category, str) else category
         if crosspath is not None: edit["crosspath"] = list(crosspath)
         if dip: edit["dip"] = True
         if weight is not None: edit["weight"] = weight
@@ -688,19 +712,57 @@ class Mod:
                 if f.is_file() and not f.is_symlink():
                     sizes[f.relative_to(out).as_posix()] = f.stat().st_size
         for rel in shipped:
+            if not isinstance(rel, str) or out.resolve() not in (out / rel).resolve().parents:
+                raise ValueError(f"{rel!r} leaves the mod's folder; name a file inside it")
             sizes[rel] = (self.directory / rel).stat().st_size
         for rel in [self.manifest.get("icon", "icon.png"), *self.manifest.get("gallery", [])]:
             if not rel.startswith("assets/") and (out / rel).is_file():
                 sizes[rel] = (out / rel).stat().st_size
-        if manifest_bytes + sum(sizes.values()) >= MAX_MOD_BYTES:
-            raise ValueError(MOD_TOO_BIG)
+        total = manifest_bytes + sum(sizes.values())
+        if total >= MAX_MOD_BYTES:
+            name, size = max([("mod.json", manifest_bytes), *sizes.items()], key=lambda item: item[1])
+            raise ValueError(f"{MOD_TOO_BIG}. This one has {total / 1048576:.1f} MiB; its largest file is {name}, {size / 1048576:.1f} MiB")
+
+    def as_json(self):
+        """The manifest's text; a ValueError that names the part that can't be written."""
+        def text(value):
+            out = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+            out.encode("utf-8")
+            return out
+        try:
+            return text(self.manifest) + "\n"
+        except (TypeError, ValueError, RecursionError, OverflowError) as error:
+            parts = [(key, value) for key, value in self.manifest.items() if key != "content"]
+            for index, edit in enumerate(self.manifest["content"]):
+                what = " ".join(str(edit[key])[:80] for key in ("op", "path", "tower", "id") if key in edit) if isinstance(edit, dict) else "not a dict"
+                parts.append((f"content[{index}] ({what})", edit))
+            for name, value in parts:
+                try:
+                    text(value)
+                except (TypeError, ValueError, RecursionError, OverflowError) as inner:
+                    raise ValueError(f"{name.encode('utf-8', 'replace').decode()} can't be written to mod.json: {self._why(inner)}") from None
+            raise ValueError(f"The mod can't be written to mod.json: {self._why(error)}") from None
+
+    @staticmethod
+    def _why(error):
+        if isinstance(error, RecursionError):
+            return "its lists or dicts are nested too deep"
+        if isinstance(error, UnicodeEncodeError):
+            return "it holds half a character (\\ud800 to \\udfff alone); write the character itself"
+        if "Circular" in str(error):
+            return "a list or dict in it holds itself"
+        if "JSON compliant" in str(error):
+            return "nan and inf aren't numbers the game can read; use a plain number"
+        if isinstance(error, TypeError):
+            return f"{error}; use numbers, text, True, False, None, lists and dicts"
+        return str(error)
 
     def write(self, path):
         # The game's limits (renderer/src/modding.rs, coop/src/mods.rs): MAX_CONTENT_EDITS, MAX_MANIFEST,
         # MAX_MOD_BYTES.
         if len(self.manifest["content"]) > 100_000:
             raise ValueError("At most 100,000 content edits per mod")
-        data = json.dumps(self.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        data = self.as_json()
         if len(data.encode("utf-8")) > 8 * 1024 * 1024:
             raise ValueError("Manifest exceeds 8 MiB")
         path = Path(path)
@@ -709,6 +771,8 @@ class Mod:
         shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
         shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) + sorted(set(self.art)) if m]
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)
+        if path.is_dir():
+            raise ValueError(f"{path} is a folder; --out names the file to write, such as {path / 'mod.json'}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
         for module in shipped:
@@ -805,6 +869,8 @@ def _author_line(error, script):
 
 def _explain(error):
     """One plain line for an authoring mistake the SDK reported."""
+    if isinstance(error, OSError) and error.filename and Path(error.filename).is_dir():  # (Windows calls it "Permission denied".)
+        return f"{error.filename} is a folder, not a file"
     if isinstance(error, FileNotFoundError) and error.filename:
         missing = Path(error.filename)
         text = f"can't find {missing}"
@@ -815,6 +881,28 @@ def _explain(error):
     if isinstance(error, OSError):
         return f"{error.strerror or error}" + (f": {error.filename}" if error.filename else "")
     return str(error) or type(error).__name__
+
+
+def _bug(error, script):
+    """One line for a slip in the author's own Python, or for a value of the wrong kind given to the SDK."""
+    import traceback
+    said = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    if isinstance(error, RecursionError):
+        said = "RecursionError: a function calls itself without end"
+    if isinstance(error, SyntaxError):
+        where = f"{Path(error.filename).name}, line {error.lineno}: " if error.filename and error.lineno else f"{Path(script).name}: "
+        if "codec can't decode" in str(error.msg):
+            return f"{Path(script).name}: SyntaxError: it isn't UTF-8 text; save it as UTF-8"
+        shown = (error.text or "").strip()
+        return f"{where}{type(error).__name__}: {error.msg}" + (f" ({shown[:80]})" if shown else "")
+    own = [str(Path(f.filename).resolve()) for f in traceback.extract_tb(error.__traceback__)]
+    names = [f.name for f in traceback.extract_tb(error.__traceback__)]
+    last = max((i for i, name in enumerate(own) if name == str(Path(script).resolve())), default=len(own))
+    if isinstance(error, (TypeError, AttributeError, KeyError, IndexError)) and own[last + 1:last + 2] == [str(Path(__file__).resolve())]:
+        # (Raised by the call the author made into this file.)
+        call = names[last + 1].replace("__init__", "Mod")
+        said = f"{call}(...) was given a value of the wrong kind ({said}); numbers go without quotes, names and text with them"
+    return _author_line(error, script) + said
 
 
 def main():
@@ -842,21 +930,32 @@ def main():
         return
     if not args.script.is_file():
         parser.error(f"no such mod script: {args.script}")
+    def failed(line):
+        # (Python's own messages can run over several lines.)
+        print("modsdk: " + " ".join(line.split("\n")), file=sys.stderr)
+        print("modsdk: mod.json was not written (add --traceback for the Python details)", file=sys.stderr)
+        raise SystemExit(1)
     Mod.author_directory = args.script.resolve().parent
     try:
-        namespace = runpy.run_path(str(args.script), init_globals={"Mod": Mod})
+        try:
+            namespace = runpy.run_path(str(args.script), init_globals={"Mod": Mod})
+        except SystemExit:
+            failed(f"{args.script.name} stops itself with exit() before the mod is written; take that out")
         mod = namespace.get("mod")
         if not isinstance(mod, Mod):
-            parser.error("The script must define mod = Mod(...)")
+            parser.error(f'The script must define mod = Mod(...): end {args.script} with the mod in a name of its own, as in mod = Mod("my-mod", "My mod")')
         written = mod.write(args.out or args.script.parent / "mod.json")
     except (ValueError, OSError) as error:
         # What the SDK raises for a mistake in the mod (a bad id, a value out of range, a missing
-        # file). Anything else is a bug in the script itself and keeps Python's traceback.
+        # file).
         if args.traceback:
             raise
-        print(f"modsdk: {_author_line(error, args.script)}{_explain(error)}", file=sys.stderr)
-        print("modsdk: mod.json was not written (add --traceback for the Python details)", file=sys.stderr)
-        raise SystemExit(1)
+        failed(f"{_author_line(error, args.script)}{_explain(error)}")
+    except Exception as error:
+        # A slip in the script's own Python.
+        if args.traceback:
+            raise
+        failed(_bug(error, args.script))
     print(written)
 
 
