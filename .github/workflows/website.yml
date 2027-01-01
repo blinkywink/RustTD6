@@ -31,12 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # If the catalogue can't be fetched or read, the copy checked in (website/mods_catalog.json) is used.
+      # If the catalogue can't be fetched or read, the copy checked in (website/mods_catalog.json, mods_upcoming.json) is used.
       - name: Mods gallery from the catalogue
         run: |
           python3 website/build_mods.py --refresh || {
-            echo "::warning::The mod catalogue couldn't be read; the gallery uses website/mods_catalog.json as checked in."
-            git checkout -- website/mods_catalog.json
+            echo "::warning::The mod catalogue couldn't be read; the gallery uses the copies checked in."
+            git checkout -- website/mods_catalog.json website/mods_upcoming.json
             python3 website/build_mods.py
           }
 

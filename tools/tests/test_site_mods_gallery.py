@@ -22,45 +22,78 @@ def index(*mods):
     return {"index_version": 1, "mods": list(mods)}
 
 
+def read(name):
+    return json.loads((WEBSITE / name).read_text(encoding="utf-8"))
+
+
+SOON = {k: v for k, v in GOOD.items() if k != "download"} | {"id": "soon-mod", "name": "Soon Mod", "needs": "1.0"}
+CARD = r'<li><a class="modtile".*?</li>'
+
+
 class ModsGalleryTests(unittest.TestCase):
-    def test_the_checked_in_catalogue_copy_builds_a_page_of_just_its_mods(self):
-        data = json.loads((WEBSITE / "mods_catalog.json").read_text(encoding="utf-8"))
-        page = build_mods.build(data)
-        listed = [m["id"] for m in build_mods.catalogue(data)]
-        self.assertIn("rusttd6-utility", listed)
+    def test_the_checked_in_copies_build_a_page_of_just_their_mods(self):
+        data, upcoming = read("mods_catalog.json"), read("mods_upcoming.json")
+        page = build_mods.build(data, upcoming)
+        listed = [m["id"] for m in build_mods.catalogue(data, upcoming)]
+        self.assertEqual(sorted(listed), sorted({m["id"] for m in data["mods"] + upcoming["mods"]}))
         tiles = re.findall(r'class="modtile" href="#mod-([^"]+)"', page)
         sheets = re.findall(r'<article class="modsheet" id="mod-([^"]+)"', page)
-        self.assertEqual(tiles, listed, "the catalogue's mods, in its order, and no others")
-        self.assertEqual(tiles, sheets, "every tile opens a sheet of its own")
+        self.assertEqual(tiles, listed, "the lists' mods and no others")
+        self.assertEqual(tiles, sheets, "every card opens a sheet of its own")
 
-    def test_the_catalogue_is_the_only_source(self):
+    def test_the_repository_lists_are_the_only_source(self):
         page = build_mods.build(index(GOOD))    # mods/ and tools/mod_examples/ here add nothing
         self.assertEqual(re.findall(r'class="modtile" href="#mod-([^"]+)"', page), ["a-mod"])
-        self.assertIn("1 mod so far", page)
+        self.assertIn("1 mod for RustTD6.", page)
         self.assertIn(f'href="{GOOD["download"]}"', page)
         self.assertNotIn("practice-start", page)
         self.assertNotIn("versus-lanes", page)
 
-    def test_every_mod_has_a_wide_picture_and_a_download(self):
-        data = json.loads((WEBSITE / "mods_catalog.json").read_text(encoding="utf-8"))
-        page = build_mods.build(data)
+    def test_a_coming_mod_says_so_and_has_no_download(self):
+        soon = {**SOON, "download": GOOD["download"]}      # even if the entry names one
+        page = build_mods.build(index(GOOD), index(soon))
+        sheet = page.split('<article class="modsheet" id="mod-soon-mod"')[1]
+        self.assertNotIn('class="modbutton"', sheet)
+        self.assertNotIn("/releases/", sheet)
+        self.assertIn("Coming with RustTD6 1.0", sheet)
+        self.assertIn("/tree/main/mods/soon-mod", sheet)
+        cards = re.findall(CARD, page)
+        self.assertEqual([("Coming with 1.0" in c) for c in cards], [False, True])
+        moved = build_mods.build(index(GOOD, {**soon}), index(soon))     # listed in both: downloadable
+        self.assertEqual(moved.count('class="modbutton"'), 2)
+        self.assertNotIn("Coming with", moved)
+
+    def test_every_mod_has_a_wide_picture_and_the_listed_ones_a_download(self):
+        data, upcoming = read("mods_catalog.json"), read("mods_upcoming.json")
+        page = build_mods.build(data, upcoming)
         public = WEBSITE / "public"
-        for tile in re.findall(r'<li><a class="modtile".*?</li>', page):   # the first gallery picture, or a drawn card
-            self.assertEqual(tile.count('class="modthumb"'), 1)
-        for sheet in page.split('<article class="modsheet"')[1:]:
+        for card in re.findall(CARD, page):   # the first gallery picture, or a drawn card
+            self.assertEqual(card.count('class="modthumb"'), 1)
+        ready = {m["id"] for m in data["mods"]}
+        for sheet in page.split('<article class="modsheet" id="mod-')[1:]:
+            ident = sheet.split('"')[0]
             self.assertGreaterEqual(sheet.count('class="modthumb"'), 1)
-            self.assertEqual(sheet.count('class="modbutton"'), 1)
-        self.assertIn('src="/mod-gallery/shots/rusttd6-utility-1.png"', page)
+            self.assertEqual(sheet.count('class="modbutton"'), 1 if ident in ready else 0, ident)
         for kind, side in (("modicon", 512), ("modthumb", 2048)):
             for src in re.findall(rf'<img class="{kind}" src="([^"]+)"', page):
                 self.assertTrue(build_mods.png((public / src.lstrip("/")).read_bytes(), side), src)
         self.assertNotIn("http", " ".join(re.findall(r'<img[^>]*>', page)), "pictures come from the site itself")
 
-    def test_a_tile_line_is_short(self):
-        self.assertEqual(build_mods.short("Does a thing. And more."), "Does a thing")
-        long = build_mods.short("Bloons, projectiles and effects look warmer, and darker near the edge of the screen in a way that goes on")
-        self.assertLessEqual(len(long), 65)
-        self.assertTrue(long.endswith("…"))
+    def test_the_home_page_has_the_top_mods_of_the_same_copies(self):
+        data, upcoming = read("mods_catalog.json"), read("mods_upcoming.json")
+        home = (WEBSITE / "public" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(build_mods.home(home, build_mods.top(data, upcoming)), home,
+                         "public/index.html is out of date: run website/build_mods.py")
+        cards = re.findall(r'class="modtile" href="/mod-gallery/#mod-([^"]+)"', home)
+        self.assertEqual(cards, ["army-war", "lasting-brews", "ultimate-crosspathing"])
+        self.assertIn('href="/mod-gallery/">All mods', home)
+
+    def test_a_top_mod_taken_out_leaves_its_place_to_the_next(self):
+        data, upcoming = read("mods_catalog.json"), read("mods_upcoming.json")
+        data["mods"] = [m for m in data["mods"] if m["id"] != "ultimate-crosspathing"]
+        block = build_mods.top(data, upcoming)
+        self.assertEqual(re.findall(r'#mod-([^"]+)"', block), ["army-war", "lasting-brews", "buff-village"])
+        self.assertNotIn("Crosspath", block + build_mods.build(data, upcoming))
 
     def test_only_a_real_small_png_counts_as_an_icon(self):
         head = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR"
@@ -101,8 +134,8 @@ class ModsGalleryTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in build_mods.catalogue(index(GOOD, dict(GOOD)))], ["a-mod"], "a repeated id is listed once")
 
     def test_odd_optional_fields_are_dropped_not_shown(self):
-        mod = build_mods.catalogue(index({**GOOD, "tags": ["ok", "<b>", 3], "version": ["1"], "api_version": "9", "description": "x\x00y"}))[0]
-        self.assertEqual((mod["tags"], mod["version"], mod["api"], mod["description"]), (["ok"], "", None, ""))
+        mod = build_mods.catalogue(index({**GOOD, "tags": ["ok", "<b>", 3], "version": ["1"], "needs": "<b>", "coop": "yes", "description": "x\x00y"}))[0]
+        self.assertEqual((mod["tags"], mod["version"], mod["needs"], mod["coop"], mod["description"]), (["ok"], "", None, None, ""))
         odd = build_mods.build(index({**GOOD, "accent": '"><b>', "icon": {"url": "https://example.com/x.png", "sha256": "0"}}))
         self.assertNotIn("example.com", odd)
         self.assertNotIn("<b>", odd)

@@ -13,7 +13,7 @@
     "Pro Powers, the Insta Monkeys screen and the ability buttons look closer to BTD6.",
     "Mods can be written in Rust as well as Rhai and Python, thanks to Om Duggineni's work on Mod API 2. [Read about Mod API 2](/docs/api2/)",
     "Mods can add their own settings to the Mods menu and change which upgrade combinations a tower can buy. [How settings work](/docs/manifest/)",
-    "Ultimate Crosspathing is a new mod that lets a tower upgrade all three paths.",
+    "Another Crosspath Mod is a new mod that lets a tower upgrade all three paths.",
     "Versus Lanes is an example mod where two players each defend a lane and send bloons to the other. [See the example](/docs/versus-examples/)"
    ]
   },

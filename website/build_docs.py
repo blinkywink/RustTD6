@@ -1376,13 +1376,13 @@ states it does have:</p>
 <ul>
   <li>It fills in every missing three-digit state of each tower in <code>towers</code> (default: every non-hero tower with
   three paths), up to <code>max_total</code> upgrades in all (default 15).</li>
-  <li>Each new state is merged from the two existing states it sits between, the same way as the Ultimate Crosspathing mod
+  <li>Each new state is merged from the two existing states it sits between, the same way as doombubbles' crosspathing BTD6 mod
   for BTD6: the path ranked first in <code>path_priority</code> keeps its own state, and the other's numbers are added on top.</li>
   <li><code>merge</code> tunes how fields combine and <code>fixes</code> changes the new states afterwards; both are optional. The
   <a href="{GH}/blob/main/mods/README.md#upgrade-rules-and-crosspaths">format reference</a> lists every field.</li>
   <li>A generated state reuses an existing state's model; it gets no new art. If merging gives a state the game can't read, that upgrade combination isn't offered. Upgrade prices and paragons are unchanged.</li>
 </ul>
-<p><a href="{GH}/tree/main/mods/ultimate-crosspathing">Ultimate Crosspathing</a> in the repository is the full example: every
+<p><a href="{GH}/tree/main/mods/ultimate-crosspathing">Another Crosspath Mod</a> in the repository is the full example: every
 path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
 copy that folder into your mods folder (Open Mods Folder in the Mod Manager), press Reload Mods and enable it.</p>
 <p>In Python, <a href="/docs/python-sdk/#settings"><code>mod.upgrade_rules(...)</code> and <code>mod.generate_tiers(...)</code></a> write both operations.</p>
@@ -3454,7 +3454,7 @@ page("examples", "Reference", "Examples & downloads",
 <p>An original animated robot tower with a custom projectile.</p>
 {code("python tools/mod_model.py template mods/throwbot", "shell")}
 
-<h2 id="ultimate-crosspathing">Ultimate Crosspathing</h2>
+<h2 id="ultimate-crosspathing">Another Crosspath Mod</h2>
 <p>A manifest-only mod in the repository, <a href="{GH}/tree/main/mods/ultimate-crosspathing">mods/ultimate-crosspathing</a>:
 every path can reach tier 5 at once, up to 5-5-5, with a Max Tiers setting. It shows
 <a href="/docs/heroes/#upgrade-rules"><code>upgrade_rules</code></a>, <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>

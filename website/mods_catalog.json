@@ -2,39 +2,120 @@
   "index_version": 1,
   "mods": [
     {
-      "id": "rusttd6-utility",
-      "name": "RustTD6 Utility",
-      "version": "1.2.0",
+      "id": "ultimate-crosspathing",
+      "name": "Another Crosspath Mod",
+      "version": "2.3.0",
       "api_version": 1,
-      "description": "Switches for playing your way: all Monkey Knowledge, infinite Monkey Money, Powers, Knowledge points, free Continues, and infinite cash or lives in single-player games. Turn each one on or off below. They never apply in co-op rooms or official events.",
+      "description": "Towers can take upgrades on all three paths, up to 5-5-5.",
       "author": "RustTD6",
-      "folder": "rusttd6-utility",
-      "download": "https://github.com/blinkywink/rusttd6-mods/releases/download/rusttd6-utility-v1.2.0/rusttd6-utility-1.2.0.zip",
-      "size": 112762,
-      "sha256": "6a89e4ba36b51a2301f2b5f4587d515ed39ce9b99db3e81e112295bd90dc6b48",
+      "needs": "0.876",
+      "coop": true,
+      "folder": "ultimate-crosspathing",
+      "download": "https://github.com/blinkywink/rusttd6-mods/releases/download/another-crosspath-mod-v2.3.0/another-crosspath-mod-2.3.0.zip",
+      "size": 981928,
+      "sha256": "345437e0e04ffc433f854e9029fc6744c4af8f39d05121c810842ca5b8087009",
       "tags": [
-        "utility"
+        "towers"
       ],
       "icon": {
-        "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/rusttd6-utility/icon.png",
-        "size": 3310,
-        "sha256": "c69db0434719f7cbf31c9adcb81c48575e43d8728348c33f08f50040fe63460b"
+        "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/ultimate-crosspathing/icon.png",
+        "size": 34460,
+        "sha256": "4a47bbc5d92a58bfb23843513095cb6f272ff78526a8ff334df138bdd5115152"
       },
       "gallery": [
         {
-          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/rusttd6-utility/gallery/gallery1.png",
-          "size": 39400,
-          "sha256": "7cf9af6003e163ca434009429f145f022e256d99c760d2128a08dddd95b3ed99"
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/ultimate-crosspathing/gallery/1.png",
+          "size": 162605,
+          "sha256": "943d78add31be661643076442f73390763e8930e4003ce5f2f342ab576cbe114"
         },
         {
-          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/rusttd6-utility/gallery/gallery2.png",
-          "size": 38421,
-          "sha256": "ce86a484b65b8a330cb1edeb920034428df2b6d43f17e162ad901a8fef3d3389"
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/ultimate-crosspathing/gallery/2.png",
+          "size": 389613,
+          "sha256": "ba33519913d99a71a87fffb7c4af8e482e91b2165a9bcc84abcb212ca7eb93a7"
         },
         {
-          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/rusttd6-utility/gallery/gallery3.png",
-          "size": 39258,
-          "sha256": "e222feec81ad5e223e38a500c860d63eb63ac8c8f4a7439c2dee0cf9c36a4f99"
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/ultimate-crosspathing/gallery/3.png",
+          "size": 380699,
+          "sha256": "6562a2271fb08e081cd977339d7a57e0d2a690d7475a8b8216dfb48f4e499f55"
+        }
+      ],
+      "credit": "Inspired by doombubbles' crosspathing mod for BTD6."
+    },
+    {
+      "id": "practice-start",
+      "name": "Practice Start",
+      "version": "1.0.0",
+      "api_version": 1,
+      "description": "Choose how much cash and how many lives a new Sandbox starts with.",
+      "author": "RustTD6",
+      "needs": "0.876",
+      "coop": false,
+      "folder": "practice-start",
+      "download": "https://github.com/blinkywink/rusttd6-mods/releases/download/practice-start-v1.0.0/practice-start-1.0.0.zip",
+      "size": 1078193,
+      "sha256": "b274906453d2a0a163accb1008101eb9f6ec57530e57e71159100b9939031b7a",
+      "tags": [
+        "sandbox"
+      ],
+      "icon": {
+        "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/practice-start/icon.png",
+        "size": 39785,
+        "sha256": "432575b9ff9fd37db996b12e21640d430fd5f7ade84ae157400771512af460dc"
+      },
+      "gallery": [
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/practice-start/gallery/1.png",
+          "size": 82558,
+          "sha256": "3d1d7b744be2de8ef1b7d9d02d165820774acd00af6cd2e392d08e884a61bff1"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/practice-start/gallery/2.png",
+          "size": 499700,
+          "sha256": "2cb6aa15b21ac92b9223bbd9ef00c50a5854dc6cda26611d59abb784fd215b7e"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/practice-start/gallery/3.png",
+          "size": 455290,
+          "sha256": "676a54fb13a2780b5fc3c7284e121777556aae65e2169e39c70abd0647a7a22e"
+        }
+      ]
+    },
+    {
+      "id": "night-theme",
+      "name": "Night Theme",
+      "version": "1.0.0",
+      "api_version": 2,
+      "description": "A night blue look for the map and everything on it. The game plays the same.",
+      "author": "RustTD6",
+      "needs": "0.876",
+      "coop": true,
+      "folder": "night-theme",
+      "download": "https://github.com/blinkywink/rusttd6-mods/releases/download/night-theme-v1.0.0/night-theme-1.0.0.zip",
+      "size": 1251128,
+      "sha256": "f2385d2a798859eb733021c0a8943ce2c28a5b775f46d38ae38e7686a6bdb011",
+      "tags": [
+        "visual"
+      ],
+      "icon": {
+        "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/night-theme/icon.png",
+        "size": 38448,
+        "sha256": "2f9a7d6cdbaf124492f5babc66fdaab31a4286c07c586c57169b120c97c98aa5"
+      },
+      "gallery": [
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/night-theme/gallery/1.png",
+          "size": 376184,
+          "sha256": "57ac60da8243da2a9d038663a023cab9f047d92b814046c5f7238ebec75b1ab1"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/night-theme/gallery/2.png",
+          "size": 432034,
+          "sha256": "58da612607455fed3bc08acad9773dd620ebccdcc8e2c60c25026b20c82a182f"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/mods/night-theme/gallery/3.png",
+          "size": 404137,
+          "sha256": "d973d24a7681959ce91af22fc8b62d96ebceda01805a44ffe99cf19bd7e4867b"
         }
       ]
     }

@@ -14,7 +14,7 @@ made straight to a generated page is lost the next time the script runs.
 | Home, progress card, and `/progress/` | `progress.json` (see below) | `python website/build_progress.py` |
 | `/whats-new/` | `news.json` | `python website/build_news.py` |
 | `/coop/` | `build_coop.py` | `python website/build_coop.py` |
-| `/mod-gallery/` | the [mod catalogue](https://github.com/blinkywink/rusttd6-mods) | `python website/build_mods.py --refresh` |
+| `/mod-gallery/` | the [mod repository](https://github.com/blinkywink/rusttd6-mods): `index.json` and `upcoming.json` (also writes the Top Mods block of `/`) | `python website/build_mods.py --refresh` |
 | `/docs/` | `build_docs.py`, `doc_snippets.py`, and `mods/FIELDS.md` for the field reference | `python website/build_docs.py`, twice if `mods/mod.schema.json` changed |
 
 `site_shell.py` puts the home page's header and footer around the other pages, so the menu is only edited in
