@@ -45,6 +45,7 @@ fn target_mode_label(loc: &HashMap<String, String>, mode: TargetMode, air: bool)
         TargetMode::FigureEight => "TT_FigureEight",
         TargetMode::Infinite => "TT_FigureInfinite",
         TargetMode::Centered => "TT_Centered",
+        TargetMode::Wingmonkey => "TT_Wingmonkey",
         TargetMode::Track => "TT_Track",
         TargetMode::CloseTrack => "TT_CloseTrack",
         TargetMode::SmartTrack => "TT_SmartTrack",
@@ -194,7 +195,7 @@ pub enum Action {
     /// The sandbox bloon menu.
     Sandbox(crate::sandbox::SandboxAction),
     /// The temple popup's OK: buy (tower, path).
-    TempleUpgrade(usize, usize),
+    TempleUpgrade(u64, usize),
     /// A Geraldo shop item picked: used now, or taken in hand for the next map click.
     GeraldoItem(usize),
     /// The spellbook's Cast / Dismiss on this spell (CorvusSpellType): UnityToSimulation's
@@ -403,6 +404,12 @@ const WHEEL_NOTCH: f32 = 120.0;
 pub(crate) fn wheel_notches() -> f32 {
     let y = mouse_wheel().1;
     if cfg!(windows) { y / WHEEL_NOTCH } else { y }
+}
+/// The wheel sideways (a tilted wheel, a touchpad, a controller's right stick) in notches, to the left as `wheel_notches` is up.
+/// (Windows counts to the right, the others to the left.)
+pub(crate) fn wheel_across() -> f32 {
+    let x = mouse_wheel().0;
+    if cfg!(windows) { -x / WHEEL_NOTCH } else { x }
 }
 
 /// MainHudLeftAlign "StatsPanel" controller: LeftGroup anchoredPosition.x, sampled over
@@ -1167,10 +1174,10 @@ impl Hud {
         }
     }
 
-    /// BuffManager.prefab over the selected tower at screen `at`: 100-unit icons in rows of up to
+    /// BuffManager.prefab over the selected tower, or the one in hand, at screen `at`: 100-unit icons in rows of up to
     /// four (GridLayoutGroup: cell 100, spacing 12 x 30, lower-centre, filling upward) whose
     /// bottom sits 200 units above the tower, with "x2"... for stacked buffs.
-    pub fn draw_buffs(&mut self, at: Vec2, buffs: &[(String, u32, bool, u32)]) {
+    pub fn draw_buffs(&mut self, at: Vec2, buffs: &[crate::game::Shown]) {
         if buffs.is_empty() {
             return;
         }
@@ -1182,7 +1189,7 @@ impl Hud {
         let style = STYLE.get_or_init(|| TmpStyle::from_json(&serde_json::json!({"name": "Btd6FontTitleSDF Material", "_FaceDilate": 0.2, "_GradientScale": 6.0,
             "_OutlineWidth": 0.25, "_ScaleRatioA": 0.8333333, "_ScaleRatioC": 0.5104167, "_UnderlayDilate": 0.4, "_UnderlayOffsetY": -0.4,
             "_OutlineColor": [0.1255, 0.0784, 0.0588, 1.0], "_UnderlayColor": [0.1255, 0.0784, 0.0588, 1.0], "keywords": ["OUTLINE_ON", "UNDERLAY_ON"]})));
-        for (i, (icon, n, active, rounds)) in buffs.iter().enumerate() {
+        for (i, crate::game::Shown { icon, n, active, rounds, full }) in buffs.iter().enumerate() {
             let (row, col) = (i / per_row, i % per_row);
             let in_row = (buffs.len() - row * per_row).min(per_row) as f32;
             let w = in_row * cell + (in_row - 1.0) * sx;
@@ -1200,8 +1207,9 @@ impl Hud {
             }
             // BuffIcon.Show (@0x180a41020): "x" + availableBuffCount when it's 1 or more, else
             // the timed mutator's roundsRemaining when above 0 (just the number), else nothing.
-            if *n > 0 || *rounds > 0 {
-                let text = if *n > 0 { format!("x{n}") } else { rounds.to_string() };
+            // (TextMaxReached, red: without a count, "x" + unavailableBuffCount.)
+            if *n > 0 || *rounds > 0 || *full > 0 {
+                let text = if *n > 0 { format!("x{n}") } else if *full > 0 { format!("x{full}") } else { rounds.to_string() };
                 // (Auto-sized, 18 to 60, in the icon's width.)
                 let wide = self.fonts.fit_size("Btd6FontTitleSDF", &text, 60.0, 0.0).x;
                 self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
@@ -1209,8 +1217,7 @@ impl Hud {
                     // (100 x 132.1, its centre 11.7 under the icon's.)
                     rect: Rect::new(x, y - 4.35 * s, cell, 132.1 * s),
                     size: 60.0 * s * (100.0 / wide.max(1.0)).clamp(0.3, 1.0),
-                    // (TextMaxReached, red: only copies it can't get now.)
-                    color: if *active || *n == 0 { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) },
+                    color: if *n > 0 || *full == 0 { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) },
                     h_align: 2,
                     v_align: 1024,
                     style,
@@ -1735,7 +1742,10 @@ impl Hud {
             }
             // TSMThemeDefault.Selected (0x180b8f680): LocalizationManager.GetText(TowerModel.baseId), a
             // Paragon's too ("Wizard Monkey"; its own name is ParagonDetails' title).
-            let display = self.menus.loc.get(name).cloned().unwrap_or_else(|| crate::spaced(name));
+            // A sub-tower has its own baseId (a Sentry, Geraldo's Shooty Turret), not its maker's.
+            let sub_spec = tw.sub.as_ref().map(|s| s.spec.as_ref());
+            let base_id = sub_spec.map_or(name.as_str(), |s| s.id.as_str());
+            let display = self.menus.loc.get(base_id).cloned().unwrap_or_else(|| crate::spaced(base_id));
             self.tsm.set_text(&format!("{th}/TowerNameText"), &display);
             self.tsm.set_text(&format!("{th}/TowerNameText/Text"), &display);
             // Named Monkeys (TSMThemeDefault.UpdateName, VERIFIED-DECOMP 58.2 @0x180ee7a40): the banner
@@ -1744,8 +1754,8 @@ impl Hud {
             // tower's named monkey ("<id>1", crate::named_monkeys) has a name to edit; another
             // co-op player's shows theirs, and in co-op nobody has the pencil (`can_edit`).
             {
-                let hero = game.hero_def(tw.def).is_some();
-                let key = self.named.key(tw.id).filter(|k| hero || crate::named_monkeys::is_base_key(k, name, hero)).map(str::to_owned);
+                let hero = sub_spec.is_none() && game.hero_def(tw.def).is_some();
+                let key = self.named.key(tw.id).filter(|k| sub_spec.is_none() && (hero || crate::named_monkeys::is_base_key(k, name, hero))).map(str::to_owned);
                 // (A hero's banner shows its skin's name, with no pencil: real 58.2 pictures.)
                 let shown = key.as_deref().map(|k| if hero { k.to_owned() } else { match self.named.other_owner {
                     None => crate::local_profile::monkey_name_at(&self.named.root, k, &display),
@@ -2290,7 +2300,7 @@ impl Hud {
             // File names vary in case ("000-DartMonkey", "030-Dartmonkey").
             // Heroes: <Hero>Portrait, then the highest <Hero>PortraitLvl<N> reached (the levels
             // with art differ per hero: Quincy 3/7/10/20, Rosalia 2/5/7/13/20...).
-            let hero_portrait = game.hero_def(tw.def).map(|_| {
+            let hero_portrait = game.hero_def(tw.def).filter(|_| sub_spec.is_none()).map(|_| {
                 let lvl = tw.tiers[0];
                 (1..=lvl)
                     .rev()
@@ -2320,12 +2330,13 @@ impl Hud {
             // Paragon.
             // (TowerModel.towerSet of the tier it is: a mod can put a Glue Gunner's copy among the Military ones.)
             let set = game.tier_of(tw).map(|t| t.set).filter(|&s| s != 0).or_else(|| game.shop.iter().find(|it| it.id == *name).map(|it| it.set)).unwrap_or(1);
-            let frame = match (tw.paragon.is_some(), game.hero_def(tw.def).is_some(), set) {
+            let frame = match (tw.paragon.is_some(), sub_spec.is_none() && game.hero_def(tw.def).is_some(), set) {
                 (true, _, _) => "PortraitContainerParagon",
                 (_, true, _) => "PortraitContainerHero",
                 (_, _, 2) => "PortraitContainerMilitary",
                 (_, _, 4) => "PortraitContainerMagic",
                 (_, _, 8) => "PortraitContainerSupport",
+                (_, _, 16) => "PortraitContainerHero",
                 _ => "PortraitContainerPrimary",
             };
             // SECTION: tower panel: portrait, name, pops
@@ -2337,7 +2348,17 @@ impl Hud {
 
             // Heroes: the menu's HeroDetails panel (level badge, XP bar, this / next level
             // text, Unlock Next Level) replaces the three upgrade paths.
-            let hero = game.hero_def(tw.def).is_some();
+            // (TowerToSimulation.hero: a sub-tower of a hero isn't one, nor has it its level.)
+            let hero = sub_spec.is_none() && game.hero_def(tw.def).is_some();
+            // TowerSelectionMenu.UpdateTower (VERIFIED-DECOMP 58.2 @0x180edfb80): TowerModel.isSubTower
+            // turns removeOnSubTower (SelectedTowerOptions) off and lifts the bottom of `scalar`
+            // (Ratio/Scaler) by bottomScaleAmount (1024): a short panel with the sell row under it.
+            let short = sub_spec.is_some_and(|s| s.is_sub);
+            self.tsm.set_active(TSM_OPTS, !short);
+            if let Some(n) = self.tsm.find_mut("Ratio/Scaler") {
+                let cut = if short { 1024.0 } else { 0.0 };
+                (n.rt.pos.y, n.rt.size.y) = (cut / 2.0, -cut);
+            }
             // A Paragon: ParagonDetails (its portrait frame, icon, name, description, degree).
             let paragon = tw.paragon.as_ref().map(|p| p.0);
             self.tsm.set_active(&format!("{TSM_OPTS}/TowerDetails"), !hero && paragon.is_none());
@@ -2726,6 +2747,7 @@ impl Hud {
         if !self.review {self.draw_abilities(game, side, &mut out);}
         // (Over the abilities slid away to the left.)
         self.draw_black_bars(&l, |b| b == "BlackBarL");
+        self.temple_towers(game.towers.iter().map(|t| t.id));
         self.draw_temple(full, canvas.y, s, &mut out);
         self.draw_set_value(full, canvas.y, s, &mut out);
         // The Named Monkey's SetNamePopup over everything (modal: other HUD actions this frame are

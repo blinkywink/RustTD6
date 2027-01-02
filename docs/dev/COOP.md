@@ -106,7 +106,19 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   TowerInventory (`MonkeyCity.OnRoundPassed`: `GetTowerInventory(owner)`; `Game::coop_free`,
   swapped in as that player acts). Round-end bounties (`CashPerTowerInRange.Activate`) pay the
   owner (`AddCash(.., owner)`). Corvus's mana and spells are per player in the game
-  (`GetCorvusManager(owner)`); here there's one manager, which only matters with two Corvus.
+  (`GetCorvusManager(owner)`); here each Corvus tower has its own (`Game::corvus`, by tower id), the
+  same as long as a player has one.
+- **Abilities** (`Action::Ability`, `AbilityLine`; `coop_ability` in coop_state.rs). They run single
+  player's own functions (`own_ability*`, `player_ability*`) for the presser. The ability bar's
+  button (`any`) goes to the first of their towers that can use it when the action runs, a button
+  beside a tower to that tower only. `Game::ability_towers` keeps every search for a tower with the
+  ability to the presser's (UnityToSimulation.GetAllAbilities @0x1807d9280); never call it from the
+  match's own step: outside an action it follows the local screen. Redeploy sends its tower and
+  its spot. A Beast Handler's beasts are sub-towers and take it too. Blood Sacrifice, Redeploy, the
+  Hovercraft's gunner and a Tech Bot's link refuse a teammate's tower (each IsBanned's owner test;
+  RRBTD6_NO_BLOODSACOWNER); Overclock takes it.
+- **Patrol points** go together, `TowerChange::Patrol` (the first one is held on screen).
+- **Everything a player can do**, alone against as host and as guest: `game/coop_action_tests.rs`.
 - **A teammate's tower selected.** The tower menu shows its owner's player icon
   (TSMThemeDefault.TowerInfoChanged: `TSMCoopPlayerID/PlayerIcon{n}`), its upgrades show locked
   (TowerManager.CanUpgradeTower: owner only) and its buttons do nothing (Hud::coop_selected_owner).
@@ -309,10 +321,10 @@ others).
   been removed from the game" (PlayerRemovedFromGame @0x180daaa70, PlayerKickedFromGame), with the
   disconnected sound (read from the frames' Leave / Remove actions as they arrive, `Session::departures`;
   not during a catch-up replay).
-- Not built: CoopSyncingPopup ("Waiting for other players ..." with the culprit's name and a
+- Not built, our own notes stand for it ("Waiting for the other players...", "Waiting for {0} to catch up..."): CoopSyncingPopup ("Waiting for other players ..." with the culprit's name and a
   countdown; InGame.Initialise's <>c__DisplayClass184_0.<Initialise>b__3 @0x180dfbe30 ->
   ShowDarkBlueCoopSyncingPopup). Its countdown and trigger come from NK's lobby server, which this
-  lockstep doesn't have; a guest whose host stalls sees no message.
+  lockstep doesn't have; ours come after 3 s of standstill.
 - The others see "<name> disconnected" and "<name> has rejoined the game" (PlayerRejoinedGame) in the
   helper message.
 - Tested over the relays: `tools/tests/test_coop_transport.py <coop-probe> --match --drop` (the
@@ -582,7 +594,32 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
   (`TAKEOVER_AFTER`, 3 s, is the least; the first failed attempt makes it about 5 s on a LAN.)
 - **Any-system test switch.** `RRBTD6_COOP_ANY_PLATFORM=1` with `RRBTD6_AUTOTEST` (both players)
   leaves the system out of the room identity (`identity::any_platform`), for cross-system soaks and
-  friend tests while the platform limit is on. Versions and game data still have to match.
+  friend tests with a system outside the host's group. Versions and game data still have to match.
+
+## Across systems (2026-12-31)
+
+`identity::play_group`: Windows x86_64, Apple Silicon Macs and (1 Jan 2027, below) Linux x86_64 are in one group (three matches between the first
+two with each one's own data, 1 Jan 2027: bosses, the crosspathing mod, Paragons, drops, a host crash with the other system
+taking over; no difference up to round 102, tools/coop_soak/win_mac.py); Intel Macs, Windows on ARM and iOS only with their own. Of the identity's parts only the platform name differed between the two:
+a real setup on the Mac from the 58.2 game files (then the hosted pack) gave 202 files (game, maps,
+data) identical to a Windows install's, and before the pack the six hashed files were already
+canonically equal (key order, nulls, numbers). The only differences then were last-bit floats in
+five maps' `sold_anims` / `sold_fx` rotations (drawn only; the pack replaces them anyway). Line
+endings and file writers don't count (canonical JSON hash). Not in the identity on any system:
+maps' map.json / mechanics.json and game_mk.json (the same pack gives them).
+
+Linux: a real setup's game files (game/*.json) are the same bytes as a Windows install's and the Mac's. One match in December drifted
+(Mac + Linux, `ml1`); its likely cause was P-WRATHMARK (history/sim-fixes-done.md): a Druid Paragon's Wrath marked models by their
+memory address, so a temple upgraded meanwhile could differ between any two computers. Before the fix 3 of 4 seeded Mac + Linux
+matches with a temple under the Wrath differed (`game/cross_play.rs`, CROSS_WRATH) and 2 of 4 Windows + Mac; after it none. Live
+matches since, each with temples and gods upgraded under the Wrath: 9 of Mac + Linux (4 with a host crash, takeover and rejoin from the
+state) and 4 of Windows + Mac + Linux (2 with a crash), 163,146 frames compared, no difference and no resync; the last 5 with the real
+check, no test switch. More with `RRBTD6_COOP_PLAY_WRATH=druid+temple` (MM_ENV) through tools/coop_soak/win_mac.py with MM_SIDES="pc mac linux".
+
+Direct connections: iroh's port mapper (UPnP, PCP, NAT-PMP; never in tests or test tools,
+`transport::port_mapping`), and Settings > Advanced > Help > Fixed Co-op Port (Advanced) (UDP 47777,
+settings.json `coop_port` for another) to forward on a router (coop/README.md). A connection that stays on the relay for 8 s is named in the
+lobby (`Event::OverRelay`).
 - `tools/coop_soak/roster.py <game> <out> <player folder> ...`: every hero with every skin, drawn: matches of two to four games on
   one computer, everyone with a different hero, each placed, levelled and used beside towers, Paragons and sales; `ROSTER_PASS`
   shifts the seats. Fails on a panic, a closed game, a hang over 2 s, a resync, differing digests, a shown price that isn't the

@@ -19,6 +19,22 @@ struct WorldData { camera: CameraData, #[serde(default)] scripts: Vec<Script> }
 struct EffectData { effect: String, path: String, pos: [f32; 3] }
 struct Effect { data: EffectData, tag: u64, on: bool }
 
+/// The sounds of the scene's animation clips from one difficulty to the other (AnimationEvents of `<boss>WorldNormal2Elite`
+/// and `...Elite2Normal`, 58.2 bundles): (seconds into the clip, sound clip).
+fn switch_sounds(boss: &str, elite: bool) -> &'static [(f32, &'static str)] {
+    match boss {
+        "Bloonarius" => &[(0.083, "BossBloonariusSubmerge"), (0.75, "BossBloonariusEmerge")],
+        "Lych" => if elite { &[(0.0, "BossLychEtherealize")] } else { &[(0.067, "BossLychEtherealize")] },
+        "Vortex" => &[(0.0, "VortexSpawn")],
+        "Dreadbloon" => &[(0.0, "BossDreadBloonSceneSwap")],
+        "Phayze" => &[(0.0, "BossPhayzeSwitch")],
+        "Blastapopoulos" => &[(0.0, "BossBlastapopoulosSwitch")],
+        "Diamondback" => if elite { &[(0.0, "BossDiamondbackSwitchEclipse"), (1.167, "BossDiamondbackSwitch")] }
+            else { &[(0.0, "BossDiamondbackSwitchSun"), (1.167, "BossDiamondbackSwitch")] },
+        _ => &[],
+    }
+}
+
 pub(super) struct BossWorld {
     pub boss: String,
     model: Model,
@@ -33,6 +49,8 @@ pub(super) struct BossWorld {
     opaque: Material,
     began: f64,
     last: f64,
+    /// The difficulty it was last drawn with.
+    elite: Option<bool>,
 }
 
 /// (RatioFovSetter picks by the screen's shape: the wide field of view from 14:9 on, as at home.)
@@ -70,7 +88,7 @@ impl BossWorld {
         let effects = effects.into_iter().enumerate().map(|(i, data)| Effect { data, tag: i as u64 + 1, on: false }).collect();
         let now = get_time();
         Some(Self { boss: boss.to_owned(), model, motion, data, root: format!("{boss}World"), particles: Particles::new(root), effects, scrolls,
-            shaders: crate::anim::Shaders::new(), opaque: alpha_only()?, began: now, last: now })
+            shaders: crate::anim::Shaders::new(), opaque: alpha_only()?, began: now, last: now, elite: None })
     }
 
     /// Draws the scene over the whole screen, its Animator told the difficulty.
@@ -79,6 +97,11 @@ impl BossWorld {
         let dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
         let time = (now - self.began) as f32;
+        if self.elite.replace(elite).is_some_and(|was| was != elite) {
+            for &(at, clip) in switch_sounds(&self.boss, elite) {
+                crate::ui_sound::queue(clip, 1.0, at, "boss screen switch");
+            }
+        }
         if let Some(m) = &mut self.motion {
             m.set_param(&self.root, "Difficulty", if elite { 2.0 } else { 1.0 });
             m.update(&mut self.model, time);

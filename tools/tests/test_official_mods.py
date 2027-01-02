@@ -2364,6 +2364,28 @@ class FamilyGuidTests(unittest.TestCase):
         self.assertEqual(m.objs[14]["f"], {"pierce": 4.0})
         om.FOLDS.clear()
 
+    def test_a_step_into_what_a_rule_never_added_there_is_no_loss(self):
+        rule = {"patch": {"operations": [{"op": "Add", "id": "fx1"}]}, "target": {"exclude": {"guids": ["aa"]}}}
+        op = {"path": "damage", "segments": [{"member": "behaviors", "guid": "mod_fx1-aa"}, {"guid": "mod_fx1-aa/weapons.0"}]}
+        self.assertTrue(om.never_added({"modifiers": [{"rules": [rule]}]}, op))
+        self.assertFalse(om.never_added({"modifiers": [{"rules": [rule, {**rule, "target": {}}]}]}, op))
+        self.assertFalse(om.never_added({"modifiers": []}, op))
+
+    def test_what_a_knowledge_item_holds_keeps_the_mods_numbers(self):
+        """ModApplyPhases.PhaseOf: a change to a Knowledge item comes before the items act, so its clones have it."""
+        objs = {1: {"i": 1, "type": "KnowledgeModel", "f": {"mod": {"$ref": 2}}},
+                2: {"i": 2, "type": "ApplyModModel", "f": {"inner": {"$ref": 3}}},
+                3: {"i": 3, "type": "WingmonkeyModModel", "f": {"wingmonkeyPatternModel": {"$ref": 4}}},
+                4: {"i": 4, "type": "WingmonkeyPatternModel", "f": {"maxSpeed": 60.0}},
+                5: {"i": 5, "type": "ProjectileModel", "f": {"pierce": 2.0}},
+                6: {"i": 6, "type": "GameModel", "f": {}}}
+        model = om.Model(objs, {}, {"GameModel"}, ["00000000000000000000000000000001"])
+        undo = [(objs[4]["f"], "maxSpeed", 60.0), (objs[5]["f"], "pierce", 2.0)]
+        objs[4]["f"]["maxSpeed"], objs[5]["f"]["pierce"] = 75.0, 9.0
+        m = mock.Mock(objs={i: {**o, "f": dict(o["f"])} for i, o in objs.items()})
+        self.assertEqual(om.before_mods(model, m, undo), [(5, "pierce")])
+        self.assertEqual((m.objs[4]["f"]["maxSpeed"], m.objs[5]["f"]["pierce"]), (75.0, 2.0))
+
     def test_a_shipped_knockback_keeps_its_mutators_values(self):
         objs = {1: {"i": 1, "type": "GameModel", "f": {}},
                 2: {"i": 2, "type": "KnockbackModel", "f": {"moabMultiplier": 0.0, "lifespan": 0.15}}}
@@ -2379,6 +2401,21 @@ class FamilyGuidTests(unittest.TestCase):
         om.keep_mutators(model, undo)
         self.assertEqual(objs[2]["f"], {"moabMultiplier": 0.0, "lifespan": 1.0})
         self.assertEqual(model.objs[new]["f"]["moabMultiplier"], 0.5)
+
+    def test_a_rehit_interval_counts_only_once_the_model_is_copied(self):
+        model = om.Model({1: {"i": 1, "type": "GameModel", "f": {}}}, {}, {"GameModel"}, ["00000000000000000000000000000001"])
+        undo = []
+        f = model.objs[model.new_object("ClearHitBloonsModel", {"interval": 0.5}, undo)]["f"]
+        for v in (0.1, 0.08):
+            undo.append((f, "interval", f["interval"]))
+            f["interval"] = v
+        om.keep_frames(model, undo)
+        self.assertEqual(f, {"interval": 0.5, "intervalCopied": 0.08})
+        spec = om.Model({1: {"i": 1, "type": "GameModel", "f": {}}}, {}, {"GameModel"}, ["00000000000000000000000000000001"])
+        kept = []
+        f = spec.objs[spec.new_object("ClearHitBloonsModel", {"interval": 0.5}, kept)]["f"]
+        om.keep_frames(spec, kept)
+        self.assertEqual(f, {"interval": 0.5})
 
     def test_a_difficulty_raises_only_the_shipped_part_of_a_price(self):
         up = lambda cost, name="A": {"path": 0, "tier": 1, "name": name, "cost": cost}
@@ -2410,6 +2447,22 @@ class FamilyGuidTests(unittest.TestCase):
                 4: {"i": 4, "type": "TowerModel", "f": {"_name": "FormB", "baseId": "Alch"}},
                 5: {"i": 5, "type": "MorphTowerModel", "f": {"secondaryTowerModel": {"$ref": 3}}}}
         self.assertEqual(om.unplaced(mock.Mock(objs=objs, values={9: {"_container": "array", "items": [2, 3, 4]}}, root=1)), {4})
+
+    def test_the_unit_an_ability_brings_back_is_the_one_first_made(self):
+        def spare(speed):
+            unit = lambda i, v: {"i": i, "type": "TowerModel", "f": {"_name": "UCAVPerma", "speed": v, "childDependants": [i]}}
+            objs = {1: {"i": 1, "type": "GameModel", "f": {"towers": {"$ref": 9}}},
+                    2: {"i": 2, "type": "TowerModel", "f": {"_name": "Etienne 20", "made": {"$ref": 3}, "ability": {"$ref": 4}}},
+                    3: {"i": 3, "type": "CreateTowerModel", "f": {"tower": {"$ref": 5}}},
+                    4: {"i": 4, "type": "UCAVModel", "f": {"uavTowerModel": {"$ref": 6}}}, 5: unit(5, 2.0), 6: unit(6, speed)}
+            return om.spare_uavs(mock.Mock(objs=objs, values={9: {"_container": "array", "items": [2]}}, root=1))
+        self.assertEqual((spare(2.0), spare(3.0)), ({6}, set()))
+
+    def test_a_tiers_footprint_is_held_against_the_tower_named_as_its_base(self):
+        foot = lambda i, w: {"i": i, "type": "RectangleFootprintModel", "f": {"xWidth": w}}
+        tower = lambda i, name, tier, f: {"i": i, "type": "TowerModel", "f": {"_name": name, "baseId": "Heli", "tier": tier, "footprint": {"$ref": f}}}
+        objs = {1: tower(1, "Heli", 0, 4), 2: tower(2, "Heli-100", 1, 5), 3: tower(3, "HeliDisplay", 0, 6), 4: foot(4, 24.0), 5: foot(5, 24.0), 6: foot(6, 27.0)}
+        self.assertEqual(om.base_footprints(mock.Mock(objs=objs, values={}, _base_foot=None)), {5})
 
     def test_family_edits_leave_a_hero_copys_entry_to_the_tower_edit(self):
         base = {"towers": {"Q": {"cost": 5}}, "tower_tiers": {"Q": {"tiers": {}}}, "heroes": [{"id": "Q", "cost": 5}]}
@@ -2474,6 +2527,33 @@ class FamilyGuidTests(unittest.TestCase):
         data = tiers(9999999)
         self.assertEqual((om.cap_shots(tiers(3), data), data), (1, tiers(10_000)))
         self.assertEqual((om.cap_shots(tiers(3), data), data), (0, tiers(10_000)))
+
+
+class ShownShot(unittest.TestCase):
+    def test_a_look_without_a_surface_is_its_effect(self):
+        with tempfile.TemporaryDirectory() as root:
+            for n, verts in (("Ghost", 0), ("Hat", 12)):
+                os.makedirs(os.path.join(root, "models", "extra", n))
+                os.makedirs(os.path.join(root, "effects", n))
+                with open(os.path.join(root, "models", "extra", n, "meta.json"), "w") as f:
+                    json.dump({"vertex_count": verts}, f)
+                open(os.path.join(root, "effects", n, "effect.json"), "w").close()
+            with open(os.path.join(root, "catalog_guids.json"), "w") as f:
+                json.dump({"g1": "Ghost.prefab", "g2": "Hat.prefab"}, f)
+            imp = om.Importer.__new__(om.Importer)
+            imp.root = root
+            self.assertEqual(imp.shown_shot("g1"), "as:effects/Ghost")
+            self.assertEqual(imp.shown_shot("g2"), "as:extra/Hat")
+            self.assertIsNone(imp.shown_shot("g3"))
+
+
+class LostNote(unittest.TestCase):
+    def test_names_every_missing_part(self):
+        self.assertEqual(om.lost_note({}), "")
+        self.assertEqual(om.lost_note({"TowerModel.display": 3, "UpgradeModel.icon": 1}),
+                         "Works only partly in RustTD6. Without effect: the mod's own tower look, upgrade pictures (the usual ones show).")
+        self.assertEqual(om.lost_note({"EmissionModel.shots past 10000 at once": 1, "BloonModel.display": 1}),
+                         "Works only partly in RustTD6. Without effect: Emission: shots past 10000 at once, the mod's own bloon look (the usual ones show).")
 
 
 if __name__ == "__main__":

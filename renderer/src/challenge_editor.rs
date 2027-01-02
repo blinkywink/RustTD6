@@ -15,6 +15,11 @@ use rrbtd6_coop::{Challenge, ChallengeTower, REMOVABLE_DISABLED};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// The badge on a mod's tower in the lists (ModTowerMarker on the tiles' prefabs).
+const MARKER: &str = "ModTowerMarker";
+/// Its picture, which opens the mod's popup: renamed from Icon, so a controller's hand knows it (controller/raw.rs).
+const MARKER_ICON: &str = "ModTowerMarker/ModInfoIcon";
+
 const ROOT: &str = "Canvas/ChallengeEditor";
 const MAIN: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything";
 const RULES: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/TopArea/GameModeRules";
@@ -153,6 +158,12 @@ pub struct ChallengeEditor {
     drag: Option<usize>,
     /// Every tower and hero the shop has: (id, icon, hero).
     towers: Vec<(String, Option<String>, bool)>,
+    /// The shop's own, without the towers of the mods added here, and the mods `towers` was made for.
+    shop_towers: Vec<(String, Option<String>, bool)>,
+    synced: Vec<String>,
+    /// ModTowerInfoPopup: what it says, the middle of the marker pressed (window pixels), and since when it is open.
+    mod_info: Option<(String, Vec2, f64)>,
+    mod_info_motion: serde_json::Value,
     /// The tower whose paths TowerRestrictions shows.
     restricting: usize,
     loc: std::collections::HashMap<String, String>,
@@ -189,6 +200,8 @@ pub struct ChallengeEditor {
     /// The mod whose settings Sub::ModSettings shows (index into `mods`).
     setting_mod: usize,
     tower_sets: HashMap<String, u8>,
+    /// Each mode's own cash, lives and rounds (game.json), for the Custom Match card.
+    mode_starts: HashMap<String, crate::custom_card::Start>,
     tower_upgrades: HashMap<String, Vec<RestrictionUpgrade>>,
     upgrade_icons: HashMap<String, String>,
     upgrade_abilities: HashSet<String>,
@@ -282,6 +295,8 @@ pub struct ModEntry {
     pub issue: Option<String>,
     /// The round sets the mod makes (its `round_set` content edits): the match can play one.
     pub round_sets: Vec<String>,
+    /// The towers and heroes the mod makes as copies of others: (id, the one copied, name).
+    pub towers: Vec<(String, String, String)>,
     /// The mod's own settings (its manifest's `settings`, less Sandbox's starting cash and lives,
     /// which a Custom match doesn't use) and the player's values for them (Mod Manager): what a
     /// match plays with unless its rules set their own (`Challenge::mod_settings`).
@@ -319,6 +334,13 @@ fn manifest_round_sets(m: &crate::modding::Manifest) -> Vec<String> {
     m.content.iter().filter_map(|e| if let crate::modding::content::Edit::RoundSet { id, .. } = e { Some(id.clone()) } else { None }).collect()
 }
 
+/// The towers a manifest's content copies from others: (id, the one copied, name).
+fn manifest_towers(m: &crate::modding::Manifest) -> Vec<(String, String, String)> {
+    use crate::modding::content::Edit;
+    let named = |id: &str| m.content.iter().rev().find_map(|e| if let Edit::Text { entries } = e { entries.get(id).cloned() } else { None });
+    m.content.iter().filter_map(|e| if let Edit::Tower { id, base, .. } = e { Some((id.clone(), base.clone(), named(id).unwrap_or_else(|| crate::spaced(base)))) } else { None }).collect()
+}
+
 /// The mods for the Mods section: the room's (`room`, a guest's view), or the host's installed
 /// ones (the Mods page's list: RustTD6 mods and BTD6 Mod Editor imports; the ones the import
 /// couldn't convert listed with why). Invalid folders aren't listed.
@@ -330,6 +352,7 @@ pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec
             let m = crate::modding::Manifest::parse(p.manifest.as_bytes()).ok();
             ModEntry { id: p.id.clone(), name: m.as_ref().map_or_else(|| p.id.clone(), |m| m.name.clone()), description: m.as_ref().map(|m| m.description.clone()).unwrap_or_default(),
                 icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None, round_sets: m.as_ref().map(manifest_round_sets).unwrap_or_default(),
+                towers: m.as_ref().map(manifest_towers).unwrap_or_default(),
                 // (A guest only looks: the host's values aren't in the room's packages.)
                 settings: Default::default(), values: Default::default() }
         }).collect();
@@ -337,15 +360,34 @@ pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec
     let catalog = crate::modding::Catalog::scan(&dir);
     let overrides = crate::modding::overrides(root);
     let mut out: Vec<ModEntry> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok().map(|m| ModEntry {
-        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m),
+        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m), towers: manifest_towers(m),
         settings: crate::modding::SandboxSettings { custom: m.settings.custom.clone(), sections: m.settings.sections.clone(), ..Default::default() },
         values: m.resolved(&overrides).map(|r| r.values).unwrap_or_else(|_| m.default_values()) })).collect();
     out.sort_by_key(|a| a.name.to_lowercase());
     for s in crate::official_mods::skipped(&dir) {
-        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(), settings: Default::default(), values: Default::default(),
+        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(), towers: Vec::new(), settings: Default::default(), values: Default::default(),
             issue: Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.", s.why.join("; "))) });
     }
     out
+}
+/// ModTowerInfoPopup's Bubble.
+const MOD_INFO_SIZE: [f32; 2] = [1400.0, 330.0];
+const MOD_INFO_PIVOT: [f32; 2] = [0.5, -0.3];
+/// ModTowerInfoPopup.KeepInside (58.2 @0x180cbe710): the bubble's pivot at `at` (from the middle of a screen of `size`), moved as far as the
+/// bubble needs to be inside it.
+fn mod_info_spot(at: Vec2, size: Vec2) -> Vec2 {
+    let low = at - vec2(MOD_INFO_SIZE[0] * MOD_INFO_PIVOT[0], MOD_INFO_SIZE[1] * MOD_INFO_PIVOT[1]);
+    let inside = |low: f32, long: f32, size: f32| low.min(size * 0.5 - long).max(-size * 0.5) - low;
+    at + vec2(inside(low.x, MOD_INFO_SIZE[0], size.x), inside(low.y, MOD_INFO_SIZE[1], size.y))
+}
+/// The scale PopUpTextBoxIn has `t` seconds in (1, 1.02 x 1.01 in the middle, 1 after a sixth of a second).
+fn pop_scale(data: &serde_json::Value, t: f32) -> Vec2 {
+    let mut n = Node::from_json(&serde_json::json!({"name": "", "active": true, "comps": [], "children": [{"name": "B", "active": true, "comps": [], "children": [],
+        "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [0.0, 0.0], "pos": [0.0, 0.0], "size": [0.0, 0.0], "pivot": [0.0, 0.0], "scale": [1.0, 1.0], "rot_z": 0.0}}],
+        "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [0.0, 0.0], "pos": [0.0, 0.0], "size": [0.0, 0.0], "pivot": [0.0, 0.0], "scale": [1.0, 1.0], "rot_z": 0.0}}));
+    let own = data.to_string().replace("Canvas/Mailbox/Container/BinToggleInfoPopup", "B");
+    if let Ok(own) = serde_json::from_str(&own) { crate::frontend::apply_animation(&mut n, &own, "PopUpTextBox", "PopUpTextBoxIn", Some(t)); }
+    n.find("B").map_or(Vec2::ONE, |b| b.rt.scale)
 }
 /// A mod's setting as this match plays it: the match's own value, else the player's.
 fn match_setting(rules: &Challenge, m: &ModEntry, key: &str) -> Option<f64> {
@@ -652,7 +694,7 @@ pub fn corner_button(mod_manager: &Node, name: &str, label: &str, above: f32) ->
 /// game.json's towers for the tower list: each one's category, and its upgrades. Only these fields are kept while the file is read
 /// (as a whole tree it took 178 MB beside a loading match, which was the loading's highest point).
 #[allow(clippy::type_complexity)]
-fn towers_of(game_json: &[u8]) -> Option<(HashMap<String, u8>, HashMap<String, Vec<RestrictionUpgrade>>)> {
+fn towers_of(game_json: &[u8]) -> Option<(HashMap<String, u8>, HashMap<String, Vec<RestrictionUpgrade>>, HashMap<String, crate::custom_card::Start>)> {
     use serde_json::Value;
     #[derive(serde::Deserialize)]
     struct Row { #[serde(default)] id: Value, #[serde(default)] set: Value }
@@ -661,7 +703,9 @@ fn towers_of(game_json: &[u8]) -> Option<(HashMap<String, u8>, HashMap<String, V
     #[derive(serde::Deserialize)]
     struct Up { #[serde(default)] name: Value, #[serde(default)] path: Value, #[serde(default)] tier: Value, #[serde(default)] icon: Value }
     #[derive(serde::Deserialize)]
-    struct Towers { #[serde(default)] shop: Vec<Row>, #[serde(default)] heroes: Vec<Row>, #[serde(default)] tower_tiers: HashMap<String, Option<Tiers>> }
+    struct Mode { #[serde(default)] cash: Value, #[serde(default)] lives: Value, #[serde(default)] start_round: Value, #[serde(default)] end_round: Value }
+    #[derive(serde::Deserialize)]
+    struct Towers { #[serde(default)] modes: HashMap<String, Mode>, #[serde(default)] shop: Vec<Row>, #[serde(default)] heroes: Vec<Row>, #[serde(default)] tower_tiers: HashMap<String, Option<Tiers>> }
     let all: Towers = serde_json::from_slice(game_json).map_err(|e| eprintln!("challenge editor: game.json: {e}")).ok()?;
     let mut sets = HashMap::new();
     for (rows, other) in [(&all.shop, 1), (&all.heroes, 16)] {
@@ -675,7 +719,9 @@ fn towers_of(game_json: &[u8]) -> Option<(HashMap<String, u8>, HashMap<String, V
         tier: u.tier.as_u64().unwrap_or(0) as usize,
         icon: u.icon.as_str().map(str::to_string),
     }).collect())).collect();
-    Some((sets, upgrades))
+    let modes = all.modes.into_iter().map(|(name, m)| (name, crate::custom_card::Start { cash: m.cash.as_f64().unwrap_or(0.0), lives: m.lives.as_f64().unwrap_or(0.0),
+        start: m.start_round.as_i64().unwrap_or(1), end: m.end_round.as_i64().unwrap_or(0) })).collect();
+    Some((sets, upgrades, modes))
 }
 
 impl ChallengeEditor {
@@ -847,7 +893,7 @@ impl ChallengeEditor {
                 }
             }
         }
-        let (tower_sets, tower_upgrades) = std::fs::read(root.join("game/game.json")).ok().and_then(|b| towers_of(&b)).unwrap_or_default();
+        let (tower_sets, tower_upgrades, mode_starts) = std::fs::read(root.join("game/game.json")).ok().and_then(|b| towers_of(&b)).unwrap_or_default();
         let mut upgrade_icons = HashMap::new();
         for e in std::fs::read_dir(root.join("ui/upgrades")).into_iter().flatten().flatten() {
             let f = e.file_name().to_string_lossy().to_string();
@@ -857,9 +903,11 @@ impl ChallengeEditor {
         }
         let upgrade_abilities: HashSet<String> = std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, boss_checked: false, dropped: None, solo_mode: None, boss_list, lists: Default::default(), path_grip: None, slot, strip_tile, opened_now: false,
+        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), shop_towers: Vec::new(), synced: Vec::new(), mod_info: None,
+            mod_info_motion: std::fs::read(root.join("ui/runtime/MailboxUI.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+            restricting: 0, loc, view: None, boss_checked: false, dropped: None, solo_mode: None, boss_list, lists: Default::default(), path_grip: None, slot, strip_tile, opened_now: false,
             mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mod_icons: false, setting_mod: 0,
-            tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities, map_label: String::new(), map_sprite: None,
+            mode_starts, tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities, map_label: String::new(), map_sprite: None,
             root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0.0, settings_scroll: 0.0, preset_drag: None, left_on_press: false, map_key: String::new(), map_change: None, bosses: boss_choices(root), preset_protos, preset_bg,
             catalog: crate::mod_catalog::Worker::new(root), catalogue: None, installing: Vec::new(), ask: None, popup: None, wanted: Vec::new(), renaming: None, blur: None, backdrop: None }
     }
@@ -902,6 +950,9 @@ impl ChallengeEditor {
         if !view_only && self.catalogue.is_none() { self.catalog.fetch_index(); }
         // (A shop entry without an icon: its MonkeyIcons sprite by id.)
         self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| (id != CHOSEN_HERO).then(|| format!("{id}Icon"))); (id, icon, hero) }).collect();
+        self.shop_towers = std::mem::take(&mut self.towers);
+        self.mod_info = None;
+        self.sync_towers(false);
         // Heroes have no upgrade paths: the restrictions open on the first tower.
         self.restricting = self.towers.iter().position(|t| !t.2).unwrap_or(0);
         self.open = true;
@@ -988,7 +1039,7 @@ impl ChallengeEditor {
     }
 
     fn name(&self, id: &str) -> String {
-        self.loc.get(id).cloned().unwrap_or_else(|| crate::spaced(id))
+        self.mod_of(id).map(|m| m.2.to_owned()).or_else(|| self.loc.get(id).cloned()).unwrap_or_else(|| crate::spaced(id))
     }
 
     /// The match's own difficulty and mode (game.json's name), chosen here: a single-player match. Call after `open`.
@@ -1014,6 +1065,79 @@ impl ChallengeEditor {
         }
     }
 
+    /// The mod that makes tower `id`: (its name, the tower copied, the copy's name).
+    fn mod_of(&self, id: &str) -> Option<(&str, &str, &str)> {
+        self.mods.iter().filter(|m| self.picked.contains(&m.id))
+            .find_map(|m| m.towers.iter().find(|t| t.0 == id).map(|t| (m.name.as_str(), t.1.as_str(), t.2.as_str())))
+    }
+    /// VERIFIED-DECOMP ChallengeCustomTowers.Build (58.2 @0x180c6e440) and ChallengeTowerList.Sync / Add (@0x180560f60 / @0x180560950): the towers
+    /// made by the mods added are in the lists with the game's own (a hero after the last hero, a tower at the end). A new one joins the rules (a
+    /// tower any number, a hero 0), one whose mod is gone leaves them. `changed`: the mods were changed here, not as the editor opened.
+    fn sync_towers(&mut self, changed: bool) {
+        let all: HashSet<&str> = self.mods.iter().flat_map(|m| m.towers.iter().map(|t| t.0.as_str())).collect();
+        let mut list: Vec<_> = self.shop_towers.iter().filter(|t| !all.contains(t.0.as_str())).cloned().collect();
+        for (id, base, _) in self.mods.iter().filter(|m| self.picked.contains(&m.id)).flat_map(|m| &m.towers) {
+            if list.iter().any(|t| t.0 == *id) { continue; }
+            let of = list.iter().find(|t| t.0 == *base);
+            let (icon, hero) = of.map_or_else(|| (Some(format!("{base}Icon")), false), |t| (t.1.clone(), t.2));
+            let at = if hero { list.iter().rposition(|t| t.2).map_or(0, |i| i + 1) } else { list.len() };
+            list.insert(at, (id.clone(), icon, hero));
+        }
+        if changed && !self.rules.towers.is_empty() {
+            let gone = |id: &str| all.contains(id) && !list.iter().any(|t| t.0 == id);
+            self.rules.towers.retain(|t| !gone(&t.tower));
+            for t in list.iter().filter(|t| !t.2 && all.contains(t.0.as_str()) && !self.towers.iter().any(|o| o.0 == t.0)) {
+                if !self.rules.towers.iter().any(|r| r.tower == t.0) {
+                    self.rules.towers.push(ChallengeTower { tower: t.0.clone(), max: -1, blocked: [0; 3] });
+                }
+            }
+            // (None left is not "every tower".)
+            if self.rules.towers.is_empty() {
+                self.rules.towers.push(ChallengeTower { tower: String::new(), max: 0, blocked: [0; 3] });
+            }
+        }
+        let shown = self.towers.get(self.restricting).map(|t| t.0.clone());
+        self.towers = list;
+        self.restricting = self.towers.iter().position(|t| Some(&t.0) == shown.as_ref()).or_else(|| self.towers.iter().position(|t| !t.2)).unwrap_or(0);
+        self.synced = self.picked.clone();
+    }
+    /// ModTowerMarker.OnPointerClick (58.2 @0x180cd55e0) -> ChallengeCustomTowers.DescribeAsync (@0x180c928d0): "{0}\nFrom the mod: {1}".
+    fn show_mod_info(&mut self, n: &Node, tile: &str, i: usize) {
+        let (Some((of, _, name)), Some(r)) = (self.towers.get(i).and_then(|t| self.mod_of(&t.0)), n.rect(tile)) else { return };
+        let words = self.loc.get("XFromTheModX").map_or("{0}\nFrom the mod: {1}", |s| s.as_str()).replace("\\n", "\n");
+        let text = words.replace("{1}", of).replace("{0}", name);
+        self.mod_info = Some((text, vec2(r.x + r.w * 0.5, r.y + r.h * 0.5), get_time()));
+    }
+    /// BTD6's ModTowerInfoPopup prefab (setup doesn't extract it: its nodes are laid out here). ShowAt (58.2 @0x180cbe910) puts the bubble's
+    /// pivot on the marker and keeps the bubble inside the screen; TimedInfoPopup (@0x180840650) closes it after showSeconds, 3, or at a press.
+    fn draw_mod_info(&mut self, full: R, ctx: &mut Ctx) {
+        let Some((text, at, since)) = self.mod_info.as_ref().filter(|i| get_time() - i.2 < 3.0) else { self.mod_info = None; return };
+        let k = ctx.scale.max(1e-3);
+        let at = vec2(at.x / k, ctx.canvas_h - at.y / k) - full.min - full.size * 0.5;
+        let pos = mod_info_spot(at, full.size);
+        let image = |kind: i32, sprite: &str| serde_json::json!([{"type": "Image", "enabled": true, "m_Type": kind, "m_FillCenter": 1, "m_PixelsPerUnitMultiplier": 1.0, "color": [1.0, 1.0, 1.0, 1.0], "sprite": sprite}]);
+        let mut node = Node::from_json(&serde_json::json!({"name": "ModTowerInfoPopup", "active": true, "comps": [],
+            "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [1.0, 1.0], "pos": [0.0, 0.0], "size": [0.0, 0.0], "pivot": [0.5, 0.5], "scale": [1.0, 1.0], "rot_z": 0.0},
+            "children": [{"name": "Bubble", "active": true, "comps": [],
+                "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [pos.x, pos.y], "size": MOD_INFO_SIZE, "pivot": MOD_INFO_PIVOT, "scale": [1.0, 1.0], "rot_z": 0.0},
+                "children": [
+                    {"name": "Panel", "active": true, "children": [], "comps": image(1, "SpeechBubbleSquare"),
+                        "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [1.0, 1.0], "pos": [0.0, 88.0], "size": [0.0, 0.0], "pivot": [0.82, -0.2], "scale": [1.0, 1.0], "rot_z": 0.0}},
+                    {"name": "Point", "active": true, "children": [], "comps": image(0, "SpeechBubblePoint2"),
+                        "rect": {"anchor_min": [1.0, 0.0], "anchor_max": [1.0, 0.0], "pos": [-716.0, 75.0], "size": [128.0, 70.0], "pivot": [0.5, 0.5], "scale": [-1.0, 1.0], "rot_z": 0.0}},
+                    {"name": "PopUpDescription", "active": true, "children": [], "comps": [{"type": "TextMeshProUGUI", "enabled": true, "m_text": "", "m_fontSize": 55.0,
+                        "m_fontSizeMin": 40.0, "m_fontSizeMax": 70.0, "m_enableAutoSizing": 1, "m_HorizontalAlignment": 2, "m_VerticalAlignment": 512, "m_TextWrappingMode": 1,
+                        "color": [0.251, 0.1059, 0.0235, 1.0], "font": "Btd6FontBodySDF", "material": "Btd6FontBodySDF Material"}],
+                        "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [1.0, 1.0], "pos": [8.35, 51.0], "size": [-107.3, -79.4], "pivot": [0.5, 1.0], "scale": [1.0, 1.0], "rot_z": 0.0}}]}]}));
+        if let Some(t) = node.find_mut("Bubble/PopUpDescription").and_then(|n| n.txt.as_mut()) {
+            t.text = text.clone();
+            t.as_is = true;
+        }
+        // (The Mailbox's BinToggleInfoPopup has the same animator controller, PopUpTextBox.)
+        let scale = pop_scale(&self.mod_info_motion, (get_time() - since) as f32);
+        if let Some(b) = node.find_mut("Bubble") { b.rt.scale = scale; }
+        draw_tree(&mut node, full, ctx);
+    }
     /// The towers' current rules: listed ones with a max other than 0 (AddRemoveTower leaves an
     /// excluded one at max 0). An empty list is every tower, any number, and the player's own
     /// hero (ChosenPrimaryHero): at most one hero is ever included.
@@ -1106,15 +1230,28 @@ impl ChallengeEditor {
         }
     }
 
-    fn style_tower_card(&self, t: &mut Node, id: &str, icon: Option<&str>, is_hero: bool, blocked: [u8; 3]) {
+    /// The name of a tower's category, as its card's frame has it (TowerContainer<name>).
+    pub fn category(&self, id: &str, is_hero: bool) -> &'static str {
         let set = self.tower_sets.get(id).copied().unwrap_or(if is_hero { 16 } else { 1 });
-        let category = match (is_hero, set) {
+        match (is_hero, set) {
             (true, _) | (_, 16) => "Hero",
             (_, 2) => "Military",
             (_, 4) => "Magic",
             (_, 8) => "Support",
             _ => "Primary",
-        };
+        }
+    }
+
+    /// A mode's own cash, lives and rounds.
+    pub fn mode_start(&self, mode: &str) -> crate::custom_card::Start {
+        self.mode_starts.get(mode).copied().unwrap_or_default()
+    }
+
+    fn style_tower_card(&self, t: &mut Node, id: &str, icon: Option<&str>, is_hero: bool, blocked: [u8; 3]) {
+        let of = self.mod_of(id);
+        t.set_active(MARKER, of.is_some());
+        if let Some(icon) = t.find_mut(&format!("{MARKER}/Icon")) { icon.name = "ModInfoIcon".into(); }
+        let category = self.category(of.map_or(id, |m| m.1), is_hero);
         // (The strip's and restrictions' tiles carry the frame on the tile itself; the tower-select
         // TowerPrefab on its BG / GamepadBG children, the prefab's TowerContainerPrimary.)
         let frame = format!("TowerContainer{category}");
@@ -1243,7 +1380,7 @@ impl ChallengeEditor {
             }
             t
         }).collect()).unwrap_or_default();
-        let restrict_ups = self.tower_upgrades.get(&restrict_id).cloned().unwrap_or_default();
+        let restrict_ups = self.tower_upgrades.get(self.mod_of(&restrict_id).map_or(restrict_id.as_str(), |m| m.1)).cloned().unwrap_or_default();
         let restrict_cards: [[(String, Option<String>, bool); 5]; 3] = std::array::from_fn(|k| {
             std::array::from_fn(|tier| {
                 let up = restrict_ups.iter().find(|u| u.path == k && u.tier == tier);
@@ -1925,6 +2062,7 @@ impl ChallengeEditor {
             }
         }
         self.poll_catalogue();
+        if self.synced != self.picked { self.sync_towers(true); }
         // The preset name being edited in place: typing, Backspace; Enter saves (an empty or taken
         // name is refused), Esc leaves it as it was.
         let mut rename_keys = false;
@@ -1967,7 +2105,9 @@ impl ChallengeEditor {
         }
         // SECTION: the lists' scrolling, and the click that ends this frame
         let at: Vec2 = mouse_position().into();
-        let pressed = is_mouse_button_pressed(MouseButton::Left) && self.ask.is_none();
+        // (ModTowerInfoPopup's Blocker takes the press that closes it.)
+        let closes = is_mouse_button_pressed(MouseButton::Left) && self.mod_info.take().is_some();
+        let pressed = is_mouse_button_pressed(MouseButton::Left) && self.ask.is_none() && !closes;
         let held = is_mouse_button_down(MouseButton::Left);
         // (A slider takes its drags itself.)
         let slider = self.drag.is_some() || self.path_grip.is_some() || self.sub == Sub::Main && SLIDER_RANGES.iter().any(|(p, ..)| n.rect(&format!("{SLIDERS}/{p}/Slider")).is_some_and(|r| pressed && r.contains(at)));
@@ -1999,6 +2139,7 @@ impl ChallengeEditor {
         }
         // (A click the popup answered doesn't reach the editor under it.)
         let asking = self.ask.is_some();
+        self.draw_mod_info(full, ctx);
         self.draw_popup(full, ctx);
         if self.sub == Sub::Presets && !asking {
             // The list scrolls: the wheel, or a drag on it (canvas units: screen px / ctx.scale).
@@ -2334,6 +2475,8 @@ impl ChallengeEditor {
                         } else if inc.contains(&i) && !self.towers[i].2 && hit(n, &format!("{path}/MinusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max <= 1 { -1 } else { e.max - 1 };
+                        } else if hit(n, &format!("{path}/{MARKER_ICON}")) {
+                            self.show_mod_info(n, &path, i);
                         } else {
                             self.add_remove(i);
                         }
@@ -2346,7 +2489,9 @@ impl ChallengeEditor {
                 Sub::Restrictions => {
                     let shown = n.in_view(RESTRICT_CONTENT.trim_end_matches("/Content"), at);
                     let picked = (0..self.towers.len()).find(|j| shown && hit(n, &format!("{RESTRICT_GRID}/R{j}")));
-                    if let Some(j) = picked {
+                    if let Some(j) = picked.filter(|j| hit(n, &format!("{RESTRICT_GRID}/R{j}/{MARKER_ICON}"))) {
+                        self.show_mod_info(n, &format!("{RESTRICT_GRID}/R{j}"), j);
+                    } else if let Some(j) = picked {
                         self.restricting = j;
                     } else if hit(n, &format!("{RESTRICT}/Paths/Buttons/ResetAllButton")) {
                         self.ask = Some(Ask::ResetAll);
@@ -2413,12 +2558,13 @@ mod tests {
 
     #[test]
     fn the_tower_list_reads_what_it_needs_and_skips_the_rest() {
-        let (sets, ups) = towers_of(br#"{"defs":[{"x":[1,2]}],"shop":[{"id":"DartMonkey","set":1,"cost":200},{"id":"NoSet"},{"set":3}],
+        let (sets, ups, modes) = towers_of(br#"{"modes":{"Hard":{"cash":650.0,"lives":100,"start_round":3,"end_round":80,"sub":null},"X":{}},"defs":[{"x":[1,2]}],"shop":[{"id":"DartMonkey","set":1,"cost":200},{"id":"NoSet"},{"set":3}],
             "heroes":[{"id":"Quincy"}],"tower_tiers":{"DartMonkey":{"upgrades":[{"name":"Sharp Shots","path":0,"tier":1,"icon":"i"},{}],"tiers":[{}]},
             "A":null,"B":{},"C":{"upgrades":null}}}"#).unwrap();
         assert_eq!((sets["DartMonkey"], sets["NoSet"], sets["Quincy"], sets.len()), (1, 1, 16, 3));
         assert_eq!((ups["DartMonkey"].len(), ups["DartMonkey"][0].name.as_str(), ups["DartMonkey"][0].tier, ups.len()), (2, "Sharp Shots", 1, 4));
         assert_eq!(ups["DartMonkey"][0].icon.as_deref(), Some("i"));
+        assert_eq!((modes["Hard"].cash, modes["Hard"].lives, modes["Hard"].start, modes["Hard"].end, modes["X"].start), (650.0, 100.0, 3, 80, 1));
     }
 
     /// The same towers, categories and upgrades as from the whole file as a tree.
@@ -2426,7 +2572,7 @@ mod tests {
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn the_real_tower_list_is_the_whole_files() {
         let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).unwrap();
-        let (sets, ups) = towers_of(&bytes).unwrap();
+        let (sets, ups, _) = towers_of(&bytes).unwrap();
         let all: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let mut want = HashMap::new();
         for (list, other) in [("shop", 1), ("heroes", 16)] {
@@ -2447,7 +2593,7 @@ mod tests {
     fn a_matchs_mod_setting_edits_change_only_the_challenges_copy_and_round_trip() {
         let control = |min: f64, max: f64, default: f64| serde_json::from_value::<crate::modding::NumberSetting>(
             serde_json::json!({"min": min, "max": max, "step": 1.0, "default": default, "label": "Max tiers"})).unwrap();
-        let m = ModEntry { id: "ultimate-crosspathing".into(), name: "Crosspathing".into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(),
+        let m = ModEntry { id: "ultimate-crosspathing".into(), name: "Crosspathing".into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(), towers: Vec::new(),
             settings: crate::modding::SandboxSettings { custom: [("max_tiers".to_owned(), control(5.0, 15.0, 7.0))].into(), ..Default::default() },
             values: [("max_tiers".to_owned(), 12.0)].into() };
         let players = m.clone();
@@ -2492,7 +2638,7 @@ mod tests {
 
     #[test]
     fn mods_row_names_the_mods_added() {
-        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(), settings: Default::default(), values: Default::default() };
+        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(), towers: Vec::new(), settings: Default::default(), values: Default::default() };
         let mods = [entry("a", "Alpha"), entry("b", "Beta")];
         assert_eq!(mods_title(&mods, &[]), "Mods Included: none");
         assert_eq!(mods_title(&mods, &["b".into(), "a".into()]), "Mods Included: Alpha, Beta");
@@ -2517,7 +2663,7 @@ mod tests {
 
     #[test]
     fn round_set_button_cycles_the_sets_of_the_mods_added() {
-        let mk = |id: &str, name: &str, sets: &[&str]| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: sets.iter().map(|s| s.to_string()).collect(), settings: Default::default(), values: Default::default() };
+        let mk = |id: &str, name: &str, sets: &[&str]| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: sets.iter().map(|s| s.to_string()).collect(), towers: Vec::new(), settings: Default::default(), values: Default::default() };
         let mods = [mk("a", "Alpha", &["mod_rs_1"]), mk("b", "Beta", &["x", "bad id", "y"]), mk("c", "Gamma", &["z"])];
         assert!(round_set_options(&mods, &[]).is_empty());
         let o = round_set_options(&mods, &["a".into(), "b".into()]);
@@ -2679,5 +2825,35 @@ mod tests {
         let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         assert!(!n.in_view(VIEWPORT, at));
         assert!(hit(&n, &format!("{RULES}/SpecialConditionsDropdown")));
+    }
+
+    #[test]
+    fn a_mods_towers_join_the_lists() {
+        let mut e = ChallengeEditor::load(Path::new("."), HashMap::new());
+        let t = |id: &str, hero| (id.to_owned(), Some(format!("{id}Icon")), hero);
+        let m = ModEntry { id: "m".into(), name: "A Mod".into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(),
+            towers: vec![("mod_1_DartMonkey".into(), "DartMonkey".into(), "My Dart".into()), ("mod_2_Quincy".into(), "Quincy".into(), "My Quincy".into())],
+            settings: Default::default(), values: Default::default() };
+        let rules = Challenge { towers: vec![ChallengeTower { tower: "DartMonkey".into(), max: 3, blocked: [0; 3] }], ..Default::default() };
+        e.open(rules, true, "Medium", "Standard", vec![t("Quincy", true), t("DartMonkey", false), t("mod_1_DartMonkey", false)], vec![m], Vec::new());
+        let ids = |e: &ChallengeEditor| e.towers.iter().map(|t| t.0.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&e), ["Quincy", "DartMonkey"]);
+        e.picked.push("m".into());
+        e.sync_towers(true);
+        assert_eq!(ids(&e), ["Quincy", "mod_2_Quincy", "DartMonkey", "mod_1_DartMonkey"]);
+        assert_eq!(e.name("mod_1_DartMonkey"), "My Dart");
+        assert_eq!(e.towers[3].1.as_deref(), Some("DartMonkeyIcon"));
+        // (A hero joins with none allowed.)
+        assert_eq!(e.rules.towers.iter().map(|t| (t.tower.as_str(), t.max)).collect::<Vec<_>>(), [("DartMonkey", 3), ("mod_1_DartMonkey", -1)]);
+        assert!(e.rules.valid());
+        e.picked.clear();
+        e.sync_towers(true);
+        assert_eq!(e.rules.towers.len(), 1);
+    }
+    #[test]
+    fn a_mods_towers_bubble_stays_on_the_screen() {
+        let size = vec2(3840.0, 2160.0);
+        assert_eq!(mod_info_spot(vec2(0.0, 0.0), size), vec2(0.0, 0.0));
+        assert_eq!(mod_info_spot(vec2(-1900.0, 1000.0), size), vec2(-1220.0, 651.0));
     }
 }

@@ -142,8 +142,10 @@ def moments(rec):
     first, count = next(((int(l.split()[1]), int(l.split()[2])) for l in open(rec, errors="replace") if l.startswith("F ")), (None, 0))
     start = first
     if not at and first is not None:
-        # A recording without a visual seed only says at which recorded frame each picture was taken. RRBTD6_SHOT_LATE: steps later than that.
-        late = first - count + 1 + int(os.environ.get("RRBTD6_SHOT_LATE", "0"))
+        # A recording without a visual seed only says at which recorded frame each picture was taken: its step is frame + first - count, as in
+        # all 1,685 pictures of the 97 recordings of looks-480 that have both (`VT` and `# shot`); prop_1_treestump's 62 pictures, which have
+        # only the frame, are nearest there too. RRBTD6_SHOT_LATE: steps later than that.
+        late = first - count + int(os.environ.get("RRBTD6_SHOT_LATE", "0"))
         for l in open(rec[:-4] + ".fx", errors="replace"):
             if l.startswith("# shot "):
                 at[int(l.split()[2])] = int(l.split()[3]) + late
@@ -281,6 +283,9 @@ def fires(recs, dumps):
             if shots.get(n, 0) > 41 and "proj_" + n not in off:
                 clocks.setdefault(n, {}).setdefault(step, []).append(round(max(r) * 60))
         for n, at in clocks.items():
+            # (Right with the usual load already, system by system: a prewarmed one is a step ahead. Skeletor's bramble, 2 steps, not 3.)
+            if n in off and set(off[n]) == {0}:
+                continue
             step = min(at)
             c, k = collections.Counter(at[step]).most_common(1)[0]
             w = step - c - shots[n]
@@ -413,9 +418,10 @@ def ours(recs, out, folder, exe, scenes=None):
         env = dict(os.environ, RRBTD6_SIMSHOTS=",".join(map(str, sorted(want.values()))), RRBTD6_SIMFRAMES=str(max(want.values()) + 1),
                    RRBTD6_AUTOTEST=os.path.join(out, name + ".tmp.png"), RRBTD6_WINDOW="1920x1080", RRBTD6_SPEED="1", RRBTD6_PLAY_REC=os.path.abspath(rec),
                    RRBTD6_PLAY_LEAD="100000", RRBTD6_REC_DATA=os.path.join(folder, "local_extracted"), RRBTD6_MAP=sc, RRBTD6_NOSELECT="1", RRBTD6_NO_FOCUS="1",
-                   RRBTD6_DECORATIONS="3", RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED=str(visual_seed(rec[:-4] + ".fx")), RRBTD6_VISUAL_START=str(start))
+                   RRBTD6_DECORATIONS=os.environ.get("VB_DECORATIONS", "3"), RRBTD6_NO_MIPS="1", RRBTD6_VISUAL_SEED=str(visual_seed(rec[:-4] + ".fx")), RRBTD6_VISUAL_START=str(start))
         if scenes and selects(rec, at, scenes):
             env["RRBTD6_PLAY_SELECT"] = selects(rec, at, scenes)
+        # VB_DECORATIONS: the map decorations the real set shows (advanced.rs DECORATIONS: 3 Christmas, 1 none: the vis_* set of 2026-12-15).
         # VB_HALF=1: a real set taken with the Half bundles (a scene without full_textures, or a batch before 2026-12-30 whose first scene
         # had none): against ours at full size every pixel of the map differs a little and only some 23 % are the same.
         if os.environ.get("VB_HALF"):

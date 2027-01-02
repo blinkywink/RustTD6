@@ -11,6 +11,9 @@ ureq = { version = "2", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_json = "1"
 flate2 = "1"
+# The setup window's pictures, and its sounds' waves (the game's own .ogg reader).
+png = "0.17"
+lewton = "0.9"
 
 
 # The setup window on macOS and Linux (Windows draws its own with Win32): the same macroquad the game

@@ -18,7 +18,11 @@ pub const SCALE_MIN: f32 = 0.2;
 /// shows no title for it to go in), so the menu's row numbers still map to the right settings.
 const ROW_OFFSET: usize = if cfg!(target_os = "macos") { 1 } else { 0 };
 /// The controller's rows come after ours, from this one (controller/rows.rs has them and saves them).
-const CONTROLLER: usize = if cfg!(target_os = "ios") { 27 } else { 29 };
+const CONTROLLER: usize = if cfg!(target_os = "ios") { 28 } else { 30 };
+/// The Fixed Co-op Port row, the last of ours.
+const COOP_PORT_ROW: usize = CONTROLLER - 1;
+/// The UDP port Fixed Co-op Port uses (settings.json "coop_port" names another one).
+pub const COOP_PORT: u16 = 47777;
 /// The row that opens the logs folder: nothing to remember, so its switch stays off. (None on iOS: no folder to open.)
 pub const OPEN_LOGS: usize = 28 - ROW_OFFSET;
 
@@ -28,6 +32,8 @@ pub struct Advanced {
     // The original's (AccessibilitySettingsUI).
     /// EffectScaleControl: 0..=1.
     pub effects_scale: f32,
+    /// Ours: co-op matches use one fixed UDP port (COOP_PORT), to forward on a router.
+    pub fixed_coop_port: bool,
     pub ambient_fx: bool,
     /// StereoScaleControl: 0..=1.
     pub stereo: f32,
@@ -215,6 +221,7 @@ impl Default for Advanced {
     fn default() -> Self {
         Self {
             effects_scale: 1.0,
+            fixed_coop_port: false,
             ambient_fx: true,
             stereo: 1.0,
             range_circle: 0,
@@ -373,9 +380,10 @@ impl Advanced {
         // Discord's local connection doesn't exist on iOS, nor a folder window: no such rows there.
         #[cfg(not(target_os = "ios"))]
         {
-            rows.push(Row::Toggle("Discord status", self.discord_status, "Shows what you are doing in RustTD6 on your Discord profile (the screen, or the map, mode, round and number of players). Needs Discord open on this computer. No names, room codes or join button."));
+            rows.push(Row::Toggle("Discord status", self.discord_status, "Shows what you are doing in RustTD6 on your Discord profile (the screen, or the map, mode, round and number of players). Needs Discord open on this computer. In a co-op lobby you can invite friends from Discord."));
             rows.push(Row::Toggle("Open Logs Folder",false,"Opens the folder with the game's log and crash reports. Send game.log along when you report a problem."));
         }
+        rows.push(Row::Toggle("Fixed Co-op Port (Advanced)", self.fixed_coop_port, "Only turn this on if you know how to forward a port on your router. Most players should leave it off. Uses UDP port 47777, from your next room."));
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
         rows.extend(crate::controller::rows::rows());
@@ -406,6 +414,7 @@ impl Advanced {
             25 => self.custom_match_button = !self.custom_match_button,
             #[cfg(not(target_os = "ios"))]
             27 => self.discord_status = !self.discord_status,
+            COOP_PORT_ROW => self.fixed_coop_port = !self.fixed_coop_port,
             i => if let Some(i) = i.checked_sub(CONTROLLER) { crate::controller::rows::toggle(i) },
         }
         self.disable_hidden_features();

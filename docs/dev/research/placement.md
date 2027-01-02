@@ -102,7 +102,7 @@ shop (`InGameMapRect.UpdateRect` 0x180b65c30). UI drawn over the map does not co
 | Water's edge | | P-WATERCLEAR, still open | **unknown** |
 | Map edge | Only the nudge is clamped to `Constants.worldXMin/Max`, `worldZMin/Max`; other limits not traced | Same clamp: main.rs:5018-5022 | code for the clamp, rest **unknown** |
 | Removables, moving map parts | Not traced for this table | game.rs:21737 | **unknown** |
-| Touch, or Disable Nudge Mode on | A release on a blocked spot with snapping on goes to the last free spot **and places there** at once; without it the tower keeps following | Setting not offered, always nudges | code |
+| Touch, or Disable Nudge Mode on | A release on a blocked spot with snapping on goes to the last free spot **and places there** at once; without it the tower keeps following | Disable Nudge Mode: as the game (2027-01-01, `Frame.no_nudge`). Touch without it: always nudges | code |
 | Controller | Nudge off, Drop & Lock ignored, the first release after taking a tower is skipped, the placed tower is selected | Own path (`controller*`) | game: code; ours not compared: **unknown** |
 
 ## Differences

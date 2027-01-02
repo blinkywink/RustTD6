@@ -84,6 +84,7 @@ fn run()->Result<(),String>{
             Event::Hosting{invite}=>{mark("invite");std::fs::write(dir.join("invite.txt"),invite).map_err(|e|e.to_string())?},
             Event::HostSlot(_)=>{},
             Event::Relay(up)=>{mark(if up{"relay up"}else{"relay waiting"});},
+            Event::OverRelay(slots)=>{mark(&format!("over relay {slots:?}"));},
             Event::Joined{slot}=>{mark("joined");own_slot=slot;client.send(Command::PublicProfile(format!("{{\"displayName\":\"Probe {slot}\"}}")))?;},
             // Everyone's public profile reaches everyone (the lobby's player info).
             Event::PublicProfile{slot,data}=>{if slot!=own_slot&&data.contains(&format!("Probe {slot}")){profiles.insert(slot);}},

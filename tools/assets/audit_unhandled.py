@@ -135,6 +135,15 @@ def exported(data):
     return out
 
 
+def table(path):
+    """An exported table's text, packed (.zst) or not: a fresh setup keeps the Monkey Knowledge tables packed."""
+    if not path.endswith(".zst"):
+        return read(path)
+    import zstandard
+    with open(path, "rb") as f:
+        return zstandard.ZstdDecompressor().stream_reader(f).read().decode("utf-8", "replace")
+
+
 def our_names(data):
     """Every word of our source and of the exported tables: (source, source and data)."""
     code = "".join(read(f) for f in glob.glob(os.path.join(ROOT, "renderer/src/**/*.rs"), recursive=True))
@@ -142,13 +151,13 @@ def our_names(data):
     words = set(re.findall(r"[A-Za-z0-9_]+", code))
     tables = [os.path.join(data, "game", f + ".json") for f in
               ("game", "game_mk_all", "powers", "bosses", "boss_minions", "effect_lives", "effect_places", "trophy_changes")]
-    for p in ("display_plans/*.json", "effects/*.json", "audio/map_sounds.json", "models/*/*.json",
+    for p in ("game/game_mk.json*", "game/mk/*.json*", "display_plans/*.json", "effects/*.json", "audio/map_sounds.json", "models/*/*.json",
               "models/*/*/index.json", "models/*/*/attack.json"):
         tables += glob.glob(os.path.join(data, p))
     every = {plain(w) for w in words}
     for f in tables:
         if os.path.isfile(f):
-            every |= {plain(w) for w in set(re.findall(r'"((?:[^"\\]|\\.)*)"', read(f)))}
+            every |= {plain(w) for w in set(re.findall(r'"((?:[^"\\]|\\.)*)"', table(f)))}
     return words, every
 
 

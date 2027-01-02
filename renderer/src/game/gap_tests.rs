@@ -28,6 +28,7 @@ fn put(g: &mut Game, id: &str, tiers: [u8; 3]) -> usize {
 
 #[test]
 #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+// ScaleHeroXpWithTowerCount.TransformXp @0x1810bbec0: (percent / 100 x counted towers + 1) x XP, max % at most.
 fn silas_earns_more_by_his_ice_monkeys() {
     let mut g = game_with(|j| j["tower_tiers"]["DartMonkey"]["tiers"]["000"]["xp_by_towers"] = json!({"towers": "IceMonkey,Skywarden", "tier": 3, "percent": 5, "max": 50}));
     let silas = put(&mut g, "DartMonkey", [0, 0, 0]);

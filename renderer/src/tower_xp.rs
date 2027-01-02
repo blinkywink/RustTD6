@@ -4,6 +4,19 @@
 use std::{collections::BTreeMap, path::Path, sync::{Mutex, OnceLock}};
 
 static XP: OnceLock<Mutex<BTreeMap<String, f64>>> = OnceLock::new();
+/// The totals as this game last read or wrote them: what the file has beyond them another open copy of the game added.
+static SAVED: Mutex<Option<BTreeMap<String, f64>>> = Mutex::new(None);
+
+/// Adds to `xp` what `now` (the file) has over `before` (the file as this game knew it).
+fn add_others(xp: &mut BTreeMap<String, f64>, before: &BTreeMap<String, f64>, now: &BTreeMap<String, f64>) {
+    for (id, &x) in now {
+        let more = x - before.get(id).copied().unwrap_or(0.0);
+        // (Less is another profile put back: this game's own totals stay.)
+        if more > 0.0 {
+            *xp.entry(id.clone()).or_insert(0.0) += more;
+        }
+    }
+}
 
 /// A tower XP file's contents; None when it is missing or damaged. An entry that isn't a number
 /// (a `null`, which is how a total that was not finite got written) is dropped, not the whole file.
@@ -63,17 +76,38 @@ fn save(root: &Path, xp: &BTreeMap<String, f64>) -> std::io::Result<()> {
 fn save_latest(root: &Path, latest: impl FnOnce() -> BTreeMap<String, f64>) -> std::io::Result<()> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _copies = crate::save_file::turn(&root.join("tower-xp.lock"));
     save(root, &latest())
 }
 
+/// Saves the totals, with what another copy of the game saved since.
+fn save_totals(root: &Path) -> std::io::Result<()> {
+    save_latest(root, || {
+        let now = read(&root.join("tower-xp.json"));
+        let mut xp = state(root).lock().unwrap_or_else(|e| e.into_inner());
+        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(before), Some(now)) = (saved.as_ref(), &now) {
+            add_others(&mut xp, before, now);
+        }
+        *saved = Some(xp.clone());
+        xp.clone()
+    })
+}
+
 fn state(root: &Path) -> &'static Mutex<BTreeMap<String, f64>> {
-    XP.get_or_init(|| Mutex::new(load(root)))
+    XP.get_or_init(|| {
+        let xp = load(root);
+        *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(xp.clone());
+        Mutex::new(xp)
+    })
 }
 
 /// Reads tower-xp.json again (a restored profile backup).
 pub fn reload(root: &Path) {
     if let Some(xp) = XP.get() {
-        *xp.lock().unwrap() = load(root);
+        let now = load(root);
+        *xp.lock().unwrap() = now.clone();
+        *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
     }
 }
 
@@ -98,8 +132,8 @@ pub fn drain(root: &Path, game: &mut crate::game::Game) {
         }
     }
     let root = root.to_path_buf();
-    std::thread::spawn(move || {
-        if let Err(e) = save_latest(&root, || state(&root).lock().unwrap().clone()) {
+    crate::save_threads::spawn(move || {
+        if let Err(e) = save_totals(&root) {
             crate::shader_guard::save_failed(e);
         }
     });
@@ -122,7 +156,7 @@ pub fn format_n0(x: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, read, save};
+    use super::{add_others, load, read, save};
     use std::collections::BTreeMap;
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -170,6 +204,19 @@ mod tests {
         }
         assert!(load(&root).is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn what_another_open_game_saved_is_added() {
+        let of = |v: &[(&str, f64)]| v.iter().map(|(k, x)| (k.to_string(), *x)).collect::<BTreeMap<_, _>>();
+        // Both started from 100; the other saved 30 more and a Druid's 5, this one has earned 7.
+        let mut xp = of(&[("DartMonkey", 107.0), ("IceMonkey", 3.0)]);
+        add_others(&mut xp, &of(&[("DartMonkey", 100.0)]), &of(&[("DartMonkey", 130.0), ("Druid", 5.0)]));
+        assert_eq!(xp, of(&[("DartMonkey", 137.0), ("Druid", 5.0), ("IceMonkey", 3.0)]));
+        // Nothing else saved: the same totals, to the bit.
+        let same = xp.clone();
+        add_others(&mut xp, &same, &same);
+        assert_eq!(xp, same);
     }
 
     /// Rounds ending faster than the disk saves: two saves at once wrote into the same temporary file.

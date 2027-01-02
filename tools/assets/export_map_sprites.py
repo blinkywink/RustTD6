@@ -28,6 +28,26 @@ sys.argv = [sys.argv[0], GAME, os.path.join(L, "effects")]
 import export_particles as ep  # noqa: E402
 
 
+def pulses(env):
+    """{GameObject path id: the CustomColorAnimator that colours its SpriteRenderer}: CustomColorAnimator.UpdateAnimation (VERIFIED-DECOMP 58.2 @0x18051bc80)
+    sets the colour of the SpriteRenderer on its target (Start @0x18051bc70: GetComponent) to lerp(color1, color2, clamp01(curve)), the curve's time run by CustomAnimationComponent.Update
+    (@0x18051ba50). Wisps over graves, festoon lights (One Two Tree's are switched off in the scene)."""
+    out = {}
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            t = o.read_typetree()
+        except Exception:
+            continue
+        if "target" in t and "color2" in t and "curve" in t and t.get("m_Enabled", 1) and t.get("isPlaying", 1) and t["target"]["m_PathID"]:
+            out[(o.assets_file.name, t["target"]["m_PathID"])] = {
+                "colors": [[t[c][k] for k in "rgba"] for c in ("color1", "color2")],
+                "curve": [[k[f] if abs(k[f]) < 1e30 else 0.0 for f in ("time", "value", "inSlope", "outSlope")] for k in t["curve"]["m_Curve"]],
+                "duration": t["duration"], "speed": t["speedMultiplier"], "loop": bool(t["loop"])}
+    return out
+
+
 def add_sprite(found, out_dir, r_obj, r, go, tr_pid, hierarchy, events, inactive):
     """One SpriteRenderer (export_model.SPRITE)."""
     af = r_obj.assets_file
@@ -55,17 +75,20 @@ def add_sprite(found, out_dir, r_obj, r, go, tr_pid, hierarchy, events, inactive
     quad = np.array([[(x0 + u * w) * fx, (y0 + v * h) * fy, 0.0, 1.0] for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))])
     world = (quad @ em.world_matrix(af, tr_pid).T)[:, :3]
     c = [r["m_Color"][k] for k in "rgba"]
+    pulse = found["pulses"].get((af.name, r["m_GameObject"]["m_PathID"]))
     mat = em.resolve(af, r["m_Materials"][0]) if r["m_Materials"] else None
     mt = mat.read_typetree() if mat is not None and mat.type.name == "Material" else {"m_Name": "Sprites-Default", "m_SavedProperties": {}}
     sp_ = mt["m_SavedProperties"]
     cols, floats = dict(sp_.get("m_Colors", [])), dict(sp_.get("m_Floats", []))
     if base := cols.get("_Color") or cols.get("_BaseColor"):
         c = [a * base[k] for a, k in zip(c, "rgba")]
+        if pulse:
+            pulse = dict(pulse, colors=[[a * base[k] for a, k in zip(x, "rgba")] for x in pulse["colors"]])
     shader = (em.shader_name(mat, mt) if mat is not None and "m_Shader" in mt else None) or "Sprites/Default"
     found["blend"][mt["m_Name"]] = "add" if floats.get("_DstBlend") == 1.0 or "Additive" in shader else "alpha"
     found["parts"].append(((r.get("m_SortingLayer", 0), r.get("m_SortingOrder", 0)), world, {
         "name": go["m_Name"], "path": hierarchy, "material": mt["m_Name"], "texture": f"tex/{name}", "tint": [c], "shader": shader, "cull": 0,
-        "skinned": False, "sprite": True, "id": tr_pid, **({"inactive": True} if inactive else {}), **({"events": events} if events else {})}))
+        "skinned": False, "sprite": True, "id": tr_pid, **({"inactive": True} if inactive else {}), **({"events": events} if events else {}), **({"pulse": pulse} if pulse else {})}))
 
 
 def export(key, env, out_dir):
@@ -76,9 +99,12 @@ def export(key, env, out_dir):
     assert not any(p.get("sprite") for p in parts)
     verts = np.fromfile(file("verts.bin"), dtype="<f4").reshape(-1, 5)[:old[0]["voff"] if old else None]
     idx = np.fromfile(file("idx.bin"), dtype="<u4")[:old[0]["ioff"] if old else None]
-    found = {"parts": [], "blend": {}, "files": set()}
+    found = {"parts": [], "blend": {}, "files": set(), "pulses": pulses(env)}
     em.SOLD_ROOTS.clear()
     em.SOLD_ROOTS.update(em.sold_roots(env) | em.created_roots(env) | em.switched_roots(env))
+    # (And what an Animator switches on, as the meshes: Bazaar's grave wisps, hidden until their clip.)
+    em.ANIMATED_ROOTS.clear()
+    em.ANIMATED_ROOTS.update(em.animated_roots(env, em.resolve) - em.SOLD_ROOTS)
     em.EVENTS.clear()
     em.EVENTS.update(em.event_rules(env))
     em.SPRITE = lambda *a: add_sprite(found, out_dir, *a)

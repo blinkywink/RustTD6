@@ -89,7 +89,7 @@ The game saves boss events (also ranked and elite). VERIFIED-DECOMP unless marke
   animations, bloon mutators (slows, damage over time, timed PauseMovement), TimeTrigger pauses, Lych's queued tombstones,
   exitEtherealAt and pause counts, a tombstone's queued spawns, the Undead model's speed / maxHealth overrides.
   isSpeedChanged is saved only for the untimed SetSpeedPercent; Redirect only while roundsRemaining >= 1.
-- **OPEN:** whether a boss's stuns on towers are saved (we drop them).
+- A boss's stuns on towers are saved with the frames left (GetMutatorSaveData @0x1807b2d00), here too (P-SAVESTUN).
 
 RustTD6: `Save.boss` (renderer/src/game/bosses/save.rs) with `time`, `round_time` and the bloons' `spawn_round`; an event's
 save is `_boss_<family>`, its setup in `custom.event`. A save without `boss` finds the boss among its bloons, with the
@@ -109,8 +109,10 @@ skulls its health has passed. `RRBTD6_NO_BOSSSAVE`, `RRBTD6_NO_SAVECLOCK`. Real-
 - Potions: GetMutatorSaveData (@0x1807b2d00) has none, so Berserker Brew, Stronger Stimulant and Acidic Mixture Dip are lost in
   the game too. LoadAlchemistBrewInfo (5-x-x only; @0x181063bb0, @0x181063ec0, ApplyToTower @0x1810639f0) saves the towers with
   Permanent Brew and puts it back, always with the permanent Acidic Mixture.
-- **OPEN:** the saveId'd projectiles that move (Magus' zombies, Kinetic Charge, Corvus' shots, magic barriers...) are still lost;
-  whether the loaded model has the tower's buffs (ours: not) has no recording.
+- Of those that move, kept since 2027-01-01: Phoenix Rebirth's zombie ZOMG and BFB (P-SAVEZOMBIES: path, distance, age; TravelAlongPath
+  @0x18101b3c0 / @0x18101b9a0) and Rosalia's Kinetic Charge (P-SAVEKINETIC: KineticChargeProjectile @0x180feabb0 / @0x180feb2a0).
+  **OPEN:** still lost: Rosalia's Scatter Missile origin, Dan D'Monke's lightning spawner and magic barrier, QuickThinkingProjectileBloon,
+  Spikey Geddy's small spikes, the Piranha's, Corvus' and the Ace Paragon's; whether the loaded model has the tower's buffs (ours: not) has no recording.
 
 ## Found by random play (2026-12-29, game/random_play.rs)
 
@@ -125,6 +127,27 @@ Load bugs, ours, all fixed; `saves_of_the_seeds_that_failed` replays them:
 
 The format is unchanged: older saves load the same way. Co-op doesn't use this loader.
 
+## Every type with GetSaveMetaData (2027-01-01, renderer/src/game/saved_behaviours.rs)
+
+All 195 types (58.2) were read. The table, by type with addresses, fields, state and test: the manager's `coverage/saves.csv`.
+- New and kept now, each with its RRBTD6_NO_<NAME>: SAVEBANK (interest counts from the cash loaded), SAVEAIR (planes and helis fly
+  on), SAVEREVERSE, SAVEWEAPONS (counters; lastEmission of a weapon that starts in cooldown only), SAVECOUNTS, SAVEAUTO, SAVEGRAVE,
+  SAVEOVERCLOCK (Overclock, Take Aim, Blood Sacrifice), SAVESTUN, SAVEFREEZE, SAVECARRY, SAVEABILITIES, SAVEFOCUSZONE, SAVESPIRIT,
+  SAVEMERGES, SAVEFREETOWERS, SAVELEAKED, SAVESHAREDCD.
+- Since then (game/saved_rest_tests.rs): SAVESINGLEOUT (the Sniper Paragon's gathered charge: SniperParagonAbilityWeaponBehavior
+  @0x180fb6bb0 / @0x180fb7cb0), SAVERABBITS (PetRabbitMerge @0x1810a7660 / @0x1810a7fd0), SAVEFIGURE (the Rare Quincy figure's stock price),
+  SAVEITEMWORTH (what a Geraldo tower is worth).
+- Lost in the game, so here too: SAVETIMEDMUT (Heat It Up, Artillery Command, Tech Terror's camo), SAVESUBKIND (a sub-tower without a
+  SavedSubTowerModel: Comanche Defence, Ball of Light; Etienne's drone is made again).
+- SAVETIERS: a load sets the tiers without buying them. What only the purchase did: a Druid x-5-x's vines. All else in
+  `upgrade_bought`, `make_paragon` and the hero levels is a saved field, made lazily or timing of that frame.
+- SAVEAREA: the load makes a tower under a temporary id, and its area (`area_of`) stayed under that one: no area buffs after Continue.
+- Ordinary ability attacks under way are lost in the game (`ActivateAttackModel.isSaved`: the Battle Cat's only), and so are potions, a
+  weapon's last shot, bloon slows and damage over time, farm loans. That is part of why a loaded match parts from one that was never saved.
+- The rest of it, measured (`a_loaded_game_against_an_uninterrupted_one`, 8 seeds, parting 11 to 130 frames after the save): the weapons'
+  last shots and turns, the synced random's place, Simulation.elapsedSinceFlush (+0x228: the flush every 60 frames counts anew;
+  Simulate 58.2 @0x180bf99d0), and the factories' recycled objects and list orders. Given those, all 8 play the same to the end.
+
 ## Open
 - Bloons: effects (status mutators: slow, freeze, DoT, stun...), children / layer state,
   emissionIndex and the Spawner's progress when the next round was already sent (that round's
@@ -132,8 +155,8 @@ The format is unchanged: older saves load the same way. Co-op doesn't use this l
 - Paragons are back (P-SAVEPARAGON, `Game::paragon_save` / `paragon_restore`): the degree, the rest of the sacrifice, the
   graveyard, the vines' / spikes' radius, Turbo Charge, Arcane Metamorphosis and Phoenix Rebirth under way, Carpet Bomb's
   line. As in the game's own saves, Primordial Wrath is off after loading. Lost: mines and bombers under way.
-- Sub-towers (SavedSubTower: Tech Bots' bots, Spirit / pets beyond sync_pets), Sun Temple sacrifices, totems, Geraldo items, the ~140 other
-  behaviours' metaData (Ability charges / frameAdded, Overclock, Ultraboost, Monkeyopolis, ...).
+- Still lost, kept by BTD6: the damage the Sniper Paragon's charged shot has gathered, a Pet Rabbits' merge under way, the moving
+  projectiles with a saveId. Not checked: the Rare Quincy figure's purchase price.
 - extraShield, gizmos / map events, regen removeables, tower history and max-placed counts.
   (Sold removeables are restored before the towers, untested on a map that has them.)
 

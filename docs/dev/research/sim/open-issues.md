@@ -2761,7 +2761,7 @@ ch_census_heroes rt 178; cmb0290 rt 1 (a plane's place at the start).
   ShredHitProjectile (799, ten ids on, pierce 1) in that frame's snapshot; 828 takes its place a frame later, once Rosalia's TinkerTargetPierce is on. Ours makes the first one in the
   tower's first turn, a frame later. Open: what calls Bloonscrapper.UpdatedModel @0x18102d2f0 at the placement; Tower.Initialise, OnPlace and CreateTower don't.
 - **cov_pairs/cov_pair_058 rt 3117** (2026-12-26): seven Pinks a Bloonscrapper let go, each with three Wind mutators copied down two splits, go another way in ours. Not traced further.
-- **rt_0275 rt 1072** (2026-12-25, open; first difference 1192): Mermonkey 0-5-2 at (32, -34) on Sunken Columns throws at BfbFortified 10409 (21.24
+- (SOLVED 2027-01-01, P-PODOFFTRACK) **rt_0275 rt 1072** (2026-12-25, open; first difference 1192): Mermonkey 0-5-2 at (32, -34) on Sunken Columns throws at BfbFortified 10409 (21.24
   along, two segment points inside its 55.9 + 40), the game has no target from 1066 to 1100 and throws on straight. The BFB is hittable. Ruled out:
   a wrong last target, the attack's range (55.9 in both). Not checked: line of sight to segment 3 (the line crosses a height-50 area).
 - **rt_0258 rt 947** (2026-12-25, open): Sniper 0-4-1's bounced bullet 5343 pops frozen GreenCamo 5323 (two Mermonkey freezes) without Shrapnel;
@@ -3010,6 +3010,10 @@ the place depends on how many mutators the tower has. It needs one ordered list 
   The radius buff is `bases: [MortarMonkey]` in game.json, so our lists only have it on Mortars; the game's list has it on every tower. The nameless 15 comes at rt 2, from the frame after the
   temple's others. rt_0454 rt 307 is the same case: P-LEVELSUPORDER (sim-bosses-cov) breaks it (matches with RRBTD6_NO_LEVELSUPORDER=1), most likely because the right order over
   a list with entries missing gives the wrong place; before, two mistakes cancelled out.
+  (SOLVED 2026-12-31: P-JONESLIST. The nameless ones of rt 2 are the filters that towers with his AddBehavior one first in their list give all the others.)
+  (Open: that list says his entries come in his present level's model order, also on a tower that stood there before he levelled up in the same step: cov_boss_phayze_elite_t1, rt_0454.
+  P-JONESBURN takes level order there, which cov_pair_044's burning Mortar needs. One of the two is incomplete; TM lines of a Mortar placed before a levelled Jones would tell.)
+  (SOLVED 2026-12-31: P-JONESBURNLIST. Model order holds; that Mortar had the Skywarden's range buff first.)
   (2026-12-30, with P-JONESBURN) Jones's own entries are known now: a tower placed beside a levelled Jones gets them in his model's order, each at count / 2: Rate (Bombs and Mortars),
   the radius buff, "" (tag filter), "" (AddBehaviorToTowerSupportModel, within his range), RateSupportBombExpert; jones_l10_artillery_r40's TM lines fit in full. So in the Super Monkey's list 8 is the
   tag filter's and 10 the AddBehavior one's. Still unknown: the nameless one of rt 2. In the jones_* recordings Jones himself and the Bomb Shooter (61 away, out of range) get it too, the
@@ -3031,7 +3035,7 @@ the place depends on how many mutators the tower has. It needs one ordered list 
 - **cov_pairs/cov_pair_051 rt 625** (2026-12-26): not Pat: a homing shot of the Monkey Ace 2-0-3 turns for its next target (696) in the frame it hits, ours a frame later.
 - **_toplevel/x_hero_strikerjones rt 302** (2026-12-26, parked; P-JONESSLOT): both planes of the True Sun God have 6 x 1.25 + 3 = 10.5, ours (6 + 3) x 1.25. In update58/hr_strikerjones_l20_team rt 285 the same planes have 11.25, yet our mutator lists (DBGMUTLIST=1) are the same in both: AddBehavior, Range, Damage, Pierce, Unfilter, Expert. The pierce lands behind Jones's when the copied list is [Expert, Unfilter] and before it when it is [Unfilter, Expert], so the question is what turns those two round on the temple (Dart 5-0-0 and Bomb 5-0-0 there, Bomb 4-2-0 and a far Village here). rt_0454 matches.
 - **more_combo/cmb3666 rt 2005** is the Heli 5-x-0's shot point, one unit in the last place (16.516796 / 16.516798); **cmb0131 rt 2389** Skywarden against Bloonscrapper: neither is a hero's.
-- **_toplevel/rt_0698 rt 1669** (2026-12-26; was 60, 102, 164): the Spirit's body thrown at 1572, as he flies out of the Village's zone under Homeland Defense, does 17 to a MOAB, ours 15. So the model it is made from had 84 to 132 mana in it; ours is a new order without any (DBGREBODY=1: [Homeland, Range, Visibility, Ddt, DamageType, Rate, silas], cache 33). Orders that would do: 20 ([Range, Visibility, Ddt, Homeland, DamageType, Rate, silas], mana 104) or 27, the one he had (132), if all five came off before any went back on; P-LEAVEEACH's recordings speak against that one.
+- (OPEN; matches with RRBTD6_NOOPMODEL=1, see "P-NOOPMODEL" at the end) **_toplevel/rt_0698 rt 1669** (2026-12-26; was 60, 102, 164): the Spirit's body thrown at 1572, as he flies out of the Village's zone under Homeland Defense, does 17 to a MOAB, ours 15. So the model it is made from had 84 to 132 mana in it; ours is a new order without any (DBGREBODY=1: [Homeland, Range, Visibility, Ddt, DamageType, Rate, silas], cache 33). Orders that would do: 20 ([Range, Visibility, Ddt, Homeland, DamageType, Rate, silas], mana 104) or 27, the one he had (132), if all five came off before any went back on; P-LEAVEEACH's recordings speak against that one.
 - (SOLVED 2026-12-28, the recording matches in full on 6da9d36f0) update58/rt_0024 rt 532 (2026-12-26, Druid 1-5-0, Dartling 4-1-0): Green 6345 (a copy made at 527, Close and Far on it, both last ticked at 531) is popped to a Blue by the Dartling's new shot 6691,
   gets LaserShock, and only then the Medium zone and a second Far (BM lists Far twice, BD has Medium at -999999999 behind LaserShock). Neither has ticked at 532. Ours pops it twice more in that frame,
   probably those two ticking at once (not traced). Rules off one by one: only P-ZONESPAWNOWN / P-ZONESPAWNORDER change it, both for the worse.
@@ -3240,7 +3244,7 @@ the place depends on how many mutators the tower has. It needs one ordered list 
   the very same target frame by frame, leave at -69.6498; in step 26067 alone it turns to -69.6498 and that volley leaves at -69.18722. Ours keeps -69.6498 from 26031 on and shoots with it (P-GONEEJECT's branch,
   `lost`). The B, HP, H, AT and W lines of 26031 and 26066 are the same, so what differs is in RotateToTarget itself; read its Process and ApplyRotation (58.2 @0x18110ce60) with that in mind.
   RotateToTarget.Process (58.2 @0x18110d630) turns only while a weapon is in its throw; ApplyRotation (@0x18110ce60) returns without Attack.HasValidTarget: look for what keeps the dead target valid in 26067 alone.
-- **rt_0698 rt 103, Corvus' Spirit (2026-12-27, parked):** his body goes at 59 and 102 and stays at 120. UpdateAttunmentRates (58.2 @0x1812de0d0) writes the mana's damage into the active projectile's own model; writing it into the
+- (OPEN; matches with RRBTD6_NOOPMODEL=1, see "P-NOOPMODEL" at the end) **rt_0698 rt 103, Corvus' Spirit (2026-12-27, parked):** his body goes at 59 and 102 and stays at 120. UpdateAttunmentRates (58.2 @0x1812de0d0) writes the mana's damage into the active projectile's own model; writing it into the
   Spirit's live model instead (P-ATTUNELIVE, RRBTD6_ATTUNELIVE=1) fits all of rt_0698 but not rt_0020 rt 88 (TM lines: list empty again, body 902 of 60 stays). Both fit if the body made in the tick's own frame (60) gets the
   mana as well and the model from before the first zone is the plain one; no caller found that does it (only AddMana, ConsumeMana, the spells, OnBloonDegrade; neither body hit anything in between).
 - **rt_0697 rt 2160 (2026-12-27):** P-GALVZONETWICE (a shot of the step after the galvanizing counts twice) was wrong: it broke 12 recordings (rt_0222, rt_0554, cov_pair_036, ..) and rt_0697 itself at 945. Taken out.
@@ -3341,6 +3345,9 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
   - exam_a_058: every frame matches, only the throws of tower 1's weapons 2 and 3 are swapped (84 / 75 and 3 / 13). Perhaps P-LEVELABILORDER, not replayed.
 - exam_a_008 rt 65804 (45 min, parked): Permafrost stays on Black 47459, popped by three layers. Its object has [Permafrost 2, Freeze 2] left from rt 64725 by the same Ice Monkey 5549;
   ours takes the Permafrost off. The game's entry must belong to another mutator object (the Ice Monkey was upgraded at 63389) or another pooled bloon object.
+  (2027-01-01, 45 min more: of 111 Permafrosts popped by two or more layers between rt 62000 and 73000, 108 go as they should; only 47459 and 55950 (rt 68643) keep theirs. Between the leftover entry of 64724 and the freeze
+  of 65658 the Ice Monkey had a Heat It Up (+1 pierce, immunities; freeze of 65150) and lost it, so its projectile model was replaced and put back. By ApplyMutation's empty-list branch the root model, and so the same SlowModel,
+  comes back; the recording says another. Next: which SlowModel object the Weapon holds after a buff ends (Weapon.UpdatedModel @0x180f43470).)
 
 ## exam_a games that can't be compared to the end
 - exam_a_017: not comparable from rt 44780, where the game sends a Golden Bloon (left out of this version on purpose, docs/DEVIATIONS.md). Everything before it matches: bloons, positions,
@@ -3394,7 +3401,7 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
 - cov_boss_blastapopoulos_elite_t4 rt 2660 (2026-12-29, build acb51a09a, goes on from 2618 since P-MAGMAOWNPLANE and P-MAGMAVOIDEND): a fireball hits the Skywarden (game 1182) in both, but in the game the Ace Paragon, Bomb and
   Dart Monkey (834, 1144, 1221) are slowed in the same frame (ATR lines), until 4221. All three stand within 30 of Captain Churchill (1023, 54,-44) and none of the Skywarden, and 4221 is 900 after the hit on him at 3321: it looks like his pool from
   a hit at 2659, but his own range stays whole to 3321, and FireballTower (58.2 @0x1813154a0) puts the slow-down on every tower it hits. Not a neighbour's old pool (his ended at 2627), not the stun (resumes at 2733 for all of them).
-- cmb1332 (simk, Ice Monkey 0-0-5) rt 3462 (2026-12-28): copy 20458 freezes for a fresh 90 in the game; ours copies the parent's freeze with 1 frame left,
+- (SOLVED 2027-01-01, P-BLOCKEDCHARGE) cmb1332 (simk, Ice Monkey 0-0-5) rt 3462 (2026-12-28): copy 20458 freezes for a fresh 90 in the game; ours copies the parent's freeze with 1 frame left,
   whose refresh gives back that 1 (P-COPYTOTAL). In the game the 2-layer pop has taken the parent's freeze first ("before -1"), as it does for its sibling
   19979 at 3417; both were copied from Rainbow 19426 at 3372, whose entries were [3 (its object's leftover), 2] in ours. The copies must have two entries
   ([3 after the reset, -2]), so their objects had a leftover too; ours gives them objects without one (890, last used by a bloon that died unfrozen), though 31
@@ -3451,24 +3458,13 @@ Cut to just past the first difference (recordings are plain lines; stop at the F
 - cov_boss_phayze_t3 rt 2510 (2026-12-29, open): Moab 25200, with two TrojanIncreaseWorth and under StripChildren, goes by Projectile 26753 at 2509: the game pays 20.2, ours 0.2. RRBTD6_REC_POPS prints "WORTH".
 - secret_vengeful_* (2026-12-29): avatar spots, glaive order and the last digit of the cash solved: P-TIERFOOT, P-TEMPLEREMADE, P-TOWNEACH in sim-fixes-done.md.
 
-### exam_a_030: a stripped bloon's Desperado mark doesn't come back (2026-12-29)
+### exam_a_030, exam_a_033: solved leads (2027-01-01)
 
-DDT 1383511: marked at rt 220039, stripped by the Bloonscrapper at 220069 (Bloonscrapper:Slow on it), slow gone at 220144, a new one at 220225. The rifle does x 1 at 220073 and 220141
-(P-RAWMARK), but also at 220177 and 220217, with no slow left and no strip in between; ours doubles again from 220144. Burns do come back at that point (P-STRIPDOT, cov_pair_129).
-Over the whole game: marks with no model change since: 655 of 655 hits doubled. Ruled out: DesperadoMark's own Initialise / UpdatedModel (only store the model), DesperadoMarkModel.IsEqual,
-BloonModel.IsEqualAfterReferenceCheck @0x1814b7a60 (does compare behaviours). Also read, and all say it should come back at 220144:
-Mutable.ProcessMute @0x181276ef0 (an expiry applies the mutators again), Mutator.Mutate @0x181518300 (always adds the behaviours), Bloon.FilterMutation @0x1812f1620. Read since (2026-12-30), and they say
-so too: Entity.AddBehaviorsOrUpdateModels @0x1812735f0, AddBehaviorFromModels, DoesBehaviorMatchModel. Lead stopped here; next would be a recording that logs the bloon's behaviours after a strip.
+The mark that didn't come back is P-STRIPMODEL (the slow of a 2-4-0 spares Moabs, so its end makes no other model); the copies the drones see are P-VISFILLED (made in the collision pass: in the grid; in a tower's
+turn: not). P-JAWSCOPYSEG (off) is refuted.
+exam_a_030 matches. Open in exam_a_033: rt 189132, Etienne's drones after his upgrade at 189083: their shots made at 189102, 189135 and 189168 live 32 frames (first drone) and 33 (the other two), 30 before the upgrade; ours go
+before the frame of 189132. Then a Ceramic's health at 191081. Open in exam_a_048: rt 235277, shot 716742 turned by a Galvanized bloon less sharply than ours (65.2896 against 65.6283); bloons from 248419.
 
-### exam_a_033: which copies of a bloon popped in the jaws Etienne's drones see (2026-12-29)
-
-rt 174039: Ceramic 1050615, held by a Bloonscrapper and the target of all three drones (First, Strong, Last), is popped to 16 Greens by one hit; the next hit kills the first of them, itself.
-In that frame the game's three drones make for (-103.863, 2.978): fitted from their velocities with our own steering (maxSpeed 90, movementForce 600 / 300, repulsion 15; the same sums give ours exactly).
-That is the goal of the first copy, 1068835, at 862.4252; Last would take another if it saw one, so it's the only one they see. Ours: none (P-DRONEPOPCHILD), they keep the goal of the frame before.
-A frame later both agree again. Read without an answer: PursuitSetting.GetPursuitDestination @0x181106350 (no target: the last goal stays), SpawnChildren.CreatedChildren @0x181362320 and
-Bloon.SetPath @0x1812f4c10 (every copy is made the same way, nothing files one on a segment). Not looked at: what the frame's collision grid does with a cell whose bloon dies.
-P-JAWSCOPYSEG (off by default) is a guess that fits: a copy counts by its own path segment (Path.AddBloon @0x1812ac8b0), and only 1068835's (861 to 868) has its middle in Etienne's reach.
-To prove it: when Attatched raises a copy's offTrackCount (after the drones' turn, if the guess is right). Lead stopped here, as is exam_a_048 after rt 199268 (P-GALVCOPYORDER).
 - OPEN secret_vengeful_* (2026-12-29; the god came in _r90 and lotus_trees_vengeful only; every random draw is in step since P-TEMPLESPOTS): the spot of a Sun Temple's mini avatar.
   secret_vengeful_cheap_r60 rt 440 (the first one), secret_vengeful_r60 rt 2800 (the second; the first at 999 is right). Look at which spots RandomPosition.CheckPositions
   (58.2 @0x1811077c0) lists, and when. (secret_vengeful_r90 rt 1009 and secret_lotus_trees_vengeful_r55 rt 1024 were P-GODHOLD.) Not traced yet, perhaps the same:
@@ -3527,3 +3523,62 @@ both going on to the left; ours turn one down-left and one straight up. Everythi
   whole bonus, as ours), Standoff 2.12 -> 1.4133 (two in sight; ours 1.6, one: only the boss, 88.4 off, in range by its size). At the shot of 585 the game counts one too. So the second
   is as far off as the boss, or is the boss again (P-VISTWICE's two passes?); 31 small bloons within 84 are out of sight in ours, and the full distance bonus says in the game as well.
   The shotgun has no part in it (AT -1 all along). Next: Standoff.GetRate 58.2 @0x180fb8300, and other recordings with a boss in a Desperado's sight as its model changes.
+### WHAT IS LEFT OF THE 96 (claude/match-rest, 2026-12-31)
+- cmb0758 rt 3193: Alchemist shot 12143 is destroyed by Darkshift.OnDestroy (58.2 @0x18115a500), which destroys its old appearEffect entity; the pool had given that Entity to the shot. Needs
+  the game's Entity pool.
+- cmb0253 rt 2845: Druid 1-5-0 has a MOAB in reach at 2845, not at 2846 and 2847, again at 2848; ours from 2847. The draws agree; the distance alone (59.68 in, 59.6 out) doesn't explain it.
+- x_boss_blastapopoulos_elite rt 2344: the Super Monkey's two sub-planes take the overheat's catch-up step at 2344, ours at 2346.
+- vq5c_Blastapopoulos rt 2688: the Sun Temples' planes take a catch-up step on another frame, as x_boss_blastapopoulos_elite and cov_boss_blastapopoulos_elite_t2 rt 1904: one cause, the overheat's start.
+- diamondback_defence_elite_t3 rt 2319: one ring of Ice shards in 23 starts at -180 degrees instead of 180 (D -8.7e-8), 1 float step at 2320; the bloons differ from 2698. What turns it: unknown.
+- diamondback_split rt 1885: shrapnel 136479 takes its new target on another frame. bloonarius_super_050: last digit of y.
+- vis_boss_diamondback rt 2127: positions written to 0.1 only. sound_moabs, sound_abilities rt 1: a Mortar on Geared, turned 5e-4 degrees off as the test starts.
+- rt_0603 rt 3200: Blue 32969, a copy of 32545, has its glue burn first and the Spirit's Far burn second, so Far starts fresh and pops it; ours has both Fars ahead of the glue, as zone slows (Bloonscrapper:Slow) aren't entries of our mutator list (P-ZONEORDER approximates). Needs zone mutators in the list.
+- druid_250_t60 rt 1065: a bolt's split made before the bloons the step's burns leave was tried and changes nothing; only the cash's last digits differ.
+- Not looked at: fg_chimps_ravine (differs from rt 1; all seven towers stand on one spot, 154,000 frames), coop2_diamondback_normal_t1 (list order of Blacks from rt 162).
+- Not recordings to go by: lg_72 (its copy matches), custommap_zmywrov_bomb_040 (no W / AT / PO rows), x_stack_mermonkey (artificial), popup_4_state_ouch_towers (no map "#ouch").
+- **P-NOOPMODEL, rt_0698 against rt_0130 (2027-01-01):** Silas's FreezeDurationSupport should make no model on Corvus' Spirit (no SpiritTower model of any level has a FreezeModel or ChilledModel; Mutate gives false, MutateFromCache hands
+  its input on). rt_0698 (Silas 15 placed first, Corvus 15) fits that and only that. rt_0130 (Corvus 14 placed first, then Silas 19) has that support alone on the Spirit and 450 mana written, and the model Homeland Defense makes at 893 has
+  none of it, so the base hadn't got it. Without Silas the base gets it (vortex_t5). `a model for it where it stands alone, none beside others` fits all 424 Corvus recordings, without a reason.
+  New recordings (mech_0101: deep_corvus14_then_silas19, deep_silas19_then_corvus14, deep_silas15_then_corvus15): all three match by default and show the same as rt_0130 (20 throws, no mana in the model of 893),
+  so neither the order of placing nor the level decides it; what sets rt_0698 apart is the Village's supports beside Silas's. RRBTD6_NOOPMODEL is now the rule in quotes, still off: ApplyMutation 58.2 @0x1812758b0 and
+  MutateFromCache keep the root model where no mutator changes it, alone or not. Control wanted: deep_corvus14_no_silas (recq/deep.txt).
+- (SOLVED 2027-01-01, P-GALVWINDLIST) exam_a_048 rt 204427, two Galvanized and a Wind in one list. Still not modelled: the second Galvanized's own magnet and chain lightning (AddBehaviorsOrUpdateModels @0x1812735f0 makes a behaviour for each).
+
+## Left after match-rest-4 (2027-01-01)
+
+Solved and no longer open, whatever is said above: ctl_lych_sell, cov_late_r121, cov_pair_072, cov_geraldo_rabbits4, cov_boss_bloonarius_elite_t5, cov_boss_lych_elite_t5,
+diamondback_defence_normal_t5, coop2_bloonarius_normal_t1 (history/sim-fixes-done.md, match-rest-4).
+- **Blastapopoulos overheats some frames early in the game** (cov_boss_blastapopoulos_elite_t2 rt 1904: game 1903, ours 1908, 15-20 of 6500 heat short; vq5c_Blastapopoulos 2688
+  the same). Ruled out: OverheatTrigger.Process / AddHeat / the 25 % of a skull (equal to the decompile); the number of hits on the boss per kind of shot (equal but for those while
+  it can't be hit); Mortar's StripExplosion / Explosion (spare `Bad`, and the boss is one), its burns (no DamageModel, AddBehaviorToBloon.Collide @0x180fa6400 asks nothing); the
+  Desperado's Blazing Sun area (264 hits by then: one question each would be far too much). Every WillDamageBloon heats the boss once more; its callers in 58.2 are listed by
+  scripts/xref.py 0x1812f66c0. A recording with a line per heat change would settle it: no field says the heat now.
+- druid_250_t60 rt 1065 / cov_boss_vortex_t4 rt 5240: the order the f32 cash of one frame is added in, one ulp (game 3.0, ours 3.0000002). Each Pink's 0.8 added as one sum gives
+  the game's number here; as a rule for all (P-LTPAYSEQ) it broke rt_0657, so it is out.
+- diamondback_split rt 1885: the index a pooled shot has (System.Random seeded 1871 + index). diamondback_defence_elite_t4 rt 3202: the boss's turning is one step older in the
+  game (Bloon.Process LerpAngle @0x1812f42b0). cov_boss_blastapopoulos_elite_t4 rt 2660: three random draws at 2608 by nobody known (MagmaPool @0x1810641a0, FireballTower @0x18130f870 read).
+- Not checked in any recording: on a boss's death (RemoveAllMutators) a sticky bomb's last splash (ProjectileOverTime.OnDestroy); ours has none.
+- Not recordings to go by: cmb0758 (a pooled entity's leftover), vis_boss_diamondback (places to 0.1 only), sound_abilities / sound_moabs (a Mortar had begun before the test),
+  fg_chimps_ravine (the map's arrows ran before the recorder's restart), rt_0286 (weapon frames only), dartling_400_unlock_mk (an unlock while it runs).
+- Need real data 223 or a fresh import of the mod, and match with it: ace_wingmonkey_group / _solo, btd6mod_mph_magic, btd6mod_mry_quincy17, btd6mod_ucf_ultrakill, rp_mod_ucf_ultrakill.
+- diamondback_defence_elite_t3: all equal but one Ice Shard at rt 2320-2326 (x by 1e-6). Its rotation is -180 in the game, 180 in ours and in the six other rings of that recording (1831-2171); the other
+  five shards of the ring are equal. So the sign of a zero in the ring's first direction; not the pooled shot's last rotation (-10.65), not the killer's (a blast on the same spot, -113.7). EmitOnPop.PreDegrade
+  @0x18132bef0 gives no target; Emission.GetDirection @0x180f2e790 then turns (0, 1) by the tower's rotation. Not found.
+
+## Left after match-rest-5 (2027-01-01)
+
+Solved of the above: the older of two Heat It Ups (P-WAVEBEHIND, now proven); "overheats some frames early" for cov_boss_blastapopoulos_elite_t2 (P-DOTIMMUNEHEAT: a burn the boss is immune to heats it).
+vq5c_Blastapopoulos was never heat but its planes (P-PLANEZONEGIVER, P-STUNNEDNOZONE).
+- cov_boss_blastapopoulos_elite_t2 matches now (P-DOTIMMUNEHEAT, P-OVERHEATSCALE, P-OVERHEATAGESEEK).
+- cov_boss_blastapopoulos_t5__tmrec rt 4194 (3434 and 3436 solved: P-BEASTFIRESTUN, P-MAGMAHANDLER): five or more shots near (-45, 107) elsewhere. Not looked into.
+- vq5c_Blastapopoulos rt 3586: the magma on the temple (hit 2687) ends while the overheat (3457-3696) stuns everything; its two planes find their path again in ours, not in the game. Then a Fortified Ceramic
+  with 120 against 84 health at 4576.
+- cov_boss_blastapopoulos_elite_t5 and y_blastapopoulos_elite_t5 rt 4331 (also at a stun's end, rt 1433): the Bloonscrapper 5-0-1's MoabCloseAttack. In the frame its range cut or stun ends, the shot goes by the rotation from before
+  attack 0's turn of that frame (heading -0.0572, not 15.757: the boss at 29.87 degrees is outside the cone's half of 29.25, no damage); in all other frames by the turned one (P-ROTMAINLAG). Read:
+  RotateToTarget.Process @0x18110d630, UpdatedModel @0x18110da70, Attack.UpdatedModel @0x1810da040. The cause isn't in them.
+- cov_boss_blastapopoulos_elite_t4 rt 2660: the three towers are slowed exactly as by Churchill's own pool, 33 frames after it ended, without a hit on him. Open.
+- btd6mod_kgb_alch_glue: solved (P-CRITDESC). Of the mod recordings vsc_primary and wgl_rounds_boomer still differ (mods-import.md, "What still differs, and why").
+- P-SPARKHEAT is from the decompile only; no recording decides it.
+- The V2 and V3 Creepy Idol and the V2 and V3 turret, bottle and the rest: the recorder's CreateTowerAt makes the item's first tower whatever level it is asked for ("ShootyTurretTowerV2" throws every 90 frames,
+  the first one's rate; V2 has 48). Only buying them through Geraldo at that level would record them.
+- Queued (recq/sanct_alch.txt): sanct_alch_003, _004, _005, _203 for the Sanctuary's acid pools (rt_0003, cmb2982).

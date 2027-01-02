@@ -252,4 +252,13 @@ mod tests {
             }
         }
     }
+
+    /// The bloons a scenario sends in wear the Trophy Store's looks (pictures of real trophy_1_blimps_01), as a round's do.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn scripted_bloons_take_looks() {
+        let mut g = game();
+        assert!(g.debug_spawn("Moab", 2, 0.0));
+        assert!(g.bloons.iter().all(|b| b.look == Some(0)));
+    }
 }

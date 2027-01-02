@@ -144,6 +144,23 @@ the game code / recordings), or it hides problems later.
   a handler whose beast isn't out; a 0-0-4 Desperado's shotgun counts the towers in its own range. Not seen in a picture yet: Overcharge,
   Blood Sacrifice (scenes corrected, not recorded again), Creepy Idol, Genie Bottle, Paragon Power Totem (SelectSpec can't select them), Vigilante,
   Naval Tactics, Heat It Up, Paragon of Power (the recorded Knowledge lacks it). Sizes and places on screen weren't compared.
+- Buff icons over a tower in hand. BUILT (2026-12-31) from the 58.2 code, `Game::buffs_in_hand` (game/buff_icons.rs, addresses there):
+  every frame of InputManager's placement mode (shop towers, heroes, Instas, power towers but SheRa / Pontoon / PortableLake / DungeonStatue,
+  Redeploy's and Darkshift's moved tower), at the cursor's spot, not the snapped copy's. A refused spot or missing cash hides nothing; leaving
+  the mode does. Asked: each placed tower's TowerBehaviorBuffs (TestPlacementTowerBuff) and every Support in reach whose filters take the held
+  MODEL and whose Mutate changes it. Grouped, ordered and drawn as for placed towers.
+  - Alchemist: yes, from Acidic Mixture Dip (2-x-x) up. CanBuffIndicator (@0x181030d50) answers canEventuallyBuff alone, so the GREY picture, for
+    any tower within the Alchemist's range, Villages and Farms too; none at 0-x-x / 1-x-x (isDisabled). Which potion: by path 1's tier (Stimulant 4,
+    Permanent Brew 5); Unstable Concoction has none. The same behaviour: Sun Temple's sacrifice (Super Monkey 3 / 4-x-x), Pat Fusty, Engineer Paragon.
+    Other thrown or cast buffs (Overclock, Ultraboost, Call to Arms, ability zones) have none: nothing.
+  - Grey as well: Mermonkey 0-0-2+'s range, Trade Empire (ship below 0-0-3), Prince of Darkness (no undead), Banana Central, Central Market below the
+    tier they need, a Flagship for an amphibious tower off the water. Trade Empire full: "x" + the most it takes, in red.
+  - The game's oddity: a Banana Farmer Pro x-x-2+ shows Monkey Banker "x1" over any tower in its range.
+  - The game shows no icons over placed towers the held one would buff. It lights up (Tower.Hilight, the selection's outline) the towers whose
+    TowerBehaviorBuff showed an icon, not those giving a Support (a plain Village stays unlit), and for a Village in hand all towers in its range.
+  - ShiftPositionOnBoundaries (@0x180dae6f0), now for placed towers too: 35 units lower above y 85, 10 inwards past x 130.
+  - Open: map areas' own buff icons (AreaBuffs' indicators aren't exported; missing over placed towers too); sub-towers put down by an ability
+    (SubTowerDeployInput). No real picture yet: the scene is a Dart Monkey in hand beside a Village 0-0-1 and an Alchemist 2-0-0.
 - Monkey Village 3xx / 4xx / 5xx buffs (and MIB) show a stack count (2x) with only one village;
   these buffs don't stack in the game.
   FIXED (2026-11-12): Game::buff_icons groups as BuffIndicatorUi.GroupStackableBuffs: one icon per FullName

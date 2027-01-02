@@ -84,7 +84,7 @@ impl Detail {
             node.set_text(&format!("{base}/StartingRules/{row}/Value"),&text);
         }
         let limit=challenge["maxTowers"].as_i64().unwrap_or(-1);
-        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if community{if limit>0{n0(limit)}else{default_lbl.clone()}}else if limit<0{unlimited_lbl}else{limit.to_string()});
+        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if community{if limit>0&&limit<9999{n0(limit)}else{default_lbl.clone()}}else if limit<0{unlimited_lbl}else{limit.to_string()});
         if community{
             let cash=challenge["leastCashUsed"].as_i64().filter(|n|*n>0);
             let tiers=challenge["leastTiersUsed"].as_i64().filter(|n|*n>0);
@@ -125,7 +125,7 @@ impl Detail {
                 card.set_active("ExcludedIcon",false);
                 let count=t["max"].as_i64().unwrap_or(-1);card.set_active("TowerCountIcon",count>=0);
                 card.set_text("TowerCountIcon/Text",&count.to_string());
-                let blocked:[i64;3]=std::array::from_fn(|p|t[format!("path{}NumBlockedTiers",p+1)].as_i64().unwrap_or(0));
+                let blocked:[u8;3]=std::array::from_fn(|p|crate::community_index::blocked_tiers(&t[format!("path{}NumBlockedTiers",p+1)]));
                 card.set_active("PathNumber",blocked.iter().any(|n|*n>0));
                 card.set_text("PathNumber",&format!("{}-{}-{}",5-blocked[0],5-blocked[1],5-blocked[2]));card
             }).collect();
@@ -134,7 +134,7 @@ impl Detail {
     fn rule_rows(&self,node:&mut Node,base:&str,c:&Value){
         let Some(template)=node.find(&format!("{base}/RulesModDetailsTemplate")).cloned()else{return};
         let mut flags=Vec::new();
-        for (key,label,invert) in [("disableMK","Monkey Knowledge",true),("disablePowers",self.text("Powers","Powers"),true),("disableSelling",self.text("NoSelling","Selling"),true),("noContinues",self.text("No Continues","Continues"),true),("disableDoubleCash",self.text("NoDoubleCash","Double Cash"),true)]{
+        for (key,label,invert) in [("disableMK","Monkey Knowledge",true),("disablePowers",self.text("Powers","Powers"),true),("disableSelling",self.text("EditorSelling","Selling").trim_end_matches([':','：']),true),("noContinues",self.text("EditorContinues","Continues").trim_end_matches([':','：']),true),("disableDoubleCash",self.text("Double Cash Mode","Double Cash"),true)]{
             if c[key].as_bool()==Some(true){
                 let icon=match key{"disableMK"=>"NoKnowledgeIcon","disablePowers"=>"PowersDisabledIcon","disableSelling"=>"SellingDisabledIcon","noContinues"=>"NoContinuesIcon",_=>"NoDoubleCashIcon"};
                 flags.push((label.to_owned(),if invert{"Disabled"}else{"Enabled"}.into(),icon.to_owned()));

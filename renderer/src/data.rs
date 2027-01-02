@@ -217,7 +217,6 @@ pub struct Mode {
     #[serde(default)]
     pub difficulty: Option<String>,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub sub: Option<String>,
     /// LockTowerSetModModel: tower sets (1 primary, 2 military, 4 magic, 8 support) that can't
     /// be bought.
@@ -239,8 +238,64 @@ pub struct Mode {
     #[serde(default)]
     pub apopalypse: bool,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub deflation: bool,
+}
+
+impl Mode {
+    /// This sub-mode (of the difficulty `own`) on another difficulty: BTD6's challenges put any mode on any difficulty. A game's
+    /// mods are the difficulty's, then the mode's on top (data/modes.json), so what differs from `own` is the mode's. Three things
+    /// don't show that way: GlobalCostModModel adds up (Impoppable's 1.12 on any difficulty's cost), Apopalypse's own
+    /// EndRoundModModel is Medium's 60, and a mode's locked towers are only its own.
+    fn on(&self, own: &Mode, difficulty: &Mode) -> Mode {
+        fn pick<T: PartialEq + Clone>(mine: &T, own: &T, theirs: &T) -> T { if mine == own { theirs.clone() } else { mine.clone() } }
+        let d = difficulty;
+        Mode {
+            cash: if self.cash_start_mult != 1.0 { d.cash * self.cash_start_mult } else { pick(&self.cash, &own.cash, &d.cash) },
+            cash_start_mult: pick(&self.cash_start_mult, &own.cash_start_mult, &d.cash_start_mult),
+            no_mana_shield: self.no_mana_shield,
+            lives: pick(&self.lives, &own.lives, &d.lives),
+            sell: pick(&self.sell, &own.sell, &d.sell),
+            cost_mult: if self.cost_mult == own.cost_mult { d.cost_mult } else { d.cost_mult + (self.cost_mult - own.cost_mult) },
+            speed_mult: pick(&self.speed_mult, &own.speed_mult, &d.speed_mult),
+            speed_add: pick(&self.speed_add, &own.speed_add, &d.speed_add),
+            start_round: pick(&self.start_round, &own.start_round, &d.start_round),
+            end_round: if self.apopalypse { self.end_round } else { pick(&self.end_round, &own.end_round, &d.end_round) },
+            bonus: pick(&self.bonus, &own.bonus, &d.bonus),
+            locked: self.locked.clone(),
+            no_sell: self.no_sell,
+            health: d.health.clone(),
+            difficulty: d.difficulty.clone(),
+            sub: self.sub.clone(),
+            locked_sets: self.locked_sets.clone(),
+            cash_mult: self.cash_mult,
+            moab_health: self.moab_health,
+            round_set: self.round_set.clone(),
+            sandbox: self.sandbox,
+            reverse: self.reverse,
+            apopalypse: self.apopalypse,
+            deflation: self.deflation,
+        }
+    }
+}
+
+impl GameData {
+    /// Makes the mode asked for when it is a pairing the mode select doesn't have ("Medium Deflation", "Easy Clicks").
+    pub fn pair_mode(&mut self) {
+        if self.modes.contains_key(&self.mode) { return; }
+        let Some((difficulty, sub)) = self.mode.split_once(' ') else { return };
+        let Some(target) = self.modes.get(difficulty) else { return };
+        let made = self.modes.iter().find(|(name, m)| m.sub.is_some() && game_mode_of(name) == sub)
+            .and_then(|(_, m)| Some(m.on(self.modes.get(m.difficulty.as_deref()?)?, target)));
+        if let Some(m) = made { self.modes.insert(self.mode.clone(), m); }
+    }
+}
+
+/// GameModel.gameMode of a mode's name here: without its difficulty, CHIMPS as the game calls it.
+pub fn game_mode_of(name: &str) -> &str {
+    match name {
+        "CHIMPS" => "Clicks",
+        m => m.rsplit(' ').next().unwrap_or(m),
+    }
 }
 
 fn one_f64() -> f64 {
@@ -280,6 +335,82 @@ pub struct BossBar {
     pub skulls: Vec<f32>,
 }
 
+/// What Frontier's bloons do (game/frontier.rs, P-FRONTIER), by model.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct BloonBehaviors {
+    #[serde(default)]
+    pub speed_zone: Option<SpeedZone>,
+    /// CapReceivedDamageModel.cap (without damage types, without an end).
+    #[serde(default)]
+    pub cap: Option<f32>,
+    /// IncreasePierceConsumptionModel.addition (without damage types).
+    #[serde(default)]
+    pub pierce_add: Option<f32>,
+    /// IncreaseDamageFromTypeModel by the shot's original type: amount, immunity masks.
+    #[serde(default)]
+    pub type_bonus: Option<(f32, Vec<u32>)>,
+    /// GlassBloonBehaviorModel.reflectRadius.
+    #[serde(default)]
+    pub reflect: Option<f32>,
+    /// How many reflectProjectileSounds (one drawn with syncedRandom at each shot it turns).
+    #[serde(default)]
+    pub reflect_sounds: i32,
+    #[serde(default)]
+    pub dynamite: Option<std::sync::Arc<Dynamite>>,
+    #[serde(default)]
+    pub retribution: Option<Retribution>,
+    #[serde(default)]
+    pub ringleader: Option<Ringleader>,
+}
+
+/// BloonSpeedUpZoneModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct SpeedZone {
+    pub mult: f32,
+    pub range: f32,
+    #[serde(default)]
+    pub on_self: bool,
+    #[serde(default)]
+    pub overlay: String,
+}
+
+/// DynamiteBloonBehaviorModel (`radius`: its explosionProjectile's, or its StunTowersInRadiusActionModel's).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Dynamite {
+    pub trigger: f32,
+    pub fuse: f32,
+    pub stun: f32,
+    pub radius: f32,
+    #[serde(default)]
+    pub stun_fx: String,
+    pub projectile: std::sync::Arc<Proj>,
+    pub emission: std::sync::Arc<Emission>,
+}
+
+/// RetributionBloonBehaviorModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Retribution {
+    pub hits: i32,
+    pub hit_stun: f32,
+    pub pop_stun: f32,
+    #[serde(default)]
+    pub stun_fx: String,
+    /// How many zapSounds: a zap draws one of them with syncedRandom.
+    #[serde(default)]
+    pub sounds: i32,
+}
+
+/// RingleaderBloonBehaviorModel.
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct Ringleader {
+    pub health: f32,
+    pub restore: f32,
+    pub speed_cap: f32,
+    pub radius: f32,
+    #[serde(default)]
+    pub overlay: String,
+}
+
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 #[serde(rename_all = "camelCase")]
 pub struct BloonDef {
@@ -301,6 +432,9 @@ pub struct BloonDef {
     /// BloonModel.distributeDamageToChildren.
     #[serde(default)]
     pub distribute_damage_to_children: bool,
+    /// BloonModel.hasChildrenWithDifferentTotalHealths (data from before that step: None, worked out).
+    #[serde(default)]
+    pub uneven_children: Option<bool>,
     /// BloonModel.danger (Strong targeting).
     #[serde(default)]
     pub danger: f32,
@@ -352,6 +486,9 @@ pub struct BloonDef {
     /// BadImmunityModel (BAD).
     #[serde(default)]
     pub bad_immunity: bool,
+    /// The behaviours of Frontier's bloons (game/frontier.rs).
+    #[serde(default)]
+    pub frontier: Option<Box<BloonBehaviors>>,
     /// BloonModel.isImmuneToSlow (Tombstones, DiamondBloon, RetributionBloon).
     #[serde(default)]
     pub is_immune_to_slow: bool,
@@ -3435,6 +3572,9 @@ pub struct Exhaust {
     /// (Runtime: that projectile has no emitter: P-ORPHANROT.)
     #[serde(skip)]
     pub orphan: bool,
+    /// (Runtime: whether it was thrown by an overheated tower, None when the overheat changes no such shot: P-OVERHEATCHILD.)
+    #[serde(skip)]
+    pub src_burnt: Option<bool>,
     /// (Runtime: that projectile's AcidPoolEmission.currentIndex, for its splash: P-ACIDINDEX.)
     #[serde(skip)]
     pub acid_index: Option<u32>,
@@ -3534,6 +3674,9 @@ pub struct Contact {
     /// Set in play: the shot this is made from has no emitter (P-ORPHANROT).
     #[serde(skip)]
     pub orphan: bool,
+    /// Set in play: as Exhaust::src_burnt (P-OVERHEATCHILD).
+    #[serde(skip)]
+    pub src_burnt: Option<bool>,
     pub projectile: Proj,
     pub emission: Emission,
     /// A map-only one made this far back along the shot's direction (ScaleProjectileOverTime
@@ -4028,6 +4171,9 @@ pub struct Proj {
     /// ClearHitBloonsModel.interval: the hit list is forgotten every this many seconds.
     #[serde(default)]
     pub clear_hits: Option<f32>,
+    /// What a mod wrote there: it counts once a mutator has copied the tower's model (P-MODFRAMES).
+    #[serde(default)]
+    pub clear_hits_copied: Option<f32>,
     /// DestroyWhenCollidingWithModel.collisionCount (DanDMonke's net trap): it goes (as pierce
     /// running out) once its hit list, which ClearHitBloons empties, holds this many bloons
     /// (recording dand_l04_r20 rt 145: Black 499 re-hit every 6 frames from 64, the trap goes
@@ -4174,6 +4320,8 @@ pub struct Proj {
     /// RefreshPierceModel.interval: pierce is restored every this many seconds (Druid vines).
     #[serde(default)]
     pub refresh_pierce: Option<f32>,
+    #[serde(default)]
+    pub refresh_pierce_copied: Option<f32>,
     /// RefreshPierceModel.isBuffedByRate: intervalFrames x the tower's GetTotalRateModifier.
     #[serde(default)]
     pub refresh_pierce_rate: bool,
@@ -5344,6 +5492,8 @@ pub struct AirSpec {
     /// Monkey Ace flight patterns (selectable *PatternModels); empty for a Heli.
     #[serde(default)]
     pub patterns: Vec<AirPattern>,
+    #[serde(default)]
+    pub wing: Option<WingSpec>,
     /// FighterMovementModel: maxSpeed, turningSpeed, minDistanceToTargetBeforeFlyover,
     /// distanceOfFlyover (Aircraft Carrier planes).
     #[serde(default)]
@@ -5438,6 +5588,22 @@ pub struct TakeOff {
     pub scale_exp: f32,
     pub pitch: f32,
     pub pitch_exp: f32,
+}
+
+/// WingmonkeyPatternModel (the Ace's targeting mode of the Wingmonkey Knowledge item; P-WINGMONKEY).
+#[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
+pub struct WingSpec {
+    pub speed: f32,
+    pub turn: f32,
+    pub bank: f32,
+    pub bank_smooth: f32,
+    pub delay: f32,
+    pub adjacent: f32,
+    pub overshoot: f32,
+    pub group: bool,
+    /// The Attack the pattern is a behavior of (the first with one).
+    #[serde(default)]
+    pub attack: String,
 }
 
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
@@ -6018,6 +6184,14 @@ pub struct Wrath {
     pub max: f32,
 }
 
+impl Wrath {
+    /// The bonus with `rbe` on screen (DamageModifierWrath.GetDamageAdditive).
+    pub fn add(&self, rbe: f32) -> f32 {
+        use crate::game::DetMinMax;
+        (rbe / self.threshold * self.damage).bounded(0.0, self.max)
+    }
+}
+
 #[derive(Deserialize, Clone, rrbtd6_snap::Snap)]
 pub struct TypeMod {
     #[snap(id)]
@@ -6494,6 +6668,12 @@ pub struct EffectSpec {
     /// DamageOverTimeModel.triggerImmediate: the first tick comes at once.
     #[serde(default)]
     pub trigger_immediate: bool,
+    /// DamageOverTimeModel.damageOnDestroy: it ticks once more as it ends (P-DOTENDTICK).
+    #[serde(default)]
+    pub damage_on_destroy: bool,
+    /// GiveCashOnPopModel.allowDoubleCash off (P-GOLDPLAIN).
+    #[serde(default)]
+    pub no_double: bool,
     /// DamageOverTimeModel.initialDelay (seconds): the first tick waits this on top.
     #[serde(default)]
     pub initial_delay: f32,

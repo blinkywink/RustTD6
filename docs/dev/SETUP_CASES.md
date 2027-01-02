@@ -167,3 +167,37 @@ No whole setup has been timed with them yet: that needs a free machine.
   file that had the same contents as a damaged one is read too.
 - "Repair RustTD6" reads every file. Limit: damage that changes neither size nor time (a failing disk) is found only
   there; damage done before setup finished is in the checksums and isn't found at all.
+
+## The setup window's pictures (2026-12-29, portraits since 2027-01-01)
+
+`launcher/src/pictures.rs` shows three pictures of what is being prepared with their names, one changing about every 1.5 s, by the
+stage's line in the window (`what`). It reads only pictures setup has already written, from the folder it writes to; each is read
+whole and closed at once, and a missing or damaged one is skipped. Names come from the player's language files (English until those
+are there). It uses at most about 2 % of one core.
+
+| Step about | Pictures |
+| --- | --- |
+| towers | ui/portraits/<tower>, every tier and Paragon, named after the upgrade; until they are there sprites/MonkeyIcons |
+| heroes | ui/portraits/<hero>, every level that has one, and towers; until they are there sprites/MonkeyIcons |
+| bloons and bosses | sprites/Bloons, sprites/UiBloonIcons; ui/boss_ui, before that the same portraits in sprites/_unpacked |
+| maps | sprites/MapImages (the map selection's) |
+| upgrades, sounds, menus | upgrade icons, waves, sheets of menu parts |
+| effects | an effect's largest texture, without blurs and single colours (`clear`) |
+| anything else | towers, maps, heroes, bosses and bloons in turn |
+
+A subject comes again only after all others had their turn. A step with fewer than three of its own gets others beside them.
+Model textures aren't used: they look jumbled, and a finished install keeps most of them packed.
+
+Nothing is shown without its name, so the first picture comes with the sprites step; before it the window shows a tip. That step,
+the languages, the map list and the upgrade art (portraits) therefore run right after the catalogs, before the maps
+(extract_all.py's STEPS). They read nothing the map steps write, and no step writes the same files as the map steps.
+Measured on the PC (other jobs beside it), a fresh setup: first names and map pictures 78-80 s after the start, tower and hero icons 80 s,
+bloons 84-93 s, bosses 142 s, portraits about 180 s (before: the sprites step began 46 s later, after the maps, and portraits after the towers' models).
+The sprites, portraits, upgrade icons, texts and maps are the same as a clean install's.
+
+With a repair's reason the window is 76 pixels taller. Where that doesn't fit (a 1366x768 screen at 150 %), the last two lines go.
+
+- `RRBTD6_NO_PICTURES=1`: without them, for measuring.
+- Debug builds: `RRBTD6_TEST_WINDOW=<local_extracted>` opens only the window; with `RRBTD6_WINDOW_SHOTS=<folder>` macOS and
+  Linux write what they draw. On Windows the launcher's test `the_window_shows_three_pictures_with_their_names` draws it in
+  memory (`RRBTD6_WINDOW_ART`, `RRBTD6_WINDOW_SHOTS`).

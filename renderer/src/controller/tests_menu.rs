@@ -349,6 +349,17 @@ fn a_popup_or_an_open_dropdown_has_the_hand_to_itself() {
     assert_eq!(shown(|| targets::drawn(row, row, None, "Options")).len(), 1, "a button that's only called that");
 }
 
+#[test]
+fn a_panel_over_a_part_of_the_screen_hides_the_buttons_under_it() {
+    let (tile, free, bloon) = (Rect::new(1600.0, 300.0, 120.0, 120.0), Rect::new(1600.0, 900.0, 120.0, 120.0), Rect::new(1580.0, 280.0, 90.0, 90.0));
+    let seen = shown(|| {
+        for r in [tile, free] { targets::seen(r, r, "Shop/Tile"); }
+        targets::cover(|p| p.y < 800.0);
+        targets::drawn(bloon, bloon, None, "Red");
+    });
+    assert_eq!(seen.iter().map(|t| t.rect).collect::<Vec<_>>(), [free, bloon]);
+}
+
 /// Popups dim the screen behind them. Each says that nothing behind takes a click now, or is no popup.
 #[test]
 fn everything_that_dims_the_screen_is_a_curtain() {

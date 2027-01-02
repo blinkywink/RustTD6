@@ -35,8 +35,10 @@ pub struct State {
     /// MagusPerfectusGraveyardStateManager.isPhoenixPaused.
     pub phoenix_paused: bool,
     /// The tower's model with the mutators a Primordial Wrath has on it (its own MutatorTower, every
-    /// tower's MutatorCashGen), and the address of the model it was made from.
-    model: Option<(usize, std::sync::Arc<Tier>)>,
+    /// tower's MutatorCashGen), after the model it was made from. P-WRATHMARK (our own bookkeeping, no game code): held, not
+    /// marked by its address, which a Temple's or True Sun God's next model often got again (the tower kept the old stats until the
+    /// Wrath went off) and which means nothing in a state loaded by another player's program. Co-op drift of 31 Dec (ml1).
+    model: Option<(std::sync::Arc<Tier>, std::sync::Arc<Tier>)>,
     wrathful: bool,
     /// The model has the Druid Paragon's ObynBuffMutator.
     obyned: bool,
@@ -377,7 +379,7 @@ impl State {
 
     /// The tower's model with its Primordial Wrath mutators, if it was made from `tier`.
     pub(super) fn mutated(&self, tier: &Tier) -> Option<&std::sync::Arc<Tier>> {
-        self.model.as_ref().filter(|m| m.0 == tier as *const Tier as usize).map(|m| &m.1)
+        self.model.as_ref().filter(|m| std::ptr::eq(&*m.0, tier)).map(|m| &m.1)
     }
 
     /// Every value of the running abilities (the co-op checksum).
@@ -473,6 +475,9 @@ pub struct ParagonSave {
     pub sentry_next: u32,
     /// ActivateAttackUntillXAttacks is active (Single Out): it is used again on loading.
     pub single_out: bool,
+    /// SniperParagonAbilityWeaponBehavior's chargeDamage, frames since startedChargingAt (P-SAVESINGLEOUT).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub single_out_charge: Option<(i32, i64)>,
     /// MultiHookManager's hooks: how long each is still blocked.
     #[serde(default)]
     pub hooks: Vec<i64>,
@@ -516,6 +521,9 @@ impl Game {
             carpet_line: tw.pab.carpet_line,
             sentry_next: tw.pab.sentry_next,
             single_out: tw.temp.iter().any(|x| x.until),
+            single_out_charge: tw.pab.single_out.filter(|o| o.firing && !env_flag!("RRBTD6_NO_SAVESINGLEOUT")).filter(|o| {
+                tier.abilities.iter().flat_map(|a| &a.activate).flat_map(|x| &x.attacks).flat_map(|a| &a.weapons).find_map(|w| w.single_out.as_ref()).is_some_and(|m| o.damage != m.base)
+            }).map(|o| (o.damage, now - o.since)),
             hooks: tw.pab.hooks.iter().map(|h| (h - now).dmax(0)).collect(),
             metamorphosis: tw.pab.metamorphosis.as_ref().map(|m| m.1 - now),
             rebirth: tw.pab.rebirth.as_ref().map(|r| r.1 - now),
@@ -575,6 +583,13 @@ impl Game {
                     }
                     slot += at.weapons.len();
                 }
+            }
+            // VERIFIED-DECOMP P-SAVESINGLEOUT: SniperParagonAbilityWeaponBehavior.GetSaveMetaData (58.2 @0x180fb6bb0) keeps
+            // chargeDamage and startedChargingAt only once the charge is over and the shot waits for a Target (isFiring, more than
+            // the base damage); SetSaveMetaData (@0x180fb7cb0), after the ability's own Activate, puts both back with isCharging on,
+            // so the damage goes on up until Process ends the charge again. RRBTD6_NO_SAVESINGLEOUT: a new charge.
+            if let Some((damage, since)) = s.single_out_charge.filter(|_| !env_flag!("RRBTD6_NO_SAVESINGLEOUT")) {
+                self.towers[t].pab.single_out = Some(SingleOutState { since: now - since, damage, charging: true, firing: false, aim: None });
             }
         }
         let Some(ph) = self.dark_phoenix(t).map(|p| self.towers[p].id) else { return };
@@ -912,7 +927,7 @@ impl Game {
     /// The next tower ability `name` makes, for SubTowerDeployInput's placement mode (EnterInputMode 58.2
     /// @0x180e11750 -> InputManager.EnterPlacementMode with it).
     pub fn ability_places(&self, name: &str) -> Option<std::sync::Arc<crate::data::SubTowerSpec>> {
-        (0..self.towers.len()).find_map(|t| {
+        self.ability_towers().into_iter().find_map(|t| {
             let s = self.tier(t)?.abilities.iter().find(|a| a.name == name)?.sentry_place.as_ref()?;
             let n = s.projectile.create_tower.len();
             s.projectile.create_tower.get(self.towers[t].pab.sentry_next as usize % n.max(1)).cloned()
@@ -1050,7 +1065,15 @@ impl Game {
             self.towers[t].pab.phoenix_paused = paused;
         }
         if m.max > 0 && !env_flag!("RRBTD6_NO_MAGUSFILL") {
-            self.towers[t].magus_rate = self.towers[t].magus_pool / m.max as f32 >= m.rate_threshold;
+            let on = self.towers[t].magus_pool / m.max as f32 >= m.rate_threshold;
+            let was = std::mem::replace(&mut self.towers[t].magus_rate, on);
+            // VERIFIED-DECOMP P-CDREFRACMAGUS (as P-CDREFRAC): the rate mutator put on or taken off is an UpdatedModel, so Ability.UpdatedModel
+            // (58.2 @0x181127ef0) takes the fraction of what the cooldowns have left, before that frame's count. Recording
+            // diamondback_defence_elite_t3 rt 2065: the graveyard half full, Phoenix Rebirth's 763 of 1408 left become 763.00006, used at 2828,
+            // not 2827. RRBTD6_NO_CDREFRACMAGUS.
+            if on != was && !env_flag!("RRBTD6_NO_CDREFRACMAGUS") {
+                self.refrac_cooldowns(t);
+            }
         }
     }
 
@@ -1337,11 +1360,11 @@ impl Game {
                 continue;
             }
             let tw = &self.towers[t];
-            let Some(tier) = self.tier_plain(tw) else { continue };
+            let Some(tier) = self.tier_plain_arc(tw) else { continue };
             if tw.pab.mutated(tier).is_some() && tw.pab.primordial.is_some() == tw.pab.wrathful && tw.pab.cashless == cashless && tw.pab.obyned == obyned {
                 continue;
             }
-            let mut m = tier.clone();
+            let mut m = (**tier).clone();
             if let Some((p, _)) = &tw.pab.primordial {
                 wrath_on(&mut m, p);
             }
@@ -1351,10 +1374,10 @@ impl Game {
             if let Some(o) = obyn.as_ref().filter(|_| obyned) {
                 obyn_on(&mut m, o);
             }
-            let (at, wrathful) = (tier as *const Tier as usize, tw.pab.primordial.is_some());
+            let (from, wrathful) = (tier.clone(), tw.pab.primordial.is_some());
             let pab = &mut self.towers[t].pab;
             pab.obyned = obyned;
-            (pab.model, pab.wrathful, pab.cashless) = (Some((at, std::sync::Arc::new(m))), wrathful, cashless);
+            (pab.model, pab.wrathful, pab.cashless) = (Some((from, std::sync::Arc::new(m))), wrathful, cashless);
         }
     }
 
@@ -1412,7 +1435,7 @@ impl Game {
 
     /// The shortest line ability `name` can be used along; None for one that takes no line.
     pub fn ability_line_min(&self, name: &str) -> Option<f32> {
-        (0..self.towers.len()).find_map(|t| self.tier(t)?.abilities.iter().find(|a| a.name == name)?.carpet.as_ref().map(|c| c.min_dist))
+        self.ability_towers().into_iter().find_map(|t| self.tier(t)?.abilities.iter().find(|a| a.name == name)?.carpet.as_ref().map(|c| c.min_dist))
     }
 
     /// Carpet Bomb's planes out now, every Ace Paragon's (display; nothing here changes the match).
@@ -1437,7 +1460,7 @@ impl Game {
     /// None: it takes no line.
     #[allow(dead_code)]
     pub fn carpet_aim(&self, name: &str, from: Option<[f32; 2]>, cursor: [f32; 2]) -> Option<CarpetAim> {
-        let c = (0..self.towers.len()).find_map(|t| self.tier(t)?.abilities.iter().find(|a| a.name == name)?.carpet.clone())?;
+        let c = self.ability_towers().into_iter().find_map(|t| self.tier(t)?.abilities.iter().find(|a| a.name == name)?.carpet.clone())?;
         let Some(a) = from else { return Some(CarpetAim { points: vec![cursor], valid: false, dots: Vec::new() }) };
         let d = [cursor[0] - a[0], cursor[1] - a[1]];
         let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
@@ -1455,7 +1478,7 @@ impl Game {
         if self.mod_before_ability(None, name, Some(to), None) {
             return false;
         }
-        (0..self.towers.len()).any(|t| self.ability_line_tower(t, name, from, to))
+        self.ability_towers().into_iter().any(|t| self.ability_line_tower(t, name, from, to))
     }
 
     /// One tower's (co-op's too): CarpetBombAbility.ApplyCustomInputData (VERIFIED-DECOMP 58.2 @0x18114ddc0:
@@ -2045,6 +2068,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    // Overcharge.Activate @0x18117d340 / Process @0x18117d5f0: 10 stacks, one lost every 3 s, 0.9 each.
     fn overcharge() {
         let Some((mut g, t, a)) = paragon("BoomerangMonkey", "Overcharge", |a| a.overcharge.is_some()) else { return };
         let m = a.overcharge.clone().unwrap();
@@ -2356,6 +2380,101 @@ mod tests {
         assert!(g.towers[t].pab.primordial.is_none(), "off with less than cashPerSecondMin");
         assert_eq!(g.tier(t).unwrap().range, range);
         assert!(banana(&g) > 0.0);
+    }
+
+    /// P-WRATHMARK: a temple and a True Sun God upgraded with the Wrath on have the new model's changed copy at once, whatever memory the
+    /// new model got (the copy was marked with an address, which a new model can have again).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn temple_upgraded_under_the_wrath() {
+        let Some((mut g, t, _)) = paragon("Druid", "Primordial Wrath", |a| a.primordial.is_some()) else { return };
+        let def = g.tower_defs.iter().position(|(n, _)| n == "SuperMonkey").unwrap();
+        let s = place_near(&mut g, def, 700.0);
+        let id = g.towers[s].id;
+        g.towers[t].ability_cd.clear();
+        assert!(g.ability_on_tower_plain(t, "Primordial Wrath"));
+        g.step();
+        let (mut stale, mut seen) = (0, 0);
+        for top in [4, 5] {
+            for _ in 0..40 {
+                let mut g = g.clone();
+                let at = |g: &Game| g.towers.iter().position(|w| w.id == id).unwrap();
+                for _ in 0..top {
+                    let s = at(&g);
+                    assert!(g.upgrade(s, 0));
+                    g.step();
+                }
+                for _ in 0..2 {
+                    let s = at(&g);
+                    assert!(g.towers[s].temple.is_some() && g.upgrade(s, 1));
+                    g.step();
+                    let s = at(&g);
+                    let plain = g.tier_plain(&g.towers[s]).unwrap();
+                    seen += 1;
+                    let mut fresh = plain.clone();
+                    no_cash(&mut fresh);
+                    let now = g.tier(s).unwrap();
+                    assert!(g.towers[s].pab.mutated(plain).is_some());
+                    stale += ((now.range, now.attacks.len(), now.attacks[0].range) != (fresh.range, fresh.attacks.len(), fresh.attacks[0].range)) as u32;
+                }
+            }
+        }
+        // (By its address: 160 of 160 on macOS, 131 on Linux.)
+        assert_eq!(stale, 0, "of {seen} upgrades kept the old model");
+    }
+
+    /// P-WRATHMARK: a match saved with the Wrath on and loaded by another program (its models elsewhere in memory) has the Wrath's models at
+    /// once, and plays on the same.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn wrath_loaded_in_another_program() {
+        let root = std::path::PathBuf::from(std::env::var("RRBTD6_REC_DATA").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted").to_string()));
+        let player = |slot: u8| rrbtd6_coop::Player { slot, name: format!("P{slot}"), ready: true, connected: true,
+            profile: rrbtd6_coop::PlayerProfile { hero: "Quincy".into(), level: 1, ..Default::default() }, endpoint: String::new(), key_hash: String::new() };
+        let settings = rrbtd6_coop::Settings { map: "logs".into(), difficulty: 1, ..Default::default() };
+        let setup = rrbtd6_coop::MatchStart { seed: 7, steps_per_frame: rrbtd6_coop::STEPS_PER_FRAME as u8,
+            room: rrbtd6_coop::Room { revision: 1, settings, players: (0..2u8).map(player).collect(), mods: Vec::new() } };
+        // (Two games built apart share no model.)
+        let (mut a, mut ra) = crate::coop_soak::build_game(&root, &setup, 0).unwrap();
+        let (mut b, mut rb) = crate::coop_soak::build_game(&root, &setup, 1).unwrap();
+        for w in a.coop_wallets.iter_mut().flat_map(|w| &mut w.balances) {
+            *w = 1e9;
+        }
+        a.cash = 1e9;
+        a.sandbox = true;
+        let def = |id: &str| a.tower_defs.iter().position(|(n, _)| n == id).unwrap();
+        let (druid, sup) = (def("Druid"), def("SuperMonkey"));
+        let t = place_near(&mut a, druid, 300.0);
+        let tier = a.tower_tiers[druid].as_ref().unwrap().paragon.as_ref().unwrap().tier.clone();
+        a.towers[t].tiers = [5, 0, 0];
+        a.towers[t].paragon = Some((1, std::sync::Arc::new(a.paragon_tier(&tier, 1))));
+        let s = place_near(&mut a, sup, 700.0);
+        for _ in 0..4 {
+            assert!(a.upgrade(s.min(a.towers.len() - 1), 0));
+        }
+        let frame = |g: &mut Game, r: &mut crate::coop_game::Replica| {
+            g.coop_restore_cash();
+            r.begin(g, &rrbtd6_coop::Frame { number: r.frame + 1, actions: Vec::new() }).unwrap();
+            while !r.step(g) {}
+        };
+        frame(&mut a, &mut ra);
+        let t = a.towers.iter().position(|w| w.def == druid).unwrap();
+        a.towers[t].ability_cd.clear();
+        assert!(a.ability_on_tower_plain(t, "Primordial Wrath"));
+        frame(&mut a, &mut ra);
+        assert!(a.towers[t].pab.primordial.is_some());
+        let data = crate::saved_state::save(&a, &ra, &crate::saved_state::known(&ra).unwrap()).unwrap();
+        crate::saved_state::load(&data, &crate::saved_state::known(&rb).unwrap(), &mut b, &mut rb).unwrap();
+        for n in 0..300 {
+            for (i, w) in a.towers.iter().enumerate() {
+                let (pa, pb) = (a.tier_plain(w).unwrap(), b.tier_plain(&b.towers[i]).unwrap());
+                assert_eq!(w.pab.mutated(pa).is_some(), b.towers[i].pab.mutated(pb).is_some(), "frame {n}, tower {i}");
+                assert_eq!(a.tier(i).unwrap().range, b.tier(i).unwrap().range, "frame {n}, tower {i}");
+            }
+            assert!(ra.digest(&a) == rb.digest(&b), "frame {n}");
+            frame(&mut a, &mut ra);
+            frame(&mut b, &mut rb);
+        }
     }
 
     fn magus(name: &str, has: impl Fn(&crate::data::Ability) -> bool) -> Option<(Game, usize, crate::data::Ability)> {

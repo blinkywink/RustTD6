@@ -86,3 +86,11 @@ a common name (`swap`) hides from the second search, so this is not proof that n
   system (tools/assets/case_names.py). Of all names in the game's container and catalog lists (2026-12-30) nine prefab names have two
   spellings; this is the only pair a setup wrote to one place. The others: `python tools/assets/case_names.py`. Sounds: no pair.
   Textures and sprites inside exported folders: no reference in two spellings found.
+
+### What a skin's own effect takes over (2026-12-31)
+
+`game/hero_skins.json` `names` swaps the asset only; the EffectModel stays. So a skin's effect has its original's `fullscreen` (Psi's and Gwendolin's
+screens) and lifespan: `particles::skin_effects`. Compared by picture: 80 new scenes (`rrbtd6-cloud/research/dumps/recordings/skin_*`), every skin but the
+levels 1 to 10 of most. Also from them: a one-shot entry clip played twice (`AnimModel::idle_pose`, Obyn's totem, plain Obyn too); each mesh of a shot has its
+own OffsetTowardsCamera (`part_raise`: the Ocean Guardian's tentacles, the Wall of Trees' top); overlays stand by their sprite's pivot (SmudgeCatt's hexes);
+ScatterMissileTarget plays its clip. Setup step hero_skins 215: Molten Obyn's wall (its clip ends in an empty state) and fire (`NinjaKiwi/BTD6/Explosion`).

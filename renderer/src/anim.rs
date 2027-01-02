@@ -474,6 +474,8 @@ pub struct AnimModel {
     pub rig_pose: Option<crate::boss_look::Posed>,
     /// Seconds the display has existed, for its inner clip players (`Inner`); the game's clock when not set. Taken by `meshes`.
     pub inner_age: Option<f32>,
+    /// The age its inner clips were last drawn at (`attach_mats`: the systems on their rigs).
+    inner_at: f32,
     /// How the parts that only move when a shot calls them stand in the next draws (`run_triggers`), turn by turn; empty: at rest.
     pub triggered: Vec<(Quat, Vec3)>,
     /// MonkeyAnimationController.animationStates' clip names in order (states.json,
@@ -491,6 +493,8 @@ pub struct AnimModel {
     /// Set before a draw: mirrored in its own x (FlipFollowPath.Flip with flipTowerDisplayX,
     /// VERIFIED-DECOMP @0x180c81de0: the display's x scale negated). Culled parts swap sides.
     pub mirror_x: bool,
+    /// Each part's own OffsetTowardsCamera, beyond the first's (empty: none has one).
+    pub part_raise: Vec<f32>,
     /// An Animator crossfade for the next draw: (clip, seconds, weight) blended over the drawn
     /// clip's pose (vertex positions and normals lerped by weight). Taken by `meshes`.
     pub blend: Option<(usize, f32, f32)>,
@@ -731,6 +735,8 @@ struct InnerPlayer {
     fps: f32,
     looping: bool,
     speed: f32,
+    /// The particle systems' nodes on its rig (paths as `Attach`) and their matrices per frame of its clip, from the space of the anchor.
+    attach: Attach,
 }
 
 /// An inner player's pose this frame: its two frames and the anchor's matrix.
@@ -768,6 +774,13 @@ impl Inner {
             let v = |key: &str| -> Option<[f32; 3]> { let a = meta["quant"][key].as_array()?; Some([0, 1, 2].map(|i| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32)) };
             let (nverts, count) = (meta["vertex_count"].as_u64()? as usize, meta["frames"].as_u64()? as usize);
             let frames = load_frames(&folder, Some((v("min")?, v("max")?)), nverts, count).map_err(|e| eprintln!("model {}: {e}", folder.display())).ok()?;
+            let paths: Vec<String> = p["attach"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let mats: Vec<f32> = if paths.is_empty() { Vec::new() } else { std::fs::read(folder.join("attach.bin")).ok()?.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect() };
+            if mats.len() != paths.len() * count * 12 {
+                eprintln!("model {}: its inner clips are of another export", dir.display());
+                return None;
+            }
+            let attach = Attach { paths, mats };
             let mut at = 0;
             for i in p["parts"].as_array()? {
                 let part = &parts[i.as_u64()? as usize];
@@ -793,7 +806,7 @@ impl Inner {
             }
             players.push(InnerPlayer {
                 frames, nverts, count, fps: p["fps"].as_f64()? as f32,
-                looping: p["loop"].as_bool()?, speed: p["speed"].as_f64()? as f32,
+                looping: p["loop"].as_bool()?, speed: p["speed"].as_f64()? as f32, attach,
             });
         }
         Some(Self { players, anchors, parts: of })
@@ -809,18 +822,47 @@ impl Inner {
                 let other = at(b0, b1, bu);
                 for i in 0..12 { anchor[i] += (other[i] - anchor[i]) * w; }
             }
-            let x = t.max(0.0) * p.speed * p.fps;
-            let (a, b, x) = if p.looping {
-                let x = x.rem_euclid(p.count as f32);
-                let a = x as usize % p.count;
-                (a, (a + 1) % p.count, x.fract())
-            } else {
-                let x = x.min((p.count - 1) as f32);
-                (x as usize, (x as usize + 1).min(p.count - 1), x.fract())
-            };
+            let (a, b, x) = p.frame_pair(t);
             InnerPose { player: p, base: (p.frames.frame(a, p.nverts), p.frames.frame(b, p.nverts), x), anchor }
         }).collect()
     }
+
+    /// Where the nodes on the players' rigs stand, as `AnimModel::attach_mats` has the body's: path and matrix.
+    fn attach_mats(&self, t: f32, (f0, f1, u): (usize, usize, f32)) -> Vec<(&str, Mat4)> {
+        let n = self.players.len();
+        let mut out = Vec::new();
+        for (k, p) in self.players.iter().enumerate().filter(|(_, p)| !p.attach.paths.is_empty()) {
+            let (a, b) = (self.anchors[f0 * n + k], self.anchors[f1 * n + k]);
+            let anchor = mat34(&std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u));
+            let (a, b, x) = p.frame_pair(t);
+            let m = p.attach.paths.len();
+            for (j, path) in p.attach.paths.iter().enumerate() {
+                let at = |f: usize, i: usize| p.attach.mats[(f * m + j) * 12 + i];
+                out.push((path.as_str(), anchor * mat34(&std::array::from_fn(|i| at(a, i) + (at(b, i) - at(a, i)) * x))));
+            }
+        }
+        out
+    }
+}
+
+impl InnerPlayer {
+    /// The two frames of its clip `t` seconds after the display was made, and the share of the second.
+    fn frame_pair(&self, t: f32) -> (usize, usize, f32) {
+        let x = t.max(0.0) * self.speed * self.fps;
+        if self.looping {
+            let x = x.rem_euclid(self.count as f32);
+            let a = x as usize % self.count;
+            (a, (a + 1) % self.count, x.fract())
+        } else {
+            let x = x.min((self.count - 1) as f32);
+            (x as usize, (x as usize + 1).min(self.count - 1), x.fract())
+        }
+    }
+}
+
+/// A row-major 3 x 4 matrix.
+fn mat34(r: &[f32; 12]) -> Mat4 {
+    Mat4::from_cols(vec4(r[0], r[4], r[8], 0.0), vec4(r[1], r[5], r[9], 0.0), vec4(r[2], r[6], r[10], 0.0), vec4(r[3], r[7], r[11], 1.0))
 }
 
 /// Nodes a script of the prefab turns by itself (turns.json, turns_anchor.bin: export_animated.py write_turns): propellers, wheels,
@@ -1630,7 +1672,7 @@ impl AnimModel {
         let rig_fx = Self::rig_shaders(&st.rig);
         let rig_tex = st.rig_tex.into_iter().map(|t| t.and_then(|t| crate::render3d::cache_tex(&t.key, t.img.as_ref(), &t.path))).collect::<Vec<_>>();
         Self::repeat_textures(&parts, &rig_tex);
-        Self { rig: st.rig.map(|r| r.1), rig_tex, rig_fx, rig_pose: None, shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, inner: st.inner, turns: st.turns, inner_age: None, triggered: Vec::new(), states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
+        Self { rig: st.rig.map(|r| r.1), rig_tex, rig_fx, rig_pose: None, part_raise: Vec::new(), shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, inner: st.inner, turns: st.turns, inner_age: None, inner_at: 0.0, triggered: Vec::new(), states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
     }
 
     /// The rig's materials with a shader of their own.
@@ -1654,7 +1696,7 @@ impl AnimModel {
         let rig_fx=Self::rig_shaders(&st.rig);
         let mut rig_tex=Vec::new();for t in st.rig_tex{rig_tex.push(upload_staged(t).await);budget.checkpoint().await;}
         Self::repeat_textures(&parts,&rig_tex);
-        Self{rig:st.rig.map(|r|r.1),rig_tex,rig_fx,rig_pose:None,shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,inner:st.inner,turns:st.turns,inner_age:None, triggered:Vec::new(),states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
+        Self{rig:st.rig.map(|r|r.1),rig_tex,rig_fx,rig_pose:None, part_raise: Vec::new(),shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,inner:st.inner,turns:st.turns,inner_age:None, inner_at:0.0, triggered:Vec::new(),states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
     }
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
@@ -1916,6 +1958,9 @@ impl AnimModel {
         }
         let (f0, f1, u) = self.frame_pair(c, t);
         let n = at.paths.len();
+        // (A node on an inner player's rig goes with that clip, not the body's: the flames on Circus Gwendolin's hat bells, real
+        // skin_Gwendolin_CircusGwendolin_l20 120.)
+        let own = self.inner.as_ref().map(|i| i.attach_mats(self.inner_at, (f0, f1, u))).unwrap_or_default();
         let tilt = self.tilt.map_or(Mat4::IDENTITY, |(p, r, k)| {
             // `tilted`: scale, pitch (y, z), then roll about z (x, y).
             let roll = Mat4::from_cols(vec4(r.cos(), r.sin(), 0.0, 0.0), vec4(-r.sin(), r.cos(), 0.0, 0.0), Vec4::Z, Vec4::W);
@@ -1931,20 +1976,20 @@ impl AnimModel {
                     std::array::from_fn(|i| at.mats.get(o + i).copied().unwrap_or(0.0))
                 };
                 let (a, b) = (m(f0), m(f1));
-                let r: [f32; 12] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u);
-                let mat = Mat4::from_cols(
-                    vec4(r[0], r[4], r[8], 0.0),
-                    vec4(r[1], r[5], r[9], 0.0),
-                    vec4(r[2], r[6], r[10], 0.0),
-                    vec4(r[3], r[7], r[11], 1.0),
-                );
+                let mat = own.iter().find(|o| o.0 == path).map_or_else(|| mat34(&std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u)), |o| o.1);
                 (path.as_str(), tilt * mat)
             })
             .collect()
     }
 
     /// Draws the ground shadows flat under the tower at Unity `pos`, turned with it.
-    pub fn draw_shadow(&self, pos: [f32; 3], yaw: f32) {
+    pub fn draw_shadow(&self, pos: [f32; 3], yaw: f32) { self.shadow_at(pos, yaw, true) }
+
+    /// An attack display's own shadow: on the ground only, not among those drawn again over the separate displays. It lies inside its
+    /// display's sorting group, under the display itself (real gap_2_tier_DartlingGunner_c: the gunner's helmet is not darkened).
+    pub fn draw_display_shadow(&self, pos: [f32; 3], yaw: f32) { self.shadow_at(pos, yaw, false) }
+
+    fn shadow_at(&self, pos: [f32; 3], yaw: f32, over_displays: bool) {
         let (sn, co) = yaw.sin_cos();
         let k = display_scale();
         for s in &self.shadow {
@@ -1953,7 +1998,7 @@ impl AnimModel {
             let up = (s.pos[2] * k - 0.3) / 3f32.sqrt();
             let (at, size) = ([pos[0] + x, pos[1] + 0.3, pos[2] + z + up], [s.size[0] * k, s.size[1] * k]);
             crate::render3d::flat_sprite(&s.tex, at[0], at[1], at[2], size[0], size[1], [0.5, 0.5], [sn, co]);
-            SHADOWS.with(|v| v.borrow_mut().push((s.tex.clone(), at, size, [sn, co])));
+            if over_displays { SHADOWS.with(|v| v.borrow_mut().push((s.tex.clone(), at, size, [sn, co]))); }
         }
     }
 
@@ -2322,6 +2367,10 @@ impl AnimModel {
         shown
     }
 
+    pub fn part_count(&self) -> usize {
+        self.parts.len()
+    }
+
     pub fn clip_name(&self, c: usize) -> &str {
         &self.clips[c].name
     }
@@ -2386,9 +2435,11 @@ impl AnimModel {
             // (A display just made has idled since then: its first picture may be a step or two in.)
             *pick = IdlePick { clip: idle, start: first_idle(now), busy: false, from: None, left: [0.0; 2], ..*pick };
         }
+        let mut stays = false;
         loop {
             // (A plain Animator's one-shot entry stays at its last frame: Obyn's totem, TotemEnter, real va_ObynGreenfoot_l20.)
             if pick.from.is_none() && self.states.is_empty() && !self.clips[pick.clip].looping && !self.clips.iter().any(|c| c.role == "idle_variant" || c.role == "attack_idle") {
+                stays = true;
                 break;
             }
             let mut end = pick.start + self.loop_length(pick.clip);
@@ -2417,8 +2468,11 @@ impl AnimModel {
         if let Some((c, t)) = pick.from {
             self.blend = Some((c, now - t, 1.0 - (now - t) / IDLE_FADE));
         }
-        // (In that extra step the clip has looped.)
+        // (In that extra step the clip has looped. One that stays doesn't: real skin_ObynGreenfoot_ObynSkeletor_l20 40, the totem up.)
         let len = self.clip_duration(pick.clip);
+        if stays {
+            return (pick.clip, pick.at.min(len));
+        }
         (pick.clip, if len > 0.0 && pick.at > len - 0.05 * LOOP_STEP { (pick.at - len).max(0.0) } else { pick.at })
     }
 
@@ -2435,7 +2489,7 @@ impl AnimModel {
     /// `meshes`, for models only gathered now (`gather_models`): the usual ones are posed by other threads until `draw_gathered`.
     #[allow(clippy::too_many_arguments)]
     pub fn meshes_later(&mut self, c: usize, t: f32, pos: [f32; 3], yaw: f32, outline_scale: f32, blink: bool, outline_color: Option<[u8; 4]>) -> (Vec<PosedMesh>, Vec<PosedMesh>) {
-        let usual = pose_reuse_enabled() && self.blend.is_none() && self.inner.is_none() && self.turns.is_none() && self.tilt.is_none() && self.rig_pose.is_none() && !self.mirror_x
+        let usual = pose_reuse_enabled() && self.blend.is_none() && self.inner.is_none() && self.turns.is_none() && self.tilt.is_none() && self.rig_pose.is_none() && !self.mirror_x && self.part_raise.is_empty()
             && !POOL_OFF.load(std::sync::atomic::Ordering::Relaxed) && GATHERED.with(|g| g.borrow().is_some()) && (pose_threads().is_some() || sharing())
             && self.parts.iter().enumerate().filter(|(_, p)| p.shown(blink))
                 .all(|(i, p)| p.spin.is_none() && self.fx.get(i).is_none_or(|f| f.is_none()) && (p.chunks.len() == 1 || p.chunks.iter().all(|c| !c.0.is_empty())));
@@ -2510,6 +2564,7 @@ impl AnimModel {
         let pose0 = data.frame(clip.offset + f0, self.nverts);
         let pose1 = data.frame(clip.offset + f1, self.nverts);
         let age = self.inner_age.take().unwrap_or_else(|| f32::from_bits(SPIN_CLOCK.load(std::sync::atomic::Ordering::Relaxed)));
+        self.inner_at = age;
         let other = (self.inner.is_some() || self.turns.is_some()).then(|| self.blend.filter(|b| b.0 < self.clips.len() && b.2 > 0.0).map(|(bc, bt, w)| {
             let (g0, g1, bu) = self.frame_pair(bc, bt);
             (g0, g1, bu, w.min(1.0))
@@ -2549,6 +2604,8 @@ impl AnimModel {
         let body_color = TINT.with(|t| t.get());
         let ds = DISPLAY_SCALE.with(|t| t.get());
         for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)| p.shown(blink)) {
+            let raise = self.part_raise.get(pi).copied().unwrap_or(0.0);
+            let pos = [pos[0], pos[1] + raise * crate::TOWARDS_CAMERA[0], pos[2] - raise * crate::TOWARDS_CAMERA[1]];
             let mut swapped = None;
             if let Some((_, r, p)) = &rig {
                 if !p.shows(r, part.index) {

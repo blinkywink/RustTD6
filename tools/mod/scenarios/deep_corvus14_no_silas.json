@@ -1,0 +1,1 @@
+{"name": "deep_corvus14_no_silas", "map": "Hedge", "difficulty": "Hard", "mode": "Clicks", "round": 71, "frames": 1500, "quit": true, "cash": 10000000, "seed": 5252626, "towers": [{"id": "MonkeyVillage-250", "x": -12.0, "y": -90.0}, {"id": "SniperMonkey-520", "x": -116.0, "y": 70.0}, {"id": "Corvus", "x": -28.0, "y": 66.0, "level": 14}], "ability_auto": true}

@@ -23,6 +23,7 @@ struct Rig {
     placing: Option<usize>,
     lock: bool,
     snapping: bool,
+    no_nudge: bool,
     pad: bool,
     taken: bool,
     /// The places asked of the match: (frame, spot). In co-op this is all the others hear.
@@ -51,7 +52,7 @@ impl Rig {
         let (free, far, blocked) = (spots[0], spots[1], spots[2]);
         // (Something in the way.)
         assert!(game.place(dart, blocked));
-        Self { game, hand: Hand::default(), shop: ShopList::default(), placing: None, lock: false, snapping: false, pad: false, taken: false,
+        Self { game, hand: Hand::default(), shop: ShopList::default(), placing: None, lock: false, snapping: false, no_nudge: false, pad: false, taken: false,
             asked: vec![], frames: 0, dart, free, far, blocked }
     }
 
@@ -70,7 +71,7 @@ impl Rig {
         self.hand.sample(self.placing, Input { held: down || pressed, in_world, at: Some(ground.unwrap_or([500.0, 500.0])), on_button: false });
         if let Some(def) = self.placing {
             let (game, asked, frames) = (&mut self.game, &mut self.asked, self.frames);
-            let done = frame(&mut self.hand, Frame { pad: self.pad, lock: self.lock, snapping: self.snapping, far: 40.0,
+            let done = frame(&mut self.hand, Frame { pad: self.pad, lock: self.lock, snapping: self.snapping, no_nudge: self.no_nudge, far: 40.0,
                 cancel_on_leave: true, taken: self.taken, button: None }, &mut |ask| match ask {
                 Ask::Free(at) => game.can_place_spot(def, at, false),
                 Ask::Snapped => false,
@@ -299,6 +300,36 @@ fn snapping_nudge_and_drop_and_lock() {
     r.frame(At::Map(near), Button::Release);
     assert!(r.asked.is_empty() && r.towers() == 0);
     assert_eq!(r.hand.at, [near[0] + 30.0, near[1]]);
+}
+
+#[test]
+fn without_nudge_mode_the_tower_stays_at_the_cursor_and_snapping_places_at_once() {
+    let mut r = Rig::new();
+    r.no_nudge = true;
+    r.click_shop();
+    for b in [Button::Up, Button::Press, Button::Release] { r.frame(At::Map(r.blocked), b); }
+    assert_eq!((r.hand.mode, r.asked.len(), r.towers()), (0, 1, 0), "refused, still following");
+    // A press far away picks it up too; nothing is nudged.
+    for b in [Button::Up, Button::Press] { r.frame(At::Map(r.free), b); }
+    assert_eq!((r.hand.mode, r.hand.at), (0, r.free));
+    r.frame(At::Map(r.free), Button::Release);
+    assert_eq!(r.towers(), 1);
+    // Lock & Drop keeps its rest.
+    let mut r = Rig::new();
+    (r.no_nudge, r.lock) = (true, true);
+    r.click_shop();
+    for b in [Button::Up, Button::Press, Button::Release] { r.frame(At::Map(r.free), b); }
+    assert_eq!((r.hand.mode, r.towers()), (2, 0));
+    // Snapping: let go on a blocked spot near a free one, it is placed there with that release.
+    let mut r = Rig::new();
+    (r.no_nudge, r.snapping) = (true, true);
+    r.click_shop();
+    r.frame(At::Map(r.free), Button::Up);
+    r.frame(At::Map(r.free), Button::Press);
+    r.hand.at = r.blocked;
+    r.hand.last_valid = Some(r.free);
+    r.frame(At::Map(r.blocked), Button::Release);
+    assert_eq!(r.towers(), 1);
 }
 
 #[test]

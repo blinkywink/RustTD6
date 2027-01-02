@@ -41,7 +41,7 @@ OUT = "local_extracted/models/projectiles/sorting.json"
 
 
 def load_bundle(bundle):
-    cached = [d for d in sorted(glob.glob(os.path.join("local_extracted/_bundle_cache", glob.escape(bundle) + "-*"))) if os.path.isdir(d)]
+    cached = [d for d in sorted(glob.glob(os.path.join("local_extracted/_bundle_cache", glob.escape(bundle) + "-*"))) if os.path.isfile(os.path.join(d, ".complete"))]
     if cached:
         return UnityPy.load(*[os.path.join(cached[0], f) for f in sorted(os.listdir(cached[0]))])
     return UnityPy.load(os.path.join(AA, bundle))

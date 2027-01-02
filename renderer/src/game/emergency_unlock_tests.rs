@@ -10,6 +10,7 @@ fn game() -> Game {
     let mut j: Value = serde_json::from_str(&text).unwrap();
     j["tower_tiers"]["DartlingGunner"]["tiers"]["000"]["abilities"] =
         json!([{"name": NAME, "cooldown": 3.0, "per_round": -1, "emergency_unlock": [1.5, 900.0]}]);
+    j["tower_tiers"]["DartlingGunner"]["tiers"]["000"]["sounds"]["more"]["EmergencyUnlock.activateSound"] = json!("ActivatedEmergencyUnlock");
     let mut d: crate::data::GameData = serde_json::from_value(j).unwrap();
     d.mode = String::new();
     let mut g = Game::new(d);
@@ -98,4 +99,17 @@ fn its_cooldown_is_shared() {
     assert!(g.shared_cd_left.is_empty());
     g.sell(0);
     assert_eq!(g.shared_cd_left.get(NAME), Some(&left));
+}
+
+/// EmergencyUnlock.Activate (VERIFIED-DECOMP 58.2 @0x181162710): heard as it goes on, silent as it goes off.
+#[test]
+fn it_is_heard_going_on_only() {
+    let mut g = game();
+    let sound = "ActivatedEmergencyUnlock";
+    lock(&mut g, 0, [30.0, 40.0]);
+    for on in [true, false] {
+        g.sfx.clear();
+        assert!(use_it(&mut g));
+        assert_eq!(g.sfx.iter().filter(|s| s.name == sound).count(), on as usize, "on: {on}");
+    }
 }

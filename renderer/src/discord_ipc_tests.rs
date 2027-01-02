@@ -96,11 +96,22 @@ fn serve(listener: &server::Listener, seen: &Sender<Seen>, updates: usize) {
     assert_eq!(op, HANDSHAKE);
     seen.send(Seen::Hello(hello)).unwrap();
     write_frame(&mut c, FRAME, r#"{"cmd":"DISPATCH","evt":"READY"}"#);
+    match read_frame(&mut c) {
+        Some((FRAME, body)) => assert!(body.contains(r#""cmd":"SUBSCRIBE""#) && body.contains(r#""evt":"ACTIVITY_JOIN""#), "{body}"),
+        _ => {
+            seen.send(Seen::Gone).unwrap();
+            return;
+        }
+    }
     for _ in 0..updates {
         match read_frame(&mut c) {
             Some((FRAME, body)) => {
-                seen.send(Seen::Activity(body, Instant::now())).unwrap();
-                write_frame(&mut c, FRAME, "{}");
+                seen.send(Seen::Activity(body.clone(), Instant::now())).unwrap();
+                // A test's friend takes the invite at once.
+                match body.split_once(r#""join":""#).and_then(|(_, r)| r.split_once('"')) {
+                    Some((code, _)) => write_frame(&mut c, FRAME, &format!(r#"{{"cmd":"DISPATCH","data":{{"secret":"{code}"}},"evt":"ACTIVITY_JOIN","nonce":null}}"#)),
+                    None => write_frame(&mut c, FRAME, "{}"),
+                }
             }
             _ => {
                 seen.send(Seen::Gone).unwrap();
@@ -134,7 +145,7 @@ fn config(path: PathBuf) -> Config {
 }
 
 fn activity(details: &str, state: &str, timer: &str) -> Activity {
-    Activity { details: details.into(), state: state.into(), timer: timer.into() }
+    Activity { details: details.into(), state: state.into(), timer: timer.into(), invite: None }
 }
 
 fn next(rx: &Receiver<Seen>) -> Seen {
@@ -174,6 +185,38 @@ fn connects_updates_and_keeps_to_the_rate() {
     // The same again: nothing is sent.
     p.set(Some(activity("Playing Monkey Meadow (Beginner)", "Easy, round 5", "match")));
     assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
+}
+
+#[test]
+fn an_invite_goes_out_and_the_code_comes_back() {
+    let (path, rx) = discord("invite", vec![100]);
+    let p = Presence::start(config(path)).unwrap();
+    let invite = Invite { code: "K7QPM3XD".into(), players: 2, max: 4 };
+    p.set(Some(Activity { invite: Some(invite), ..activity("Private Co-op Lobby", "2 players", "lobby") }));
+    assert!(matches!(next(&rx), Seen::Hello(_)));
+    let (body, _) = update(&rx);
+    assert!(body.contains(r#""size":[2,4]"#) && body.contains(r#""secrets":{"join":"K7QPM3XD"}"#), "{body}");
+    assert_eq!(body.matches("K7QPM3XD").count(), 1, "{body}");
+    let until = Instant::now() + Duration::from_secs(5);
+    let code = loop {
+        if let Some(code) = p.joined() { break code; }
+        assert!(Instant::now() < until, "the taken invite never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(code, "K7QPM3XD");
+    assert_eq!(p.joined(), None);
+    // The match starts: no invite any more.
+    p.set(Some(activity("Easy on Monkey Meadow", "", "match")));
+    let (body, _) = update(&rx);
+    assert!(!body.contains("secrets") && !body.contains("party"), "{body}");
+}
+
+#[test]
+fn only_a_taken_invite_is_a_join() {
+    assert_eq!(join_event(r#"{"cmd":"SUBSCRIBE","data":{"evt":"ACTIVITY_JOIN"},"evt":null,"nonce":"join"}"#), None);
+    assert_eq!(join_event(r#"{"cmd":"SET_ACTIVITY","data":{"secrets":{"join":"ABC"}},"evt":null}"#), None);
+    assert_eq!(join_event(r#"{"cmd":"DISPATCH","data":{"secret":"ABC"},"evt":"ACTIVITY_JOIN"}"#).as_deref(), Some("ABC"));
+    assert_eq!(join_event(""), None);
 }
 
 #[test]

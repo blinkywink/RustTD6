@@ -25,6 +25,7 @@ mod crash_report;
 mod crash_session;
 mod system;
 mod ui;
+mod pictures;
 mod uninstall;
 #[cfg(target_os = "macos")]
 mod macos_link;
@@ -70,7 +71,8 @@ static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// home folder, addresses or tokens (redact.rs): setup.log is what people attach to bug reports.
 pub fn log(text: &str) {
     let text = redact::redact(text);
-    println!("{text}");
+    // (println! panics once the terminal it was started from is gone.)
+    let _ = writeln!(io::stdout(), "{text}");
     if let Some(lock) = LOG.get()
         && let Some(file) = lock.lock().unwrap().as_mut()
     {
@@ -211,6 +213,21 @@ fn main() {
 
 fn app() {
     attach_console();
+    // Debug builds, RRBTD6_TEST_WINDOW=<a local_extracted>: only the window, with its pictures, 6 seconds a stage; the last two as a repair.
+    #[cfg(debug_assertions)]
+    if let Some(art) = std::env::var_os("RRBTD6_TEST_WINDOW") {
+        ui::open();
+        ui::stage("Reading your BTD6 files");
+        let _pictures = pictures::Show::start(Path::new(&art));
+        for (i, stage) in ["Preparing maps", "Preparing towers", "Preparing upgrades", "Preparing menus", "Preparing heroes and more towers", "Preparing bloons and bosses", "Preparing effects", "Preparing sounds", "Packing large files"].iter().enumerate() {
+            if i == 7 {
+                ui::repairing(ui::REPAIR_CHECK);
+            }
+            ui::line(&format!("[###---] {}.0% | {stage} | ETA: ~{}m (estimate)", 10 * (i + 1), 10 - i));
+            std::thread::sleep(Duration::from_secs(6));
+        }
+        return;
+    }
     // RRBTD6_LAUNCHER_FORCE_PANIC=<folder>: a crash on purpose, with <folder> as the install folder
     // (setup.log and logs/ go there), for the crash report test (tests/launcher_crash.rs).
     if let Some(folder) = std::env::var_os("RRBTD6_LAUNCHER_FORCE_PANIC").filter(|f| !f.is_empty()) {
@@ -610,8 +627,22 @@ fn write_config(dir: &Path, config: &serde_json::Value) -> io::Result<()> {
 fn save_btd6_folder(dir: &Path, game: &Path) -> io::Result<()> {
     let mut config: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    config["game"] = serde_json::json!(game);
+    // (json! panics on a path that isn't text, which Linux allows.)
+    config["game"] = game.to_str().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?.into();
     write_config(dir, &config)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_btd6_folder_with_a_name_that_is_not_text_is_refused_not_a_crash() {
+    use std::os::unix::ffi::OsStringExt;
+    let dir = std::env::temp_dir().join(format!("rrbtd6_odd_folder_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/games/caf\xe9/BloonsTD6".to_vec()));
+    let error = save_btd6_folder(&dir, &odd).unwrap_err();
+    assert!(write_problem(&error, &dir).contains("characters"));
+    assert!(save_btd6_folder(&dir, Path::new("/games/caf\u{e9}/BloonsTD6")).is_ok());
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// The update failed and the installed build is still there to play. What it had downloaded and
@@ -790,7 +821,7 @@ fn run(dir: &Path) -> Result<bool> {
     if !skip_update {
         loop { match update(dir,refresh_assets) {
             Ok(Update::Installed) => {
-                say!("Updated to the latest build.");
+                say!("Updated to the latest version.");
                 installed_or_updated = true;
                 let _ = uninstall::register_entry(dir);
             }
@@ -1364,6 +1395,7 @@ fn write_problem(e: &std::io::Error, folder: &Path) -> String {
         PermissionDenied => "you don't have permission to change files there".into(),
         ReadOnlyFilesystem => "that drive is read-only".into(),
         StorageFull => "that drive is full".into(),
+        InvalidInput => "the path has characters RustTD6 can't keep; rename that folder".into(),
         // A file (not a folder) somewhere along the path.
         NotADirectory | AlreadyExists => match folder.ancestors().find(|a| a.is_file()) {
             Some(file) => format!("{} is a file, not a folder", file.display()),
@@ -2025,7 +2057,7 @@ fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> 
             std::thread::sleep(pause * attempt);
             say!("  retrying the download");
         }
-        match download_part(agent, url, &part).and_then(|()| Ok(fs::rename(&part, to)?)) {
+        match download_part(agent, url, &part).and_then(|()| Ok(transaction::rename(&part, to)?)) {
             Ok(()) => {
                 let size = fs::metadata(to).map(|m| m.len()).unwrap_or(0);
                 DOWNLOADS.lock().unwrap().push((url.rsplit('/').next().unwrap_or(url).to_string(), began.elapsed().as_secs_f64(), size));
@@ -2186,7 +2218,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         .and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let needs_assets=compatibility::needs_assets(&remote,&assets);
     if needs_assets && dir.join(GAME).is_file() && !refresh_assets && !compatibility::update_now(remote["version"].as_str().unwrap_or("")) {
-        say!("Keeping installed build until its replacement assets have been extracted.");
+        say!("Keeping the installed version until the new one's files have been prepared.");
         return Ok(Update::KeepInstalled);
     }
     let updating = setup_complete(dir);
@@ -2207,7 +2239,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         check_space(dir, SPACE)?;
     }
     ui::stage(if dir.join(GAME).is_file() { "Downloading the RustTD6 update" } else { "Downloading RustTD6" });
-    say!("Installing build {}...", remote["build"]);
+    say!("Installing version {}...", remote["version"].as_str().unwrap_or("?"));
     let payload = transaction::prepare(dir)?;
     let staging = transaction::staging(dir);
     // One bar across the update's files, from the sizes the release lists.
@@ -2235,18 +2267,6 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     transaction::rename(&extracted_tools, &payload.join("tools"))?;
     fs::write(payload.join("version.json"), serde_json::to_string(&remote)?)?;
     let mut extracted_game = None;
-    let copy_player_files = |payload: &Path| -> Result<()> {
-        // Preserve only user-owned state, never copy stale generated assets into the new tree.
-        for name in ["settings.json","settings.backup.json","local-profile.json","local-profile.backup.json","player-name.json",
-                     "tower-xp.json","tower-xp.backup.json","custom_presets.json","community_favourites.json","mod_shaders_hang.json"] {
-            let old=dir.join("local_extracted").join(name);
-            if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
-        }
-        for name in ["online","saved-games"] {
-            preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;
-        }
-        Ok(())
-    };
     if needs_assets {
         let game = resolve_btd6(dir)?;
         ui::stage("Updating game data");
@@ -2266,7 +2286,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         return Ok(Update::KeepInstalled);
     }
     if extracted_game.is_some() {
-        copy_player_files(&payload)?;
+        copy_player_files(dir, &payload)?;
     }
     transaction::install(dir)?;
     ui::updating(false);
@@ -2276,6 +2296,41 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     #[cfg(target_os = "macos")]
     sync_macos_app_bundles(dir, true);
     Ok(Update::Installed)
+}
+
+/// Preserve only user-owned state, never copy stale generated assets into the new tree.
+fn copy_player_files(dir: &Path, payload: &Path) -> Result<()> {
+    for name in ["settings.json","settings.backup.json","local-profile.json","local-profile.backup.json","player-name.json",
+                 "tower-xp.json","tower-xp.backup.json","custom_presets.json","community_favourites.json","mod_shaders_hang.json",
+                 // (The player's own avatar and banner, renderer/src/custom_picture.rs.)
+                 "custom_avatar.png","custom_banner.png"] {
+        let old=dir.join("local_extracted").join(name);
+        if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
+    }
+    for name in ["online","saved-games"] {
+        preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn an_update_keeps_the_players_own_pictures() {
+    let dir = std::env::temp_dir().join(format!("rrbtd6_kept_files_{}", std::process::id()));
+    let (data, payload) = (dir.join("local_extracted"), dir.join("update/payload"));
+    fs::create_dir_all(data.join("saved-games")).unwrap();
+    fs::create_dir_all(payload.join("local_extracted")).unwrap();
+    let names = ["local-profile.json", "saved-games/Logs.json", "custom_avatar.png", "custom_banner.png"];
+    for name in names {
+        fs::write(data.join(name), name).unwrap();
+    }
+    fs::write(data.join("game_version.json"), "old").unwrap();
+    copy_player_files(&dir, &payload).unwrap();
+    for name in names {
+        assert_eq!(fs::read_to_string(payload.join("local_extracted").join(name)).ok().as_deref(), Some(name), "{name}");
+    }
+    assert!(!payload.join("local_extracted/game_version.json").exists());
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// Copy the generated tree/checkpoints so unchanged exporter steps can be skipped.
@@ -2531,6 +2586,7 @@ fn extract_files(dir: &Path, python: &Path, game: &Path, supported: &str) -> Res
     // -X utf8: text as UTF-8 whatever the Windows code page (-I ignores PYTHONUTF8).
     // RRBTD6_LAUNCHER_ASKS: this launcher itself asks to close the game, checks the space and says what failed
     // (tools/old_launcher.py does it for the ones up to 0.876).
+    let _pictures = pictures::Show::start(&dir.join("local_extracted"));
     let downloads = serde_json::to_string(&std::mem::take(&mut *DOWNLOADS.lock().unwrap()))?;
     check(Command::new(python).args(["-X", "utf8", "-I"]).arg(dir.join("tools/extract_all.py")).env("RRBTD6_LAUNCHER_ASKS", "1")
         .env("RRBTD6_DOWNLOADS", downloads)
@@ -2616,6 +2672,15 @@ fn failure_reason(tail: &[String]) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(all(test, unix))]
+#[test]
+fn output_that_is_not_utf8_does_not_end_the_program() {
+    // (Much after it: a program whose pipe was closed fails as it prints on.)
+    let script = r"printf 'folder caf\351\n'; i=0; while [ $i -lt 20000 ]; do echo line || exit 9; i=$((i+1)); done; echo Error: the last line; exit 3";
+    let error = check(Command::new("sh").args(["-c", script])).unwrap_err().to_string();
+    assert!(error.contains("the last line"), "{error}");
+}
+
 /// Runs a setup program with no console window: its output goes to setup.log and moves the setup
 /// window's bar. Fails if it fails, or if it gets stuck (then it's stopped).
 fn check(cmd: &mut Command) -> Result<()> {
@@ -2632,8 +2697,13 @@ fn check(cmd: &mut Command) -> Result<()> {
     for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn io::Read + Send>)].into_iter().flatten() {
         let send = send.clone();
         std::thread::spawn(move || {
-            for line in io::BufReader::new(pipe).lines().map_while(std::result::Result::ok) {
-                if send.send(line).is_err() {
+            // (Bytes, not `lines()`: pip and tar print folder names in the system's own code page, and at the first that isn't
+            // UTF-8 the reading ended, the pipe closed and the program failed on its next line.)
+            let (mut pipe, mut line) = (io::BufReader::new(pipe), Vec::new());
+            while pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).to_owned();
+                line.clear();
+                if send.send(text).is_err() {
                     break;
                 }
             }

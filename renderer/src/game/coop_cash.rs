@@ -211,6 +211,13 @@ impl Game{
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=slot{w.credit(s,amount);}else{w.shared(amount);}}
         self.life_paid(had);self.coop_restore_cash();
     }
+    /// Simulation.AddSharedCash of `amount` as it is: no mode multiplier, split over the players.
+    pub(crate) fn add_cash_shared(&mut self,amount:f64){
+        if self.coop_wallets.is_none(){self.add_cash(amount);return;}
+        self.coop_save_actor();let had=self.wallets_now();
+        if let Some(w)=&mut self.coop_wallets{w.shared(amount);}
+        self.life_paid(had);self.coop_restore_cash();
+    }
     /// ImfLoan.HasImfLoanDebt (VERIFIED-DECOMP 58.2 @0x181169ec0): a loan tower `id` made is still owed.
     pub(super) fn owes_loan(&self,id:u64)->bool{
         self.coop_wallets.as_ref().map_or(&self.loans,|w|&w.loans).iter().any(|l|l.tower==id)
@@ -241,10 +248,11 @@ impl Game{
         let v=(pr.value as f32*salvage) as f64;
         // (Cash.Exhausted, VERIFIED-DECOMP 58.2 @0x180fbec90, shows its text too.)
         let doubleable=Self::pickup_doubleable(pr);
-        self.pickup_text(pr,self.pickup_shown(pr.owner,v,doubleable));
-        if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=v;}
-        self.stats.eco+=v;
-        if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=v;}
+        let paid=v*self.shown_cash();
+        self.pickup_text(pr,self.pickup_shown(pr.owner,paid,doubleable));
+        if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=paid;}
+        self.stats.eco+=paid;
+        if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=paid;}
         self.earn_pickup(pr.owner,v,doubleable);
     }
     pub(super) fn collect_projectile_cash(&mut self,pr:&Projectile){
@@ -252,17 +260,18 @@ impl Game{
         // minimum) + minimum, a synced draw every time, AddHealth((int)amount) (recording
         // helipilot_040_ab_mk rt 428: the Support Chinook's lives crate).
         let doubleable=Self::pickup_doubleable(pr);
+        let paid=pr.value*self.shown_cash();
         if let Some((lo,hi))=pr.spec.cash.as_ref().filter(|c|c.lives>0.0||c.lives_max>0.0).map(|c|(c.lives,c.lives_max)){
             let before=self.lives;
             let d=self.synced_double();let a=(d*(hi-lo) as f64+lo as f64) as f32;self.add_lives(a as i32 as f64);
             // (Its text: "+" and the lives it added.)
             self.pickup_text(pr,format!("+{}",crate::tower_xp::format_n0((self.lives-before).floor())));
-        }else{self.pickup_text(pr,self.pickup_shown(pr.owner,pr.value,doubleable));}
-        if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=pr.value;}
+        }else{self.pickup_text(pr,self.pickup_shown(pr.owner,paid,doubleable));}
+        if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=paid;}
         // The end screens' Cash Generated (ecoEarned): a 0-0-3 Farm's 1,260 over rounds 39-41.
-        self.stats.eco+=pr.value;
+        self.stats.eco+=paid;
         // (Co-op: each player's own ecoEarned, for CalloutMonkeyFinancier.)
-        if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=pr.value;}
+        if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=paid;}
         // P-DOUBLECASH: Cash.Pickup (@0x180fbf2c0): the base by AddCash with CashModel.isDoubleable
         // (false in every model), the bonus with distributeBonusIncome by AddSharedCash, doubled.
         if self.coop_wallets.is_none(){

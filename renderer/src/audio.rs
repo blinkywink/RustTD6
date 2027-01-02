@@ -309,6 +309,25 @@ fn wav_secs(b: &[u8]) -> f64 {
     0.0
 }
 
+/// The clock a delayed clip waits on: Unity's scaled time. AudioFactory's step is Time.timeSinceLevelLoad's
+/// (@0x1818839f0, into UpdateDelayedTasks @0x1818835e0), and TimeManager.Update (@0x180d07760) sets Time.timeScale
+/// to 3 in fast forward and 0 in a pause.
+static SOUND_CLOCK: std::sync::Mutex<(f64, f64, Option<std::time::Instant>)> = std::sync::Mutex::new((0.0, 1.0, None));
+
+fn sound_clock() -> f64 {
+    let mut c = SOUND_CLOCK.lock().unwrap();
+    let now = std::time::Instant::now();
+    c.0 += c.2.map_or(0.0, |l| (now - l).as_secs_f64().min(0.25)) * c.1;
+    c.2 = Some(now);
+    c.0
+}
+
+/// The time scale from now on: 1, the game speed in a match, 0 while it is paused.
+pub fn set_sound_speed(scale: f32) {
+    sound_clock();
+    SOUND_CLOCK.lock().unwrap().1 = scale as f64;
+}
+
 /// audio/map_sounds.json (export_audio.py): "<map key>/<removeable id>" -> [[clip, delay s], ...], the
 /// map scene's PlaySoundOnRemoveableSold clips.
 static MAP_SOUNDS: std::sync::OnceLock<std::collections::HashMap<String, Vec<(String, f32)>>> = std::sync::OnceLock::new();
@@ -331,7 +350,7 @@ pub fn queue_map_played(map_key: &str, id: &str, any: bool, faster: f32) {
     let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(&key)) else { return };
     let one = if any { macroquad::rand::gen_range(0, list.len().max(1) as i32) as usize } else { 0 };
     for (clip, delay) in list.iter().skip(one).take(if any { 1 } else { list.len() }) {
-        let due = std::time::Instant::now() + std::time::Duration::from_secs_f32((if any { *delay } else { delay / faster }).max(0.0));
+        let due = sound_clock() + (if any { *delay } else { delay / faster }).max(0.0) as f64;
         UI_QUEUE.lock().unwrap().push(UiSound { name: clip.clone(), volume: 1.0, due, alone: true, voice: false });
     }
 }
@@ -413,12 +432,13 @@ impl Audio {
         for s in sfx.iter().filter(|s| !s.name.is_empty() && volume_of(s.voice, effects, hero) > 0.0) { self.request(&s.name, false); }
         self.all.retain(|&e| e > now);
         // (Sounds with a delay wait here; the due ones join this frame's.)
+        let clock = sound_clock();
         for s in std::mem::take(&mut self.later) {
-            if s.0 <= now { sfx.push(Sfx { delay: 0.0, ..s.1 }); } else { self.later.push(s); }
+            if s.0 <= clock { sfx.push(Sfx { delay: 0.0, ..s.1 }); } else { self.later.push(s); }
         }
         for s in sfx.drain(..) {
             if s.delay > 0.0 {
-                if self.later.len() < TOTAL_LIMIT { self.later.push((now + s.delay as f64, s)); }
+                if self.later.len() < TOTAL_LIMIT { self.later.push((clock + s.delay as f64, s)); }
                 continue;
             }
             if s.name.is_empty() {
@@ -519,7 +539,7 @@ impl Audio {
             self.set_music_volume(self.music_volume);
         }
         self.run_loops(now);
-        let ui = due_ui(&mut UI_QUEUE.lock().unwrap(), std::time::Instant::now());
+        let ui = due_ui(&mut UI_QUEUE.lock().unwrap(), sound_clock());
         for s in &ui { crate::drive::sound(&s.0); }
         for (name, volume, alone, voice) in ui {
             self.play_ui(&name, volume, alone, voice, now);
@@ -811,7 +831,7 @@ mod music_tests {
 /// Menu sounds to play (a screen opening: the Level Up screen; clicks, ui_sound.rs): clip, volume
 /// (times the SFX slider's), when it's due.
 /// `alone`: one of this clip at a time, the new one cuts it (a map's sounds: a group of their own by clip, limit 1).
-struct UiSound { name: String, volume: f32, due: std::time::Instant, alone: bool, voice: bool }
+struct UiSound { name: String, volume: f32, due: f64, alone: bool, voice: bool }
 /// Which slider a sound follows: the hero slider's volume for a hero's line, else the sound effects'.
 pub(crate) fn volume_of(voice: bool, sfx: f32, hero: f32) -> f32 {
     if voice { hero } else { sfx }
@@ -826,7 +846,7 @@ pub fn drag_slider(was: Option<usize>, held: Option<usize>) {
     if was == held { return; }
     for (row, volume) in [(was, 0.0), (held, 1.0)] {
         if let Some((name, voice)) = row.and_then(drag_preview) {
-            UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due: std::time::Instant::now(), alone: true, voice });
+            UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due: sound_clock(), alone: true, voice });
         }
     }
 }
@@ -837,11 +857,11 @@ pub fn queue_ui(name: &str) {
 /// A UI clip at `volume` (AudioFactory.PlaySoundFromUnity's: the FX slider's volume times it),
 /// `delay` seconds from now.
 pub fn queue_ui_sound(name: &str, volume: f32, delay: f32) {
-    let due = std::time::Instant::now() + std::time::Duration::from_secs_f32(delay.max(0.0));
+    let due = sound_clock() + delay.max(0.0) as f64;
     UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due, alone: false, voice: false });
 }
 /// The queued UI sounds due by `now`, the same clip once (one click asked twice in a frame).
-fn due_ui(queue: &mut Vec<UiSound>, now: std::time::Instant) -> Vec<(String, f32, bool, bool)> {
+fn due_ui(queue: &mut Vec<UiSound>, now: f64) -> Vec<(String, f32, bool, bool)> {
     let mut out: Vec<(String, f32, bool, bool)> = Vec::new();
     queue.retain(|s| {
         if s.due > now { return true; }
@@ -862,13 +882,13 @@ mod ui_queue_tests {
 
     #[test]
     fn ui_sounds_wait_for_their_delay_and_play_once_a_frame() {
-        let now = std::time::Instant::now();
-        let s = |name: &str, volume: f32, delay: f32| super::UiSound { name: name.into(), volume, due: now + std::time::Duration::from_secs_f32(delay), alone: name.starts_with("Map"), voice: false };
+        let now = 10.0;
+        let s = |name: &str, volume: f32, delay: f32| super::UiSound { name: name.into(), volume, due: now + delay as f64, alone: name.starts_with("Map"), voice: false };
         let mut q = vec![s("UIClick02", 1.0, 0.0), s("UIClick02", 1.0, 0.0), s("UIReturn02", 0.5, 0.0), s("UIReturn01", 1.0, 0.2)];
         assert_eq!(super::due_ui(&mut q, now), vec![("UIClick02".to_string(), 1.0, false, false), ("UIReturn02".to_string(), 0.5, false, false)]);
         assert_eq!(q.len(), 1);
-        assert!(super::due_ui(&mut q, now + std::time::Duration::from_millis(100)).is_empty());
-        assert_eq!(super::due_ui(&mut q, now + std::time::Duration::from_millis(250)), vec![("UIReturn01".to_string(), 1.0, false, false)]);
+        assert!(super::due_ui(&mut q, now + 0.1).is_empty());
+        assert_eq!(super::due_ui(&mut q, now + 0.25), vec![("UIReturn01".to_string(), 1.0, false, false)]);
     }
 }
 

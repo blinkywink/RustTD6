@@ -96,6 +96,18 @@ impl ModsPopup {
         self.opened_at = Some(get_time());
     }
 
+    /// Nothing left to ask about this room's mods: it has none, or this very set was answered (or is on the reviewed list).
+    pub fn settled(&self, mods: &[rrbtd6_coop::ModPackage]) -> bool {
+        mods.is_empty() || (self.opened_at.is_none() && self.answered.as_ref().is_some_and(|a| a.iter().eq(mods.iter().map(|m| &m.digest))))
+    }
+
+    /// (After a No nothing counts as answered: the guest was ready for the one frame until it left, and the host, who waited
+    /// with Ready pressed, got a match alone.)
+    fn answer(&mut self, choice: &Choice) {
+        self.opened_at = None;
+        if matches!(choice, Choice::Leave) { self.answered = None; }
+    }
+
     /// Forgets the last answer (leaving a room, or a new room).
     pub fn reset(&mut self) {
         self.answered = None;
@@ -216,8 +228,8 @@ impl ModsPopup {
         } else {
             None
         };
-        if choice.is_some() {
-            self.opened_at = None;
+        if let Some(c) = &choice {
+            self.answer(c);
         }
         block_input(choice.is_none());
         choice
@@ -351,6 +363,27 @@ mod tests {
 
 #[cfg(test)]
 mod trust_tests {
+    use super::{Choice, ModsPopup};
+
+    /// A mod without art files is never "missing" anything: only the answer lets the guest in.
+    #[test]
+    fn a_guest_is_ready_only_after_the_question() {
+        let package = |id: &str| rrbtd6_coop::ModPackage::new(format!(r#"{{"api_version":1,"id":"{id}","name":"{id}","version":"1"}}"#)).unwrap();
+        let (one, two) = ([package("one")], [package("one"), package("two")]);
+        assert!(ModsPopup::missing(std::path::Path::new("no-such-folder/data"), &one).is_empty());
+        let mut popup = ModsPopup { node: None, opened_at: None, answered: None, auto: false };
+        assert!(popup.settled(&[]) && !popup.settled(&one), "not asked yet");
+        (popup.answered, popup.opened_at) = (Some(vec![one[0].digest.clone()]), Some(0.0));
+        assert!(!popup.settled(&one), "asked, no answer yet");
+        popup.answer(&Choice::Leave);
+        assert!(!popup.settled(&one), "no: never ready, not even in the frame before the room is left");
+        popup.answered = Some(vec![one[0].digest.clone()]);
+        popup.answer(&Choice::Download);
+        assert!(popup.settled(&one) && !popup.settled(&two), "a changed set is asked about again");
+        popup.reset();
+        assert!(!popup.settled(&one), "and so is another room's");
+    }
+
     #[test]
     fn trusted_list_is_well_formed_and_a_changed_file_breaks_trust() {
         let v: serde_json::Value = serde_json::from_str(include_str!("../../mods/trusted.json")).unwrap();

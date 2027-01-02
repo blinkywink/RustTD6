@@ -313,6 +313,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
     let mut removeable_spots: Vec<[f32; 2]> = Vec::new();
     let mut removeable_lift: Vec<f32> = Vec::new();
     let mut map_selected: Option<usize> = None;
+    let mut map_clicked: Option<[f32; 2]> = None;
     let mut panel_buys: Vec<(usize, [f32; 2], i32)> = Vec::new();
     // `# mapitem regen <i> RegenRemovableModel_<name> ...`: MapModel.regenRemovables' order.
     let mut game_regens: Vec<String> = Vec::new();
@@ -528,11 +529,15 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                 let at: [f32; 2] = [f[5].parse().unwrap_or(0.0), f[6].parse().unwrap_or(0.0)];
                 let d = |i: usize| (removeable_spots[i][0] - at[0]).hypot(removeable_spots[i][1] - removeable_lift[i] - at[1]);
                 map_selected = (0..removeable_spots.len()).min_by(|&a, &b| d(a).total_cmp(&d(b)));
+                // P-PANELSPOT (harness): Bazaar's trees all report the spot 0, 0: where the click went tells them apart (recording
+                // popup_1_sale_bazaar, four at 500 each). RRBTD6_NO_PANELSPOT.
+                map_clicked = (removeable_spots.len() > 1 && removeable_spots.iter().all(|s| *s == [0.0; 2]) && !env_flag!("RRBTD6_NO_PANELSPOT")).then_some(at);
             }
             Some("#") if f.get(1) == Some(&"mappanel_result") && f.get(2) == Some(&"confirm") && f.len() > 6 => {
                 if let (Some(i), true) = (map_selected, f[5] != f[6]) {
                     let paid = f[5].parse::<f64>().unwrap_or(0.0) - f[6].parse::<f64>().unwrap_or(0.0);
-                    panel_buys.push((f[3].parse().unwrap(), [removeable_spots[i][0], -removeable_spots[i][1]], paid as i32));
+                    let spot = map_clicked.unwrap_or(removeable_spots[i]);
+                    panel_buys.push((f[3].parse().unwrap(), [spot[0], -spot[1]], paid as i32));
                 }
             }
             Some("#") if f.get(1) == Some(&"mapitem") && f.get(2) == Some(&"gizmo") => {
@@ -671,7 +676,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
     let text = match meta.get("btd6_mods").filter(|c| !c.is_empty()) {
         Some(codes) => {
             let dir = std::env::var_os("RRBTD6_BTD6_MODS").map(std::path::PathBuf::from).or_else(|| repo_dir("mods")).unwrap_or_else(|| panic!("no mods folder beside this program (btd6_mods {codes})"));
-            let ms: Vec<crate::modding::Manifest> = codes.split(',').map(|c| crate::community_mods::imported_manifest(&dir, c.trim()).unwrap_or_else(|e| panic!("btd6_mods {c}: {e}"))).collect();
+            let mut ms: Vec<crate::modding::Manifest> = codes.split(',').map(|c| crate::community_mods::imported_manifest(&dir, c.trim()).unwrap_or_else(|e| panic!("btd6_mods {c}: {e}"))).collect();
             // The data of a recording's own Knowledge items (mk_subset.py) names no "mk_key", by which a mod's edits for the models with
             // Knowledge are chosen: without one it would get those for the plain models (btd6mod_vpu_knowledge: 6.5 - 6.49, not 0.01).
             let key = ms.iter().find_map(|m| m.knowledge.as_ref()).filter(|_| knowledge).map(|k| k.key.clone());
@@ -700,7 +705,19 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                         v["mk_sim"] = list.into();
                     }
                     v["mk_key"] = key.into();
-                    v.to_string()
+                    // (Edits for every item don't fit where the recording lacks the one that makes the changed part: then those for the plain
+                    // models, with the ones for the Knowledge items themselves.)
+                    let all_items = v.to_string();
+                    if crate::modding::content::compile(&all_items, &ms.iter().collect::<Vec<_>>()).is_err() {
+                        let of_items = |e: &&crate::modding::content::Edit| matches!(e, crate::modding::content::Edit::Set { path, .. } if path.starts_with("/mk_sim/"));
+                        for m in &mut ms {
+                            let more: Vec<_> = m.content_for(v["mk_key"].as_str()).into_iter().filter(of_items).cloned().collect();
+                            m.content.retain(|e| !of_items(&e));
+                            m.content.extend(more);
+                            m.knowledge = None;
+                        }
+                    }
+                    all_items
                 }
                 None => text,
             };
@@ -720,6 +737,10 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
     // reading it again was most of a short replay's time.)
     let key = format!("{diff} {mode}");
     let mut d: crate::data::GameData = parsed_game_data(p, is_58_1 || meta.contains_key("btd6_mods"), &text);
+    // (As the program itself does: a boss that a mod's round sends runs the boss rules.)
+    if meta.contains_key("btd6_mods") {
+        crate::boss_event::dress_wave_bosses(std::path::Path::new(&data), &mut d);
+    }
     // ("Standard" is never such a name: those recordings take the difficulty's own mode, below.)
     let paired = d.modes.keys().any(|k| k.split_once(' ').is_some_and(|(_, m)| m == mode));
     if paired && !d.modes.contains_key(&key) && !d.modes.contains_key(&mode) && d.modes.contains_key(&diff) {
@@ -929,6 +950,18 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
             Some((b, t)) if t.len() == 3 => (b, t.bytes().map(|c| c - b'0').collect::<Vec<u8>>()),
             _ => (id.as_str(), vec![0, 0, 0]),
         };
+        // P-ITEMTOWERPUT (harness): Geraldo's item towers (Creepy Idol, turret, figure, bottle, totem) are no tower of our list: the item's own
+        // model, where the recorder put it. CreateTowerAt makes the base id's first one, whatever level was asked for: the "ShootyTurretTowerV2"
+        // of mech_item_towers_r40 throws every 90 frames (W; the V2's rate is 48) and its "GenieBottleTowerV2" has one Attack with a weapon
+        // (ATR, WN; the V2 two). Recordings mech_idol_v1_r40, mech_idol_v3_r60, mech_item_towers_r40.
+        if !g.tower_defs.iter().any(|(n, _)| n == base) {
+            let spec = g.geraldo_items.iter().find(|it| it.towers.iter().any(|x| x.1.name == *id)).and_then(|it| it.towers.iter().min_by_key(|x| x.0)).map(|x| x.1.clone());
+            let owner = g.geraldo().map(|t| g.towers[t].id);
+            if let (Some(spec), Some(owner)) = (spec, owner) {
+                g.spawn_sub(spec, [*x, -*y], owner, false);
+                return;
+            }
+        }
         let def = g.tower_defs.iter().position(|(n, _)| n == base).unwrap();
         // InputManager.CreateTowerAt skips the mode's tower locks (recording farm_000: a
         // Banana Farm in CHIMPS).
@@ -1230,6 +1263,14 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
         g.init_air(t);
         g.hero_carry_abilities(t, &before);
         g.sync_abilities(t);
+        // (Harness, the order of the ability bar: SimRecorder gives the levels after every start tower stands, so the hero's
+        // abilities are made after the towers'; AbilityMenu.RebuildAbilities @0x180eb1da0 leaves equal FrameAdded in
+        // GetAllAbilities' order, the order they were made. Real shot_adoras_temple_dark2 900: the two Super Monkeys' buttons,
+        // then Adora's. Step 1 here, 0 for the towers (below). RRBTD6_NO_RECABILORDER.)
+        if g.sim_elapsed == 0 && !env_flag!("RRBTD6_NO_RECABILORDER") {
+            let mine: Vec<(String, u64)> = g.tier(t).map_or(Vec::new(), |x| x.abilities.iter().map(|a| (a.added_as().clone(), 1)).collect());
+            g.towers[t].ability_added = mine;
+        }
         // (P-DRONEPROCESS: a drone the new level adds is spawned by DroneSupport.Process too.)
         g.defer_drone_idle = !env_flag!("RRBTD6_NO_DRONEPROCESS");
         g.sync_pets(t);
@@ -1256,6 +1297,15 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
             g.random_pos_init(t);
         }
     }
+    // (The ability bar's order, as above: a tower that stands with abilities had them before a hero's level gave any.)
+    if g.sim_elapsed == 0 && !hero_levels.is_empty() && !env_flag!("RRBTD6_NO_RECABILORDER") {
+        for t in 0..g.towers.len() {
+            if g.towers[t].ability_added.is_empty() {
+                let had: Vec<(String, u64)> = g.tier(t).map_or(Vec::new(), |x| x.abilities.iter().map(|a| (a.added_as().clone(), 0)).collect());
+                g.towers[t].ability_added = had;
+            }
+        }
+    }
     g.pets_respot();
     // The late towers placed so far: (tower id, recorded index).
     let mut late_ids: Vec<(u64, usize)> = Vec::new();
@@ -1277,7 +1327,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
             panic!("settings for tower {k}, which isn't placed");
         };
         for (_, name) in targets.iter().filter(|x| x.0 == k) {
-            g.set_target(t, TargetMode::parse(name).unwrap_or_else(|| panic!("target {name}")));
+            g.set_target(t, recorded_target(name));
         }
         // (TargetSelectedPoint.SetTargetPosition; game y flipped. SimRecorder.SetPoint runs for the
         // start towers and after an upgrade, not when a late tower is placed: that one keeps the
@@ -1721,11 +1771,38 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                         let v: Vec<f32> = b[5..].split(',').map(|x| x.parse().unwrap()).collect();
                         g.rosalia_jump_sim(t, [v[0], -v[1]]);
                     }
+                    b if b.starts_with("Move:") || b.starts_with("MoveSecond:") => {
+                        let (id, xy) = b.split_once(':').unwrap();
+                        let v: Vec<f32> = xy.split(',').map(|x| x.parse().unwrap()).collect();
+                        g.move_pet(t, (id == "MoveSecond") as usize, [v[0], -v[1]]);
+                    }
                     "Deposit" => g.bank_deposit(t),
+                    // (The other tower-menu buttons, by their TSMButton buttonId in ui/prefabs/TSMTheme*: the recorder sends each through
+                    // PerformTsmThemeAction; here what our own panel's button does (main.rs, hud::Action).)
+                    "Collect" => g.collect_bank(t),
+                    "CollectAll" => (0..g.towers.len()).filter(|&o| g.towers[o].bank > 0.0).collect::<Vec<_>>().into_iter().for_each(|o| g.collect_bank(o)),
+                    "Reverse" => g.reverse_air(t),
+                    "ShortStance" | "LongStance" => _ = g.toggle_stance(t),
+                    "SelectDefault" => g.default_point(t),
+                    "ManualFire" | "AutoFire" => _ = g.tech_set_manual(t, &m[6..] == "ManualFire"),
+                    "SetCamoOn" => g.towers[t].camo_prio = !g.towers[t].camo_prio,
+                    "LeftNext" | "LeftPrev" => g.towers[t].left_target = g.cycle_left_target(t, &m[6..] == "LeftPrev"),
+                    "RightNext" | "RightPrev" => {
+                        let mode = g.cycle_target(t, &m[6..] == "RightPrev");
+                        g.set_target(t, mode);
+                    }
+                    "MonkeySubSubmerge" if g.can_submerge(t) => {
+                        g.towers[t].submerged = !g.towers[t].submerged;
+                        if !g.towers[t].submerged && g.towers[t].target == TargetMode::Submerge {
+                            g.towers[t].target = TargetMode::First;
+                        }
+                    }
                     "DrainingBeamToggle" => g.queued_themes.push((g.towers[t].id, None)),
                     "ToggleAbility" => _ = g.toggle_ability(t),
                     "PursuitOn" | "PursuitOff" => _ = g.rosalia_pursuit(t, &m[6..] == "PursuitOn"),
                     "UseLeftHand" | "UseRightHand" if g.has_weapon_swap(t) => _ = g.swap_weapon(t, &m[6..] == "UseLeftHand"),
+                    // (The Boomerang's hand: FlipFollowPath.)
+                    "UseLeftHand" | "UseRightHand" => g.towers[t].flip = &m[6..] == "UseLeftHand",
                     other => panic!("button {other}"),
                 },
                 // (Two points "x1,y1;x2,y2", y up in the game.)
@@ -1733,11 +1810,21 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                     let v: Vec<f32> = m[7..].split([',', ';']).map(|x| x.parse().unwrap()).collect();
                     g.set_patrol(t, [[v[0], -v[1]], [v[2], -v[3]]]);
                 }
-                Some(m) => g.set_target(t, TargetMode::parse(m).unwrap_or_else(|| panic!("target {m}"))),
+                Some(m) => g.set_target(t, recorded_target(m)),
                 None => {
                     let on = !g.towers[t].marked_prio;
                     g.set_marked_prio(t, on);
                 }
+            }
+        }
+        // P-MAPSELLFIRST (harness): `# mapsell` at frame n is paid "at n + 1" and gone before that step, as a `# sell`: recording sound_basics
+        // rt 3899, the Ultra-Juggernaut of the Dart Monkey sold then splits without a tower (P-SOLDSPLIT). RRBTD6_NO_MAPSELLFIRST: after the step.
+        let sell_first = !env_flag!("RRBTD6_NO_MAPSELLFIRST");
+        for (name, k, _) in map_sells.iter().filter(|x| sell_first && x.2 == fi) {
+            let t = g.towers.iter().enumerate().filter(|(_, t)| g.tower_defs.get(t.def).is_some_and(|d| d.0 == *name)).nth(*k).map(|(i, _)| i);
+            let ok = t.map(|t| g.sell_ui(t));
+            if verbose {
+                eprintln!("    map sell {name} {k} before frame {fi}: {ok:?}");
             }
         }
         for &(k, at) in &sells_in {
@@ -1874,9 +1961,20 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                 }
             }
             let first_step = g.steps == 0;
+            // P-COOPENDLOST (harness): in the two co-op recordings from a boss match the frame round 40 ends in is missing: what the recorder's
+            // made-up second player leaves out throws there, so Spawner.CheckForRoundEnd (58.2 @0x1812b1a70) never comes to FactoryFactory.Flush.
+            // coop2_diamondback_normal_t1 rt 105: Moab 954 and the dead shots (PL's x) stay listed till the flush at 162. RRBTD6_NO_COOPENDLOST.
+            let next = g.sim_elapsed as i64 + 1;
+            #[cfg(test)]
+            { g.end_unflushed = coop.on() && next < times[fi] && fi > 0 && next > times[fi - 1] && !env_flag!("RRBTD6_NO_COOPENDLOST"); }
             g.step();
+            #[cfg(test)]
+            { g.end_unflushed = false; }
             if first_step && !env_flag!("RRBTD6_NO_SHREDSETUP") {
                 g.rec_shreds_first();
+            }
+            if first_step {
+                g.minis_first();
             }
             // DBGW=from:to:tower index: that tower's weapons, last throw, rate and target, after each step.
             if let Ok(v) = std::env::var("DBGW") {
@@ -2226,7 +2324,7 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
             }
         }
         for (name, k, at) in &map_sells {
-            if *at != fi {
+            if *at != fi || sell_first {
                 continue;
             }
             let t = find_base(&g, name, *k);
@@ -2365,6 +2463,13 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                 // LeapingSmash, which would block it. RRBTD6_NO_FORCEFACTORY.
                 let forced = !env_flag!("RRBTD6_NO_AUTOONCE") && !env_flag!("RRBTD6_NO_FACTORYORDER") && !env_flag!("RRBTD6_NO_FORCEFACTORY");
                 if forced {
+                    // P-FORCEDALONE (harness): Activate(true) ignores the cooldown, but what it sets off in other towers (ActivateAbilitiesOnAbility)
+                    // goes by Activate(false): none as long as theirs cool down. Recording ctl_supply_all rt 400: three planes, by the
+                    // towers, not five. RRBTD6_NO_FORCEDALONE.
+                    let cools = |g: &Game, id: u64, name: &str| !env_flag!("RRBTD6_NO_FORCEDALONE")
+                        && (0..g.towers.len()).filter(|&o| g.towers[o].id != id).all(|o| {
+                            g.tier(o).is_none_or(|x| x.abilities.iter().all(|a| !a.name.starts_with(name) && !name.starts_with(&a.name) || saved.get(o).and_then(|s| s.get(&a.name)).is_some_and(|c| *c > 0.0)))
+                        });
                     for (id, name, dead) in factory.clone() {
                         if dead.is_some() || !wanted(&g, &name) {
                             continue;
@@ -2373,7 +2478,9 @@ pub(crate) fn replay_one(path: &str, verbose: bool, lent: Option<Lent>) -> Optio
                         if share {
                             g.towers[t].ability_cd.remove(&name);
                         }
+                        g.by_other = cools(&g, id, &name);
                         g.ability_on_tower_plain(t, &name);
+                        g.by_other = false;
                     }
                 }
                 for name in g.ability_groups().into_iter().map(|a| a.name).filter(|n| !forced && wanted(&g, n)).collect::<Vec<_>>() {
@@ -2869,4 +2976,11 @@ fn tower_ability(g: &mut Game, k: usize, model: &str, force: bool, points: Optio
         g.towers[t].pab.carpet_line = Some([*a, *b]);
     }
     Ok(ok)
+}
+
+/// A "# target" / "# set ... target" id: the game's TargetType id, which for a set point (Spike Factory, Skywarden) is
+/// "TargetSelectedPoint" (TowerModel.targetTypes).
+fn recorded_target(id: &str) -> TargetMode {
+    let id = if id == "TargetSelectedPoint" { "Point" } else { id };
+    TargetMode::parse(id).unwrap_or_else(|| panic!("target {id}"))
 }

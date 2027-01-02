@@ -176,17 +176,12 @@ impl BossChallenge{
         m.set_active(MODE,true);
         for path in ["EventTimer","BottomBar/StartBossEventBtn","BottomBar/StartBossEventBtnDisabled","BottomBar/RankedMode","BottomBar/Leaderboards",
             "BossModeButtons/ChallengeBtn","TopInfo/IntroPanelButton"]{m.set_active(&format!("{BASE}/{path}"),false);}
-        // ToggleEventSpecificUI(false) (@0x180d22e60): the button to the event stays, with no live event
-        // only its countdown to the next one (Update @0x180d23ee0: "Soon" without one).
+        // ToggleEventSpecificUI(false) (@0x180d22e60): the button to the event. BTD6 keeps it with no live
+        // event, counting down to the next; here it is hidden then (owner, 2027-01-01).
         m.set_active(&format!("{BASE}/TopInfo/IntroPanelButtonChallenge"),true);
-        m.set_active(&format!("{BASE}/BossModeButtons"),true);
-        m.set_active(&format!("{BASE}/BossModeButtons/EventButton"),true);
-        m.set_active(&format!("{BASE}/BossModeButtons/EventButton/EventTimer"),event.is_none());
-        if event.is_none(){
-            let left=super::home_events::next_boss(root).map(|at|at.saturating_sub(super::home_events::now_ms())/1000).filter(|&s|s>0);
-            let left=left.map_or_else(||t("Soon"),|s|super::home_events::event_time_remaining(s,&t("day"),&t("days")));
-            m.set_text(&format!("{BASE}/BossModeButtons/EventButton/EventTimer/CountdownTxt"),&left);
-        }
+        m.set_active(&format!("{BASE}/BossModeButtons"),event.is_some()); // (with its plate)
+        m.set_active(&format!("{BASE}/BossModeButtons/EventButton"),event.is_some());
+        m.set_active(&format!("{BASE}/BossModeButtons/EventButton/EventTimer"),false);
         m.set_active(&format!("{MODE}/CouchCoop"),false);
         let records=crate::local_profile::get(root).boss_records;
         self.records(m,&records,elite,&t);

@@ -30,13 +30,15 @@ pub struct Pointer {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Slide { offset: f32, speed: f32 }
+struct Slide { offset: f32, speed: f32, raw: f32 }
 
 #[derive(Clone, Copy)]
 struct Press { start: Vec2, last: Vec2, list: Option<usize>, moved: bool }
 
 #[derive(Default)]
 pub struct Lists {
+    /// ScrollRect.m_MovementType Elastic (its m_Elasticity .1): a list gives a little past its ends and springs back.
+    pub elastic: bool,
     slides: std::collections::HashMap<String, Slide>,
     press: Option<Press>,
 }
@@ -68,9 +70,28 @@ pub fn reach(n: &Node, content: &str, scale: f32) -> Option<f32> {
     Some((most - c.unclipped_screen.y) / scale.max(1e-4))
 }
 
+/// ScrollRect.RubberDelta: how far a list dragged to `raw` really goes, in a window `view` long.
+fn bent(raw: f32, limit: f32, view: f32) -> f32 {
+    let end = raw.clamp(0.0, limit);
+    let over = raw - end;
+    end + (1.0 - 1.0 / (over.abs() * 0.55 / view.max(1.0) + 1.0)) * view * over.signum()
+}
+/// Unity's Mathf.SmoothDamp.
+fn smooth_damp(at: f32, to: f32, speed: &mut f32, time: f32, dt: f32) -> f32 {
+    let omega = 2.0 / time;
+    let x = omega * dt;
+    let exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+    let change = at - to;
+    let temp = (*speed + omega * change) * dt;
+    *speed = (*speed - omega * temp) * exp;
+    let out = to + (change + temp) * exp;
+    if (to - at > 0.0) == (out > to) { *speed = 0.0; return to; }
+    out
+}
+
 impl Lists {
     pub fn offset(&self, content: &str) -> f32 { self.slides.get(content).map_or(0.0, |s| s.offset) }
-    pub fn set_offset(&mut self, content: &str, offset: f32) { self.slides.insert(content.to_owned(), Slide { offset, speed: 0.0 }); }
+    pub fn set_offset(&mut self, content: &str, offset: f32) { self.slides.insert(content.to_owned(), Slide { offset, speed: 0.0, raw: offset }); }
     /// Forgets the press (the screen changed under it).
     pub fn drop_press(&mut self) { self.press = None; }
     pub fn reset(&mut self) { *self = Self::default(); }
@@ -80,6 +101,7 @@ impl Lists {
     pub fn update(&mut self, n: &mut Node, lists: &[List], p: Pointer, scale: f32, keep: bool) -> Option<Click> {
         let dt = p.dt.clamp(0.0001, 0.1);
         let scale = scale.max(1e-4);
+        let elastic = self.elastic;
         let under: Vec<usize> = lists.iter().enumerate().filter(|(_, l)| n.rect(&l.view).is_some_and(|r| r.contains(p.at))).map(|(i, _)| i).collect();
         if p.pressed {
             self.press = Some(Press { start: p.at, last: p.at, list: None, moved: false });
@@ -103,13 +125,21 @@ impl Lists {
         let wheel = if p.wheel != 0.0 && pull.is_none() { under.first().copied() } else { None };
         for (i, l) in lists.iter().enumerate() {
             let limit = self.limit(n, l, scale);
+            let view = n.active_node(&l.view).map_or(0.0, |v| if l.axis == 0 { v.unclipped_screen.w } else { v.unclipped_screen.h }) / scale;
             let s = self.slides.entry(l.content.clone()).or_default();
             let sign = if l.axis == 1 { 1.0 } else { -1.0 };
             match pull {
                 Some((k, d)) if k == i => {
-                    let d = d[l.axis];
-                    s.offset += d;
-                    s.speed += (d / dt - s.speed) * (dt * 10.0).min(1.0);
+                    let was = s.offset;
+                    s.raw += d[l.axis];
+                    s.offset = match limit { Some(limit) if elastic => bent(s.raw, limit, view), _ => s.raw };
+                    s.speed += ((s.offset - was) / dt - s.speed) * (dt * 10.0).min(1.0);
+                }
+                _ if elastic && limit.is_some_and(|m| s.offset < 0.0 || s.offset > m) => {
+                    // (ScrollRect.LateUpdate: back to the end, slower while the wheel turns.)
+                    let end = s.offset.clamp(0.0, limit.unwrap_or(0.0));
+                    s.offset = smooth_damp(s.offset, end, &mut s.speed, if wheel == Some(i) { 0.3 } else { 0.1 }, dt);
+                    if s.speed.abs() < 1.0 { (s.speed, s.offset) = (0.0, if (s.offset - end).abs() < 1.0 { end } else { s.offset }); }
                 }
                 _ => {
                     // ScrollRect.m_DecelerationRate .135, and it stops under 1 unit a second.
@@ -123,11 +153,12 @@ impl Lists {
                 s.offset -= sign * p.wheel * l.sensitivity;
                 s.speed = 0.0;
             }
-            if let Some(limit) = limit {
+            if let Some(limit) = limit.filter(|_| !elastic) {
                 let kept = s.offset.clamp(0.0, limit);
                 if kept != s.offset { s.speed = 0.0; }
                 s.offset = kept;
             }
+            if !elastic || !matches!(pull, Some((k, _)) if k == i) { s.raw = s.offset; }
             let at = l.start + sign * s.offset;
             if let Some(c) = n.find_mut(&l.content) { c.rt.pos[l.axis] = at; }
         }
@@ -190,6 +221,20 @@ mod tests {
         s.update(&mut n, &l, Pointer { pressed: true, held: true, ..at(390.0, 150.0) }, 1.0, false);
         for x in [300.0, 100.0, -200.0, -900.0] { s.update(&mut n, &l, Pointer { held: true, ..at(x, 150.0) }, 1.0, false); }
         assert_eq!((s.offset("Down/Across/Content"), n.find("Down/Across/Content").unwrap().rt.pos.x), (500.0, -500.0));
+    }
+
+    #[test]
+    fn an_elastic_list_gives_past_its_end_and_springs_back() {
+        let (mut n, mut s, l) = (tree(), Lists { elastic: true, ..Default::default() }, lists());
+        s.update(&mut n, &l, Pointer { pressed: true, held: true, ..at(10.0, 100.0) }, 1.0, false);
+        s.update(&mut n, &l, Pointer { held: true, ..at(10.0, 300.0) }, 1.0, false);
+        let over = s.offset("Down/Content");
+        assert!(over < -50.0 && over > -200.0, "{over}");
+        for _ in 0..120 { s.update(&mut n, &l, at(10.0, 300.0), 1.0, false); }
+        assert_eq!(s.offset("Down/Content"), 0.0);
+        for _ in 0..12 { s.update(&mut n, &l, Pointer { wheel: -1.0, ..at(10.0, 300.0) }, 1.0, false); }
+        for _ in 0..120 { s.update(&mut n, &l, at(10.0, 300.0), 1.0, false); }
+        assert_eq!(s.offset("Down/Content"), 600.0);
     }
 
     #[test]

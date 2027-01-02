@@ -98,6 +98,8 @@ pub trait Out {
     /// Lets the held button go without it counting as a click.
     fn drop_button(&mut self);
     fn wheel(&mut self, notches: f32);
+    /// The wheel sideways, to the right: for a list that goes across (custom_card.rs).
+    fn across(&mut self, _notches: f32) {}
     fn key(&mut self, key: KeyCode, down: bool);
     /// Opens the pause menu, as the gear button does.
     fn pause(&mut self);
@@ -351,8 +353,9 @@ impl Core {
     }
 
     pub(super) fn scroll(&mut self, now: Now, settings: &Settings, out: &mut impl Out) {
-        let y = shape::curve(self.sticks(settings).1, shape::CURVE).y;
-        if y != 0.0 { out.wheel(y * SCROLL * now.dt); }
+        let way = shape::curve(self.sticks(settings).1, shape::CURVE);
+        if way.y != 0.0 { out.wheel(way.y * SCROLL * now.dt); }
+        if way.x != 0.0 { out.across(way.x * SCROLL * now.dt); }
     }
 
     /// The left stick moves the pointer, the left trigger slows it. By time, not by frame, and a

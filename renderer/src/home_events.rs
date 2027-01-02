@@ -80,7 +80,7 @@ fn state(root:&Path)->&'static Mutex<Events> {
 }
 
 /// `hidden`: event kinds the player turned off; the remaining buttons close up (VerticalLayoutGroup).
-/// `bosses`: with no live boss event shown, one boss button still stands in the slot, this boss's
+/// `bosses`: one boss button stands in the slot, this boss's
 /// (BossEventScreen opens in Boss Challenge mode then; DEVIATIONS.md "Bosses button").
 pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind],bosses:Option<&'static str>)->Option<super::menu_pages::MenuPage> {
     let state=state(root);
@@ -92,7 +92,8 @@ pub fn update(root:&Path,node:&mut Node,scale:f32,hidden:&[EventKind],bosses:Opt
         state.hidden=hidden.to_vec();state.bosses=bosses;
         state.second=now/1000;
         let rows:Vec<_>=state.data["live"]["events"].as_array().into_iter().flatten()
-            .filter(|row|active(row,now)).filter(|row|kind(row).is_none_or(|k|!hidden.contains(&k)))
+            .filter(|row|active(row,now)&&row["type"]!="bossBloon") // (no boss events, DEVIATIONS "Boss button always there")
+            .filter(|row|kind(row).is_none_or(|k|!hidden.contains(&k)))
             .filter_map(|row|Some((row["id"].as_str()?.to_owned(),template(row)?))).collect();
         let challenge=bosses.and_then(|b|template(&serde_json::json!({"type":"bossBloon","name":b})));
         let rows=match challenge{Some(file) if rows.is_empty()=>vec![(CHALLENGE.to_owned(),file)],_=>rows};
@@ -155,18 +156,6 @@ pub(super) fn remaining(seconds:u64)->String {
     if days>0 {format!("{days}d {hours:02}:{minutes:02}:{seconds:02}")}else{format!("{hours:02}:{minutes:02}:{seconds:02}")}
 }
 
-/// When the next boss event starts (BossEventScreen.nextBossEventStartDate), Unix ms.
-pub(super) fn next_boss(root:&Path)->Option<u64>{
-    let mut state=state(root).try_lock().ok()?;
-    if let Some(data)=state.rx.try_iter().last(){state.data=data;}
-    next_start(&state.data["live"]["events"],now_ms())
-}
-fn next_start(events:&Value,now:u64)->Option<u64>{
-    events.as_array()?.iter().filter(|r|r["type"]=="bossBloon")
-        .filter(|r|r["skusSelected"].as_array().is_none_or(|a|a.is_empty()||a.iter().any(|s|s.as_u64()==Some(1136))))
-        .filter_map(|r|r["start"].as_u64()).filter(|&s|s>now).min()
-}
-
 pub(super) fn detail(root:&Path,key:&str)->Option<Value>{
     let mut state=state(root).try_lock().ok()?;
     if let Some(data)=state.rx.try_iter().last(){state.data=data;}
@@ -209,11 +198,6 @@ mod tests {
         let row=serde_json::json!({"start":100,"end":200,"skusSelected":[]});
         assert!(!active(&row,99));assert!(active(&row,100));assert!(!active(&row,200));
         assert!(!active(&serde_json::json!({"start":100,"end":200,"skusSelected":[1108]}),150));
-    }
-    #[test] fn next_boss_is_the_earliest_still_to_come(){
-        let events=serde_json::json!([{"type":"bossBloon","start":5},{"type":"bossBloon","start":30},{"type":"bossBloon","start":20},{"type":"raceEvent","start":11}]);
-        assert_eq!(next_start(&events,10),Some(20));
-        assert_eq!(next_start(&events,30),None);
     }
     #[test] fn timer_changes_at_day_boundary(){
         assert_eq!(remaining(86400),"1d 00:00:00");assert_eq!(remaining(86399),"23:59:59");

@@ -50,7 +50,10 @@ use serde::{Deserialize,Serialize};
 /// 45: a room's imported mods play as one combined mod (mod_merge.rs), up to 8 MiB each; stored ability charges are kept per ability.
 /// 46: the match's state holds each Dartling barrel's own aim (Tower::gun_ptr); an older build can't decode it and aims otherwise.
 /// 47: the profiles name the bloon looks too, and the match's state holds each bloon's emission index and look (Bloon::emission, look).
-pub const VERSION:u32=47;
+/// 48: the Wingmonkey targeting mode (TARGETS, number 24); an older build can't decode it.
+/// 49: TowerChange::Patrol (both points of a patrol path), Action::Ability's `any`, and its point and target together
+/// (Redeploy); an older build can't decode them.
+pub const VERSION:u32=49;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -168,7 +171,7 @@ impl Challenge{
                 &&v.iter().all(|(k,x)|!k.is_empty()&&k.len()<=64&&x.is_finite()))
             &&self.boss.as_ref().is_none_or(|b|!b.family.is_empty()&&b.family.len()<=32&&b.family.chars().all(|c|c.is_ascii_alphanumeric())
                 &&!b.rounds.is_empty()&&b.rounds.len()<=5&&b.rounds.iter().all(|&r|(0..=999).contains(&r)))
-            &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric())&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
+            &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-')&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
     }
 }
 /// The Challenge Editor's entry for "the player's own hero" (DailyChallengeExtensions.IsChosenHero).
@@ -319,6 +322,10 @@ pub enum Event{
     /// A host's relay service: false while it hasn't answered (the room stays open and keeps
     /// trying; no one can find it over the internet yet), true once it has.
     Relay(bool),
+    /// The players whose connection goes through the relay service instead of directly (a host
+    /// names its guests; a guest itself). A direct path usually follows within seconds, so only
+    /// one that stays relayed is named.
+    OverRelay(Vec<u8>),
     Joined{slot:u8},Room(Room),Error(String),Disconnected(String),
     Latency(u32),
     Prepare(MatchStart),Running,Frame(Frame),

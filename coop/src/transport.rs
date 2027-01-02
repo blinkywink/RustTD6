@@ -6,6 +6,8 @@ use tokio::{io::{AsyncRead,AsyncReadExt,AsyncWrite,AsyncWriteExt},sync::{mpsc as
 #[derive(Clone)]
 pub struct Options{
     pub name:String,pub identity:String,pub force_relay:bool,
+    /// The player's fixed UDP port for matches, to forward on a router (0: the system picks one).
+    pub port:u16,
     /// List a hosted room with the room code service for a short code (codes.rs).
     pub room_codes:bool,
     /// The simulation's data files (JSON), hashed canonically into the identity with `build`
@@ -21,7 +23,7 @@ pub struct Options{
     /// Tests: this player's place in a made-up network (bad_network.rs).
     #[cfg(test)]pub(crate) net:Option<bad_network::Plug>,
 }
-impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),mods_dir:None,force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION,#[cfg(test)]net:None}}
+impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),mods_dir:None,force_relay:false,port:0,room_codes:true,identity_files:Vec::new(),build:Default::default(),#[cfg(test)]protocol:VERSION,#[cfg(test)]net:None}}
     /// The co-op protocol version this client speaks.
     fn protocol(&self)->u32{
         #[cfg(test)]{self.protocol}
@@ -174,6 +176,71 @@ fn raise_open_file_limit(){
 }
 /// What a client does: host a room, join one (by invite or short code), or rejoin a match.
 enum Role{Host(Settings),Join(Invite),Code(String),Rejoin(Invite,Ticket),Check(Invite,Ticket,SyncSender<bool>)}
+/// Whether to ask the router to forward this game's port (UPnP, PCP, NAT-PMP: iroh's port mapper,
+/// so that players connect directly more often). Never in a test or a test tool: they leave the
+/// router as it is. RRBTD6_COOP_NO_PORTMAP=1 turns it off by hand.
+fn port_mapping()->bool{
+    !cfg!(test)&&["RRBTD6_AUTOTEST","RRBTD6_COOP_PLAYTEST","RRBTD6_COOP_NO_PORTMAP","SOAK_ROLE","CARGO_MANIFEST_DIR"].iter().all(|v|std::env::var_os(v).is_none())
+}
+/// The match's endpoint on the player's fixed port, when it is free (else one the system picks:
+/// a second copy on one computer, or another program on that port).
+fn fixed_port(mut builder:iroh::endpoint::Builder,port:u16)->Result<iroh::endpoint::Builder,String>{
+    if port==0||std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED,port)).is_err(){
+        if port!=0{eprintln!("co-op: port {port} is taken; the system picks one this time");}
+        return Ok(builder);
+    }
+    builder=builder.bind_addr((std::net::Ipv4Addr::UNSPECIFIED,port)).map_err(|e|e.to_string())?;
+    builder.bind_addr_with_opts((std::net::Ipv6Addr::UNSPECIFIED,port),iroh::endpoint::BindOpts::default().set_is_required(false)).map_err(|e|e.to_string())
+}
+/// A connection is reported as relayed once it has stayed so this long (each one starts on the
+/// relay and usually finds a direct path within a few seconds).
+const RELAYED_AFTER:Duration=Duration::from_secs(8);
+/// Since when a connection has used the relay, and what was last said of it.
+#[derive(Default)]
+struct RelayWatch{since:Option<Instant>,said:bool}
+impl RelayWatch{
+    /// The connection's path in use looks like this now; the new answer, when it changes.
+    fn see(&mut self,relay:bool,now:Instant)->Option<bool>{
+        let since=if relay{Some(*self.since.get_or_insert(now))}else{self.since=None;None};
+        let say=since.is_some_and(|t|now.duration_since(t)>=RELAYED_AFTER);
+        (say!=self.said).then(||{self.said=say;say})
+    }
+}
+/// Watches whether `conn` goes through the relay, sending each change. Never returns.
+async fn watch_relay<T:Send>(conn:&Connection,out:&channel::Sender<T>,change:impl Fn(bool)->T){
+    let mut watch=RelayWatch::default();
+    let mut tick=tokio::time::interval(Duration::from_secs(1));
+    loop{
+        tick.tick().await;
+        let relay=conn.paths().iter().any(|p|p.is_selected()&&p.is_relay());
+        if let Some(said)=watch.see(relay,Instant::now())&&out.send(change(said)).await.is_err(){break;}
+    }
+    std::future::pending::<()>().await;
+}
+
+#[cfg(test)]
+mod relay_tests{
+    use super::*;
+    #[test]fn a_connection_is_said_to_be_relayed_only_once_it_stays_so(){
+        let (start,mut watch)=(Instant::now(),RelayWatch::default());
+        let at=|s|start+Duration::from_secs(s);
+        assert_eq!(watch.see(true,at(0)),None);
+        assert_eq!(watch.see(true,at(5)),None);
+        // A direct path found in time: nothing was ever said.
+        assert_eq!(watch.see(false,at(6)),None);
+        assert_eq!(watch.see(true,at(7)),None);
+        assert_eq!(watch.see(true,at(15)),Some(true));
+        assert_eq!(watch.see(true,at(16)),None);
+        assert_eq!(watch.see(false,at(17)),Some(false));
+    }
+    #[test]fn tests_never_ask_the_router_for_a_port(){assert!(!port_mapping());}
+    #[test]fn a_taken_port_leaves_the_choice_to_the_system(){
+        let held=std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED,0)).unwrap();
+        let port=held.local_addr().unwrap().port();
+        assert!(fixed_port(Endpoint::builder(presets::Minimal),port).is_ok());
+    }
+}
+
 /// How this game reaches others: iroh's relays and lookup, or a test's.
 fn endpoint_builder(force_relay:bool)->Result<iroh::endpoint::Builder,String>{
     #[cfg(not(test))]
@@ -181,6 +248,7 @@ fn endpoint_builder(force_relay:bool)->Result<iroh::endpoint::Builder,String>{
     // Tests: no relay or lookup service, only this computer (tests::LOCAL has every test client's address).
     #[cfg(test)]
     let mut builder=Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(iroh::RelayMode::Disabled).address_lookup(tests::LOCAL.clone());
+    if !port_mapping(){builder=builder.portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);}
     if force_relay{builder=builder.clear_ip_transports();}
     #[cfg(not(test))]
     if let Some(url)=test_relay()?{builder=builder.relay_mode(iroh::RelayMode::custom([url])).clear_ip_transports();}
@@ -202,6 +270,8 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
     let mut builder=endpoint_builder(options.force_relay)?;
     // Rejoining: the same network identity as before (Ticket::secret).
     if let Role::Rejoin(_,ticket)|Role::Check(_,ticket,_)=&role&&let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
+    // (Not for a rejoin check: it would hold the port the match is about to use.)
+    if !matches!(role,Role::Check(..)){builder=fixed_port(builder,options.port)?;}
     // (A rejoin: the host's direct addresses from the ticket, besides looking it up.)
     #[cfg(not(test))]
     if let Role::Rejoin(invite,ticket)|Role::Check(invite,ticket,_)=&role&&!ticket.direct.is_empty(){
@@ -337,6 +407,8 @@ enum Inbound{
     Check{version:u32,token:String,identity:String,slot:u8,key:String,peer:String,reply:oneshot::Sender<bool>},
     Join{hello:Wire,peer:String,tx:channel::Sender<Wire>,reply:oneshot::Sender<Result<(u8,u64,Room,String),String>>},
     Message(u8,u64,Wire),Left(u8,u64),
+    /// A guest's connection goes through the relay now, or no longer.
+    Path(u8,u64,bool),
 }
 /// A connected guest. `cursor`: catching up after a rejoin, the next history frame to send (live
 /// frames reach it once it has them all).
@@ -521,6 +593,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,relayed:&AtomicBool,hosting:H
     let mut moved=Instant::now();let mut standing=false;
     let (incoming,mut inbox)=channel::channel(128);let mut tasks=tokio::task::JoinSet::new();
     let mut peers=Vec::<Peer>::new();let mut generation=0;
+    // The guests whose connection goes through the relay (by generation), and what was last said of it.
+    let mut relay_paths=Vec::<(u8,u64)>::new();let mut over_relay=Vec::<u8>::new();
     let handshaking=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Guests whose frame digest differs from this host's (Flow::take_diverged), at the first frame
     // that differed: resynced (Wire::Resync: they rebuild their game from the match's frames, away
@@ -827,6 +901,10 @@ async fn serve(endpoint:&Endpoint,options:&Options,relayed:&AtomicBool,hosting:H
                     }
                     settle_diverged!();
                 },
+                Some(Inbound::Path(slot,id,on))=>{
+                    relay_paths.retain(|p|p.0!=slot);
+                    if on{relay_paths.push((slot,id));}
+                },
                 Some(Inbound::Left(slot,id))=>{
                     if peers.iter().any(|p|p.slot==slot&&p.generation==id){
                         // A running match waits RECONNECT_ATTEMPTS seconds for them to rejoin, then goes
@@ -862,6 +940,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,relayed:&AtomicBool,hosting:H
                 }
             },
         }
+        relay_paths.retain(|&(slot,id)|peers.iter().any(|p|p.slot==slot&&p.generation==id));
+        let mut now:Vec<u8>=relay_paths.iter().map(|p|p.0).collect();now.sort_unstable();
+        if now!=over_relay{over_relay=now;emit(events,Event::OverRelay(over_relay.clone()));}
         // A player silent this long is away (a dropped connection isn't seen to close for a while;
         // players ping every second).
         if flow.running{
@@ -1332,7 +1413,7 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
             let _=send.finish();let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
             Ok::<(),String>(())
         };
-        tokio::select!{_=reader=>{},_=writer=>{},_=conn.closed()=>{}}
+        tokio::select!{_=reader=>{},_=writer=>{},_=conn.closed()=>{},_=watch_relay(&conn,&incoming,|on|Inbound::Path(slot,generation,on))=>{}}
         let _=incoming.send(Inbound::Left(slot,generation)).await;
         Ok(())
     }.await;
@@ -1628,8 +1709,23 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
 async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,relayed:&AtomicBool,events:&SyncSender<Event>)->Result<Next,String>{
     let GuestRun{mut invite,mut st,mut conn,mut send,mut recv,mut commands,mut gate}=run;
     let mut fetch=Fetch::default();
+    // Whether the connection to the host goes through the relay (said as this player's own slot).
+    let (path_out,mut path_in)=channel::channel::<bool>(4);
     loop{
-        match guest_session(Some(endpoint),&mut send,&mut recv,&mut st,&mut fetch,&mut gate,&mut commands,events).await?{
+        // (A new connection after a drop starts unsaid.)
+        emit(events,Event::OverRelay(Vec::new()));
+        let end={
+            let slot=st.slot;
+            let session=guest_session(Some(endpoint),&mut send,&mut recv,&mut st,&mut fetch,&mut gate,&mut commands,events);
+            let watch=watch_relay(&conn,&path_out,|on|on);
+            tokio::pin!(session,watch);
+            loop{tokio::select!{
+                r=&mut session=>break r,
+                _=&mut watch=>{},
+                Some(on)=path_in.recv()=>emit(events,Event::OverRelay(if on{vec![slot]}else{Vec::new()})),
+            }}
+        };
+        match end?{
             SessionEnd::Left=>{
                 // (The goodbye has to arrive first: closing throws away what is still on its way, and the host
                 // took a player who left for one whose connection dropped.)

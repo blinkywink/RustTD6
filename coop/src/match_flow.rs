@@ -14,7 +14,8 @@ const INPUT_BYTES:usize=8*1024;
 pub enum Action{
     Place{kind:String,at:[f32;2]},Upgrade{tower:u64,path:u8},Sell{tower:u64},
     Target{tower:u64,mode:u8},Point{tower:u64,at:[f32;2]},
-    Ability{tower:u64,index:u16,at:Option<[f32;2]>,target:Option<u64>},StartRound,
+    /// The player's own tower's ability; `any` (the ability bar): the first of theirs with one of that name that can use it.
+    Ability{tower:u64,index:u16,#[serde(default)]any:bool,at:Option<[f32;2]>,target:Option<u64>},StartRound,
     Pointer{at:[f32;2]},Collect{at:[f32;2]},
     Speed{value:u8},AutoStart{value:bool},Freeplay,
     Special{tower:u64},
@@ -118,6 +119,8 @@ pub enum TowerChange{
     ToggleAbility,
     /// The Recharge button (Super Monkey Beacon, Monkey Boost Pro, Energising Totem).
     Recharge,
+    /// A patrol path's two points (SelectMultiPointInput, PatrolPointsSetting.ApplyTargetTypeData).
+    Patrol{from:[f32;2],to:[f32;2]},
     /// Desperado's bounty hunter toggle (TargetDesperado.OnTsmThemeAction).
     MarkedPriority(bool),
 }
@@ -134,8 +137,9 @@ impl Action{
             Self::Point{at,..}|Self::Pointer{at}|Self::Collect{at}=>point(at),
             Self::Tower{change:TowerChange::MovePet{slot,at},..}=>*slot<2&&point(at),
             Self::Tower{change:TowerChange::Jump{at},..}=>point(at),
+            Self::Tower{change:TowerChange::Patrol{from,to},..}=>point(from)&&point(to),
             Self::Tower{change:TowerChange::Merge{slot,..},..}=>*slot<8,
-            Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
+            Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
             Self::AbilityLine{index,from,to,..}=>*index<256&&point(from)&&point(to),
             Self::Paragon{extra,..}=>extra.is_finite()&&*extra>=0.0&&*extra<1e9,
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
@@ -750,9 +754,10 @@ name"));
         f.input(0,1,Action::Donate{to:1,amount:100.0}).unwrap();assert_eq!(f.advance().unwrap().unwrap().actions.len(),1);
     }
     #[test]fn ability_target_shape_is_unambiguous(){
-        assert!(Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:None}.valid());
-        assert!(Action::Ability{tower:1,index:0,at:None,target:Some(2)}.valid());
-        assert!(!Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:Some(2)}.valid());
+        assert!(Action::Ability{tower:1,index:0,any:false,at:Some([2.0,3.0]),target:None}.valid());
+        assert!(Action::Ability{tower:1,index:0,any:false,at:None,target:Some(2)}.valid());
+        // (Redeploy takes both.)
+        assert!(Action::Ability{tower:1,index:0,any:true,at:Some([2.0,3.0]),target:Some(2)}.valid());
     }
     /// Widget owners are script IDs, `<mod id>:<script>` (VERSION 30); event names stay plain.
     #[test]fn mod_actions_take_script_ids(){

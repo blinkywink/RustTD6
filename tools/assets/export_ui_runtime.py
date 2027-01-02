@@ -166,6 +166,38 @@ def state_machine(ctrl, clip_names):
             "any": [transition(tr) for tr in d.get("m_AnyStateTransitionConstantArray", [])]}
 
 
+def path_hashes(path, nodes):
+    """{the CRC a clip's binding uses: the node's path}, for an animator at `path`."""
+    prefix = path + "/"
+    return {0:path, **{zlib.crc32(p[len(prefix):].encode()):p for _,p in nodes if p.startswith(prefix)}}
+
+
+def clip_entry(obj, hashes):
+    """One AnimationClip as the output holds it; `hashes`: the path of each CRC its bindings use. None: no curves in it."""
+    clip = obj.read_typetree()
+    if "m_MuscleClip" not in clip:
+        return None
+    muscle = clip["m_MuscleClip"]
+    samples = [values(clip,muscle[k]) for k in ("m_StartTime","m_StopTime")]
+    channels, swaps = curves_and_swaps(clip)
+    swaps = iter(swaps)
+    bindings, index = [], 0
+    for b in clip["m_ClipBindingConstant"]["genericBindings"]:
+        if b.get("isPPtrCurve"):
+            bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"], "type":b["typeID"],"attribute":b["attribute"],
+                             "property":None, "sprite":True, "start":[], "end":[], "curves":[next(swaps)]})
+            continue
+        n = {1:3,2:4,3:3,4:3}.get(b["attribute"],1) if b["typeID"] == 4 else 1
+        bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"],
+                         "type":b["typeID"],"attribute":b["attribute"],
+                         "property":PROPERTIES.get(b["attribute"]),
+                         "start":samples[0][index:index+n],"end":samples[1][index:index+n],
+                         "curves":channels[index:index+n]})
+        index += n
+    return {"name":clip["m_Name"], "start":muscle["m_StartTime"],"stop":muscle["m_StopTime"],"loop":bool(muscle["m_LoopTime"]),
+             "bindings":bindings}
+
+
 PROPERTY_NAMES = ["m_AnchoredPosition.x", "m_AnchoredPosition.y", "m_SizeDelta.x", "m_SizeDelta.y",
                   "m_Pivot.x", "m_Pivot.y", "m_AnchorMin.x", "m_AnchorMin.y", "m_AnchorMax.x", "m_AnchorMax.y",
                   "m_fontColor.r", "m_fontColor.g", "m_fontColor.b", "m_fontColor.a", "m_Alpha", "m_IsActive", "m_Enabled", "m_Color.r", "m_Color.g", "m_Color.b", "m_Color.a"]
@@ -238,6 +270,13 @@ for scene in SCENES:
                     colors = {k:[v["r"],v["g"],v["b"],v["a"]] for k,v in t.items()
                               if isinstance(v,dict) and set(v) == {"r","g","b","a"}}
                     result["scripts"].append({"path":path,"type":name,"refs":refs,"arrays":arrays,"colors":colors})
+            # A clip player without a controller (PlayableAnimatorSimple): its one clip, by the name "PlayableAnimatorSimple".
+            if co.type.name == "MonoBehaviour" and isinstance(t.get("animationClip"), dict) and "playbackSpeed" in t:
+                obj = resolve(co, t["animationClip"])
+                entry = clip_entry(obj, path_hashes(path, nodes)) if obj else None
+                if entry:
+                    result["animators"].append({"path":path, "controller":"PlayableAnimatorSimple", "speed":t["playbackSpeed"],
+                                                "on_init":not t.get("dontPlayOnInit"), "clips":[entry]})
             if co.type.name != "Animator":
                 continue
             controller = resolve(co,t["m_Controller"])
@@ -254,8 +293,7 @@ for scene in SCENES:
                     overrides = {pair["m_OriginalClip"]["m_PathID"]: pair["m_OverrideClip"] for pair in ctrl.get("m_Clips", [])
                                  if pair.get("m_OverrideClip", {}).get("m_PathID")}
                     ctrl = base.read_typetree()
-            prefix = path + "/"
-            hashes = {0:path, **{zlib.crc32(p[len(prefix):].encode()):p for _,p in nodes if p.startswith(prefix)}}
+            hashes = path_hashes(path, nodes)
             clips = []
             for pointer in ctrl.get("m_AnimationClips",[]):
                 original = resolve(owner,pointer)
@@ -263,28 +301,9 @@ for scene in SCENES:
                 obj = resolve(controller, replacement) if replacement else original
                 if not obj:
                     continue
-                clip = obj.read_typetree()
-                if "m_MuscleClip" not in clip:
+                entry = clip_entry(obj, hashes)
+                if not entry:
                     continue
-                muscle = clip["m_MuscleClip"]
-                samples = [values(clip,muscle[k]) for k in ("m_StartTime","m_StopTime")]
-                channels, swaps = curves_and_swaps(clip)
-                swaps = iter(swaps)
-                bindings, index = [], 0
-                for b in clip["m_ClipBindingConstant"]["genericBindings"]:
-                    if b.get("isPPtrCurve"):
-                        bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"], "type":b["typeID"],"attribute":b["attribute"],
-                                         "property":None, "sprite":True, "start":[], "end":[], "curves":[next(swaps)]})
-                        continue
-                    n = {1:3,2:4,3:3,4:3}.get(b["attribute"],1) if b["typeID"] == 4 else 1
-                    bindings.append({"path":hashes.get(b["path"]), "path_hash":b["path"],
-                                     "type":b["typeID"],"attribute":b["attribute"],
-                                     "property":PROPERTIES.get(b["attribute"]),
-                                     "start":samples[0][index:index+n],"end":samples[1][index:index+n],
-                                     "curves":channels[index:index+n]})
-                    index += n
-                entry = {"name":clip["m_Name"], "start":muscle["m_StartTime"],"stop":muscle["m_StopTime"],"loop":bool(muscle["m_LoopTime"]),
-                         "bindings":bindings}
                 if replacement and original:
                     entry["replaces"] = original.read_typetree().get("m_Name")
                 clips.append(entry)

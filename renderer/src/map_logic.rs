@@ -1121,7 +1121,10 @@ impl Game {
             }
             self.logic.removeables[i].removing = None;
             let (reward, p, secs) = { let d = &self.logic.def.removeables[i]; (d.reward, d.reward_pos, d.reward_secs) };
-            self.earn(reward as f64);
+            // VERIFIED-DECOMP P-REMOVEREWARD: cashReward is the map's own number, which no mode's Mutate reaches
+            // (ModifyAllCashModModel 58.2 @0x181489920 scales the GameModel's): whole in Half Cash, and paid in Deflation.
+            // RRBTD6_NO_REMOVEREWARD.
+            if std::env::var_os("RRBTD6_NO_REMOVEREWARD").is_some() { self.earn(reward as f64); } else { self.add_cash_shared(reward as f64); }
             self.text_fx.push(([p[0], p[2]], "CashUpThreeMines".into(), format!("${}", crate::tower_xp::format_n0(reward as f64)), secs, p[1]));
             self.logic_destroy_removeable(i);
         }
@@ -2526,10 +2529,16 @@ impl Game {
                 self.towers[a].sun_god = true;
                 if bonus {
                     let wait = self.tier(a).and_then(|x| x.sun_god_look.as_ref()).map_or(0.0, |x| x.delay);
-                    // P-ADORAHOLD: CanFire (@0x18100b9c0, VERIFIED-DECOMP) adds a whole number of frames to lastTransformed; that it is weaponDelay's
-                    // 5 itself, not 5 s, is INFERRED from recording secret_adoras_temple_dark_r60: transformed at rt 700, throws at 706.
-                    // RRBTD6_NO_ADORAHOLD: 5 s.
-                    let wait = if env_flag!("RRBTD6_NO_ADORAHOLD") { wait * FPS } else { wait };
+                    // VERIFIED-DECOMP P-ADORANOHOLD: CanFire (58.2 @0x18100b9c0) adds weaponDelayFrames (+0x50) to lastTransformed. Only the model's
+                    // constructor (@0x18153c8e0) works that out; the loader (GameModelLoader.Set_v_AdoraSunGodTransformationModel_Fields @0x1811b24c0)
+                    // fills weaponDelay (+0x4c) alone, so it is 0: no wait at all. Recordings shot_adoras_temple_dark(2): transformed at rt 700,
+                    // throws at 703, 32 after her last; secret_adoras_temple_dark_r60 at 706, 32 after hers. RRBTD6_NO_ADORANOHOLD: 5 frames;
+                    // with RRBTD6_NO_ADORAHOLD too: 5 s.
+                    let wait = match (env_flag!("RRBTD6_NO_ADORANOHOLD"), env_flag!("RRBTD6_NO_ADORAHOLD")) {
+                        (false, _) => 0.0,
+                        (true, false) => wait,
+                        (true, true) => wait * FPS,
+                    };
                     self.towers[a].mute = self.towers[a].mute.dmax(wait);
                     self.sun_god_tier(a);
                 }

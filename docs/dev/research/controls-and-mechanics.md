@@ -131,7 +131,6 @@ Not scriptable yet: collecting a bank by hand.
 - sniper_paragon_target_close / _strong: the replay left out setting changes of towers placed
   during the match (P-RECLATESETS, harness); the clone's S.P.I.D.E.R. targeting was right.
 - Open: ctl_modes_dartling (first shots differ from rt 301; ctl_dart_plain / locked / indep split it).
-- Open: ctl_lych_sell, shot positions from rt 1858 (bloons, cash and throws equal).
 
 ## Open: does placing a Pro Power tower report anything? (2026-12-29)
 

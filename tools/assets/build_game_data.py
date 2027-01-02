@@ -297,7 +297,7 @@ def main():
         "AdoraTransformSoundModel": ["newUltimate3Sound", "newUltimate7Sound", "newUltimate10Sound", "transformSound", "newMoabWarningSound",
                                      "newBfbWarningSound", "newZomgWarningSound", "newDdtWarningSound", "newBadWarningSound"],
         "AddSoundToShopMenuModel": ["openShopSound", "heroVoiceSound1", "heroVoiceSound2"], "BananaFarmerRegrowBananasModel": ["confirmSound"],
-        "BloodSacrificeModel": ["activateSound", "confirmSound"], "CreateSoundOnAttachedModel": ["altSound"],
+        "BloodSacrificeModel": ["activateSound", "confirmSound"], "ComancheDefenceModel": ["sound"], "CreateSoundOnAttachedModel": ["altSound"],
         "CreateSoundOnMonkeyMoneyActivatedModel": ["sound"], "CreateSoundOnTowerExpireModel": ["sound"], "DarkshiftModel": ["darkshiftSound"],
         "DeployModel": ["activateSound", "dropOffSound"], "DoorGunnerModel": ["activateSound", "pickupSound"],
         "EmergencyUnlockModel": ["activateSound"], "ExpireTowerAfterAbilityModel": ["sound"], "LeapingSwordModel": ["landingSound"],
@@ -561,6 +561,8 @@ def main():
             "overlayClass": OVERLAY_CLASSES[f.get("overlayClass", 0)] if 0 <= f.get("overlayClass", 0) < len(OVERLAY_CLASSES) else "",
             # BloonModel.distributeDamageToChildren: damage past its layer may go on to its children.
             "distributeDamageToChildren": bool(f.get("distributeDamageToChildren", False)),
+            # BloonModel.hasChildrenWithDifferentTotalHealths: each child takes the rest of a hit for itself.
+            "unevenChildren": bool(f.get("hasChildrenWithDifferentTotalHealths", False)),
             # GrowModel (regrow bloons): becomes growToId every `rate` seconds, up to its ceiling.
             "grow": next(({"to": b["f"].get("growToId") or "", "rate": b["f"].get("rate", 3.0),
                            "child_color": b["f"].get("overrideChildWithColor") or None}
@@ -984,6 +986,8 @@ def main():
                                                  if m and m["type"] == "DamageModifierForTagModel"]
                                                 + sauda_mods(items(df.get("damageModifierModels"))),
                                     "initial_delay": df.get("initialDelay", 0.0),
+                                    # P-DOTENDTICK (of the game's own only Legends' Sheriff).
+                                    **({"damage_on_destroy": True} if df.get("damageOnDestroy") else {}),
                                     # Whether putting it on again renews the one the bloon has (P-DOTCASCADE).
                                     "dot_cascade": bool(sf.get("cascadeMutators", False)),
                                     # Mutable.AddMutator: an isUnique mutator the bloon already has
@@ -1115,6 +1119,8 @@ def main():
                                     "mult": gf.get("flatCashAmount", 0.0), "damage": gf.get("cashMultiplier", 0.0),
                                     "fx": [prefab_name(gf.get("assetId")) or "", gf.get("lifespan", 0.0)],
                                     "tags": tags, "refresh": not sf.get("isUnique", False),
+                                    # P-GOLDPLAIN (on in all of the game's own).
+                                    **({"no_double": True} if gf.get("allowDoubleCash") is False else {}),
                                     "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})
             # Projectile.CollideBloon runs the behaviours by collisionPass (the DamageModel's is
             # 0): a later pass goes on after the damage, on what the bloon is then and the
@@ -1997,6 +2003,10 @@ def main():
                 # bloonFollowProjectileModel: what a bloon it can't pull gets latched with.
                 "follow": projectile(deref(gf.get("bloonFollowProjectileModel")), depth + 1) if deref(gf.get("bloonFollowProjectileModel")) else None,
             }
+        # (Only in an imported mod's data: official_mods.FRAMES_BUILT.)
+        for cls, key in (("ClearHitBloonsModel", "clear_hits_copied"), ("RefreshPierceModel", "refresh_pierce_copied")):
+            if pb.get(cls) and "intervalCopied" in pb[cls][0]["f"]:
+                out[key] = pb[cls][0]["f"]["intervalCopied"]
         if pb.get("RefreshPierceModel"):
             out["refresh_pierce"] = pb["RefreshPierceModel"][0]["f"]["interval"]
             # RefreshPierceModel ctor (VERIFIED-DECOMP @0x1811f93d0): isBuffedByRate (+0x38);
@@ -2847,7 +2857,9 @@ def main():
                                      "priority": int(x["f"].get("priority", 0) or 0), "anim": int(x["f"].get("alternateAnimation", -1))}
                         alternates.append(alternate)
                     if x and x["type"] == "RandomAngleOffsetModel":
-                        spread = max(abs(x["f"].get("minOffset", 0)), abs(x["f"].get("maxOffset", 0)))
+                        # RandomAngleOffset.ProjectilesCreated (VERIFIED-DECOMP 58.2 @0x180fb5370): draw x (max - min) - (max - min) / 2,
+                        # whatever the middle of the two is. Recording btd6mod_ssg_monkey_carrier rt 25: a mod's 69 degrees wide, not 70.
+                        spread = (x["f"].get("maxOffset", 0) - x["f"].get("minOffset", 0)) / 2
                 # LimitProjectileModel (Bloon Trap): at most `limit` live traps that aren't full.
                 limit = next((x["f"]["limit"] for x in items(w["f"].get("behaviors")) + items(af["behaviors"])
                               if x and x["type"] == "LimitProjectileModel"), None)
@@ -4596,6 +4608,13 @@ def main():
                         elif x["type"] == "CenterElipsePatternModel":
                             p = {"mode": "Centered", "rx": xf["widthRadius"], "ry": xf["heightRadius"],
                                  "reverse": bool(xf.get("reverse")), "use_tower": False}
+                        elif x["type"] == "WingmonkeyPatternModel" and "wing" not in air:
+                            # The Wingmonkey Knowledge item's targeting mode (P-WINGMONKEY), after the others.
+                            air["wing"] = {"speed": xf["maxSpeed"], "turn": xf["turningSpeed"], "bank": xf["bankAngleMax"],
+                                           "bank_smooth": xf["bankSmoothness"], "delay": xf["updateDelay"],
+                                           "adjacent": xf["maximumAdjacentTargetAngle"], "overshoot": xf["overshootDistance"],
+                                           "group": bool(xf["useGrouping"]), "attack": b["f"].get("_name") or ""}
+                            air_modes.append("Wingmonkey")
                         if p and p["mode"] not in air_modes and p["mode"] not in [q["mode"] for q in air["patterns"]]:
                             air["patterns"].append(p)
                             if selectable:
@@ -4906,7 +4925,9 @@ def main():
                 **({"range_through": True} if f.get("ignoreBlockers") else {}),
                 "air": air, "submerge": submerge, "air_modes": air_modes,
                 # TowerModel.targetTypes: the targeting button's list, in its order.
-                "target_types": [x.get("id") or x.get("f", {}).get("id") for x in items(tobj["f"].get("targetTypes")) if isinstance(x, dict)],
+                # (TowerModel.UpdateTargetProviders adds the Knowledge item's own.)
+                "target_types": [x.get("id") or x.get("f", {}).get("id") for x in items(tobj["f"].get("targetTypes")) if isinstance(x, dict)]
+                                + (["Wingmonkey"] if air and air.get("wing") else []),
                 # PursuitSettingModel.pursuitDistance (PursuitSetting.GetPursuitDestination).
                 "pursuit_distance": next((x["f"].get("pursuitDistance", 0.0) for b in items(f["behaviors"]) if b and b["type"] in ("AttackModel", "AttackAirUnitModel")
                                           for x in items(b["f"]["behaviors"]) if x and x["type"] == "PursuitSettingModel"), None), "grapple": grapple, "stance": stance, "damage_speed": damage_speed, **({"attack_stack": attack_stack} if attack_stack else {}), **({"xp_by_towers": xp_by_towers} if xp_by_towers else {}), **({"ice_tier5": True} if ice_tier5 else {}), "state_pierce": state_pierce, "range_damage": range_damage, "winter_damage": winter_damage, "ice_fragments": ice_fragments, "rod_manager": rod_manager, "round_speed": round_speed, "magus": magus, "paragon_towers": paragon_towers, "mopolis": mopolis_out, "mopolis_cost": mopolis_cost,
@@ -6014,6 +6035,8 @@ def main():
                                         keys = deref(wf.get("MotionCurve"))
                                         if isinstance(keys, list) and keys:
                                             item["params"]["wanderCurve"] = [k[:4] for k in keys]
+                                            if all(len(k) >= 6 for k in keys):
+                                                item["params"]["wanderWeights"] = [k[4:6] for k in keys]
                             if m and m["type"] == "PetRabbitMergeModel":
                                 item.setdefault("params", {})["merge_fx"] = prefab_name(m["f"].get("effectDuringMergeId")) or ""
                                 were = towers_by_name.get(m["f"].get("wererabbitTowerId"))
@@ -6044,6 +6067,44 @@ def main():
                                          mf.get("bracket3Round", 0)]
             out.append(item)
         return out
+
+    # What Frontier's bloons do (game/frontier.rs): any bloon with one of these behaviours, a mod's too.
+    dtypes = {"Sharp": 0x11, "Shatter": 1, "Explosion": 2, "Fire": 8, "Cold": 5, "Glacier": 4,
+              "Energy": 0x49, "Plasma": 0x48, "Frigid": 0xC, "Acid": 0x40, "Normal": 0}
+    for obj in list(objs.values()) if isinstance(objs, dict) else list(objs):
+        if obj.get("type") != "BloonModel" or bloons.get(obj["f"].get("id")) is None:
+            continue
+        fr = {}
+        for b in items(obj["f"].get("behaviors")):
+            if not b:
+                continue
+            x, kind = b["f"], b["type"]
+            if kind == "BloonSpeedUpZoneModel":
+                fr["speed_zone"] = {"mult": x.get("speedMultiplier", 0.0), "range": x.get("range", 0.0), "on_self": bool(x.get("affectsSelf")),
+                                    "overlay": x.get("overlayType") or ""}
+            elif kind == "CapReceivedDamageModel" and not items(x.get("damageTypes")) and not x.get("maxHits"):
+                fr["cap"] = x.get("cap", 0.0)
+            elif kind == "IncreasePierceConsumptionModel" and not items(x.get("damageTypes")):
+                fr["pierce_add"] = x.get("addition", 0.0)
+            elif kind == "IncreaseDamageFromTypeModel" and x.get("useOriginalType"):
+                fr["type_bonus"] = [x.get("amount", 0.0), sorted({dtypes[t] for t in items(x.get("damageTypes")) if isinstance(t, str) and t in dtypes})]
+            elif kind == "GlassBloonBehaviorModel":
+                fr["reflect"] = x.get("reflectRadius", 0.0)
+                fr["reflect_sounds"] = len(items(x.get("reflectProjectileSounds")) or ())
+            elif kind == "DynamiteBloonBehaviorModel" and deref(x.get("explosionProjectile")):
+                shot = projectile(deref(x["explosionProjectile"]))
+                fr["dynamite"] = {"trigger": x.get("triggerHealth", 0.0), "fuse": x.get("fuseDuration", 0.0), "stun": x.get("towerStunDuration", 0.0),
+                                  "radius": deref(x["explosionProjectile"])["f"].get("radius", 0.0), "stun_fx": prefab_name(x.get("towerStunAsset")) or "",
+                                  "projectile": shot, "emission": emission({"type": "SingleEmissionModel", "f": {"behaviors": []}})}
+            elif kind == "RetributionBloonBehaviorModel":
+                fr["retribution"] = {"hits": x.get("hitsRequired", 0), "hit_stun": x.get("hitStunDuration", 0.0), "pop_stun": x.get("popStunDuration", 0.0),
+                                     "stun_fx": prefab_name(x.get("towerStunAsset")) or "", "sounds": len(items(x.get("zapSounds")) or ())}
+            elif kind == "RingleaderBloonBehaviorModel":
+                fr["ringleader"] = {"health": x.get("barrierHealth", 0.0), "restore": x.get("barrierRestoreTime", 0.0), "speed_cap": x.get("bloonsSpeedCap", 0.0),
+                                    "radius": x.get("barrierRadius", 0.0), "overlay": x.get("bloonOverlayType") or ""}
+        # (The bosses' own go through boss_game.)
+        if fr and not obj["f"].get("isBoss") and not obj["f"]["id"].startswith(("Diamondback", "Lych", "MiniLych", "Tombstone")):
+            bloons[obj["f"]["id"]]["frontier"] = fr
 
     def power_projectiles():
         """The projectile a Power puts on the map, by Power id (as game/powers.json): the projectileModel

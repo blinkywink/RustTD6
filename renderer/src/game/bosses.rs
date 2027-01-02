@@ -3,6 +3,31 @@
 
 use super::*;
 
+/// Where a rock `turn` degrees round `c` stands (game frame): (0, radius) through Vector2.Rotate, added to the boss's position (P-ROCKANGLE).
+fn rock_spot(c: [f32; 2], turn: i32, radius: f32, float: bool) -> [f32; 2] {
+    if !float {
+        let turn = (turn as f64).to_radians();
+        return [c[0] + (turn.dsin() as f32) * radius, c[1] + (turn.dcos() as f32) * radius];
+    }
+    let (s, k) = super::crt_sin_cos(DEG2RAD * -(turn as f32));
+    [c[0] + (k * 0.0 - s * radius), c[1] + (k * radius + s * 0.0)]
+}
+
+/// P-ROCKANGLE: the six rocks of recording vqd_Blastapopoulos rt 386, their first corners as its AA lines have them (last made first there).
+#[cfg(test)]
+#[test]
+fn rocks_stand_where_recorded() {
+    let area = crate::custom_maps::EditorArea { polygon: vec![[-1.4761479, -7.871903], [1.1517198, -8.58368], [7.315854, -2.0278745]], height: 100.0, kind: 3, is_blocker: true, ..Default::default() };
+    let ep = crate::custom_maps::EditorProp { id: 30441, areas: vec![area], ..Default::default() };
+    let draws = [0.984432474702798f64, 0.8915900978686242, 0.33949671328975667, 0.6420871627713028, 0.05645143336451214, 0.6738996331924105];
+    let want = [[-104.54155f32, 57.68065], [-43.926666, 23.453331], [-39.61032, -65.5913], [-92.784325, -83.76637], [-164.68013, -71.4177], [-149.56563, 15.257087]];
+    for (k, (d, w)) in draws.iter().zip(want).enumerate() {
+        let p = rock_spot([-108.259995, -22.9], k as i32 * 60, 65.0, true);
+        let a = crate::custom_maps::prop_areas(&ep, p, 2.0, (d * 180.0) as f32, 0.0, 1);
+        assert_eq!([a[0].points[0][0], -a[0].points[0][1]], w, "rock {k}");
+    }
+}
+
 /// What a map save keeps of a boss game (P-BOSSSAVE).
 mod save;
 pub use save::BossSave;
@@ -742,6 +767,14 @@ impl Game {
         if tags.iter().any(|t| t == "Bad") && !tags.iter().any(|t| t == "Tombstone") && !env_flag!("RRBTD6_NO_BOUNTYBOSSKILL") {
             self.bounty_event(true);
         }
+        // VERIFIED-DECOMP P-BOSSPOPEMIT (the same Degrade 58.2 @0x1812f0160: every behaviour's PreDegrade comes before LayersExhaused): what is on the
+        // boss goes off as on a popped bloon (UnstableConcoctionSplash.PreDegrade @0x1813793d0). Recording cov_boss_lych_elite_t5 rt 4119: the Sniper
+        // Paragon's last hit, and the Alchemist 0-5-2's MoabExplode 190080 stands on the Lych for three frames. RRBTD6_NO_BOSSPOPEMIT.
+        if !env_flag!("RRBTD6_NO_BOSSPOPEMIT") {
+            for (pos, proj, emission, owner, rot, layer, z) in self.pop_emits_of(i, 0.0) {
+                self.emit_pop(&Origin::Tower, pos, &proj, &emission, owner, rot, layer, z);
+            }
+        }
         let end = self.sim_elapsed + (len * 60.0) as i32 as u64 + 1;
         let b = &mut self.bloons[i];
         b.hp = 0;
@@ -930,7 +963,9 @@ impl Game {
         let names: Vec<String> = b["sounds"].as_array().into_iter().flatten().chain(Some(&b["sound"])).filter_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from)).collect();
         let kind = b["type"].as_str().unwrap_or("");
         let room = match kind {
-            "CreateSoundOnActionModel" => Room::BOSS_ACTION,
+            "CreateSoundOnActionModel" => Room::action(b["actionId"].as_str().unwrap_or("")),
+            "FireballActionModel" => Room::action(b["actionId"].as_str().unwrap_or("")),
+            "OverheatTriggerModel" => Room::OVERHEAT,
             "PlaySoundActionModel" => Room::BOSS_PLAY,
             _ => Room::limited(kind, kind, limit.unwrap_or(1) as i32, 5),
         };
@@ -946,6 +981,18 @@ impl Game {
         // (The armour behaviours are the Diamondback's tail's.)
         for b in self.diamond_tail_behaviors(kind) {
             self.boss_sound(&b, b["limit"].as_u64().map(|l| l as u32));
+        }
+    }
+
+    /// CreateSoundOnDamageArmourModel / CreateSoundOnBreakArmourModel of the boss `kind` (recording sound_boss_phayze: group
+    /// "PhayzeDS" limit 2, "PhayzeABS" limit 1, both 5 frames).
+    fn boss_armour_sound(&mut self, kind: usize, broke: bool) {
+        let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
+        let (ty, room) = if broke { ("CreateSoundOnBreakArmourModel", Room::ARMOUR_BREAK) } else { ("CreateSoundOnDamageArmourModel", Room::ARMOUR_HIT) };
+        let room = room.of(&self.defs[kind].base_id, false);
+        for b in tier.behaviors.iter().filter(|b| b["type"] == ty).cloned().chain(self.diamond_tail_behaviors(ty)) {
+            let names: Vec<String> = b["sounds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            self.sound(&names, room);
         }
     }
 
@@ -1561,8 +1608,11 @@ impl Game {
         // (Simulation space: y up.)
         let mut ids = Vec::new();
         for k in 0..n {
-            let turn = ((k * 360 / n) as f64).to_radians();
-            let p = [c[0] + (turn.dsin() as f32) * radius, c[1] + (turn.dcos() as f32) * radius];
+            // VERIFIED-DECOMP P-ROCKANGLE (Vector2.Rotate 58.2 @0x181285890, called by SpawnPropsInCircle @0x18130d700): the angle is a
+            // float, -degrees x Deg2Rad, its sine and cosine rounded to floats. Recording vqd_Blastapopoulos rt 386: the first corners of
+            // all six rocks to the last digit (AA lines); in double three of them were off, and a ball rebounds elsewhere at 997.
+            // RRBTD6_NO_ROCKANGLE.
+            let p = rock_spot(c, k * 360 / n, radius, !env_flag!("RRBTD6_NO_ROCKANGLE"));
             let rot = (self.synced_double() * 180.0) as f32;
             let offset = self.terrain_z([p[0], -p[1]]);
             let bg = self.boss_game.as_mut().unwrap();
@@ -2202,8 +2252,12 @@ impl Game {
                     // diamondback_defence_normal_t5 rt 1217: BFBs thrown into the vines have [Medium, Close, Far], not [Far, ...]; their
                     // MOABs' first burn, with the old lastTick, is Far, and Close ticks at once. RRBTD6_NO_ANIMSLOT.
                     if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id).filter(|_| animated && !env_flag!("RRBTD6_NO_ANIMSLOT")) {
+                        // (P-ANIMSEQ: a number of its own, lower than that of the first burn it catches; with the same one that burn ticked ahead of the landing,
+                        // P-FLIGHTBEFOREDOT. Recording cov_boss_bloonarius_elite_t5 rt 3679: Bad 197219 comes down and its CarpetSpikes' 670 count.
+                        // RRBTD6_NO_ANIMSEQ.)
+                        let seq = self.effect_seq + u64::from(env_flag!("RRBTD6_NO_ANIMSEQ"));
                         self.effect_seq += 1;
-                        let e = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Unarmor { bits: 0 }, id: "MoveWithAnimator".into(),
+                        let e = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Unarmor { bits: 0 }, id: "MoveWithAnimator".into(),
                             frames_left: f32::INFINITY, total: f32::INFINITY, added: self.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
                         self.bloons[j].effects.insert(0, e);
                     }
@@ -2498,7 +2552,21 @@ impl Game {
     }
 
     /// StunTowersInRadiusAction (see boss_action).
-    fn boss_stun_towers(&mut self, i: usize, r: f32, dur: f32, pmul: f32, fx: &str) {
+    /// The TowerFreezeMutator for `frames` on tower `id` and its sub-towers (AddMutatorIncludeSubTowers).
+    pub(super) fn stun_with_subs(&mut self, id: u64, frames: f32, fx: &str) {
+        self.boss_syncs_drones(id);
+        for t in 0..self.towers.len() {
+            if (self.towers[t].id == id || self.towers[t].sub.as_ref().is_some_and(|s| Game::boss_child(s, id))) && !self.ignores_stun(t) {
+                (self.towers[t].boss_stun, self.towers[t].stun_alone) = (frames, false);
+                self.towers[t].boss_stun_fx = fx.to_string();
+                if let Some(a) = self.towers[t].air.as_mut() {
+                    a.pm_switch = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn boss_stun_towers(&mut self, i: usize, r: f32, dur: f32, pmul: f32, fx: &str) {
         let pos = self.bloons[i].pos;
         let mut hit: Vec<(u64, f32)> = Vec::new();
         for t in 0..self.towers.len() {
@@ -2538,8 +2606,12 @@ impl Game {
         // list in creation order): an instant shot sets this off in its own tower's turn. A tower made after that one still counts a frame of it
         // in this step; here the shot may land after the next tower's count. Recording vq_Vortex_elite rt 1839: Sniper 489's shot of 759 breaks
         // the skull, the three newer Snipers fire again at 1839, the five others at 1840. RRBTD6_NO_STUNINSTANT.
-        let shooter = Some(self.proj_cursor).filter(|_| self.in_instant && !env_flag!("RRBTD6_NO_STUNINSTANT")).and_then(|c| self.projectiles.get(c)).map(|p| p.owner)
-            .and_then(|o| self.towers.iter().find(|x| x.id == o)).map(|x| x.cseq);
+        // P-STUNINSTANTLATE (the same list; an Attack an upgrade brings is last in it, Entity.AddBehaviorsOrUpdateModels @0x1812735f0): what matters is
+        // whether the shot was made before the tower's count, and a Paragon's Attacks come after the towers that were there. Recording
+        // vq5c_Vortex rt 989: the Sniper Paragon, placed first, fires after the temples; they all stay stunned the whole 1620 frames.
+        // RRBTD6_NO_STUNINSTANTLATE.
+        let shooter = Some(self.proj_cursor).filter(|_| self.in_instant && !env_flag!("RRBTD6_NO_STUNINSTANT")).and_then(|c| self.projectiles.get(c)).map(|p| (p.owner, p.uid))
+            .and_then(|o| self.towers.iter().find(|x| x.id == o.0).map(|x| (x.cseq, o.1)));
         #[cfg(test)]
         if env_flag!("DBGLOS") {
             eprintln!("DBGLOS rt {} stun from {pos:?} radius {r} hits {:?}", self.round_clock, hit.iter().map(|h| (h.0, h.1, self.towers.iter().find(|x| x.id == h.0).map(|x| (x.pos, x.paragon.is_some())))).collect::<Vec<_>>());
@@ -2553,10 +2625,11 @@ impl Game {
                     let pet = self.towers[t].id != id && self.is_beast(t);
                     let tw = &self.towers[t];
                     let counted = bseq.is_some_and(|b| tw.cseq > b) && !(in_turn && tw.stun_counted != now)
-                        || shooter.is_some_and(|b| tw.cseq > b) && tw.stun_counted == now as u64;
+                        || shooter.is_some_and(|b| tw.cseq > b.0 && (tw.stun_uid >= b.1 || env_flag!("RRBTD6_NO_STUNINSTANTLATE"))) && tw.stun_counted == now as u64;
                     if !self.ignores_stun(t) {
                         self.towers[t].boss_stun = frames - if counted || pet { 1.0 } else { 0.0 };
                         self.towers[t].boss_stun_fx = fx.to_string();
+                        self.towers[t].stun_alone = false;
                     }
                     // (The mutation remakes the tower's behaviours: its plane's PathMovement is a Copy,
                     // which finds its supplier again off its path; recording x_boss_vortex rt 287, the
@@ -2615,7 +2688,7 @@ impl Game {
                 self.spawn_exhausted(vec![e]);
             }
             let Some(k) = self.projectiles.iter().position(|q| q.uid == uid) else { continue };
-            let pr = self.projectiles.remove(k, End::Expired);
+            let mut pr = self.projectiles.remove(k, End::Expired);
             // VERIFIED-DECOMP P-WIPECRATE: the EmissionOverTime a crate's Collectables come from is a behaviour of the crate (Process 58.2
             // @0x180f2a9f0 reads its entity, OnDestroy @0x180f2a960): nothing more comes once the blast has destroyed that. Recording
             // cov_bosses/cov_boss_vortex_elite_t5 rt 5180: crate 104039's next one was due that frame. RRBTD6_NO_WIPECRATE.
@@ -2627,6 +2700,7 @@ impl Game {
             // Sniper Paragon crate's Collectables, + 400; five at 5180, + 1000. RRBTD6_NO_WIPESALVAGE.
             let salvage = pr.spec.cash.as_ref().filter(|c| c.pickup.is_some()).map_or(0.0, |c| c.salvage);
             if salvage > 0.0 && !env_flag!("RRBTD6_NO_WIPESALVAGE") {
+                self.roll_cash(&mut pr);
                 self.collect_salvage(&pr, salvage);
             }
             let (mut ex, sub) = self.retire_projectile(&pr);
@@ -2948,6 +3022,13 @@ impl Game {
                 // rt 2782: Shrapnel 10362 goes on at 4.83 a frame, not the model's 5). RRBTD6_NO_REFLECTSPEED.
                 let sf = if p.speed_pf > 0.0 { p.speed_pf } else if p.slow.0 > 0.0 && p.spec.slowdown.is_none() && !env_flag!("RRBTD6_NO_REFLECTSPEED") { p.slow.0 } else { p.spec.speed * FRAME_TIME };
                 p.vel = [x * sf, -y * sf];
+                // VERIFIED-DECOMP P-REFLECTPATHSTRAIGHT: FollowPath.ProcessFrame (58.2 @0x180fe3810) places a Sun Temple's glaive on its path, then its TravelStrait
+                // moves it a step along the Direction: the turned one, for a shot newer than the boss. Recording vq5c_Vortex rt 990: glaives
+                // 112240, 120355 and four more. RRBTD6_NO_REFLECTPATHSTRAIGHT.
+                if let Some(on) = p.path_spot().filter(|_| younger && p.born / 4 != now as u64 && !env_flag!("RRBTD6_NO_REFLECTPATHSTRAIGHT")) {
+                    let sf = p.spec.path.as_ref().map_or(0.0, |x| x.straight) * FRAME_TIME;
+                    p.pos = [on[0] + x * sf, on[1] - y * sf];
+                }
                 // (A FollowPath shot keeps the path's step of this frame: recording
                 // gaps_boss/vortex_boomerang_050 rt 1263. P-REFLECTPATH, RRBTD6_NO_REFLECTPATH.)
                 // (P-REFLECTSTEER: one made this frame has no Process yet: turned, not moved.)
@@ -2971,9 +3052,9 @@ impl Game {
                         a += 2.0 * std::f32::consts::PI;
                     }
                     let max = if p.turn_pf > 0.0 { p.turn_pf } else { sk.turn_rate * FRAME_TIME };
-                    let mut ang = (RAD2DEG * -a).clamp(-max, max);
+                    let mut ang = (RAD2DEG * -a).bounded(-max, max);
                     if let Some(w) = sk.within {
-                        ang = (ang / w).clamp(-max, max);
+                        ang = (ang / w).bounded(-max, max);
                     }
                     if ang.is_finite() {
                         let (sn, cs) = crt_sin_cos(DEG2RAD * -ang);
@@ -3480,6 +3561,15 @@ impl Game {
                         let at = self.boss_game.as_ref().unwrap().tombs[k].destroy_at;
                         if at >= 1 && rc >= at {
                             if let Some(j) = bloon_idx(&self.bloons, &self.bidx, t.id) {
+                                // VERIFIED-DECOMP P-SELFDESTROYLATE (DestroySelfAction 58.2 @0x18130e840 sets destroyAt, its Process destroys; Simulation.Simulate
+                                // @0x180bf99d0 runs the process list in creation order): the minion goes in its own turn, so what was made before it has had
+                                // this frame's turn with it still there. Recording ctl_lych_sell rt 1857: Tombstone1 41893 goes, its seven older seekers
+                                // (41344 to 41827) still turn for it that frame, the newer 42220 doesn't. RRBTD6_NO_SELFDESTROYLATE.
+                                if !env_flag!("RRBTD6_NO_SELFDESTROYLATE") {
+                                    let b = self.bloons[j].clone();
+                                    self.destroyed_late.insert(b.id, (b.pos, b.cseq));
+                                    self.destroyed_late_snap.push((b.cseq, b));
+                                }
                                 self.remove_bloon(j);
                             }
                             self.boss_game.as_mut().unwrap().tombs.remove(k);
@@ -3683,7 +3773,7 @@ impl Game {
 
     /// IncreasePierceConsumptionModel.addition of a bloon kind (P-LYCHTOMBPIERCE).
     pub(super) fn boss_pierce_add(&self, kind: usize) -> Option<f32> {
-        self.boss_game.as_ref().and_then(|b| b.pierce_add.iter().find(|e| e.0 == kind)).map(|e| e.1)
+        self.boss_game.as_ref().and_then(|b| b.pierce_add.iter().find(|e| e.0 == kind)).map(|e| e.1).or_else(|| self.frontier_pierce_add(kind))
     }
 
     /// Bloon.AddArmourLayer as GenerateArmourAction's (above); no slow. P-PHAYZESHIELD,
@@ -4269,6 +4359,20 @@ impl Game {
         true
     }
 
+    /// VERIFIED-DECOMP P-SPARKHEAT (P-WILLDAMAGEHEAT's question by the other behaviours that ask it): Galvanized.Collide (58.2
+    /// @0x180fe55d0) asks Bloon.WillDamageBloon on every hit, LightningRodEmit.Collide (@0x180fede90) on each one its cooldown lets
+    /// through, AddBehaviorToSingleBloon.Collide (@0x180fa6fe0) once a shot, each with the projectile's DamageModel, and every
+    /// question heats a Blastapopoulos. Not decided by a recording (the Skywarden's own sparks can't hurt the
+    /// Purple boss, and then the question adds nothing). RRBTD6_NO_SPARKHEAT.
+    pub(super) fn boss_asked(&mut self, p: usize, i: usize, dmg: f32) {
+        let sp = &self.projectiles[p].spec;
+        if self.boss_game.is_none() || !sp.damage_model || dmg < 1.0 || env_flag!("RRBTD6_NO_SPARKHEAT") {
+            return;
+        }
+        let (im, orig) = (sp.immune, sp.immune_orig.unwrap_or(sp.immune));
+        self.boss_will_damage(i, im, orig, dmg);
+    }
+
     /// OverheatTrigger.OnAbilityActivated (VERIFIED-DECOMP 58.2 @0x1813732d0): an ability used by a
     /// tower that is no hero, no power tower and not of abilityTowerFilter's: AddHeat(
     /// abilityCooldownHeatModifier x AbilityModel.cooldown), in seconds (recording
@@ -4327,6 +4431,18 @@ impl Game {
         }
     }
 
+    /// VERIFIED-DECOMP P-DOTIMMUNEHEAT: Bloon.Damage (58.2 @0x1812ef7f0) runs every behaviour's OnImmuneFromHit for a hit the bloon is
+    /// immune to whether a projectile made it or not, so each tick of a burn on the Purple Blastapopoulos heats it by immuneHeat
+    /// (PreCheckDamageOutcome @0x1812f3d20: nothing while it can't be hit). Recording cov_bosses/
+    /// cov_boss_blastapopoulos_elite_t2 rt 1903: the Blazing Sun's burn on the boss. RRBTD6_NO_DOTIMMUNEHEAT.
+    pub(super) fn dot_heat_immune(&mut self, i: usize) {
+        let id = self.bloons[i].id;
+        if self.boss_game.is_none() || self.dot_nontarget(&self.bloons[i]) || self.boss_invulnerable(id) || env_flag!("RRBTD6_NO_DOTIMMUNEHEAT") {
+            return;
+        }
+        self.boss_heat_immune(id);
+    }
+
     /// OverheatTrigger.PerformHeatActions (VERIFIED-DECOMP 58.2 @0x181373550): heatEffectActive,
     /// the tower zone (OverheatMutator, `boss_burn`), then ApplyStunMutatorToTowers: every tower but an
     /// Ice Monkey and a Mermonkey of x-2-x or more (StunTower @0x181374150), sub-towers included,
@@ -4346,6 +4462,7 @@ impl Game {
         let Some(m) = self.boss_game.as_ref().and_then(|b| b.tier.as_ref()).and_then(|t| t.first("OverheatTriggerModel")).cloned() else { return };
         let f = |k: &str| m[k].as_f64().unwrap_or(0.0) as f32;
         let cue = m["animTriggerId"].as_str().unwrap_or("").to_string();
+        self.boss_sound(&m, None);
         let (stun, more) = ((f("stunDuration") * 60.0) as i32 as f32, f("abilityCooldownAddition") * 60.0);
         self.boss_cue(&cue);
         // (PerformHeatActions: fullscreenEffect for heatEffectDuration.)
@@ -4445,8 +4562,16 @@ impl Game {
         // (P-OVERHEATPLANE). Recording x_boss_blastapopoulos: overheated at 769 (all towers stunned from then), the Sub's shot 23240, thrown at
         // 767 and made at 770, lives its whole 162 frames; blastapopoulos_super_500, overheated at 787: those made at 789 live 12.
         // RRBTD6_NO_OVERHEATNEXTFRAME.
+        // VERIFIED-DECOMP P-OVERHEATCHILD: OverheatMutator.Mutate (58.2 @0x1814dede0) changes every ProjectileModel among the descendants of the
+        // tower's own copy of its model, so what a shot leaves goes by the model that shot was thrown with. Recording
+        // x_boss_blastapopoulos_elite rt 789: an Ultra-Juggernaut of 741, thrown before the overheat, splits during it and its twelve balls
+        // fly their whole 60 frames, not 12. RRBTD6_NO_OVERHEATCHILD.
+        let thrown = self.emit_burnt.filter(|_| !env_flag!("RRBTD6_NO_OVERHEATCHILD"));
+        if thrown == Some(false) {
+            return None;
+        }
         let since = bg.heat.last + if self.over_time_now { -1 } else { !env_flag!("RRBTD6_NO_OVERHEATNEXTFRAME") as i64 };
-        if !bg.heat.active || since >= self.sim_elapsed as i64 || env_flag!("RRBTD6_NO_OVERHEATBURN") {
+        if thrown.is_none() && (!bg.heat.active || since >= self.sim_elapsed as i64) || env_flag!("RRBTD6_NO_OVERHEATBURN") {
             return None;
         }
         let t = self.towers.iter().position(|t| t.id == owner)?;
@@ -4563,6 +4688,16 @@ impl Game {
                 b.thrown.push((id, pos));
             }
         }
+        // (FireballAction.PerformAction @0x181310ac0, after its throws: the model's actionIds, here "FireballSnd"; none when a
+        // target is missing, which returned above.)
+        if n > 0 {
+            let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
+            for id in a["actionIds"].as_array().into_iter().flatten() {
+                for b in tier.behaviors.iter().filter(|b| b["type"] == "CreateSoundOnActionModel" && b["actionId"] == *id) {
+                    self.boss_sound(b, None);
+                }
+            }
+        }
     }
 
     /// The MagmaPoolMutators' lifespans.
@@ -4606,7 +4741,8 @@ impl Game {
                     // (Dart Monkey 1221, its pool 1240 - 2140, slowed to 2618 with 834's), _vis_boss/vqd_Blastapopoulos (Sub 1213, 814 - 1714,
                     // slowed to 1740 with the Ice Monkey's). RRBTD6_NO_MAGMAOWNHOLD.
                     let hold = !env_flag!("RRBTD6_NO_MAGMAOWNHOLD");
-                    for tw in self.towers.iter().filter(|tw| tw.id != p || !hold) {
+                    let subs = !env_flag!("RRBTD6_NO_MAGMACOUNTTURN");
+                    for tw in self.towers.iter().filter(|tw| !hold || tw.id != p && !(subs && tw.sub.as_ref().is_some_and(|s| !s.pet && Game::boss_child(s, p)))) {
                         let (dx, dy) = (at[0] - tw.pos[0], at[1] - tw.pos[1]);
                         if dx * dx + dy * dy <= r * r {
                             for &q in &left {
@@ -4629,6 +4765,7 @@ impl Game {
             let inside = dx * dx + dy * dy <= r as f32 * r as f32;
             tw.magma_in |= inside;
             tw.magma_out = !inside;
+            tw.magma_timed &= inside || !tw.magma_in;
         }
     }
 
@@ -4663,6 +4800,10 @@ impl Game {
             *p = [p[0] + dx / d * speed, p[1] + dy / d * speed];
             true
         });
+        // (FireballAction.FireballTower @0x18130f870: one of the model's sounds for each hit.)
+        for _ in &hits {
+            self.boss_sound(&m, None);
+        }
         if let Some(b) = self.boss_game.as_mut() {
             b.fireballs = balls;
             let now = self.sim_elapsed as i64;
@@ -4697,13 +4838,19 @@ impl Game {
                     // then (recording gaps_boss/blastapopoulos_super_500 rt 557: both planes of the 5-0-0 fire again, not the
                     // second at 556). RRBTD6_NO_STUNCOUNTONCE.
                     let past = tw.stun_counted == self.sim_elapsed as u64 || env_flag!("RRBTD6_NO_STUNCOUNTONCE");
-                    let counted = (past && bseq.is_some_and(|b| tw.cseq > b)) as i32 + (tw.id != id && beast) as i32;
+                    // VERIFIED-DECOMP P-BEASTFIRESTUN (BeastHandlerLeash.SyncMutators 58.2 @0x181027b40): a beast gets its stun in the handler's next turn,
+                    // whatever its own age, and counts it once in its own turn of that frame. Recording cov_boss_blastapopoulos_t5__tmrec (TM
+                    // lines): the handler 120 at rt 3317 and 119 at 3318, its bird, newer than the boss, 118. RRBTD6_NO_BEASTFIRESTUN.
+                    let beast_only = tw.id != id && beast && !env_flag!("RRBTD6_NO_BEASTFIRESTUN");
+                    let counted = if beast_only { past as i32 } else { (past && bseq.is_some_and(|b| tw.cseq > b)) as i32 + (tw.id != id && beast) as i32 };
                     let was_stunned = tw.boss_stun > 0.0 && !env_flag!("RRBTD6_NO_RESTUNPLANE");
                     tw.boss_stun_fx = m["towerStunEffect"].as_str().unwrap_or("").to_string();
                     if !sturdy {
                         tw.boss_stun = tw.boss_stun.dmax((stun - counted) as f32);
                     }
                     tw.magma_in = false;
+                    tw.magma_timed = tw.id != id;
+                    tw.magma_early = tw.id != id && bseq.is_some_and(|b| tw.cseq > b);
                     // HYPOTHESIS P-RESTUNPLANE: a fireball on a tower the overheat still stuns: no catch-up step for the tower's
                     // own plane (recording gaps_boss/blastapopoulos_ace_005 rt 1432); a sub-tower's makes one as it hits and one
                     // as its own 90 frames end (super_500 rt 808, 897). RRBTD6_NO_RESTUNPLANE.
@@ -4759,7 +4906,7 @@ impl Game {
         // but the Tack's ability cooldown misses that frame (ready at 3838, not 3837). RRBTD6_NO_MAGMAPOOLEND.
         let late = !env_flag!("RRBTD6_NO_MAGMAPOOLEND");
         let on = bg.magma.iter().filter(|m| m.1 > over || late && m.1 > 0).copied().chain(ended.iter().map(|&id| (id, 0))).any(|(id, left_frames)| {
-            let own = left_frames > over;
+            let own = left_frames > over + self.boss_magma_early(t, id);
             // (P-MAGMAEXITALL: in the frame of the end itself still there, as P-MAGMAPOOLTURN.)
             if bg.magma_lost.iter().any(|l| l.0 == tw.id && l.1 == id && l.2 != self.sim_elapsed as u64) {
                 return false;
@@ -4811,7 +4958,28 @@ impl Game {
     /// cov_bosses/cov_boss_blastapopoulos_elite_t4 rt 2618: the Ace Paragon, hit at 1718, its slow-down gone at 2141. RRBTD6_NO_MAGMAOWNPLANE.
     pub(super) fn boss_magma_own(&self, t: usize) -> bool {
         let over = (self.boss_ran != self.sim_elapsed && !env_flag!("RRBTD6_NO_MAGMAEND")) as i32;
-        self.boss_game.as_ref().is_some_and(|b| b.magma.iter().any(|m| m.0 == self.towers[t].id && m.1 > over)) && !env_flag!("RRBTD6_NO_MAGMAOWNPLANE")
+        self.boss_game.as_ref().is_some_and(|b| b.magma.iter().any(|m| {
+            // (A sub-tower has no pool of its own: only the slow-down, while no pool's TowerExit has taken it off. gaps_boss/blastapopoulos_etienne_l20:
+            // the UAV made after the hit flies on at 3137.)
+            let child = || self.boss_magma_child(t, m.0) && self.towers[t].magma_timed && !b.magma_lost.iter().any(|l| (l.0, l.1) == (self.towers[t].id, m.0));
+            (m.0 == self.towers[t].id || child()) && m.1 > over + self.boss_magma_early(t, m.0)
+        }))
+            && !env_flag!("RRBTD6_NO_MAGMAOWNPLANE")
+    }
+
+    /// VERIFIED-DECOMP P-MAGMACOUNTTURN: the two mutators a fireball gives a sub-tower of the tower it hits (AddMutatorIncludeSubTowers 58.2
+    /// @0x180d08150) run out in its own turn (Mutable.RemoveExpiredMutators @0x181277070): one newer than the boss counts the frame of the hit too
+    /// (P-STUNCOUNTTURN), so it is a frame ahead of its tower; and as for the tower (P-MAGMAOWNHOLD), neighbours' pools keep it slowed. Recording
+    /// x_boss_blastapopoulos_elite (ATR and PM lines): the Temple hit at rt 1444 inside three other pools, its planes find their path again at
+    /// 2344, the Ace in its pool at 2346; the Temple and its planes have their range back at 2360, with the next pool's end.
+    /// RRBTD6_NO_MAGMACOUNTTURN.
+    fn boss_magma_child(&self, t: usize, id: u64) -> bool {
+        !env_flag!("RRBTD6_NO_MAGMACOUNTTURN") && !self.is_beast(t) && self.towers[t].sub.as_ref().is_some_and(|s| Game::boss_child(s, id))
+    }
+
+    /// The frames the fireball's mutators of tower `id` are ahead of it on its sub-tower `t` (P-MAGMACOUNTTURN).
+    fn boss_magma_early(&self, t: usize, id: u64) -> i32 {
+        (self.towers[t].magma_early && self.boss_magma_child(t, id)) as i32
     }
 
     /// Tower `t` is a Beast Handler's beast (whose model its handler's hands on), not another tower's "pet" (Etienne's drones).
@@ -4857,13 +5025,20 @@ impl Game {
     /// frame after the stun, and its plane finds its path again both times (recording gaps_boss/blastapopoulos_etienne_l20 rt 2239
     /// and 2327, hit at 2237, throwing again at 2326; the Temple's planes, without a support, don't: super_500 rt 702).
     /// RRBTD6_NO_UCAVSUPPORTPICK.
+    /// VERIFIED-DECOMP P-STUNNEDNOZONE, the reason: Support.Filter (58.2 @0x1810cfab0) refuses a tower that is suspended (+0xbc), so a stunned
+    /// plane leaves every support's zone, whoever gives it. Recording vq5c_Blastapopoulos: the golden planes of a temple with support
+    /// sacrifices, hit at rt 2687, find their path again at 2689 (and as the stun ends, 2806, once). Not for the
+    /// zones of its own, stunned temple: those let go as the stun begins (TowerSuspendedStateChanged @0x1810d0160): gaps_boss/blastapopoulos_super_500
+    /// rt 629, one pick. RRBTD6_NO_STUNNEDNOZONE: its own support only.
     pub(super) fn boss_magma_support_pick(&self, t: usize) -> bool {
         let Some(bg) = self.boss_game.as_ref().filter(|b| !b.magma.is_empty()) else { return false };
         let Some(s) = self.towers[t].sub.as_ref().filter(|s| !env_flag!("RRBTD6_NO_UCAVSUPPORTPICK") && s.spec.drone.is_none()) else { return false };
         let Some(m) = bg.tier.as_ref().and_then(|t| t.first("FireballActionModel")) else { return false };
         let frames = |k: &str| (m[k].as_f64().unwrap_or(0.0) as f32 * 60.0) as i32;
         let (pool, stun) = (frames("magmaPoolDuration"), frames("stunDuration"));
-        bg.magma.iter().any(|m| m.0 == s.parent && m.1 <= pool - 2 && m.1 > pool - stun) && self.tier(t).is_some_and(|tr| !tr.supports.is_empty())
+        let zoned = || !env_flag!("RRBTD6_NO_STUNNEDNOZONE") && self.towers[t].air.as_ref().and_then(|a| a.pm_zones.as_ref()).is_some_and(|z| z.2.iter().any(|x| x.1 == 0 && !x.0.starts_with(&format!("\u{1}{} ", s.parent))));
+        let own = self.tier(t).is_some_and(|tr| !tr.supports.is_empty());
+        bg.magma.iter().any(|m| m.0 == s.parent && m.1 <= pool - 2 && m.1 > pool - stun && (own || zoned()))
     }
 
     /// Whether the damage zones of tower `t`, hit by a fireball, hold no bloon this frame (P-MAGMAZONE). The zones run
@@ -5172,10 +5347,8 @@ impl Game {
             self.diamond_shield_broken();
         }
         // CreateSoundOnDamageArmourModel / CreateSoundOnBreakArmourModel.
-        if broke {
-            self.boss_behavior_sound("CreateSoundOnBreakArmourModel");
-        } else if took > 0 {
-            self.boss_behavior_sound("CreateSoundOnDamageArmourModel");
+        if broke || took > 0 {
+            self.boss_armour_sound(self.bloons[i].kind, broke);
         }
         if !env_flag!("RRBTD6_NO_ARMOURTALLY") {
             self.damage_tally += took;
@@ -5205,7 +5378,24 @@ impl Game {
         } else {
             bg.tier.iter().flat_map(|t| t.behaviors.iter()).filter(|b| b["type"] == "DamageReductionModel").filter_map(|b| b["amount"].as_f64()).sum::<f64>() as f32
         };
-        bg.triggers.iter().fold(dmg as f32 - reduce, |d, t| t.modified_damage(health, d)) as i32
+        let mark = self.boss_mark(i, dmg);
+        let mut d = dmg as f32 - mark - reduce;
+        let mut cut = false;
+        for t in &bg.triggers {
+            cut |= t.cuts(health, d);
+            d = t.modified_damage(health, d);
+        }
+        (if cut { d } else { d + mark }) as i32
+    }
+
+    /// VERIFIED-DECOMP P-MARKAFTERSKULL: of a hit's damage, what the Sniper Paragon's Insights added. Bloon.GetModifiedBloonDamage (58.2
+    /// @0x1812f1a10) asks the behaviours in turn until one cuts the hit: HealthPercentTrigger.GetModifiedDamage (@0x1813522e0), on the boss
+    /// from the start, weighs it without the + 5, which IncreaseDamageFromAllTypes (@0x181353950) then adds only to a hit that wasn't cut
+    /// (P-CAPINSIGHT the same). Recording vq5c_Lych rt 3626: 28 + 5 on 349890 leaves 349857, past the skull at 349860.
+    /// RRBTD6_NO_MARKAFTERSKULL.
+    fn boss_mark(&self, i: usize, dmg: i32) -> f32 {
+        let mark = if env_flag!("RRBTD6_NO_MARKAFTERSKULL") || self.boss_armoured(self.bloons[i].id) { 0.0 } else { self.bloons[i].insight_damage() };
+        if dmg as f32 >= mark { mark } else { 0.0 }
     }
 
     /// VERIFIED-DECOMP P-ROCKREDUCED: Bloon.PreCheckDamageOutcome (58.2 @0x1812f3d20): a hit on a bloon with the Rock tag
@@ -5231,7 +5421,7 @@ impl Game {
         } else {
             bg.tier.iter().flat_map(|t| t.behaviors.iter()).filter(|b| b["type"] == "DamageReductionModel").filter_map(|b| b["amount"].as_f64()).sum::<f64>() as f32
         };
-        let mut d = dmg as f32 - reduce;
+        let mut d = dmg as f32 - self.boss_mark(i, dmg) - reduce;
         for t in &bg.triggers {
             if t.cuts(health, d) {
                 return true;

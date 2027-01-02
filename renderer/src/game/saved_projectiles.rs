@@ -11,6 +11,20 @@
 use super::*;
 use crate::data::{Proj, Tier};
 
+/// KineticChargeProjectile's metaData (P-SAVEKINETIC). Times are frames before the save, bloons their places in its list.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KcSave {
+    /// deployTo.
+    pub to: [f32; 2],
+    pub age: i64,
+    /// isFlyingTowardsTarget, and its Target where the save has that bloon.
+    pub flying: bool,
+    pub target: Option<usize>,
+    /// attachedBloon, attachedAt, healthAtAttached.
+    pub attached: Option<(usize, i64, i32)>,
+}
+
 /// One saved projectile (Projectile.GetSaveData, VERIFIED-DECOMP 58.2 @0x180fb23e0, and its behaviours' metaData).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct ProjSave {
@@ -45,14 +59,19 @@ pub struct ProjSave {
     /// WallOfTrees' rbeCollected and cashCollected.
     #[serde(default)]
     pub wall: [f32; 2],
+    /// TravelAlongPath: its path (with its id, as a bloon's) and distanceTraveled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<(u8, Option<i64>, f32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinetic: Option<KcSave>,
 }
 
 /// The model ids of the Powers with a PowerProjectileModel.
 const POWERS: [&str; 4] = ["RoadSpikes", "GlueTrap", "MoabMine", "CamoTrap"];
 
 /// ProjectileModel.saveId, which our data doesn't carry, told from the rest of the model: `level` is the hero's, for
-/// the ids with one. None: the game doesn't save it. (NOT MODELLED, saved by the game while they fly: the Magus'
-/// zombies, Rosalia's Kinetic Charge, Corvus' shots, Dan D'Monke's barriers, Skywarden's and Psi's ones.)
+/// the ids with one. None: the game doesn't save it. (NOT MODELLED, saved by the game while they are there: Rosalia's
+/// Scatter Missile, Corvus' shots, Dan D'Monke's barriers and lightning, Skywarden's and Psi's ones.)
 fn save_id(p: &Proj, level: u8) -> Option<String> {
     let life = p.age_lifespan.unwrap_or(0.0).dmax(p.lifespan);
     let levelled = |name: &str, first: u8| if level <= first { name.to_owned() } else { format!("{name}{level}") };
@@ -76,6 +95,8 @@ fn save_id(p: &Proj, level: u8) -> Option<String> {
         "BladeTrapProjectile" | "BladeTrapProjectileV2" | "StackOfOldNailsProjectile" | "StackOfOldNailsProjectileV2" | "StackOfOldNailsProjectileV3" => p.pid.clone(),
         // (Both levels' tubes have the one saveId.)
         "TubeOfAmazoGlueProjectile" | "TubeOfAmazoGlueProjectileV2" => "TubeOfAmazoGlueProjectile".to_owned(),
+        "ZombieZOMGProjectile" | "ZombieBFBProjectile" if p.track_travel.is_some() && !env_flag!("RRBTD6_NO_SAVEZOMBIES") => p.pid.clone(),
+        "KineticChargeProjectile" if p.kinetic.is_some() && !env_flag!("RRBTD6_NO_SAVEKINETIC") => "JetpackMonkeyKineticCharge".to_owned(),
         "PreGamePrep" => "ProjectileModel_RoadSpikes".to_owned(),
         _ => return None,
     })
@@ -89,6 +110,8 @@ fn holder(id: &str) -> Option<&'static str> {
         "LeapingSwordDoT" => "Sauda",
         "Fallout" => "MonkeySub",
         "scrapper_magma" => "Bloonscrapper",
+        "ZombieZOMGProjectile" | "ZombieBFBProjectile" => "WizardMonkey",
+        "JetpackMonkeyKineticCharge" => "Rosalia",
         _ if id.starts_with("Brambles") || id.starts_with("WallOfTrees") => "ObynGreenfoot",
         _ if id.starts_with("SeaMineSet") || id.starts_with("MegaMineSet") => "AdmiralBrickell",
         _ if id.starts_with("BloonTrapCollidable") => "EngineerMonkey",
@@ -113,7 +136,7 @@ fn find_in_tier(t: &Tier, id: &str, level: u8) -> Option<Proj> {
     let attacks = t.attacks.iter().chain(t.abilities.iter().flat_map(|a| &a.activate).flat_map(|a| &a.attacks));
     attacks.flat_map(|a| &a.weapons).find_map(|w| find_in(&w.projectile, id, level)).or_else(|| {
         t.abilities.iter().find_map(|a| {
-            let own = [a.place_at.as_ref().map(|x| &x.projectile), a.spikeageddon.as_ref().map(|x| &x.projectile), a.leap.as_ref().and_then(|x| x.dot.as_ref()), a.final_strike.as_ref().map(|x| &x.projectile)];
+            let own = [a.place_at.as_ref().map(|x| &x.projectile), a.spikeageddon.as_ref().map(|x| &x.projectile), a.leap.as_ref().and_then(|x| x.dot.as_ref()), a.final_strike.as_ref().map(|x| &x.projectile), a.rebirth.as_ref().map(|x| &x.zomg)];
             own.into_iter().flatten().find_map(|p| find_in(p, id, level))
         })
     })
@@ -129,6 +152,57 @@ pub(super) fn fill_trap(p: &mut Proj) {
 }
 
 impl Game {
+    /// The bloons a save keeps, in its order. P-SAVENOBLOONS (VERIFIED-DECOMP 58.2 CreateMapSaveData @0x1807b1170): bloons go in the save
+    /// only when GameModel.subGameType (+0x8c) is 4, 10, 11, 12 or 13 (boss events) and the
+    /// bloon's BloonModel.isSaved (+0x9a). Recordings save_apop_* (Hard Apopalypse, 20 to 323
+    /// bloons on screen at the save): `# save_clock ... bloons 0`, and none after Continue.
+    /// RRBTD6_NO_SAVENOBLOONS: every bloon on screen.
+    pub(crate) fn saved_bloons(&self) -> impl Iterator<Item = (&Bloon, &str)> {
+        let any = self.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some();
+        self.bloons.iter().filter(move |_| any).filter(|b| !self.diamond_segment(b.id)).filter_map(|b| Some((b, self.bloon_name(b.kind)?)))
+    }
+
+    /// VERIFIED-DECOMP P-SAVEKINETIC: KineticChargeProjectile.GetSaveMetaData (58.2 @0x180feabb0). RRBTD6_NO_SAVEKINETIC: the charge is lost.
+    pub(super) fn kinetic_save(&self, k: &KcState) -> KcSave {
+        let now = self.steps as i64;
+        let place = |id: u64| self.saved_bloons().position(|(b, _)| b.id == id);
+        // (One our step has just put on its bloon is there in the game's next CollisionChecker: still on its way.)
+        let on = k.attached.filter(|_| !k.attach_pierce);
+        KcSave { to: crate::saved_games::meta_point(k.to), age: now - k.born, flying: k.flying || k.attach_pierce, target: k.target.and_then(place), attached: on.and_then(place).map(|i| (i, now - k.attached_at, k.health_at)) }
+    }
+
+    /// KineticChargeProjectile.LateSetSaveMetaData (VERIFIED-DECOMP 58.2 @0x180feb2a0), the saved bloons (`bloons`, their ids now) there: on its
+    /// bloon again (AttachToBloon @0x180fe9df0) with the health and time of then. Without that bloon it rests where it is and looks for
+    /// another. Flying without its Target (no bloon is kept outside boss events) it has an empty one, whose position is (0, 0):
+    /// UpdateMovement (@0x180fec230) takes it there, on to any bloon it meets.
+    pub(crate) fn kinetic_restore(&mut self, charges: Vec<(u64, KcSave)>, bloons: &[u64]) {
+        for (uid, s) in charges {
+            let Some(p) = self.projectiles.iter().position(|q| q.uid == uid) else { continue };
+            let at = |g: &Game, i: usize| bloons.get(i).and_then(|&id| g.bloons.iter().position(|b| b.id == id));
+            let target = s.target.and_then(|i| at(self, i)).map(|i| (self.bloons[i].id, self.bloons[i].pos));
+            let on = s.attached.and_then(|(i, since, health)| Some((at(self, i)?, since, health)));
+            let now = self.steps as i64;
+            let pr = &mut self.projectiles[p];
+            let origin = pr.origin;
+            let Some(k) = pr.kc.as_mut() else { continue };
+            (k.start, k.to, k.born) = (origin, s.to, now - s.age);
+            if s.flying {
+                k.flying = true;
+                k.target = target.map(|t| t.0);
+                k.target_pos = target.map_or([0.0; 2], |t| t.1);
+                k.target_was = k.target_pos;
+                pr.target = k.target;
+            }
+            if let Some((i, since, health)) = on {
+                let id = self.bloons[i].id;
+                (k.flying, k.attached, k.target) = (false, Some(id), Some(id));
+                (k.attached_at, k.health_at) = (now - since, health);
+                pr.target = Some(id);
+                self.kc_display(i);
+            }
+        }
+    }
+
     pub(crate) fn projectiles_save(&self) -> Vec<ProjSave> {
         self.projectiles
             .iter()
@@ -151,6 +225,8 @@ impl Game {
                     value: p.value,
                     eat_cash: p.eat_cash,
                     wall: [p.wall_rbe, p.wall_cash],
+                    track: p.on_track.map(|(k, d)| (k, self.save_path_id(k), crate::saved_games::meta_float(d))),
+                    kinetic: p.kc.as_ref().map(|k| self.kinetic_save(k)),
                 })
             })
             .collect()
@@ -192,7 +268,9 @@ impl Game {
     /// the air lies where it was: ArriveAtTarget (@0x180fad780), HeightOffsetProjectile and ScaleProjectile are loaded as
     /// arrived. What it has hit isn't kept. HYPOTHESIS: the model is the tower's own, without the buffs it was thrown with
     /// (no recording saves a buffed one).
-    pub(crate) fn projectiles_restore(&mut self, saved: &[ProjSave]) {
+    /// The Kinetic Charges are the caller's to finish once the bloons are there (`kinetic_restore`).
+    pub(crate) fn projectiles_restore(&mut self, saved: &[ProjSave]) -> Vec<(u64, KcSave)> {
+        let mut charges = Vec::new();
         // PreGamePrep.OnMatchReady (VERIFIED-DECOMP 58.2 @0x181255330) puts no spikes down in a resumed match: only the
         // saved ones are there.
         self.projectiles.clear(End::Removed);
@@ -209,8 +287,16 @@ impl Game {
             let Some(spec) = models[s.model.as_str()].clone() else { continue };
             let start = self.projectiles.len();
             let rot = std::mem::replace(&mut self.emit_rot, s.rotation);
+            // (KineticChargeProjectile.SetStartPosition draws where it deploys to as it is thrown, not as it is loaded.)
+            let synced = spec.kinetic.is_some().then(|| self.synced.clone());
             self.emit(&Origin::Tower, s.position, 0.0, &Self::single_emission(), &spec, None, s.tiers, s.owner);
             self.emit_rot = rot;
+            if let Some(r) = synced {
+                self.synced = r;
+            }
+            // VERIFIED-DECOMP P-SAVEZOMBIES: TravelAlongPath.SetSaveMetaData (58.2 @0x18101b9a0): the path and distanceTraveled of Phoenix
+            // Rebirth's ZOMG and its BFBs (the only ones with a saveId). Its offset and turn aren't kept. RRBTD6_NO_SAVEZOMBIES: they are lost.
+            let track = s.track.filter(|_| spec.track_travel.is_some()).map(|(k, id, d)| (self.load_path(id, k), d));
             for p in start..self.projectiles.len() {
                 let pr = &mut self.projectiles[p];
                 (pr.pos, pr.prev, pr.vel, pr.origin) = (s.position, s.position, [0.0; 2], s.origin);
@@ -226,6 +312,14 @@ impl Game {
                     pr.cash_base = s.value;
                 }
                 [pr.wall_rbe, pr.wall_cash] = s.wall;
+                if track.is_some() {
+                    (pr.on_track, pr.track_off) = (track, [0.0; 2]);
+                    // (P-ORPHANROT, undead, as they were made.)
+                    (pr.orphan, pr.orphan_rot) = (true, Some(spot_rot(s.origin)));
+                }
+                if let Some(k) = &s.kinetic {
+                    charges.push((pr.uid, k.clone()));
+                }
                 let (uid, range) = (pr.uid, pr.spec.track_exhaust_range);
                 if let Some(r) = s.look {
                     self.look_rot.insert(uid, r);
@@ -236,6 +330,7 @@ impl Game {
                 }
             }
         }
+        charges
     }
 
     /// The 5-x-x Alchemist's potions: its Permanent Brew and its Acidic Mixture.
@@ -380,8 +475,9 @@ mod tests {
             "SeaMineSet", "SeaMineSet20", "MegaMineSet", "MegaMineSet20", "BloonTrapCollidable", "BloonTrapCollidableFull", "BloonTrapCollidableXXXL", "BloonTrapCollidableXXXLFull",
             "LeapingSwordDoT", "Fallout", "scrapper_magma", "BladeTrapProjectile", "BladeTrapProjectileV2", "StackOfOldNailsProjectile", "StackOfOldNailsProjectileV2",
             "StackOfOldNailsProjectileV3", "TubeOfAmazoGlueProjectile", "RoadSpikes", "GlueTrap", "MoabMine", "CamoTrap",
+            "ZombieZOMGProjectile", "ZombieBFBProjectile", "JetpackMonkeyKineticCharge",
         ] {
-            let s = ProjSave { model: id.into(), position: [0.0; 2], z: 0.0, rotation: None, look: None, pierce: 1.0, owner: 0, emitted_by: 0, tiers: [0; 3], origin: [0.0; 2], frames_left: 1.0, age: 0.0, rounds_left: 0, value: 0.0, eat_cash: 0.0, wall: [0.0; 2] };
+            let s = ProjSave { model: id.into(), position: [0.0; 2], z: 0.0, rotation: None, look: None, pierce: 1.0, owner: 0, emitted_by: 0, tiers: [0; 3], origin: [0.0; 2], frames_left: 1.0, age: 0.0, rounds_left: 0, value: 0.0, eat_cash: 0.0, wall: [0.0; 2], track: None, kinetic: None };
             assert!(g.saved_model(&s).is_some(), "{id}");
         }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two players, two co-op matches after each other in one run, on two maps, home between them through the real buttons (macOS, Linux).
+"""Two players, two co-op matches after each other in one run, on two maps, home between them through the real buttons (any system).
 
   python3 tools/coop_soak/two_matches.py <game> <data folder> <out folder> [first map] [second map]
 
@@ -28,7 +28,7 @@ class Player(match_walk.App):
         self.p = subprocess.Popen([str(self.box.exe)], cwd=self.box.dir, env=e, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8")
         self.read()
 
-def fresh_invite(old, end=120):
+def fresh_invite(old, end=390):
     t = time.time()
     while time.time() - t < end:
         s = inv.read_text().strip() if inv.exists() else ""

@@ -75,7 +75,8 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
 /// After a step that ended a round: InGame.RoundEnd -> DrainXpAndCheckLevelUp (the round's Monkey
 /// XP into the profile) and the local profile's highest round / experience.
 fn round_completed(root: &Path, game: &mut Game, completed_before: usize, recorded: bool) {
-    if game.round == completed_before || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+    // (RRBTD6_LEVELUP: an automatic run that wants the rewards, tools/match_walk.py.)
+    if game.round == completed_before || std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_LEVELUP").is_none() {
         return;
     }
     // The round's account XP (Simulation.DistributeXp, exact by recording), drained with the
@@ -88,12 +89,12 @@ fn round_completed(root: &Path, game: &mut Game, completed_before: usize, record
             let towers: Vec<String> = game.shop.iter().filter(|s| !s.hero && !s.modded).map(|s| s.id.clone()).collect();
             let (key, rounds, difficulty) = (game.freeplay_seed, completed_before + 1..=game.round, game.map_difficulty);
             let insta_root = root.to_path_buf();
-            std::thread::spawn(move || crate::insta::check_and_gift(&insta_root, key, rounds, difficulty, &towers));
+            crate::save_threads::spawn(move || crate::insta::check_and_gift(&insta_root, key, rounds, difficulty, &towers));
         }
         let profile_root = root.to_path_buf();
         let completed_round = game.round;
         let (chimps, deflation) = (recorded && game.chimps(), recorded && game.mode_name == "Deflation");
-        std::thread::spawn(move || {
+        crate::save_threads::spawn(move || {
             let ranks = crate::local_profile::ranks(&profile_root);
             if crate::local_profile::update(&profile_root, |p| {
                 crate::lifetime::completed_round(p, chimps, deflation, completed_round);

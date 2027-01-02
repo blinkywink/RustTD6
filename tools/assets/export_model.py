@@ -224,7 +224,7 @@ def settled_clip(af, go):
     return chain[-1]["clip"] if chain else None
 
 
-def state_chain(af, go, value=None):
+def state_chain(af, go, value=None, hold=False):
     """The states an Animator on `go` plays on its own, as settled_clip follows them: from the
     controller's default state along the first transition taken at its exit time with no condition,
     out of each state that doesn't loop, to the one it stays in (a looping state, or one nothing
@@ -233,7 +233,9 @@ def state_chain(af, go, value=None):
     PlayableAnimatorSimple beside the Animator plays its one clip (playbackSpeed). None: no
     Animator, no controller, a state without one clip, or a cycle.
     `value`: the chain from the state the Animator jumps to when its int parameter (DisplayNode's
-    AnimationState) becomes that; "all": those values instead, [1, 2...]."""
+    AnimationState) becomes that; "all": those values instead, [1, 2...].
+    `hold`: before a state without a motion the chain ends, its last clip held (Molten Obyn's MountainObynWall: MountainCavePlacement,
+    then an empty idle)."""
     an = mb = None
     for c in go["m_Component"]:
         o = af.objects.get(c["component"]["m_PathID"])
@@ -290,6 +292,9 @@ def state_chain(af, go, value=None):
         trees = st.get("m_BlendTreeConstantArray") or []
         nodes = trees[0]["data"]["m_NodeArray"] if trees else []
         if len(nodes) != 1 or nodes[0]["data"]["m_ClipID"] >= len(ct["m_AnimationClips"]):
+            if hold and chain and not nodes:
+                chain[-1]["leave"] = None
+                return chain
             return None  # no motion, or a blend tree
         clip = resolve(ctl.assets_file, ct["m_AnimationClips"][nodes[0]["data"]["m_ClipID"]])
         if clip is None:

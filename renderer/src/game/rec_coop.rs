@@ -23,6 +23,10 @@ fn numbers(f: &[&str]) -> Vec<f64> {
 }
 
 impl Rec {
+    pub(super) fn on(&self) -> bool {
+        self.players > 1
+    }
+
     pub(super) fn header(&mut self, f: &[&str]) {
         let n = |i: usize| f.get(i).and_then(|v| v.trim().parse::<usize>().ok());
         match f.get(1).copied() {

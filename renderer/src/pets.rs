@@ -224,6 +224,65 @@ pub(crate) fn curve(keys: &[[f32; 4]], t: f32) -> f32 {
     (2.0 * s3 - 3.0 * s2 + 1.0) * a[1] + (s3 - 2.0 * s2 + s) * dt * a[3] + (-2.0 * s3 + 3.0 * s2) * b[1] + (s3 - s2) * dt * b[2]
 }
 
+/// VERIFIED-DISASM P-CURVEWEIGHTED: AnimationCurve.Evaluate (UnityPlayer 58.2 @0x18057dac0) for keys with weighted tangents: @0x18057d960 finds
+/// where the Bezier's time is `t` (@0x180576480, Cardano in f32) and gives its value there (@0x1805804a0). A game model's keys are weighted on both
+/// sides whatever the asset says: GameModelLoader.Read_a_Keyframe_Array @0x1811a4490 calls Keyframe's constructor with six floats (@0x183e84c90,
+/// weightedMode Both). `weights`: each key's inWeight, outWeight. From the last key on it is that key's value (postWrapMode ClampForever).
+pub(crate) fn curve_weighted(keys: &[[f32; 4]], weights: &[[f32; 2]], t: f32) -> f32 {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return t };
+    if weights.len() != keys.len() {
+        return curve(keys, t);
+    }
+    if keys.len() == 1 || t <= first[0] {
+        return first[1];
+    }
+    if t >= last[0] {
+        return last[1];
+    }
+    let i = keys.windows(2).position(|w| t < w[1][0]).unwrap_or(keys.len() - 2);
+    let (a, b) = (keys[i], keys[i + 1]);
+    let dt = b[0] - a[0];
+    if dt == 0.0 {
+        return a[1];
+    }
+    let (w0, w1) = (weights[i][1], weights[i + 1][0]);
+    let u = bezier_time((t - a[0]) / dt, w0, 1.0 - w1);
+    let n = 1.0 - u;
+    let (uu, nn) = (u * u, n * n);
+    (dt * a[3] * w0 + a[1]) * (u * 3.0 * nn) + nn * n * a[1] + (b[1] - dt * b[2] * w1) * (uu * 3.0 * n) + uu * u * b[1]
+}
+
+/// The u in 0 to 1 where the Bezier 0, x1, x2, 1 is `t` (UnityPlayer 58.2 @0x180576480).
+fn bezier_time(t: f32, x1: f32, x2: f32) -> f32 {
+    use crate::game::DetMath;
+    let cbrt = |v: f32| if v == 0.0 { 0.0 } else { (libm::exp(libm::log(v.abs() as f64) as f32 as f64 / 3.0) as f32).copysign(v) };
+    let inside = |u: f32| (0.0..=1.0).contains(&u);
+    let end = if 0.5 > t { 0.0 } else { 1.0 };
+    let (a, b, c, d) = (x1 * 3.0 - x2 * 3.0 + 1.0, x2 * 3.0 - x1 * 6.0, x1 * 3.0, -t);
+    if a.abs() > 0.001 {
+        let s = -b / (a * 3.0);
+        let s2 = s * s;
+        let q = (c * b - a * 3.0 * d) / (a * 6.0 * a) + s2 * s;
+        let p = c / (a * 3.0) - s2;
+        let q2 = q * q;
+        let det = p * p * p + q2;
+        if det < 0.0 {
+            let r = cbrt((q2 - det).sqrt());
+            let th = (-det).sqrt().datan2(q) / 3.0;
+            let turn = 2.094_395_2_f32;
+            return [th, th + turn, th - turn].into_iter().map(|x| x.dcos() * (r + r) + s).find(|u| inside(*u)).unwrap_or(end);
+        }
+        let root = det.sqrt();
+        let u = cbrt(q - root) + cbrt(root + q) + s;
+        return if inside(u) { u } else { end };
+    }
+    if b.abs() > 0.001 {
+        let root = (c * c - b * 4.0 * d).sqrt();
+        return [(-c - root) / (b + b), (root - c) / (b + b)].into_iter().find(|u| inside(*u)).unwrap_or(end);
+    }
+    if c.abs() > 0.001 { -d / c } else { 0.0 }
+}
+
 /// Wander.EaseRotation (VERIFIED-DECOMP @0x180c332c0).
 fn ease_rotation(t: f32) -> f32 {
     if t < 0.5 { (t + t) * t } else { (4.0 - (t + t)) * t - 1.0 }
@@ -466,6 +525,23 @@ pub fn pets_of(changes: &[Value], names: &HashMap<String, String>, exported: imp
         });
     }
     out
+}
+
+/// The sounds a pet's animation clips carry (AnimationEventAudio on the clip's event; only the possum has any):
+/// (display, clip, seconds into it, sound, volume, chanceToPlay).
+const CLIP_SOUNDS: [(&str, &str, f32, &str, f32, f32); 3] = [
+    ("PossumDisplay", "RoarEdited", 0.0, "PetPossumRoar", 1.0, 0.001),
+    ("PossumDisplay", "TransformEdited", 1.2, "PetPossumTransformLarge", 0.65, 0.005),
+    ("PossumDisplay", "DetransformEdited", 0.0, "PetPossumTransformSmall", 0.65, 0.01),
+];
+
+/// The sounds of the events between `from` (negative: the clip just began) and `to`, each by its chance.
+pub fn clip_sounds(display: &str, clip: &str, from: f32, to: f32, rng: &mut Rng, out: &mut Vec<(&'static str, f32)>) {
+    for &(d, c, at, sound, volume, chance) in &CLIP_SOUNDS {
+        if d == display && c == clip && from < at && at <= to && rng.next_double() < chance {
+            out.push((sound, volume));
+        }
+    }
 }
 
 /// A pet display's Animator controller (models/pets/<display>/animator.json,

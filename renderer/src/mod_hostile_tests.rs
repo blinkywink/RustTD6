@@ -304,6 +304,29 @@ json!({"op": "set", "path": format!("{weapon}/emission"), "value": {"kind": "Sin
         assert!(e.starts_with("Mod b: ") && (e.contains("count is over") || e.contains("bloons")), "{e}");
     }
 }
+/// A Spirit of the Forest without a ring width and a random position without a spacing made rings for ever; a bloon so
+/// fast that its distance no longer counts down never left the joined paths; a line was looked along 1e-30 at a time.
+/// (Found with the real towers: game/odd_numbers.rs.)
+#[test]
+fn endless_numbers_are_refused() {
+    let tier = "/tower_tiers/Dart/tiers/000";
+    let with = |at: &str, key: &str, value: Value| {
+        let mut t = stand_in_json().pointer(tier).unwrap().clone();
+        t.pointer_mut(at).unwrap()[key] = value;
+        json!({"op": "set", "path": tier, "value": t})
+    };
+    let spirit = |step: f64| with("", "spirit", json!({"close": 20, "middle": 40, "circle": 2000, "step": step, "per_frame": 1, "zones": []}));
+    let spot = |point: f64| with("/attacks/0", "random_pos", json!({"min": 4, "max": 50, "point": point, "radius": 2, "ideal": 0}));
+    let speed = |v: f64| json!({"op": "set", "path": "/bloons/Red/speed", "value": v});
+    for (edit, why) in [(spirit(0.0), "spacing"), (spirit(-5.0), "spacing"), (spirit(1e-30), "spacing"), (spot(0.0), "spacing"), (spot(-4.0), "spacing"), (spot(1e-50), "spacing"), (with("/attacks/0/weapons/0/projectile", "radius", json!(1e-30)), "spacing"),
+        (with("/attacks/0/weapons/0/emission", "line_from_target", json!(1e30)), "spacing"), (with("/attacks/0/weapons/0", "per_round", json!(4_000_000_000u32)), "per_round"), (speed(1e30), "Invalid bloon")] {
+        let e = compile(json!([edit])).unwrap_err();
+        assert!(e.contains(why), "{edit}: {e}");
+    }
+    for edit in [spirit(5.0), spot(4.0), speed(5000.0)] {
+        compile(json!([edit])).unwrap_or_else(|e| panic!("{edit}: {e}"));
+    }
+}
 /// A tower, an upgrade and the first rounds.
 fn play(mut d: crate::data::GameData) {
     d.mode = String::new();

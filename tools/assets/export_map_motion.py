@@ -161,6 +161,27 @@ def differs(node, attr, chs):
     return False
 
 
+def sounds_of(obj, tree):
+    """A clip's sound events, [time s, clip names (one at random), volume, chance, group limit]: AnimationAudio.PlayAudioTrack
+    (an AudioClip: volume 1, one at a time, VERIFIED-DECOMP 58.2 @0x180515d50), AnimationAudio.PlayAnimationEventAudio
+    (@0x180515a30) and AnimationEventHandler.PlaySound (@0x181869940), both an AnimationEventAudio asset."""
+    out = []
+    for e in tree.get("m_Events") or []:
+        if e.get("functionName") not in ("PlayAudioTrack", "PlayAnimationEventAudio", "PlaySound"):
+            continue
+        target = em.resolve(obj.assets_file, e["objectReferenceParameter"])
+        if target is None:
+            continue
+        if target.type.name == "AudioClip":
+            out.append([e["time"], [target.peek_name()], 1.0, 1.0, 1])
+        elif target.type.name == "MonoBehaviour":
+            a = target.read_typetree()
+            clips = [em.resolve(target.assets_file, c) for c in a.get("audioClips") or []]
+            if names := [c.peek_name() for c in clips if c is not None]:
+                out.append([e["time"], names, a.get("volume", 1.0), a.get("chanceToPlay", 1.0), a.get("groupLimit", 1)])
+    return out
+
+
 def script_of(af, t):
     """A CustomRotationSimple, CustomRotationAnimator, CustomMoveAnimator or CustomScaleAnimator that runs, as
     map_motion.rs's Script (without its node); else None. The game's code is named at export_particles.py's anim_node,
@@ -449,7 +470,8 @@ def export(key, env, out_dir, prefab=None):
         ctrl, extra = controllers.get(g), []
         for machine in [ctrl, *ctrl["layers"]] if ctrl is not None else []:
             for obj in machine["clip_objs"]:
-                c2, ch2 = channels_of(obj.read_typetree())
+                clip_tree = obj.read_typetree()
+                c2, ch2 = channels_of(clip_tree)
                 bound = {}
                 for (h, _), ch in ch2.items():
                     if h in hashes:
@@ -460,7 +482,7 @@ def export(key, env, out_dir, prefab=None):
                         bound.setdefault(node["tid"], []).append(dict(ch))
                         attr, cs = ch["attribute"], ch["curves"]
                         animated |= shows(ch) if attr > 4 else (moves(cs) or differs(node, attr, cs))
-                extra.append((c2, bound))
+                extra.append((c2, bound, sounds_of(obj, clip_tree)))
         if animated:
             rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": clip, "speed": speed, "rand": rand, "rng": rng,
                          "ctrl": ctrl, "extra": extra, "sold": under_sold})
@@ -673,8 +695,9 @@ def export(key, env, out_dir, prefab=None):
             # the nodes it owns), for map_motion.rs's Driver.
             def bound_here(q):
                 return [{"start": c.start, "stop": c.stop, "looped": c.loop,
-                         "nodes": [[i, chs] for tid, chs in bound.items() if (i := r["ids"].get(tid)) is not None]}
-                        for c, bound in q["extra"]]
+                         "nodes": [[i, chs] for tid, chs in bound.items() if (i := r["ids"].get(tid)) is not None],
+                         **({"sounds": sounds} if sounds else {})}
+                        for c, bound, sounds in q["extra"]]
 
             def written(machine, clips):
                 mine = [clips.pop(0) for _ in machine["clip_objs"]]

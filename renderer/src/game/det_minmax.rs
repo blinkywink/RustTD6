@@ -12,6 +12,15 @@
 pub(crate) trait DetMinMax: Sized {
     fn dmax(self, other: Self) -> Self;
     fn dmin(self, other: Self) -> Self;
+    /// Mathf.Clamp: below `lo` is `lo`, else above `hi` is `hi`. `clamp` for limits in order; with limits that aren't (a
+    /// mod's negative turn rate) std's ends the match with a panic.
+    #[inline]
+    fn bounded(self, lo: Self, hi: Self) -> Self
+    where
+        Self: PartialOrd,
+    {
+        if self < lo { lo } else if self > hi { hi } else { self }
+    }
 }
 
 macro_rules! float_minmax {
@@ -72,5 +81,17 @@ mod tests {
         assert_eq!(1.0f32.dmax(f32::NAN), 1.0);
         assert_eq!(3u32.dmax(5), 5);
         assert_eq!((-2i64).dmin(4), -2);
+    }
+    #[test]
+    fn bounded_is_clamp_and_takes_limits_in_the_wrong_order() {
+        for v in [-7.5f32, -2.0, -0.0, 0.0, 1.0, 2.0, 9.0, f32::INFINITY] {
+            for (lo, hi) in [(-2.0f32, 2.0), (-0.0, 0.0), (0.0, 1.0)] {
+                assert_eq!(v.bounded(lo, hi).to_bits(), v.clamp(lo, hi).to_bits(), "{v} in {lo}..{hi}");
+            }
+        }
+        // A mod's turn rate of -5: no panic.
+        assert_eq!(0.0f32.bounded(5.0, -5.0), 5.0);
+        assert_eq!(7.0f32.bounded(5.0, -5.0), -5.0);
+        assert_eq!(1.0f32.bounded(f32::NAN, f32::NAN), 1.0);
     }
 }

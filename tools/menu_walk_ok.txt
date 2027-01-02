@@ -112,3 +112,4 @@ nothing	RightPanel/CancelPurchaseButton	in a match: slid out until a tower is be
 nothing	RightPanel/ConfirmlPurchaseButton	in a match: slid out until a tower is being placed
 notopened	difficulty	a match starts there: another walk
 nothing	BGGeneric/LinkBtn	opens a letter's link in the browser, which the test forbids
+nothing	Lightbox	the dimmed screen behind

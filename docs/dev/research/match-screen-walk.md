@@ -65,6 +65,25 @@ On the Mac: build the app, then `python3 -I tools/match_walk.py --exe <btd6-game
 - Not in 58.2: "Disconnected" also over the Defeat screen. InGame.TriggerCoopDisconnectDefeat @0x180de2b00 returns once the match is lost;
   ours shows it, as Continue would do nothing there without a connection.
 
+## With a finger and a controller (2027-01-01)
+
+`--how finger|pad` makes every plain press of a case with a finger or a made-up controller (`RRBTD6_AUTOTEST_PAD`, drive.rs `pad`/`stick`);
+`App.press(how, what)` picks the device for one press. `--language 15`: the cases that read no English words.
+
+- `hero_points`, `rosalia`, `hands`, `geraldo_sales`: Set Target, target type rows, the sale of Geraldo's towers, each with the three devices.
+  `coop_hero_buttons`, `coop_hands`: the same as guest and host, both games compared. `coop_emotes`: emotes, cash request, its reminder.
+- `rewards`: Monkey Money and Knowledge at a rank up, the win's money, round 100's Insta. `jukebox_profile`: what the front walk called dead.
+- With every Knowledge item a hero starts at level 3 (Empowered Heroes): Gwendolin has Set Target at once.
+- Fixed by them: in co-op Geraldo's towers and sentries couldn't be sold or aimed; an item or Power clicked where it can't go was lost
+  from the hand; the "Well Done" emote lay under the co-op button; a sub-tower's panel showed the hero's name and level part; Named
+  Monkeys' shared stats went into the overall seven (Stat_OnSelect @0x180f6e340); the Jukebox's Next pressed twice stood still while a track loaded.
+- The eighth shared stat: PlayerStatsScreen.Stat_Warning (58.2 @0x180f6e6f0) plays TextBump on the line (`eighth_stat`, profile_menu 4).
+- Disable Nudge Mode: `nudge_mode`. The Mod Editor's introduction: `editor_intro`. The D-pad over the sandbox bloon menu: `sandbox --how pad`
+  (`controller::cover` takes the targets under a panel away).
+- German "Verkaufen" beside the Sell button: the game's own text box is 438 wide on a 418 wide button (size delta +20), auto size 30 to 80,
+  without narrower letters, so it reaches past the button there too. Ours follows the same box and sizes; not compared with a picture.
+- Not done: who calls LostFocusTap @0x180d7f0f0.
+
 ## Open
 
 - Co-op over real internet lines (only delay and loss were simulated).

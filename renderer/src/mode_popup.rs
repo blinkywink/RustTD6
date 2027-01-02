@@ -115,6 +115,13 @@ impl ModePopup {
         self.loc.get(key).cloned().unwrap_or_default().replace("\\n", "\n")
     }
 
+    /// Whether the open popup holds the match's steps. InGame.ShowEventPopup pauses the game
+    /// (StartFreePlay @0x180de0df0 passes it), which stops a solo match; a co-op match goes on under
+    /// it (TimeManager.Update(isCoop) @0x180c09810: only coopPaused stops one), so neither side waits.
+    pub fn holds(&self, coop: bool) -> bool {
+        !coop && self.is_open()
+    }
+
     fn show_in_autotest() -> bool {
         !(std::env::var_os("RRBTD6_AUTOTEST").is_some() && std::env::var_os("RRBTD6_MODE_POPUP").is_none())
     }
@@ -133,6 +140,15 @@ impl ModePopup {
             *body = Some(self.text("et_deflationdescription").replace("{0}", &(round + 1).to_string()).replace("{1}", &(cash as i64).to_string()));
         }
         self.enqueue(kind);
+    }
+
+    /// InGame.StartFreePlay (@0x180de0df0), as the victory screen's Freeplay is pressed (FreeplayClick
+    /// @0x180b9d7d0): ShowEventPopup("et_freeplay", image 19, showEverytime, 0.5 s, pauses the game);
+    /// popupImagesSR[19] is AlternateBloonsBtn.
+    pub fn freeplay(&mut self) {
+        if Self::show_in_autotest() {
+            self.enqueue(Kind::Event { key: "et_freeplay", image: "AlternateBloonsBtn", body: None });
+        }
     }
 
     /// UiCoopManager.ShowYourAreaOnLoadPopup (@0x180dab3f0 in 58.2): shares cash/XP rule and
@@ -292,6 +308,21 @@ mod tests {
         assert_eq!(n.find("AnimatedObject/Body").unwrap().txt.as_ref().unwrap().text, "Start at round 31 with 20000 cash, but you can't earn any more.");
         p.start("Easy Sandbox", true, 0, 0.0);
         assert!(!p.is_open());
+    }
+
+    #[test]
+    fn freeplay_opens_its_popup() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/FirstTimePanel.json").exists() {
+            return;
+        }
+        let loc = HashMap::from([("et_freeplaytitle".to_owned(), "Free Play!".to_owned())]);
+        let mut p = ModePopup::load(&root.join("ui/prefabs"), &loc);
+        p.freeplay();
+        assert!(matches!(p.open.as_ref().map(|o| &o.kind), Some(Kind::Event { key: "et_freeplay", image: "AlternateBloonsBtn", .. })));
+        assert_eq!(p.event.as_ref().unwrap().find("AnimatedObject/Banner/Title").unwrap().txt.as_ref().unwrap().text, "Free Play!");
+        // A solo match waits under it; a co-op match never does (neither player's game holds or splits).
+        assert!(p.holds(false) && !p.holds(true));
     }
 
     #[test]

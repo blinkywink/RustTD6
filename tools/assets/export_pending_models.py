@@ -90,6 +90,11 @@ EFFECT_FIELDS = {
 # Prefabs wanted as models that are really sprite effects (no mesh): also exported as effects/<name>.
 # A paragon's whole look while an ability is on, one per display level (Druid: Primordial Wrath; Wizard: Arcane Metamorphosis).
 MORPH_DISPLAYS = [f"{n}Lvl{i}" for n in ("RootOfAllNatureWrath", "WingsMagusPerfectus") for i in range(1, 6)]
+# Prefabs no model of the game itself points at, that popular Mod Editor mods give to shots, towers and effects
+# (docs/dev/research/mods-import.md): a model goes to models/extra, one with only particles to effects/.
+MOD_DISPLAYS = ["AmbientFxConfetti", "GodRay01Prefab", "GraveGhost", "HydrangeaFlowerBlue", "MilitaryMuzzleFlashSingleBurst",
+                "ParagonFXAfterInvestment", "PetPropBloonchipper", "PetPropChurchillSentaiDrone", "PlanePatrolPointMarker",
+                "RadialFreeze", "ShimmerAreaEffectBak", "SoulbindConsume", "SoulbindMarker", "SoulbindSelectionEffect", "SoulbindTarget"]
 SPRITE_EFFECTS = {"BeastLineMarkerIn", "BeastLineMarkerOut", "PatrolPointMarker", "PatrolPointLineMarker", "PatrolPointLineMarkerGreen", "PatrolPointLineMarkerRed"}
 
 
@@ -166,6 +171,13 @@ def main():
     for n in MORPH_DISPLAYS:
         if not (L / "models/extra" / n / "meta.json").exists():
             wanted[n] = ("extra", set())
+    if not only:
+        guids = {}
+        for g, n in prefabs.items():
+            guids.setdefault(os.path.splitext(n.rsplit("/", 1)[-1])[0], set()).add(g)
+        for n in MOD_DISPLAYS:
+            if not (L / "models/extra" / n / "meta.json").exists() and not (L / "effects" / n / "effect.json").exists():
+                wanted[n] = ("extra", guids.get(n, set()))
     with (open(L / "decoded/named/objects.jsonl", encoding="utf-8") if not only else open(os.devnull, encoding="utf-8")) as stream:
         for line in stream:
             record = json.loads(line)

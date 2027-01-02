@@ -31,6 +31,28 @@ SCREENS.update({"boss_challenge": {"RRBTD6_FRONT": "boss_event"}, **{n: {"RRBTD6
                                                                      for n in ("boss_play", "boss_rules", "boss_elite_rules")}})
 # (The event's page is what its button on the main menu opens.)
 SCREENS["boss_event"] = {"RRBTD6_FRONT": "main", "WALK_BOSS_EVENT": "1", "WALK_FIRST": "MainMenuUI/MainMenuCanvas/MainMenu/EventButtonGroup/Viewport/Content/walk/Button"}
+# The screens a match opens (main.rs RRBTD6_MENU), on the tutorial map with no front end; "match_paragon" goes
+# through the menus (RRBTD6_FRONT_GAME places its three monkeys).
+MATCH = {"RRBTD6_MAP": "tutorial"}
+SCREENS.update({f"match_{m}": {**MATCH, "RRBTD6_MENU": m} for m in ("pause", "victory", "defeat", "coop_victory")})
+SCREENS.update({f"match_{m}": {**MATCH, "RRBTD6_MENU": m} for m in ("coop_defeat", "level_up")})
+# A boss game's end screens (BossVictoryUI / BossDefeatUI), normal and elite, and co-op's.
+for _t, _e in (("", "0"), ("_elite", "1")):
+    SCREENS.update({f"match_boss_{m}{_t}": {**MATCH, "RRBTD6_MENU": m, "RRBTD6_BOSS": f"Bloonarius:{_e}", "RRBTD6_MODE_POPUP": "1"}
+                    for m in ("victory", "defeat", "coop_victory")})
+# The screens a control of the match's own panels opens: sandbox, a tower's panel (naming box).
+SCREENS.update({"match_sandbox": {"RRBTD6_FRONT": "main", "RRBTD6_FRONT_PLAY": "tutorial:Medium Sandbox", "RRBTD6_MODE_POPUP": "1"},
+                "match_tower": {"RRBTD6_FRONT": "main", "RRBTD6_FRONT_PLAY": "tutorial:Medium",
+                                "RRBTD6_FRONT_GAME": "cash=1000000;place=DartMonkey;select=0"}})
+SCREENS.update({"match_upgrades": {**MATCH, "RRBTD6_MENU": "upgrades", "RRBTD6_TOWERS": "DartMonkey"},
+                "match_hero_levels": {**MATCH, "RRBTD6_MENU": "hero_levels", "RRBTD6_TOWERS": "Quincy"},
+                "match_paragon": {"RRBTD6_FRONT": "main", "RRBTD6_FRONT_PLAY": "tutorial:Medium",
+                                  "RRBTD6_FRONT_GAME": "cash=1000000;place=DartMonkey,DartMonkey,DartMonkey;paragon=popup"}})
+# (Victory's Home / Review Map / Freeplay are its second page.)
+for _m, _root in (("victory", "VictoryUI/Canvas/VictoryPanel"), ("coop_victory", "CoopVictoryUI/Canvas/CoopVictoryScreen"),
+                  ("boss_victory", "BossVictoryUI/Canvas/BossVictoryPanel"), ("boss_coop_victory", "BossCoopVictoryUI/Canvas/CoopVictoryScreen")):
+    SCREENS[f"match_{_m}_buttons"] = {**SCREENS[f"match_{_m}"], "RRBTD6_MODE_POPUP": "1",
+                                      "WALK_FIRST": f"{_root}/Container/{'Buttons/NextButton' if 'coop' in _m else 'NextButton/NextButton'}"}
 # What has to be pressed before a button is there at all: a Pro power's Upgrades.
 FIRST = {"ProUpgradesButton": ["PowersSelectUI/Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport/Powers/Power4"]}
 NO_NET = "(version 1)(allow default)(deny network*)(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\"))"
@@ -61,6 +83,9 @@ def run(box, a, name, env, path, tag):
     e = dict(os.environ, RRBTD6_AUTOTEST=str(a.out / f"{tag}.png"), RRBTD6_WINDOW=a.window, RRBTD6_FRAMES=str(a.frames),
              RRBTD6_WALK="1", RRBTD6_WALK_SKIP=str(skip), RRBTD6_WALK_SAME=str(a.same), RRBTD6_WALK_PATH=";;".join(path),
              RRBTD6_WALK_SHOTS=str(a.out / tag), **env)
+    if "RRBTD6_MENU" in env:
+        # (The menu opens in the run's first frames, not just before its last one.)
+        e["RRBTD6_MENU_LEAD"] = str(a.frames - 5)
     if a.finger:
         e["RRBTD6_WALK_FINGER"] = "1"
     if a.pad:

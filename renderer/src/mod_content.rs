@@ -578,12 +578,47 @@ fn size(v:&Value,depth:usize)->Result<i64,String>{
 const MAX_SHOTS:f64=10_000.0;
 /// ("X100 bloons!" has 17,680,000 in one Alternate Bloons round: 16 bytes each while it comes.)
 const MAX_ROUND:u64=20_000_000;
+/// Whether `v` (one of the game's towers, changed) asks for more shots than `MAX_SHOTS`.
+#[cfg(test)]
+pub(crate) fn too_many(v:&Value)->bool{most(v)>MAX_SHOTS}
 /// The largest `count` in `v`.
 fn most(v:&Value)->f64{
     match v{
         Value::Array(a)=>a.iter().map(most).fold(0.0,f64::max),
         Value::Object(o)=>o.iter().map(|(k,v)|if k=="count"{v.as_f64().unwrap_or(0.0)}else{most(v)}).fold(0.0,f64::max),
         _=>0.0,
+    }
+}
+/// The most rings a Spirit of the Forest or a random position may have (the game's own: 400).
+const MAX_RINGS:f32=10_000.0;
+/// What a tower walks in steps, and how far or how finely it may be (the game's own: a line of 36, radii from 0.2, 20
+/// bananas a round): past these the match stands still at the first shot.
+const LONGEST_LINE:f32=100_000.0;
+const SMALLEST_RADIUS:f32=0.001;
+const MAX_A_ROUND:u32=10_000;
+/// Whether `v` has numbers a match never gets to the end of. The rings of a Spirit of the Forest or a random position are
+/// made from the middle out, one `step` or `point` at a time; a line is looked along one radius at a time; a bloon put
+/// down absurdly far along is walked back path by path.
+pub(crate) fn endless(v:&Value)->bool{
+    let rings=|v:&Value,from:&str,to:&str,each:&str|{
+        let n=|k:&str|v[k].as_f64().unwrap_or(0.0) as f32;
+        v.is_object()&&!(n(each)>0.0&&(n(to)-n(from))/n(each)<=MAX_RINGS)
+    };
+    match v{
+        Value::Array(a)=>a.iter().any(endless),
+        Value::Object(o)=>o.iter().any(|(k,v)|{
+            let n=v.as_f64().unwrap_or(0.0) as f32;
+            let here=match k.as_str(){
+                "spirit"=>rings(v,"","circle","step"),
+                "random_pos"=>rings(v,"min","max","point"),
+                "radius"=>n>0.0&&n<SMALLEST_RADIUS,
+                "line_from_target"=>n>LONGEST_LINE,
+                "vacuum_at"=>v.as_array().is_some_and(|a|a.iter().any(|x|x.as_f64().unwrap_or(0.0).abs()>LONGEST_LINE as f64)),
+                _=>false,
+            };
+            here||endless(v)
+        }),
+        _=>false,
     }
 }
 /// Transactional: the caller keeps the original JSON on *any* validation failure, whose message names the mod.
@@ -688,6 +723,7 @@ fn compile_all(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         }
     }
     if most(&game["tower_tiers"]).max(game.get("mod_projectiles").map_or(0.0,most))>shots{return Err(format!("A tower's or projectile's count is over {shots}"));}
+    if endless(&game["tower_tiers"])||game.get("mod_projectiles").is_some_and(endless){return Err("A tower's spirit step, random position spacing or radius is far too small, or a line far too long".into());}
     // Deserialize before returning so field types and required values cannot poison a game.
     let data = crate::data::GameData::deserialize(&game).map_err(|e|format!("Invalid game content: {e}"))?;
     validate_data(&data)?;
@@ -695,12 +731,15 @@ fn compile_all(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     serde_json::to_string(&game).map_err(|e|e.to_string())
 }
 
+/// The fastest bloon a mod may make (the game's own: 100). One that passes its path millions of times a step is walked
+/// along the joined paths once for each, or for ever once its distance is too large to count down.
+const MAX_SPEED:f32=1e7;
 /// Far over the game's own largest bloon.
 const MAX_INSIDE:u64=1_000_000;
-pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> {
+pub(crate) fn validate_data(data: &crate::data::GameData) -> Result<(), String> {
     if data.bloons.len()>4096||data.towers.len()>512||data.modes.len()>256||data.round_sets.len()>256{return Err("Content exceeds the current definition limits".into());}
     for (id,bloon) in &data.bloons {
-        if bloon.max_health<1||!bloon.speed.is_finite()||bloon.speed<0.0||!bloon.radius.is_finite()||bloon.radius<0.0
+        if bloon.max_health<1||!(0.0..=MAX_SPEED).contains(&bloon.speed)||!bloon.radius.is_finite()||bloon.radius<0.0
             ||bloon.children.len()>256||bloon.children.iter().any(|c|!data.bloons.contains_key(c)){return Err(format!("Invalid bloon {id}"));}
     }
     // A cycle in the child tree would recurse forever during RBE construction.
@@ -741,6 +780,7 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
     }
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{
         if !weapon.rate.is_finite()||weapon.rate<0.0{return Err("Weapon rate cannot be negative".into());}
+        if weapon.per_round.is_some_and(|n|n>MAX_A_ROUND){return Err(format!("A weapon's per_round is over {MAX_A_ROUND}"));}
     }}}}
     Ok(())
 }

@@ -3,7 +3,7 @@ use super::tests_support::game;
 use super::*;
 
 /// The named tower at `tiers` somewhere beside the track.
-fn tower(g: &mut Game, name: &str, tiers: [u8; 3]) -> usize {
+pub(super) fn tower(g: &mut Game, name: &str, tiers: [u8; 3]) -> usize {
     let def = g.tower_defs.iter().position(|(x, _)| x == name).unwrap();
     let c = g.track.pos(200.0);
     for (dx, dy) in [(40.0, 0.0), (-40.0, 0.0), (0.0, 40.0), (0.0, -40.0), (60.0, 30.0), (-60.0, 30.0), (30.0, -60.0), (-30.0, -60.0),

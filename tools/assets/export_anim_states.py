@@ -231,7 +231,7 @@ def main():
             continue
         # (asset_references_assets_all is ~900 MB packed: its decompressed files in
         # local_extracted/_bundle_cache when there, as export_projectiles.load_bundle.)
-        cached = [d for d in sorted(glob.glob(str(L / "_bundle_cache" / (glob.escape(os.path.basename(files[0])) + "-*")))) if os.path.isdir(d)]
+        cached = [d for d in sorted(glob.glob(str(L / "_bundle_cache" / (glob.escape(os.path.basename(files[0])) + "-*")))) if os.path.isfile(os.path.join(d, ".complete"))]
         try:
             env = UnityPy.load(*[os.path.join(cached[0], f) for f in sorted(os.listdir(cached[0]))]) if cached else UnityPy.load(files[0])
         except MemoryError:

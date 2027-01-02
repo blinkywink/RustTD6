@@ -38,6 +38,11 @@ const ROW:f32=140.0;
 const GROW:f32=210.0;
 const STRIP:f32=225.0;
 /// English.xml WaitingForPlayer.
+/// How far above the loading wheel's text the relay line is drawn (canvas units).
+const RELAY_LINE_UP:f32=2250.0;
+/// Whether the lobby's status line is drawn above the banner: the relay line, and any line while the Ready button
+/// covers the loading wheel's place (`ready_there`: the host's, not once the match counts down).
+fn line_goes_up(relay_line:bool,ready_there:bool,starting:bool)->bool{relay_line||ready_there&&!starting}
 const WAITING_FOR_PLAYER:&str="Waiting for player...";
 const DIVISIONS:[&str;7]=["Horizontal","Vertical","DiagonalLR","DiagonalRL","FreeForAll","RadioActive","Stairs"];
 const DIFFICULTIES:[&str;3]=["Easy","Medium","Hard"];
@@ -63,8 +68,6 @@ pub(crate) fn mode_index(name:&str)->Option<(u8,u8)>{
 /// game/coop_areas.json's name for the lobby's division.
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
 const FREE_FOR_ALL:usize=4;
-/// BTD6's CoopDivision (0 Free For All, 1 Horizontal .. 4 DiagonalRL, 6 RadioActive, 7 Stairs; 5, DEFAULT, is no map's own) as DIVISIONS counts.
-fn division_of(game:u64)->usize{match game{1..=4=>game as usize-1,6|7=>game as usize-1,_=>FREE_FOR_ALL}}
 pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,
     /// The host's Custom rules (None: Standard; the editor's defaults are Standard).
     pub(super) challenge:Option<rrbtd6_coop::Challenge>,
@@ -73,11 +76,13 @@ pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,po
     /// Mods pressed: the rules editor to show, Some(view only) (frontend opens it).
     pub(super) edit_request:Option<bool>,
     open:Option<usize>,closed:[bool;4],division:usize,
-    /// The map `division` was picked on, and the maps whose own division (MapDetails.coopMapDivisionType) is another than Free For All.
-    map:String,map_divisions:std::collections::HashMap<String,usize>,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+    /// The map `division` was picked on.
+    map:String,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
+    /// Where the loading wheel's text sits (the relay line is moved from there).
+    text_y:Option<f32>,
     loc:std::collections::HashMap<String,String>,
     /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
     template_h:[Option<f32>;4]}
@@ -95,7 +100,7 @@ fn update_through_launcher(){
     let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) else{return};
     for name in ["rrbtd6-launcher.exe","rrbtd6-launcher","RustTD6"]{
         let launcher=dir.join(name);
-        if launcher.is_file()&&std::process::Command::new(&launcher).current_dir(&dir).spawn().is_ok(){eprintln!("exit: the launcher updates the game");std::process::exit(0);}
+        if launcher.is_file()&&std::process::Command::new(&launcher).current_dir(&dir).spawn().is_ok(){eprintln!("exit: the launcher updates the game");crate::save_threads::finish();std::process::exit(0);}
     }
 }
 impl Lobby{
@@ -110,7 +115,7 @@ impl Lobby{
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),&crate::lang::ours("Not connected"));
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
         Self::layout(node);
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:FREE_FOR_ALL,map:String::new(),map_divisions:Default::default(),editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,loc:Default::default(),template_h:[None;4]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:FREE_FOR_ALL,map:String::new(),editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,text_y:None,loc:Default::default(),template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         // Autotest: RRBTD6_COOP_CUSTOM starts with Custom rules (autotest_challenge);
         // RRBTD6_COOP_MODS=id,id with those mods; RRBTD6_CHALLENGE_EDITOR=1 opens the rules editor
@@ -250,14 +255,9 @@ impl Lobby{
             node.set_active(&format!("{path}/ClosedSlot/OpenSlotBtn"),self.editable&&self.slot_button(i));
         }
     }
-    /// The maps' own divisions (ui/mapset.json, "division"; an install from before it has none: Free For All).
-    pub fn load_divisions(&mut self,root:&std::path::Path){
-        let maps:Vec<serde_json::Value>=std::fs::read(root.join("ui/mapset.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
-        self.map_divisions=maps.iter().filter_map(|m|Some((m["id"].as_str()?.to_owned(),division_of(m["division"].as_u64()?)))).collect();
-    }
-    /// The division for `map`: the one picked while on it; another map starts on its own (CoopLobbyScreen.OnMapChanged @0x180d6a6d0
-    /// sets DEFAULT, which is MapDetails.coopMapDivisionType).
-    fn division_on(&self,map:&str)->usize{if map==self.map{self.division}else{self.map_divisions.get(map).copied().unwrap_or(FREE_FOR_ALL)}}
+    /// The division for `map`: the one picked while on it; another map starts without a split, bosses too (owner, 2027-01-01, DEVIATIONS
+    /// "No split"; BTD6's CoopLobbyScreen.OnMapChanged @0x180d6a6d0 sets DEFAULT, which is MapDetails.coopMapDivisionType).
+    fn division_on(&self,map:&str)->usize{if map==self.map{self.division}else{FREE_FOR_ALL}}
     pub fn settings(&self,map:String)->rrbtd6_coop::Settings{
         let custom_mode=self.mode.checked_sub(MODES[self.difficulty].len()).and_then(|i|self.custom_modes.get(i)).cloned();
         let division=self.division_on(&map) as u8;
@@ -296,15 +296,23 @@ impl Lobby{
         // wheel with CoopPublicGameStart, no button).
         let starting=!failed&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready));
         // (A host whose relay service hasn't answered: the room is open and keeps trying.)
-        let relay=!failed&&!starting&&session.relay_waiting&&!session.running;
+        // (A host who pressed Ready with someone in the room waits for them: that line goes first.)
+        let pressed=session.host&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().any(|p|p.slot==0&&p.ready));
+        let relay=!failed&&!starting&&!pressed&&session.relay_waiting&&!session.running;
         // (Nor can a match start while the host's mods are being put together: said the same way.)
         let mods=!failed&&!waiting&&!starting&&!relay&&session.preparing_mods();
         // (The host pressed Ready while a guest still fetches the room's mods or map.)
-        let held=!failed&&!waiting&&!starting&&!relay&&!mods&&session.host&&!session.running
-            &&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().any(|p|p.slot==0&&p.ready));
-        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting||relay||mods||held);
+        let held=!failed&&!waiting&&!starting&&!mods&&pressed&&!session.running;
+        // (Nothing else to say: someone's connection goes through the relay.)
+        let over=(!failed&&!waiting&&!starting&&!relay&&!mods&&!held&&!session.running).then(||session.room.as_ref().and_then(|r|{
+            // (RRBTD6_COOP_OVER_RELAY, autotest looks: the line as if every other player came through the relay.)
+            let faked=std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var_os("RRBTD6_COOP_OVER_RELAY")).map(|_|r.players.iter().map(|p|p.slot).filter(|&p|p!=0).collect::<Vec<_>>());
+            crate::frontend::coop_session::relay_line(r,faked.as_deref().unwrap_or(&session.over_relay),session.host)
+        })).flatten();
+        let relay_shown=over.is_some();
+        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting||relay||mods||held||relay_shown);
         // (A failed join or a closed room: the reason and the button back, no spinner.)
-        node.set_active(&format!("{BASE}/LoadingObject/LoadingGame/Image"),!failed);
+        node.set_active(&format!("{BASE}/LoadingObject/LoadingGame/Image"),!failed&&over.is_none());
         // CoopLobbyScreen.UpdateButtonStates @0x180d6f730: the room's rules are the host's. For the others the Ready button is
         // away, and so are the dropdowns' arrows, the map's plus and the split's arrows (each InteractiveObj follows its button);
         // for everyone once the match counts down (gameCountdownStarted).
@@ -320,8 +328,14 @@ impl Lobby{
             else if relay{crate::lang::ours("Connecting to the relay service... Friends can join once it answers.")}
             else if mods{crate::lang::ours("Getting the room's mods ready...")}
             else if held{crate::lang::ours("Waiting for the other players...")}
-            else if failed{crate::coop_lost::plain_reason(&session.status)}else{crate::lang::ours(&session.status)};
+            else if failed{crate::coop_lost::plain_reason(&session.status)}else if let Some(line)=over{line}else{crate::lang::ours(&session.status)};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),&status);
+        // (The relay line sits above the banner, and so does every other line while the host has the Ready button:
+        // the loading wheel's place is behind it.)
+        if let Some(text)=node.find_mut(&format!("{BASE}/LoadingObject/LoadingGame/Text")){
+            let y=*self.text_y.get_or_insert(text.rt.pos.y);
+            text.rt.pos.y=y+if line_goes_up(relay_shown,!failed&&self.editable,starting){RELAY_LINE_UP}else{0.0};
+        }
         let preview=preview();
         node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
         // The short code when the room code service listed the room (its button copies the room's
@@ -545,18 +559,16 @@ mod tests{
         assert_eq!((lobby.powers,lobby.knowledge),(POWERS.len()-1,KNOWLEDGE.len()-1));
         assert!(lobby.settings("Logs".into()).valid());
     }
-    /// BTD6 sets a map's own division each time the map changes; one picked by hand stays while the map does. The lobby's picture
+    /// Every map starts without a split; one picked by hand stays while the map does. The lobby's picture
     /// shows what the match uses: halves for up to two players, whatever slots are open (2026-12-30: two players with four open
     /// slots saw quarters and got halves, so half of what looked like theirs was red).
     #[test]
-    fn a_map_starts_on_its_own_division_and_the_picture_shows_the_players_areas(){
-        assert_eq!((0..8).map(|g|DIVISIONS[division_of(g)]).collect::<Vec<_>>(),["FreeForAll","Horizontal","Vertical","DiagonalLR","DiagonalRL","FreeForAll","RadioActive","Stairs"]);
+    fn a_map_starts_without_a_split_and_the_picture_shows_the_players_areas(){
         let path=format!("{BASE}/BgPanel/MapGroup/MapInfoPane/MapMask/CoopMapDivisions/Vertical");
         let mut tree=json!({"name":"Scene","active":true,"children":[]});
         for part in path.split('/').rev().fold(vec![json!({"name":"2P"}),json!({"name":"4P"})],|kids,name|vec![json!({"name":name,"children":kids})]){tree["children"].as_array_mut().unwrap().push(part);}
         let mut node=Node::from_json(&tree);let mut lobby=Lobby::new(&mut node);
-        lobby.map_divisions.insert("Split".into(),division_of(2));
-        assert_eq!((lobby.settings("Split".into()).division,lobby.settings("Logs".into()).division),(1,4));
+        assert_eq!((lobby.settings("Split".into()).division,lobby.settings("Logs".into()).division),(4,4));
         let mut session=super::super::coop_session::Session::default();
         let mut show=|settings:rrbtd6_coop::Settings,players:usize,revision:u64|{
             let players=(0..players as u8).map(|slot|serde_json::from_value(json!({"slot":slot,"name":"P","ready":false,"connected":true})).unwrap()).collect();
@@ -569,7 +581,7 @@ mod tests{
         assert_eq!(show(on("Split",1),2,1),(true,false,1,4));
         assert_eq!(show(on("Split",1),3,2),(false,true,1,4));
         assert_eq!(show(on("Split",4),2,3).2,4,"picked by hand: it stays while the map does");
-        assert_eq!(show(on("Logs",0),2,4),(true,false,1,0),"and the next map starts on its own again");
+        assert_eq!(show(on("Logs",0),2,4),(true,false,4,0),"and the next map starts without one again");
     }
     #[test]
     fn dropdown_release_changes_difficulty_and_discards_incompatible_mode(){
@@ -636,4 +648,17 @@ pub fn autotest_challenge()->Option<rrbtd6_coop::Challenge>{
     }
     rules.boss=Some(rrbtd6_coop::ChallengeBoss{family,elite,rounds:crate::boss_event::SPAWN_ROUNDS.to_vec(),..Default::default()});
     Some(rules)
+}
+
+#[cfg(test)]
+mod status_line_tests {
+    use super::line_goes_up;
+    /// "Connecting to the relay service..." was half behind the host's Ready button.
+    #[test]
+    fn a_hosts_status_line_is_not_behind_ready() {
+        assert!(line_goes_up(false, true, false));
+        assert!(line_goes_up(true, false, false));
+        assert!(!line_goes_up(false, false, false), "a guest's wheel keeps its place");
+        assert!(!line_goes_up(false, true, true), "counting down keeps the game's place");
+    }
 }

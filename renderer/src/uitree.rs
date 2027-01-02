@@ -786,7 +786,8 @@ impl Node {
     /// Tells a controller that this node is somewhere to go, if it takes clicks. What comes back is kept while its
     /// children are drawn, for they lie on it.
     fn tell_controller(&self, clip: Option<Rect>) -> Option<crate::controller::OnCard> {
-        if self.name == "JewelBar" { return Some(crate::controller::nowhere()); }
+        // (InfoSlides: pictures of buttons, in the Creator Hub's introduction.)
+        if ["JewelBar", "InfoSlides"].contains(&&*self.name) { return Some(crate::controller::nowhere()); }
         let real = self.takes_a_press();
         // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
         // (A map's picture is a button in the Challenge Editor alone, where the game's files say so.)

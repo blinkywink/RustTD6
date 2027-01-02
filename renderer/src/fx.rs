@@ -191,6 +191,8 @@ impl FxShader {
                     color_blend: blend,
                     alpha_blend,
                     cull_face,
+                    // (Its own outline pass leaves out what the body marks: Joan of Arc's Ball of Light.)
+                    stencil_test: (j["name"] == "NinjaKiwi/BTD6/SpikyBall").then(crate::anim::body_stencil).flatten(),
                     ..Default::default()
                 },
                 uniforms,

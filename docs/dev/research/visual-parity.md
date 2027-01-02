@@ -819,9 +819,23 @@ renderer's place: the quickest check of heights, layers and which effect plays.
   ToggleEffectWhileAbilityActive (each only with randomRotation), BigSqueezeFortifiedEffect, Wander, SpiritOfTheForest.AddObjectAtPosition,
   CreateSoundOnTowerPlace. Done: pops, SparkHit, exhaust and expire effects (`exhaust_turned`, `expire_turned`, game_data 164: 11 explosions of bombs and
   missiles, upright in ours before). Not yet: the abilities' and fraction effects, Wander, the vines, so after one of those the marks differ from the real ones.
+- **Lightning** (CreateLightningEffect @0x180fc7a70) draws Next(0, 2) for its bolt, before the hit's own draws (Lightning.Process @0x180ff06d0): the third of each
+  length's three displays never shows (HeMan's marks are four draws apart, and every bolt is the one the draw says).
+- **Heroes' captures start at another draw** than ours (`off` = real index - ours, first picture on, constant per hero in 50 skin captures, towers of it alike):
+  -1 for Brickell, Churchill, Corvus, Ezili, Geraldo, Gwendolin, Pat, Psi, Quincy, Sauda; Rosalia 0, Etienne +1, Adora and Obyn +3, DanD +5. Not explained
+  (the recorder places them, then Hero.UpgradeToLevel); so their pop marks' size and angle differ in those pictures. Later steps, also open: Spirit Walk +2,
+  Rosalia and Churchill grow with their shots. CreateEffectOnAbility.randomRotation (only Glue Strike / Glue Storm's radial) isn't exported.
 - **Clip players inside a tower** (PlayableAnimatorSimple on a rig of its own: capes, scarves, hair, coats, flags; 512 prefabs): each runs its clip on its own
   clock from the display's birth, on top of the body's pose. export_inner_clips.py writes them (inner.json, inner_anchor.bin, inner<k>/; step anim_states 6),
   anim.rs `Inner` draws body matrix x inner pose. Ours had them stand still.
+  Particle systems on such a rig go with its clip too (inner<k>/attach.bin, step anim_states 14): the flames on Circus Gwendolin's hat bells hung
+  7 pixels beside them. The same nodes: Galaxili, SmudgeCatt, the Druid's Avatar of Wrath.
+- **Summoned flyers come from the display factory** (Drone Swarm, any sub-tower that flies): real skin_Etienne_*_abilities, no drone in the step after the
+  cast, there 2 steps later. Ours drew them at once (`RRBTD6_NO_AIRLOAD`): Book Wyrm's "extra wings", ET'n's "extra domes".
+- **Untranslated shaders drew their noise texture as the picture**: NinjaKiwi/BTD6/CircusGunFire (Circus Gwendolin's gun) and /Flame (Joan of Arc's
+  head), export_animated.ANIM_TRANSLATED. Still untranslated, looks unchecked: LitTransparentScroll (Portable Lake), ScrollingCutOut (EnergyNetTrap).
+- **The vis_* pictures of 2026-12-15** were taken with Half textures, map decorations off and the Water Bloon pop effect worn: draw them with VB_HALF=1,
+  VB_DECORATIONS=1, RRBTD6_TROPHIES=BloonsAllBloonsPopsWaterbloon. A picture without a `VT` line is of step frame + first - count (no +1).
 - **Cracked bloons** (Bloon.UpdateDisplay @0x1812f5830): the last of damageDisplayStates whose share of health isn't below the bloon's (`damage_displays`).
   Ceramics and lead never cracked in ours where they are drawn as sprites.
 - **Effects under the bloons were one step late** (and a new one missed its first picture): main.rs moved the effects after it had drawn that layer. Found because

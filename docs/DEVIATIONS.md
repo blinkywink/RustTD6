@@ -30,11 +30,11 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
   other letters (BTD6 has a screen of its own for them). A letter's link shows its address and has a
   button beside OK.
 - **Boss button always there** (2026-12-23, owner's decision): the event slot on the right of the
-  menu, where BTD6 shows a live boss event's button (`<Boss>EventPanelBtn`), keeps one boss button
-  when no event is live (offline too): the first boss the install has. It opens the boss screen in
+  menu, where BTD6 shows a live boss event's button (`<Boss>EventPanelBtn`), always has one boss button
+  (offline too): the first boss the install has. It opens the boss screen in
   BTD6's own **Boss Challenge** mode: any boss the install has on any map,
-  Normal or Elite, alone or in co-op, with BTD6's generated rules. A cached live boss event shows
-  its own button there and opens in its Event mode (its boss can't be challenged, as in BTD6).
+  Normal or Elite, alone or in co-op, with BTD6's generated rules. There are no boss
+  events (2027-01-01, owner): no Event button on the boss screen, and every boss can be picked at any time.
   Map Records, Battle Mode, Display in Game and Hide Defeated work as in BTD6 and are kept in the
   player's own save; a match with mods writes no record. Left out: the leaderboards and the ranked
   boss events, which need Ninja Kiwi's service.
@@ -133,6 +133,9 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
   shows it on hover).
 - **Continue** after a defeat is always free: the popup has no price and none of BTD6's words for the first
   one, only "Play this round again with all your lives?".
+- **Accolades** (praise for a co-op partner or a creator) aren't there: BTD6 sells them and keeps them on Ninja Kiwi's servers.
+- **Mods and rewards:** a win with mods pays Monkey Money and medals. BTD6 holds them back for mods that change the game, and crosses the
+  reward out in red on the difficulty and mode screens; that mark isn't used.
 - **Larger maps** (a mod's world, as Too Many Monkeys'): the mouse wheel zooms towards the pointer, the right or
   middle button drags the map. Ordinary maps keep BTD6's fixed view.
 - **Named Monkeys** and the Mod Editor's rename box have no profanity filter; Enter confirms.
@@ -143,6 +146,9 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
   solo game: difficulty and mode (each difficulty's own modes; BTD6's editor mixes them freely), rules,
   towers, modifiers, mods, any map or community map. No medals or Monkey Money.
   One save of its own (2026-12-17).
+  Its first screen is an overview of the match in the Challenge Rules screen's blue panels (2027-01-01): map,
+  mode, boss, start values, and only the rules and mods that differ from the standard and the monkeys available, in lists that
+  scroll sideways. **Edit Match** is the way to change it; **Continue** and **Start** play it.
 - **Custom Rules editor extras:** **Presets** and **Save** (shared by solo and co-op), a **Custom
   Map** button, per-match mod settings (gear on each mod), and modded round sets in the Round Set list.
 - **Blons** (and Protect the Yacht) show only in the custom match map picker, at the end.
@@ -160,10 +166,13 @@ and it isn't listed, keep it and ask. A new difference gets a line here and a ch
 
 - **Private rooms between RustTD6 players**, peer to peer, no account. Codes are 8 characters and
   the lobby copies a rusttd6.com/join link that opens the game into the room. No public
-  matchmaking, Quick Match or Public button (owner's decision).
+  matchmaking, Quick Match or Public button (owner's decision). Windows, Apple Silicon Mac and
+  64-bit Linux players play together.
 - **Social screen:** only Play with friends (Create, Join, Boss, Rejoin) and Custom Content (Browse +
   Play, Create + Modify). Boss (2026-12-24, owner) takes Quick Match's card and opens the Boss
   Challenge screen, whose Co-op button makes a room with that boss. No team events, featured banner or season badge (2026-12-09).
+- **No split** (2027-01-01, owner): every map starts with the area division off, bosses too; BTD6 starts 36 maps
+  on a division of their own. The host can still pick one in the lobby.
 - **Host leaves:** the lobby passes to the next player (2026-12-21); a running match goes on after
   a short pause while another player takes over.
 - **Rejoin:** answering No keeps a **Rejoin Co-op** card on the Social screen.
@@ -260,8 +269,9 @@ The map search has no event words for them (GoldenBloons, MonkeyTeams, Collectio
   timer of that activity. In the menus the wording is BTD6's own status's where it has one ("Browsing
   Powers"), with more screens added. In a match it is ours (owner, 2026-12-31): "Easy on Monkey Meadow •
   Round 9", just the mode's name outside standard games, and the co-op players and mods under it. Sent only to the Discord app over its local connection; the
-  game opens no internet connection for it. Never room codes, names or file paths, and no Join
-  button. Off takes it away at once (`renderer/src/discord_status.rs`, `discord_ipc.rs`).
+  game opens no internet connection for it. Never names or file paths. In a co-op lobby with a free
+  place (owner, 2026-12-31) friends can be invited from Discord; it then holds the room's code as the invite's
+  secret, never as text, until the match starts. Off takes it away at once (`renderer/src/discord_status.rs`, `discord_ipc.rs`).
 
 ## BTD6 bugs fixed on purpose
 
@@ -278,7 +288,5 @@ matching them first, and each gets a line here. Small quirks stay.
 Checked in the code on 2026-12-23:
 
 - Official BTD6 co-op games can't be joined.
-- Named Monkeys don't count pops per bloon type, abilities used, sacrifices or boss damage.
-- Community custom maps: some corner and edge art isn't drawn.
 - The Creator Hub can't make challenges, Odysseys or maps.
 - The Mod Editor has only part of the game's editor ([mod-maker-ui](dev/research/mod-maker-ui.md)).

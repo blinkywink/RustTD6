@@ -635,3 +635,251 @@ fn beast_power_and_desperado_ranges() {
     assert_eq!(far(&mut s, 55.0), want(4, 5), "within the gun's range alone");
     assert_eq!(far(&mut s, 15.0), want(4, 4), "within both");
 }
+
+/// `buffs_in_hand` for a tower of the shop (or an Insta) held at `at`: (icon, number, active, red number).
+fn held(s: &Scene, id: &str, tiers: [u8; 3], at: [f32; 2]) -> Vec<(String, u32, bool, u32)> {
+    s.g.buffs_in_hand(InHand { def: def(&s.g, id), tiers, moved: None, at }).0.into_iter().map(|q| (q.icon, q.n, q.active, q.full)).collect()
+}
+
+fn on(icon: &str, n: u32) -> (String, u32, bool, u32) {
+    (icon.into(), n, true, 0)
+}
+
+fn grey(icon: &str, n: u32) -> (String, u32, bool, u32) {
+    (icon.into(), n, false, 0)
+}
+
+/// `src` placed, and a spot `d` from it.
+fn beside(s: &mut Scene, src: &str, key: &str) -> (u64, [f32; 2]) {
+    let id = s.add(src, key);
+    let p = s.g.towers[s.at(id)].pos;
+    (id, p)
+}
+
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn village_icon_over_a_tower_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    let mut s = scene(&d, &land, "");
+    let dart = |s: &Scene, at| held(s, "DartMonkey", [0; 3], at);
+    assert_eq!(dart(&s, s.c), vec![], "no tower gives one");
+    let (_, p) = beside(&mut s, "MonkeyVillage", "000");
+    let r = s.g.towers.iter().enumerate().map(|(t, _)| s.g.tier(t).unwrap().range).next().unwrap();
+    // (Its own spot refuses a tower; the icon shows all the same.)
+    assert_eq!(dart(&s, p), vec![on("BuffIconVillage1xx", 0)]);
+    assert_eq!(dart(&s, [p[0] + r - 0.01, p[1]]), vec![on("BuffIconVillage1xx", 0)], "just inside");
+    assert_eq!(dart(&s, [p[0] + r + 0.01, p[1]]), vec![], "just outside");
+    // No cash is asked for either.
+    s.g.sandbox = false;
+    s.g.cash = 0.0;
+    assert_eq!(dart(&s, p).len(), 1);
+    s.g.cash = 1e9;
+    // A second Village adds nothing (one mutator of the id).
+    beside(&mut s, "MonkeyVillage", "000");
+    assert_eq!(dart(&s, p), vec![on("BuffIconVillage1xx", 0)]);
+}
+
+/// Filters on the tower's set and base, tiers and what its model has.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn filtered_buffs_over_a_tower_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    let mut s = scene(&d, &land, "");
+    let (_, p) = beside(&mut s, "MonkeyVillage", "300");
+    let icons = |s: &Scene, id: &str, t| held(s, id, t, p).into_iter().map(|q| q.0).collect::<Vec<_>>();
+    assert_eq!(icons(&s, "DartMonkey", [0; 3]), ["BuffIconVillage1xx", "BuffIconVillage2xx", "BuffIconVillage3xx"]);
+    assert_eq!(icons(&s, "SniperMonkey", [0; 3]), ["BuffIconVillage1xx", "BuffIconVillage2xx"], "Primary Training is for primary towers");
+    // Elite Sniper: every Sniper on the map, no other.
+    let mut s = scene(&d, &land, "");
+    let (_, p) = beside(&mut s, "SniperMonkey", "050");
+    let away = [p[0] + 500.0, p[1]];
+    assert_eq!(held(&s, "SniperMonkey", [0; 3], away), vec![on("BuffIconSniperx5x", 0)]);
+    assert_eq!(held(&s, "BombShooter", [0; 3], away), vec![]);
+    // The Skywarden's range: up to tier 2, an Insta 3-0-0 not.
+    let mut s = scene(&d, &land, "");
+    let (_, p) = beside(&mut s, "Skywarden", "100");
+    assert_eq!(held(&s, "DartMonkey", [2, 0, 0], p), vec![on("BuffIconSkywardenRange", 1)]);
+    assert_eq!(held(&s, "DartMonkey", [3, 0, 0], p), vec![]);
+}
+
+/// Copies counted, greyed ones too.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn stacked_buffs_over_a_tower_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    let mut s = scene(&d, &land, "");
+    let (a, p) = beside(&mut s, "NinjaMonkey", "030");
+    assert_eq!(held(&s, "NinjaMonkey", [0; 3], p), vec![on("BuffIconNinjax3x", 1)]);
+    let b = s.add("NinjaMonkey", "030");
+    s.beside(b, a);
+    assert_eq!(held(&s, "NinjaMonkey", [0; 3], p), vec![on("BuffIconNinjax3x", 2)]);
+    assert_eq!(held(&s, "DartMonkey", [0; 3], p), vec![]);
+    let mut s = scene(&d, &land, "");
+    let (_, p) = beside(&mut s, "Mermonkey", "002");
+    s.add("Mermonkey", "003");
+    assert_eq!(held(&s, "Mermonkey", [0; 3], [p[0] + 500.0, p[1]]), vec![grey("BuffIconMermonkeyxx1", 2)], "map-wide, greyed");
+}
+
+/// Trade Empire: the ships with this one; greyed below Merchantman; the most it takes, in red.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn trade_empire_over_a_ship_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    let mut s = scene(&d, &land, "");
+    let (t, p) = beside(&mut s, "MonkeyBuccaneer", "005");
+    let at = [p[0] + 500.0, p[1]];
+    let ships = (0..s.g.towers.len()).filter(|&o| s.g.tier(o).is_some_and(|x| x.merchant)).count() as u32;
+    assert_eq!(held(&s, "MonkeyBuccaneer", [0; 3], at), vec![grey("BuffIconBuccaneerxx5", ships + 1)]);
+    assert_eq!(held(&s, "MonkeyBuccaneer", [0, 0, 3], at), vec![on("BuffIconBuccaneerxx5", ships + 1)]);
+    assert_eq!(held(&s, "MonkeyBuccaneer", [3, 0, 0], at), vec![]);
+    let ship = s.at(t);
+    let mut m = s.g.towers[ship].clone();
+    m.tiers = [0, 0, 3];
+    for k in 0..20 {
+        m.id = 1_000_000 + k;
+        s.g.towers.push(m.clone());
+    }
+    assert_eq!(held(&s, "MonkeyBuccaneer", [0; 3], at), vec![("BuffIconBuccaneerxx5".into(), 0, false, 20)]);
+}
+
+/// CanBuffIndicator: an Alchemist with Acidic Mixture Dip or more, greyed, for any tower in its range; none below it.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn alchemist_icon_over_a_tower_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    for (key, icon) in [("000", None), ("100", None), ("150", None), ("200", Some("BuffIconAlchemistxxx")), ("300", Some("BuffIconAlchemist3xx")),
+        ("420", Some("BuffIconAlchemist4xx")), ("500", Some("BuffIconAlchemist5xx"))] {
+        let mut s = scene(&d, &land, "");
+        let (id, p) = beside(&mut s, "Alchemist", key);
+        let want: Vec<_> = icon.map(|i| grey(i, 0)).into_iter().collect();
+        // (A Village and a Banana Farm, which no brew is thrown at, too.)
+        for held_id in ["DartMonkey", "MonkeyVillage", "BananaFarm"] {
+            assert_eq!(held(&s, held_id, [0; 3], p), want, "{key} {held_id}");
+        }
+        let r = s.g.tier(s.at(id)).unwrap().range;
+        assert_eq!(held(&s, "DartMonkey", [0; 3], [p[0] + r + 0.1, p[1]]), vec![], "{key} out of range");
+        // The Alchemist lights up, a Village's Support doesn't light the Village.
+        let lit = s.g.buffs_in_hand(InHand { def: def(&s.g, "DartMonkey"), tiers: [0; 3], moved: None, at: p }).1;
+        assert_eq!(lit.contains(&s.at(id)), icon.is_some(), "{key}");
+    }
+    // Overclock (an Engineer x-4-x) has no such behaviour.
+    let mut s = scene(&d, &land, "");
+    let (_, p) = beside(&mut s, "EngineerMonkey", "040");
+    assert_eq!(held(&s, "DartMonkey", [0; 3], p), vec![]);
+}
+
+/// Every icon one of the tower's own behaviours or Supports gives, at the data's names (one that isn't in `buff_order` wouldn't show), and the
+/// simulation untouched.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn other_buffs_over_a_tower_in_hand() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    for (src, key, hand, want) in [
+        ("PatFusty", "L1", "DartMonkey", vec![grey("BuffIconPatFusty", 0)]),
+        ("SuperMonkey", "300", "DartMonkey", vec![grey("BuffIconTempleSunGod4xx", 0)]),
+        ("SuperMonkey", "200", "DartMonkey", vec![]),
+        ("MonkeyVillage", "001", "DartMonkey", vec![on("BuffIconVillage1xx", 0), on("BuffIconVillagexx1", 0)]),
+        ("MonkeyBuccaneer", "500", "MonkeyAce", vec![on("BuffIconBuccaneer5xx", 0)]),
+        ("MonkeyBuccaneer", "500", "DartMonkey", vec![]),
+        ("MonkeyBuccaneer", "004", "DartMonkey", vec![on("BuffIconBuccaneerxx4", 1)]),
+        ("WizardMonkey", "005", "WizardMonkey", vec![grey("BuffIconWizardxx5", 0)]),
+        ("BananaFarm", "500", "BananaFarm", vec![grey("BuffIconBananaFarm5xx", 0)]),
+        ("BananaFarm", "004", "MonkeyBuccaneer", vec![grey("BuffIconBananaFarmxx4", 1)]),
+        ("Druid", "004", "Druid", vec![on("BuffIconDruidxx4", 1)]),
+        ("AdmiralBrickell", "L4", "MonkeySub", vec![on("BuffIconBrickell", 0)]),
+        ("AdmiralBrickell", "L4", "DartMonkey", vec![]),
+    ] {
+        let mut s = scene(&d, &land, "");
+        let (_, p) = beside(&mut s, src, key);
+        let before = s.g.coop_digest();
+        let got: Vec<_> = held(&s, hand, [0; 3], p);
+        assert_eq!(got.iter().map(|q| (q.0.clone(), q.1.min(1), q.2, q.3)).collect::<Vec<_>>(), want, "{src} {key} for {hand}");
+        assert_eq!(before, s.g.coop_digest());
+    }
+    // Monkey Banker: "x1" for a tower it does nothing for, no number for a farm with a bank.
+    let mut s = scene(&d, &land, "");
+    let id = s.power("BananaFarmerPro");
+    s.key(id, "002");
+    let p = s.g.towers[s.at(id)].pos;
+    let bank = |s: &Scene, hand, t| held(s, hand, t, p).into_iter().find(|q| q.0 == "BuffIconMonkeyBanker");
+    assert_eq!(bank(&s, "DartMonkey", [0; 3]), Some(on("BuffIconMonkeyBanker", 1)));
+    assert_eq!(bank(&s, "BananaFarm", [0, 3, 0]).map(|q| q.2), Some(true));
+    // A Village in hand lights the towers in its range.
+    let mut s = scene(&d, &land, "");
+    let (id, p) = beside(&mut s, "DartMonkey", "000");
+    let lit = |s: &Scene, at| s.g.buffs_in_hand(InHand { def: def(&s.g, "MonkeyVillage"), tiers: [0; 3], moved: None, at }).1;
+    assert_eq!(lit(&s, p), vec![s.at(id)]);
+    assert_eq!(lit(&s, [p[0] + 200.0, p[1]]), Vec::<usize>::new());
+}
+
+#[test]
+fn icons_move_in_from_the_edges() {
+    assert_eq!(icons_at([0.0, 0.0]), [0.0, 0.0]);
+    assert_eq!(icons_at([-131.0, -86.0]), [-121.0, -51.0]);
+    assert_eq!(icons_at([131.0, 100.0]), [121.0, 100.0]);
+    assert_eq!(icons_at([130.0, -85.0]), [130.0, -85.0]);
+}
+
+/// P-JONESBURNLIST: a Mortar x-x-2 that stood there as Striker Jones went straight to level 10 keeps its burn's tag filter (his
+/// AddBehaviorToTowerSupportModel comes first of the two without an id), unless another buff was on it before.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn jones_levelled_beside_a_mortar() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    for (sky, kept) in [(false, true), (true, false)] {
+        let mut s = scene(&d, &land, "");
+        let m = s.add("MortarMonkey", "042");
+        if sky {
+            let w = s.add("Skywarden", "501");
+            s.beside(w, m);
+        }
+        let j = s.add("StrikerJones", "L1");
+        s.beside(j, m);
+        assert!(!s.g.buffs[s.at(m)].burn_kept, "before level 5");
+        s.key(j, "L10");
+        let b = &s.g.buffs[s.at(m)];
+        assert!(b.unfilter, "his tag filter support reaches it");
+        assert_eq!(b.burn_kept, kept, "Skywarden {sky}");
+    }
+}
+
+/// P-HEROSUPREDO: the same by XP, a level at a time. `sky`: the level after which the Skywarden comes. On the Mortar before level 6, where
+/// both of his supports without an id are put on anew, his AddBehaviorToTowerSupportModel's goes ahead of the filter's.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn jones_levels_one_by_one_beside_a_mortar() {
+    let (d, land) = (data(), std::rc::Rc::new(land_data()));
+    // (`mortar`: placed after that level of his.)
+    for (mortar, sky, kept) in [(0, None, false), (0, Some(1), true), (0, Some(4), true), (0, Some(5), true), (0, Some(6), false), (0, Some(9), false), (8, None, false)] {
+        let mut s = scene(&d, &land, "");
+        let mut m = (mortar == 0).then(|| s.add("MortarMonkey", "042"));
+        let j = s.add("StrikerJones", "L1");
+        if let Some(m) = m {
+            s.beside(j, m);
+        }
+        for level in 1..=10u8 {
+            if level > 1 {
+                let (t, step) = (s.at(j), s.g.steps as u64);
+                let tw = &mut s.g.towers[t];
+                if tw.tier_hist.is_empty() {
+                    tw.tier_hist.push((tw.placed_step, tw.tiers));
+                }
+                tw.tiers[0] = level;
+                tw.tier_hist.push((step, tw.tiers));
+                s.steps(3);
+            }
+            if level == mortar {
+                let id = s.add("MortarMonkey", "042");
+                s.beside(id, j);
+                m = Some(id);
+            }
+            if sky == Some(level) {
+                let w = s.add("Skywarden", "501");
+                s.beside(w, m.unwrap());
+            }
+        }
+        let b = &s.g.buffs[s.at(m.unwrap())];
+        assert!(b.unfilter);
+        assert_eq!(b.burn_kept, kept, "Mortar after {mortar}, Skywarden after {sky:?}");
+    }
+}

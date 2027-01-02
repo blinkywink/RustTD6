@@ -35,6 +35,7 @@ def open_text(path):
 
 class Model:
     def __init__(self, root):
+        self.clones = {}  # a clone_model node -> what it was made from (official_mods.py compile)
         self.objs = {}
         with open_text(os.path.join(root, "named", "objects.jsonl")) as f:
             for line in f:
@@ -723,6 +724,7 @@ def clone_model(m, oid):
         o = copy.deepcopy(m.objs[x])
         o["i"] = nid
         m.objs[nid] = o
+        m.clones[nid] = x
         for k, v in list(o["f"].items()):
             if isinstance(v, dict) and "$ref" in v:
                 r = v["$ref"]
@@ -926,7 +928,7 @@ def m_healthy_bananas(tw, mm, target):
 def m_wingmonkey(tw, mm, target):
     # WingmonkeyModModel @0x1812ba390: attacks with a CirclePatternModel (HYPOTHESIS P-MKWING: the
     # oracle's 65 Ace attacks) get wingmonkeyPatternModel as a behaviour and child; then
-    # TowerModel.UpdateTargetProviders (adds the "Wingmonkey" target type; not exported).
+    # TowerModel.UpdateTargetProviders (adds the "Wingmonkey" target type: build_game_data.py, `target_types`).
     src = tw.m.ref(mm.get("wingmonkeyPatternModel"))
     if src is None:
         return

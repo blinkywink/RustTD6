@@ -204,6 +204,9 @@ fn draw_title_texts(r: Rect, unit: f32, alpha: f32, fonts: &crate::ui::Fonts) {
 }
 
 const TITLE_UI: &str = "Canvas/ScreenBoxer/TitleScreen";
+/// The sounds of the TitleScreenBgOpen clip (its AnimationEvents, 58.2 bundles): (seconds, sound clip). A click that skips the
+/// animation jumps past those still to come.
+const TITLE_OPEN_SOUNDS: [(f32, &str); 6] = [(1.517, "UIIntroPlane"), (1.65, "Pop01"), (1.817, "Pop03"), (2.067, "Pop04"), (3.4, "UIIntroLogoSwish"), (3.5, "UIIntroLogoHit")];
 /// TitleScreen.SkipTitleAnimClicked: Animator.Play(state, 0, normalizedTime).
 const SKIP_UI: f32 = 0.83;
 const SKIP_BG: f32 = 0.63;
@@ -577,6 +580,11 @@ impl Title {
             Some((at, u, b)) => (u + (now - at) as f32, b + (now - at) as f32),
             None => (since, since),
         };
+        if self.skip.is_none() && self.closing.is_none() {
+            for (_, clip) in TITLE_OPEN_SOUNDS.iter().filter(|s| s.0 > since - dt && s.0 <= since) {
+                crate::ui_sound::play_clip(clip, "TitleScreenBgOpen");
+            }
+        }
         // Background: open, then idle.
         if animate_world(&mut self.world, &self.ui.runtime, "TitleScreenBgOpen", bg_t) {
             animate_world(&mut self.world, &self.ui.runtime, "TitleScreenBgIdle", 0.0);

@@ -389,6 +389,7 @@ def languages(c):
 
 def mapset(c):
     """MapSet (map ids, tiers, music); matches map images, so it runs after sprites."""
+    (c.out / "data").mkdir(exist_ok=True)  # (the first step that writes there)
     c.py("tools/assets/export_mapset.py", c.game, c.out / "data/mapset.json")
     # Where the game's menus read it (frontend.rs, local_profile.rs, main.rs).
     (c.out / "ui").mkdir(exist_ok=True)
@@ -1355,6 +1356,8 @@ def menu_additions(c):
 def profile_menu(c):
     """The profile page opened from the main menu's avatar."""
     c.py("tools/assets/export_profile_ui.py", c.game, c.out)
+    # (The Creator Hub's introduction to the Mod Editor: its pages' clips. Here, not in menu_additions: this step is a short one.)
+    c.py("tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "CreatorHubUI")
 
 
 def builtin_ui_sprites(c):
@@ -1414,11 +1417,29 @@ def pending_models(c):
     c.py("tools/assets/export_projectile_sorting.py", c.game)
 
 
+# Materials of hero skins exported without their shader: Unity's built-in Unlit/Transparent (stage lights and fairy wings), drawn solid, and
+# the fires of Circus Gwendolin's gun and Joan of Arc's head, whose scrolling noise was drawn as their picture.
+SEE_THROUGH = {"PsiLightingDiffuseLvl1", "PsiLightingDiffuseLvl10", "PsiLightingDiffuseLvl20", "TinkerfairyJetpackMat",
+               "CircusFirelv10", "CircusFirelv20", "joanofarcFire"}
+
+
+def redo_see_through(c):
+    """Their models again, once: export_hero_skins.py --missing makes the ones removed here."""
+    models = c.out / "models"
+    stale = [m for m in [*models.glob("air/*/meta.json"), *models.glob("*/tiers/*/meta.json")]
+             if any(p.get("material") in SEE_THROUGH and not p.get("shader_file") for p in json.loads(m.read_bytes()).get("parts", []))]
+    for m in stale:
+        m.unlink()
+    if stale:
+        c.py("tools/assets/export_hero_skins.py", c.game, "--missing")
+
+
 def anim_states(c):
     """Each tower model's animationStates order (states.json): which clip a throw's state plays."""
     # Beside it, the Trophy Store skins' effects whose originals pending_models exported after the
     # frontend step chose them (a skin effect is exported when the effect it replaces is): without
     # this pass a fresh install lacked them and only a later re-run of frontend added them.
+    redo_see_through(c)
     skin_effects = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out, "--after-pending")
     c.py("tools/assets/export_anim_states.py", c.game)
     skin_effects()
@@ -1451,10 +1472,32 @@ def drop_old_skin_looks(c):
     done.touch()
 
 
+# Exported wrong before hero_skins 215: Joan of Arc's balls without their outline, Molten Obyn's fire without its shader (NinjaKiwi/BTD6/Explosion),
+# and his wall without the clip it rises by.
+OLD_SKIN_EFFECTS = ("sub_JoanofArcBallofLight*", "MountainCloud", "TotemExhaustMountain")
+
+
+def drop_old_skin_effects(c):
+    """Once: remove OLD_SKIN_EFFECTS, so the step makes them again, and export Molten Obyn's wall again."""
+    done = c.out / "models/.skin_looks_215"
+    if done.exists():
+        return
+    for look in OLD_SKIN_EFFECTS:
+        for folder in c.out.glob("effects/" + look):
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder, ignore_errors=True)
+    wall = c.out / "models/projectiles/MountainObynWall"
+    if wall.is_dir() and not (wall / "anim/meta.json").is_file():
+        (wall / "anim/none").unlink(missing_ok=True)
+        c.py("tools/assets/export_projectiles.py", c.game, wall.name)
+    done.touch()
+
+
 def hero_skins(c):
     """What each hero skin swaps on its hero in a match, after everything that exports the originals: models, shots, effects, portraits
     and game/hero_skins.json. Models that are there stay (a fixed exporter of theirs needs this without --missing once)."""
     drop_old_skin_looks(c)
+    drop_old_skin_effects(c)
     c.py("tools/assets/export_hero_skins.py", c.game, "--missing")
     # What each hero skin's sounds replace (audio/skin_swaps.json).
     c.py("tools/assets/export_skin_audio.py", c.game, c.out)
@@ -1652,7 +1695,8 @@ def prune_achievements(c):
 # (map_mechanics right after the maps: it adds the mechanics to maps/<key>/map.json, which
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
-STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, languages, mapset, tower_models, misc_art, upgrade_art,
+# (The texts, icons, map pictures and portraits come first: the setup window shows them, launcher/src/pictures.rs.)
+STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, sprites, languages, mapset, upgrade_art, rounds_maps, map_mechanics, tower_models, misc_art,
          ingame_ui, core_menus, game_data, extended_towers, tower_indices, bloon_models, particles, audio, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, hero_skins, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
 
 
@@ -2148,7 +2192,7 @@ GENERATED_FILES = ("all_container_paths.json", "cab_index.json", "asset_referenc
                    ".extract_sums", ".extract_damaged", ".extract_no_plans", ".extract_lost_sizes")
 # What the game writes there for the player (renderer: saved_games, tower XP, presets, favourites...).
 PLAYER_FILES = ("settings*.json", "local-profile*.json", "tower-xp*.json", "custom_presets*.json",
-                "community_favourites.json", "player-name.json", "mod_shaders_hang.json")
+                "community_favourites.json", "player-name.json", "mod_shaders_hang.json", "custom_avatar.png", "custom_banner.png")
 PLAYER_FOLDERS = ("saved-games", "online")
 
 
@@ -3093,6 +3137,9 @@ STEP_VERSIONS["ingame_ui"] = max(STEP_VERSIONS["ingame_ui"], 18)  # 18 (reserved
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 202)  # 202 (reserved with next_step.sh): range_through (TowerModel.ignoreBlockers), cpoep_life (displayLifetime)
 STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 41)  # 41 (reserved with next_step.sh): map.json areas' doesNotHighlight
 STEP_VERSIONS["profile_menu"] = max(STEP_VERSIONS["profile_menu"], 3)  # 3 (reserved with next_step.sh): the Trophy Store's sub-filters (TrophyStoreSubFilter.json, trophyStoreFilterData)
+STEP_VERSIONS["profile_menu"] = max(STEP_VERSIONS["profile_menu"], 4)  # 4 (reserved with next_step.sh): the shared stats line's TextBump, CreatorHubUI's clips
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 204)  # 204 (reserved with next_step.sh): the Wingmonkey Knowledge item's targeting mode; what Frontier's bloons do (bloons.*.frontier), bloons whose children's healths differ (unevenChildren)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 10)  # 10 (reserved with next_step.sh): 15 looks popular mods use (MOD_DISPLAYS)
 STEP_VERSIONS["extended_towers"] = max(STEP_VERSIONS["extended_towers"], 19)  # 19 (reserved with next_step.sh): each of several same-named shots its own prefab and folder (shot_names.py: the Ace's and Dartling's Dart, Quincy's Arrow, the Ninja's Shuriken)
 STEP_VERSIONS["bloon_models"] = max(STEP_VERSIONS["bloon_models"], 27)  # 27 (reserved with next_step.sh; 20 to 24 lay below the real 26 and changed nothing): Road Spikes' own spikes, not the Spike Factory's of the same name (catalog_bin.py)
 STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 16)  # 16 (reserved with next_step.sh): shot_names.py's names in sorting.json
@@ -3126,20 +3173,34 @@ STEP_VERSIONS["frontend"] = max(STEP_VERSIONS["frontend"], 212)  # 212 (reserved
 STEP_VERSIONS["frontend"] = max(STEP_VERSIONS["frontend"], 213)  # 213 (reserved): the Old Timey blimps in their own grey, scratched colours; the Possum pet's two bodies switched by its clips; Adora's Sunbeam with its beam's own shader
 STEP_VERSIONS["hero_skins"] = 213  # 213 (given by the manager): a new step, every hero skin's looks, and audio/skin_swaps.json (from the audio step) by the skins' ids. game_data itself is the same.
 STEP_VERSIONS["hero_skins"] = max(STEP_VERSIONS["hero_skins"], 214)  # 214 (reserved): what the skins' abilities put on bloons, every skin shot's own effects, and drop_old_skin_looks
+STEP_VERSIONS["hero_skins"] = max(STEP_VERSIONS["hero_skins"], 215)  # 215 (reserved): drop_old_skin_effects: Joan of Arc's ball outline, Molten Obyn's wall and fire
 STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 18)  # 18 (reserved with next_step.sh): the markers of the towers an ability or a link can take (BloodSacrificeTowerMarker, SelectedTowerMarker, TechBotSelectedTowerMarker)
 STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 10)  # 10 (reserved with next_step.sh): states.json of the Desperado's 36 crosspath models and of the dark temple's two
 STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 14)  # 14 (reserved with next_step.sh): Animators that sit above their model move it (Resort's umbrellas, Cargo's bunting)
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 48)  # 48 (reserved with next_step.sh): the effects tapped props play (geysers, dust, bubbles): their field is a GameObject, all were left out
 STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 49)  # 49 (reserved with next_step.sh): map effects' own scale beside their parents', for systems with Local scaling (Ancient Portal's glow)
 STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 44)  # 44 (reserved with next_step.sh): every map's model again: its standing pictures (string lights, glows), what an Animator switches on (speech bubbles, gift boxes, signal lights) and its texts, the outlines of its monkeys and vehicles (hull.bin) and its eyelids (blinks.json)
+STEP_VERSIONS["map_mechanics"] = max(STEP_VERSIONS["map_mechanics"], 45)  # 45: tap animations of props switched on later (Scrapyard's dirt piles, Quarry's waterfall egg)
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 219)  # 219 (reserved with next_step.sh): 202 / 211 of the menus branch (range_through, cpoep_life) joined with 218
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 221)  # 221 (reserved with next_step.sh): weapons' air_anim (AnimateAirUnitOnFire)
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 222)  # 222 (reserved with next_step.sh): weapons' air_trigger (SetTriggerOnAirUnitFire: an Apache's guns)
 STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 11)  # 11 (reserved with next_step.sh): turns.json holds the parts an event trigger moves (an Apache's guns)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 12)  # 12 (reserved with next_step.sh): a clip's bones may be named from a node below the rig (the Village's flags wave, the Brickell ship moves)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 13)  # 13 (reserved with next_step.sh): Unlit/Transparent parts are see-through (Psimbals lights, Tinkerfairy wings)
+STEP_VERSIONS["anim_states"] = max(STEP_VERSIONS["anim_states"], 14)  # 14 (reserved with next_step.sh): the skins' models without their shader are made again (13 never did), their fires too; particle systems on a cape's or hat's own rig go with its clip (inner<k>/attach.bin)
 STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 20)  # 20 (reserved with next_step.sh): 18 of the menus branch joined with 19
 STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 15)  # 15: 12 (scripts, slots) joined with 13 and 14 of the menus branch
+STEP_VERSIONS["map_props"] = max(STEP_VERSIONS["map_props"], 16)  # 16: motion.json clips' "sounds" (the clips' sound events: kiwi, Snom, Carved's frog)
 STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 21)  # 21 (reserved with next_step.sh): sprite_depths.json, how far each sprite of a display stands behind its others
 STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 220)  # 220 (reserved): how long a line effect shows (secs, effectDuration: the Skywarden's zap)
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 208)  # 208 (reserved with next_step.sh): 204 (mods) joined with 206
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 17)  # 17 (reserved with next_step.sh): 10 (looks of mods) joined with 16
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 223)  # 223 (reserved with next_step.sh): 208 (mods) joined with 222
+STEP_VERSIONS["game_data"] = max(STEP_VERSIONS["game_data"], 224)  # 224 (reserved with next_step.sh): Comanche Defence's sound (ComancheDefence.sound)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 22)  # 22 (reserved with next_step.sh): 17 (looks of mods) joined with 21
+STEP_VERSIONS["particles"] = max(STEP_VERSIONS["particles"], 52)  # 52 (reserved with next_step.sh): effects' fixed seeds, mirrored shares, sort modes and see-through parts (export_particles.py)
+STEP_VERSIONS["projectile_effects"] = max(STEP_VERSIONS["projectile_effects"], 7)  # 7 (reserved with next_step.sh): effects' fixed seeds, mirrored shares, sort modes and see-through parts (export_particles.py)
+STEP_VERSIONS["pending_models"] = max(STEP_VERSIONS["pending_models"], 23)  # 23 (reserved with next_step.sh): effects' fixed seeds, mirrored shares, sort modes and see-through parts (export_particles.py)
 
 if __name__ == "__main__":
     main()

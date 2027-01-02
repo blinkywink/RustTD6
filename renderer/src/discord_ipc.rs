@@ -26,6 +26,16 @@ pub struct Activity {
     pub details: String,
     pub state: String,
     pub timer: String,
+    /// A co-op lobby friends can be invited to from Discord.
+    pub invite: Option<Invite>,
+}
+
+/// An open lobby. Discord hands `code` to whoever takes an invite sent from there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Invite {
+    pub code: String,
+    pub players: usize,
+    pub max: usize,
 }
 
 pub struct Config {
@@ -49,6 +59,8 @@ impl Config {
 struct Wanted {
     /// None: the status is off. The second value: when its timer started (seconds since 1970).
     activity: Option<(Activity, u64)>,
+    /// The code of an invite the player took in Discord, until the game asks for it.
+    joined: Option<String>,
     quit: bool,
 }
 
@@ -86,6 +98,13 @@ impl Presence {
                 self.shared.1.notify_all();
             }
         }
+    }
+}
+
+impl Presence {
+    /// The room code of an invite the player took in Discord, once.
+    pub fn joined(&self) -> Option<String> {
+        self.shared.0.lock().ok()?.joined.take()
     }
 }
 
@@ -131,6 +150,10 @@ fn run(config: Config, shared: &(Mutex<Wanted>, Condvar)) {
             }
         }
         let Some(l) = link.as_mut() else { continue };
+        if let Some(code) = l.joined.take()
+            && let Ok(mut guard) = shared.0.lock() {
+                guard.joined = Some(code);
+            }
         if sent.as_ref() == Some(&wanted) || sent_at.is_some_and(|t| t.elapsed() < config.interval) {
             continue;
         }
@@ -172,9 +195,23 @@ fn set_activity(a: &Activity, since: u64, pid: u32, nonce: u64) -> String {
     if let Some(s) = line(&a.state) {
         fields.push(format!("\"state\":{s}"));
     }
+    if let Some(i) = &a.invite {
+        // (Discord wants a party id that isn't the code itself.)
+        let id = i.code.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        fields.push(format!("\"party\":{{\"id\":\"{id:016x}\",\"size\":[{},{}]}},\"secrets\":{{\"join\":{}}}", i.players, i.max, quoted(&i.code)));
+    }
     fields.push(format!("\"timestamps\":{{\"start\":{since}}}"));
     fields.push(format!("\"assets\":{{\"large_image\":{},\"large_text\":\"RustTD6\"}}", quoted(LOGO)));
     format!("{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{{}}}}},\"nonce\":\"{nonce}\"}}", fields.join(","))
+}
+
+/// The room code in Discord's message that the player took an invite, if `body` is one.
+fn join_event(body: &str) -> Option<String> {
+    let value = |key: &str| {
+        let rest = body.split_once(&format!("\"{key}\""))?.1.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+        Some(rest.split_once('"')?.0.to_owned())
+    };
+    (value("evt")? == "ACTIVITY_JOIN" && value("cmd")? == "DISPATCH").then(|| value("secret")).flatten()
 }
 
 /// Where Discord listens: discord-ipc-0 to 9.
@@ -222,15 +259,18 @@ fn socket_paths(folders: &[PathBuf]) -> Vec<PathBuf> {
 struct Link {
     pipe: Pipe,
     buffer: Vec<u8>,
+    joined: Option<String>,
 }
 
 impl Link {
     fn connect(config: &Config) -> Option<Self> {
         for path in &config.paths {
             let Ok(pipe) = Pipe::open(path) else { continue };
-            let mut link = Self { pipe, buffer: Vec::new() };
+            let mut link = Self { pipe, buffer: Vec::new(), joined: None };
             let hello = format!("{{\"v\":1,\"client_id\":{}}}", quoted(&config.app_id));
             if link.send(HANDSHAKE, &hello).is_ok() && link.ready() {
+                // Told when the player takes an invite. (The status works without it.)
+                let _ = link.send(FRAME, "{\"cmd\":\"SUBSCRIBE\",\"args\":{},\"evt\":\"ACTIVITY_JOIN\",\"nonce\":\"join\"}");
                 return Some(link);
             }
         }
@@ -290,6 +330,11 @@ impl Link {
                     }
                 }
                 Ok(Some((CLOSE, _))) | Err(()) => return false,
+                Ok(Some((FRAME, body))) => {
+                    if let Some(code) = join_event(&String::from_utf8_lossy(&body)) {
+                        self.joined = Some(code);
+                    }
+                }
                 Ok(Some(_)) => {}
                 Ok(None) => return open,
             }

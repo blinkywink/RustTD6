@@ -12,7 +12,8 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
 | --- | --- | --- |
 | Creator Hub: CreatorHubUI.unity, CreatorHubRailRow (CreationKindRowView), CreatorHubDraftCell (CreationDraftCellView), CreationThumbnailView | mod_browser.rs | built; Challenges / Odyssey / Maps kinds dimmed; thumbnails are the loading image (no Icon Studio bake); draft More / Delete / Duplicate / meta popup missing |
 | UnlockCreatorHubPopup | none | intended (everything unlocked) |
-| ModEditorInfoPopup (the hub's info button), NotSyncedPopup | none | gap (info text only) |
+| ModEditorInfoPopup (the hub's info button, and before the first new mod) | hub_info.rs | built 2027-01-01 |
+| NotSyncedPopup | none | a mod that isn't saved on the NK account yet: no account here |
 | Mod page: ModPackageView, ModPackageItemDisplay, ModEditorContentPreview (ModContentPreviewView) | mod_editor.rs (draft), mod_browser.rs (published) | built; share (ModSharePanel), stats (ModStatsPopup), version history, accolades, duplicate, thumbnail edit hidden (NK account) |
 | Editor frame: GameEditorEntityView (EntityView), BreadcrumbBtn | mod_editor.rs | built; Play / Sandbox, rename (EditNameBtn), info (InfoBtn) hidden; breadcrumbs cut to one crumb (game: RebuildBreadcrumbs, one per pushed panel) |
 | Entity browser: ComponentGameView (GameModelComponentView, GameBrowserSection/TileView, GameRailButtonView) | mod_editor.rs | built for Monkeys / Bloons / Knowledge / Powers; Round sets / Quests / Advanced rails hidden; the add buttons (OfferAdds: new tower family, new round set) missing; bloon tiles list every variant (the game's grouping, GameBrowserViewModel.GroupsOf / GetBloonsTree, not yet read) |
@@ -28,6 +29,8 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
 | Icon Studio: IconStudio.prefab (IconStudioView, StickerShelf, ColorBoardView, IconLayerRowView, TextEditPanelView, StickerStylePanelView) | mod_icon.rs renders ModIconModel; no editor | gap |
 | Mod Manager: ModManagerUI, SubscribedModItem (ModItemView), ModPartsView / ModPartRow | mod_browser.rs | built; parts list (per-part switches) missing |
 | ModListPopup | mod_browser.rs | built |
+| ModTowerInfoPopup (ModTowerMarker on a mod's tower in the Challenge Editor) | challenge_editor.rs | **built 2027-01-01**: ChallengeCustomTowers.Build @0x180c6e440, OnPointerClick @0x180cd55e0, DescribeAsync @0x180c928d0, ShowAt @0x180cbe910, KeepInside @0x180cbe710; 3 seconds or a press |
+| AssetLibraryPopup (DisplayPicker @0x1806f4e20) | none | gap: picks a model from the game's whole library, which needs display edits in the editor and previews of models an install doesn't hold |
 | Content Browser: ContentBrowserUI + Mod / Challenge / Map panels | mod_browser.rs, community_index.rs, custom_maps.rs | built (DEVIATIONS "Mods") |
 
 ## Gaps in order (value for the effort)
@@ -45,7 +48,7 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
    **Checked 2026-12-17:** our editor has one panel level (the entity), so its one crumb (the
    entity's name) and Back are what the game shows there; more crumbs come with nested panels
    (weapon / projectile drill-down, gap 10 and later).
-4. Frame's rename (EditNameBtn) and info (InfoBtn -> ModEditorInfoPopup); the hub's info popup.
+4. Frame's rename (EditNameBtn) and info (InfoBtn -> ModEditorInfoPopup; the hub's own is built, hub_info.rs).
    **Rename done 2026-12-17:** EntityViewModel.HandleEditNameClicked @0x18074f760 ->
    PopupScreen.ShowSetNamePopup(GetText("Name"), GetText("SetName"), ok, the mod's name, cancel);
    OK renames (RenameTo @0x18076f090 ignores a blank name). The prefab's InputField limit (20) is

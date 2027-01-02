@@ -23,8 +23,9 @@ pub struct TemplePopup {
     node: Option<Node>,
     /// The game's own window, not the plain one.
     own: bool,
-    /// (tower, path, True Sun God) waiting for an answer.
-    pub open: Option<(usize, usize, bool)>,
+    /// (the tower's id, path, True Sun God) waiting for an answer. The match goes on behind the popup: an expired Sentry or a
+    /// partner's sale moves the towers in their list.
+    pub open: Option<(u64, usize, bool)>,
     opened_at: f64,
 }
 
@@ -59,11 +60,11 @@ fn lowest(amounts: [f32; 4], two: bool) -> Option<usize> {
 }
 
 impl Hud {
-    /// Asks before buying `path` on tower `t` (a Sun Temple, or with `two` a True Sun God).
+    /// Asks before buying `path` on the tower with the id `tower` (a Sun Temple, or with `two` a True Sun God).
     /// `amounts`: what each tower type would give, with the Knowledge that shows it (Game::temple_amounts).
     /// Returns false when the popup can't be shown (the caller then just upgrades).
     /// VERIFIED-DECOMP SunTempleConfirmationPopup.Init 58.2 @0x180b69890, UpdateSacrificeValues @0x180b69a70 (once, as it opens).
-    pub fn open_temple(&mut self, t: usize, path: usize, two: bool, amounts: Option<[f32; 4]>) -> bool {
+    pub fn open_temple(&mut self, tower: u64, path: usize, two: bool, amounts: Option<[f32; 4]>) -> bool {
         let Some(n) = self.temple.node.as_mut() else { return false };
         n.set_active(AMOUNTS, amounts.is_some());
         n.set_active("AnimatedObject/Images/T4", !two);
@@ -76,7 +77,7 @@ impl Hud {
                 n.set_text_color(&path, if low == Some(i) { Color::new(1.0, 0.0, 0.0, 1.0) } else { WHITE });
             }
         }
-        self.temple.open = Some((t, path, two));
+        self.temple.open = Some((tower, path, two));
         self.temple.opened_at = get_time();
         true
     }
@@ -86,18 +87,15 @@ impl Hud {
         self.temple.open.is_some()
     }
 
-    /// The tower the open popup asks about (its place in the list).
-    pub fn temple_tower(&self) -> Option<usize> { self.temple.open.map(|o| o.0) }
-
-    /// That tower's place now, after a partner sold another; its tower gone, the popup closes.
-    pub fn temple_moved(&mut self, to: Option<usize>) {
-        self.temple.open = self.temple.open.and_then(|(_, path, two)| to.map(|t| (t, path, two)));
+    /// The towers on the map now: the popup's own gone, it closes.
+    pub fn temple_towers(&mut self, mut ids: impl Iterator<Item = u64>) {
+        self.temple.open = self.temple.open.filter(|o| ids.any(|id| id == o.0));
     }
 
     /// Draws the open popup over everything; OK gives `Action::TempleUpgrade`. Other HUD
     /// actions this frame are dropped (the popup is modal).
     pub fn draw_temple(&mut self, full: R, canvas_h: f32, s: f32, out: &mut Vec<Action>) {
-        let Some((t, path, two)) = self.temple.open else { return };
+        let Some((tower, path, two)) = self.temple.open else { return };
         out.clear();
         crate::controller::curtain();
         let (title_key, body_key) = if two { ("True Sun Temple Title", "True Sun Temple Body") } else { ("Sun Temple Title", "Sun Temple Body") };
@@ -118,7 +116,7 @@ impl Hud {
         }
         if k >= 1.0 {
             if n.clicked(&format!("{panel}/Buttons/ConfirmButton")) {
-                out.push(Action::TempleUpgrade(t, path));
+                out.push(Action::TempleUpgrade(tower, path));
                 self.temple.open = None;
             } else if n.clicked(&format!("{panel}/Buttons/CancelButton")) || is_key_pressed(KeyCode::Escape) {
                 self.temple.open = None;

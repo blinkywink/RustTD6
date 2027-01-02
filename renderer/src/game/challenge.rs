@@ -321,6 +321,28 @@ mod tests {
         assert_eq!(def(&g, "Red").max_health, def(&base, "Red").max_health, "1 health: not scaled");
     }
 
+    /// A mode on a difficulty the mode select doesn't pair it with: the difficulty's mods, then the mode's (data/modes.json).
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_challenge_pairs_any_mode_with_any_difficulty() {
+        let made = |mode: &str| { let mut d = data(); d.mode = mode.into(); d.pair_mode(); d.modes[mode].clone() };
+        let m = made("Medium Deflation");
+        assert_eq!((m.cash, m.lives, m.cost_mult, m.start_round, m.end_round, m.cash_mult), (20000.0, 150.0, 1.0, 31, 60, 0.0));
+        assert_eq!((m.speed_mult, m.locked.len(), m.health.len()), (1.1, 1, 0));
+        let m = made("Easy Impoppable");
+        assert!((m.cost_mult - 0.97).abs() < 1e-6 && m.no_mana_shield, "{}", m.cost_mult);
+        assert_eq!((m.lives, m.speed_mult, m.start_round, m.end_round, m.health.len()), (1.0, 1.0, 6, 100, 1));
+        let m = made("Hard Apopalypse");
+        assert_eq!((m.start_round, m.end_round, m.apopalypse), (3, 60, true));
+        let m = made("Medium HalfCash");
+        assert_eq!((m.cash, m.cash_mult, m.lives), (325.0, 0.5, 150.0));
+        let m = made("Medium Clicks");
+        assert_eq!((m.sell, m.no_sell, m.lives, m.speed_mult), (0.0, true, 1.0, 1.1));
+        let mut d = data();
+        d.mode = "Medium Clicks".into();
+        assert!(Game::new(d).chimps());
+    }
+
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn start_rules_and_variants() {
@@ -329,6 +351,12 @@ mod tests {
         let g = Game::new(d);
         assert_eq!((g.lives, g.lives_max), (300.0, Some(300.0)), "lives capped at the max");
         assert_eq!((g.round, g.end_round), (19, 50));
+        // (Past the round set: the generated rounds, and the match is won after them.)
+        let mut d = data();
+        d.challenge = Some(Challenge { start_round: 163, end_round: 163, ..Default::default() });
+        let mut late = Game::new(d);
+        late.start_round();
+        assert!((late.round, late.end_round, late.round_active) == (162, 163, true) && !late.pending.is_empty());
         let boss = |end_round| {
             let mut d = data();
             d.challenge = Some(Challenge { end_round, boss: Some(rrbtd6_coop::ChallengeBoss { family: "Bloonarius".into(), elite: false, rounds: crate::boss_event::SPAWN_ROUNDS.to_vec(), ..Default::default() }), ..Default::default() });

@@ -6,7 +6,8 @@
 //! It's opened only when there is something to wait for (installing, updating, extracting), so an
 //! up-to-date install starts the game without any window. Without a window (it couldn't be
 //! created) `ask` falls back to a message box.
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use crate::pictures::Picture;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 const TIPS: &[&str] = &[
     "Copying Dart Monkeys...", "Inflating bloons...", "Sharpening tacks...", "Teaching the MOAB to sit still...",
@@ -42,6 +43,44 @@ struct State {
     focus: Option<usize>,
     // The launcher's work is over (macOS / Linux: the window thread can end).
     done: bool,
+    // BTD6's files are being prepared: the "faster" line, and up to three pictures of what is being prepared.
+    preparing: bool,
+    pictures: Vec<Arc<Picture>>,
+}
+
+/// Always there while setup prepares BTD6's files.
+const FASTER: &str = "Setup goes faster with browsers and games closed.";
+/// The pictures' box: its top and height, the space round them, a picture's side and the gap between two (the box spans the window's margins).
+const BOX: (i32, i32, i32, i32, i32) = (172, 196, 12, 138, 13);
+/// How tall the window is while setup works: with pictures, preparing without one yet, and at other times.
+const HEIGHTS: (i32, i32, i32) = (440, 274, 250);
+
+/// How tall the window gets with its pictures and a repair's reason (`want`), and whether its last lines are there: on a small screen at
+/// 150 % both don't fit (`most`), and it ends below the pictures.
+fn with_pictures(want: i32, top: i32, most: i32) -> (i32, bool) {
+    if want <= most { (want, true) } else { ((top + BOX.0 + BOX.1 + 3).min(most), false) }
+}
+
+/// Setup starts or stops preparing BTD6's files (pictures::Show).
+pub fn preparing(on: bool) {
+    let mut s = guard(&state().0);
+    s.preparing = on;
+    s.pictures.clear();
+    repaint(&s);
+}
+
+/// The stage being prepared, while the window can show a picture of it.
+pub fn working_stage() -> Option<String> {
+    let s = guard(&state().0);
+    (s.preparing && s.hwnd != 0 && s.message.is_none()).then(|| s.stage.clone())
+}
+
+pub fn pictures(p: Vec<Arc<Picture>>) {
+    let mut s = guard(&state().0);
+    if s.preparing {
+        s.pictures = p;
+        repaint(&s);
+    }
 }
 
 /// The window's state, also after a panic while it was held (on the window's thread, say): it's plain
@@ -207,14 +246,18 @@ pub fn line(text: &str) {
     let Ok(p) = parts[0].trim_end_matches('%').trim().parse::<f32>() else { return };
     let eta = parts[2].trim_start_matches("ETA:").trim().replace(" (estimate)", "");
     let eta = if let Some(m) = eta.strip_prefix('~') {
-        format!("About {m} left")
+        // "~5m", "~1h 05m"
+        format!("About {} left", m.replace('h', " h").replace('m', " min"))
     } else if eta.starts_with("estimating") {
         "Working out the time left...".into()
     } else {
         String::new()
     };
     let mut s = guard(&state().0);
-    s.stage = parts[1].to_string();
+    // (A step's own lines, "Models: 021-Druid" or "packing files (3/40)", keep its name in the window.)
+    if !parts[1].contains([':', '(']) || s.stage.is_empty() {
+        s.stage = parts[1].to_string();
+    }
     s.percent = Some(p.clamp(0.0, 100.0));
     s.eta = eta;
     repaint(&s);
@@ -380,7 +423,7 @@ fn fallback_ask(heading: &str, body: &str, buttons: &[&str]) -> usize {
 
 #[cfg(windows)]
 mod win {
-    use super::{body_fits, button_rows, guard, key, max_client_height, state, Key, KeyResult, TIPS};
+    use super::{body_fits, button_rows, guard, key, max_client_height, state, Key, KeyResult, Picture, State, BOX, FASTER, HEIGHTS, TIPS};
     use std::ffi::c_void;
 
     type Hwnd = isize;
@@ -467,6 +510,10 @@ mod win {
         fn CreateCompatibleBitmap(dc: isize, w: i32, h: i32) -> isize;
         fn BitBlt(dst: isize, x: i32, y: i32, w: i32, h: i32, src: isize, sx: i32, sy: i32, rop: u32) -> i32;
         fn DeleteDC(dc: isize) -> i32;
+        #[cfg(test)]
+        fn CreateDIBSection(dc: isize, info: *const BmiHeader, usage: u32, bits: *mut *mut c_void, section: isize, offset: u32) -> isize;
+        #[cfg(test)]
+        fn GdiFlush() -> i32;
         fn RoundRect(dc: isize, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> i32;
         fn GetStockObject(i: i32) -> isize;
         fn SetStretchBltMode(dc: isize, mode: i32) -> i32;
@@ -762,6 +809,35 @@ mod win {
             let mem = CreateCompatibleDC(dc);
             let bmp = CreateCompatibleBitmap(dc, cw.max(1), ch.max(1));
             let old_bmp = SelectObject(mem, bmp);
+            let want_height = draw(h, mem, cw, ch, &mut guard(&state().0));
+            BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, 0x00CC0020);
+            SelectObject(mem, old_bmp);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            EndPaint(h, &ps);
+            // Grow or shrink to fit a message.
+            let logical = ch * 96 / (GetDpiForWindow(h).max(96) as i32);
+            if (logical - want_height).abs() > 2 {
+                resize(h, want_height);
+            }
+        }
+    }
+
+    /// Draws a picture at a place, `side` large.
+    unsafe fn draw_picture(dc: isize, p: &Picture, l: i32, t: i32, side: i32) {
+        let n = crate::pictures::SIDE as i32;
+        let bgra: Vec<u8> = p.rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[2], c[1], c[0], 255]).collect();
+        let info = BmiHeader { size: std::mem::size_of::<BmiHeader>() as u32, width: n, height: -n, planes: 1, bit_count: 32, compression: 0, size_image: 0, xppm: 0, yppm: 0, clr_used: 0, clr_important: 0 };
+        unsafe {
+            SetStretchBltMode(dc, 4); // HALFTONE
+            StretchDIBits(dc, l, t, side, side, 0, 0, n, n, bgra.as_ptr() as *const c_void, &info, 0, 0x00CC0020);
+        }
+    }
+
+    /// Draws the window's content (`cw` x `ch`) and returns how tall it wants to be (logical pixels).
+    unsafe fn draw(h: Hwnd, mem: isize, cw: i32, ch: i32, s: &mut State) -> i32 {
+        unsafe {
+            let client = Rect { l: 0, t: 0, r: cw, b: ch };
             SetBkMode(mem, 1);
             let px = |v: i32| scale(h, v);
             let title_f = font(h, 22, 700);
@@ -769,6 +845,8 @@ mod win {
             let body_f = font(h, 14, 400);
             let small_f = font(h, 13, 400);
             let btn_f = font(h, 14, 600);
+            let btn_small_f = font(h, 13, 600);
+            let name_fonts = [font(h, 14, 600), font(h, 12, 600), font(h, 11, 600)];
             let tick_f = CreateFontW(-scale(h, 14), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI Symbol").as_ptr());
 
             fill(mem, client, WHITE, 0);
@@ -776,8 +854,7 @@ mod win {
             let pad = px(28);
             draw_title(mem, pad, px(15), px(34));
 
-            let mut s = guard(&state().0);
-            let mut want_height = 250;
+            let mut want_height = if !s.preparing { HEIGHTS.2 } else if !s.pictures.is_empty() { HEIGHTS.0 } else { HEIGHTS.1 };
             s.hits.clear();
             s.check_hits.clear();
             if let Some((heading, body, buttons)) = s.message.clone() {
@@ -900,25 +977,69 @@ mod win {
                 }
                 let mut r = Rect { l: pad, t: px(148), r: cw - pad, b: px(170) };
                 text(mem, body_f, &s.eta, &mut r, MUTED, 0x2 | 0x20); // RIGHT
-                let mut r = Rect { l: pad, t: px(184), r: cw - pad, b: px(206) };
-                text(mem, small_f, TIPS[s.tip % TIPS.len()], &mut r, MUTED, 0x1 | 0x20);
-                let mut r = Rect { l: pad, t: px(214), r: cw - pad, b: px(236) };
-                text(mem, small_f, super::closing_note(top > 0), &mut r, 0x00B49A86, 0x1 | 0x20);
+                let line = |f: isize, y: i32, words: &str, color: u32| {
+                    let mut r = Rect { l: pad, t: px(y), r: cw - pad, b: px(y + 22) };
+                    text(mem, f, words, &mut r, color, 0x1 | 0x20);
+                };
+                if !s.pictures.is_empty() {
+                    let (top, tall, round, side, gap) = BOX;
+                    fill(mem, Rect { l: pad, t: px(top), r: cw - pad, b: px(top + tall) }, SOFT, size(24));
+                    for (i, p) in s.pictures.iter().enumerate() {
+                        let l = pad + size(round + i as i32 * (side + gap));
+                        draw_picture(mem, p, l, px(top + round), size(side));
+                        // Its name: on two lines when it's long, and smaller when a word is too wide or two lines aren't enough.
+                        let words = Rect { l: l - size(gap / 2 - 1), r: l + size(side + gap / 2 - 1), t: px(top + round + side), b: px(top + tall) };
+                        for (n, f) in name_fonts.iter().enumerate() {
+                            let mut r = words;
+                            text(mem, *f, &p.name, &mut r, INK, 0x10 | 0x400); // WORDBREAK | CALCRECT
+                            if n + 1 == name_fonts.len() || r.r - r.l <= words.r - words.l && r.b - r.t <= words.b - words.t - size(10) {
+                                let t = words.t + (words.b - words.t - (r.b - r.t).min(words.b - words.t)) / 2;
+                                text(mem, *f, &p.name, &mut Rect { t, ..words }, INK, 0x1 | 0x10 | 0x8000 | 0x2000);
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    line(small_f, 184, TIPS[s.tip % TIPS.len()], MUTED);
+                }
+                let mut lines = true;
+                if !s.pictures.is_empty() {
+                    (want_height, lines) = super::with_pictures(want_height, top, max_height(h));
+                }
+                let note = want_height - top - 36; // (px adds the reason's height)
+                if s.preparing && lines {
+                    line(btn_small_f, note - 24, FASTER, MUTED);
+                }
+                if lines {
+                    line(small_f, note, super::closing_note(top > 0), 0x00B49A86);
+                }
             }
-            drop(s);
-            BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, 0x00CC0020);
-            SelectObject(mem, old_bmp);
-            DeleteObject(bmp);
-            DeleteDC(mem);
-            for f in [title_f, head_f, body_f, small_f, btn_f, tick_f] {
+            for f in [title_f, head_f, body_f, small_f, btn_small_f, btn_f, tick_f].into_iter().chain(name_fonts) {
                 DeleteObject(f);
             }
-            EndPaint(h, &ps);
-            // Grow or shrink to fit a message.
-            let logical = ch * 96 / (GetDpiForWindow(h).max(96) as i32);
-            if (logical - want_height).abs() > 2 {
-                resize(h, want_height);
-            }
+            want_height
+        }
+    }
+
+    /// The window as it would be drawn, without one: (width, height, RGBA).
+    #[cfg(test)]
+    pub fn shot(s: &mut State) -> (i32, i32, Vec<u8>) {
+        unsafe {
+            let size = |s: &State| if s.message.is_some() { 440 } else if !s.pictures.is_empty() { HEIGHTS.0 } else if s.preparing { HEIGHTS.1 } else { HEIGHTS.2 };
+            let (w, h) = (WIDTH, size(s) + if s.reason.is_empty() { 0 } else { super::REASON_HEIGHT });
+            let mut info = BmiHeader { size: std::mem::size_of::<BmiHeader>() as u32, width: w, height: -h, planes: 1, bit_count: 32, compression: 0, size_image: 0, xppm: 0, yppm: 0, clr_used: 0, clr_important: 0 };
+            let mem = CreateCompatibleDC(0);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmp = CreateDIBSection(mem, &mut info, 0, &mut bits, 0, 0);
+            assert!(!bits.is_null());
+            let old = SelectObject(mem, bmp);
+            draw(0, mem, w, h, s);
+            GdiFlush();
+            let px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).chunks(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            (w, h, px)
         }
     }
 }
@@ -926,7 +1047,7 @@ mod win {
 /// The macOS / Linux window, drawn with macroquad like the game: the same screens as the Windows one.
 #[cfg(not(windows))]
 mod mq {
-    use super::{body_fits, button_rows, guard, key, state, Key, KeyResult, TIPS};
+    use super::{body_fits, button_rows, guard, key, state, Key, KeyResult, Picture, BOX, FASTER, HEIGHTS, TIPS};
     use macroquad::prelude::*;
 
     const BLUE: Color = Color::new(0.184, 0.502, 0.961, 1.0);
@@ -947,6 +1068,17 @@ mod mq {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        ];
+        paths.iter().find_map(|p| std::fs::read(p).ok()).and_then(|b| load_ttf_font_from_bytes(&b).ok())
+    }
+
+    /// The same in bold, for headings and names (Windows' window has them bold too).
+    fn system_bold() -> Option<Font> {
+        let paths = [
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/Library/Fonts/Arial Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
         ];
         paths.iter().find_map(|p| std::fs::read(p).ok()).and_then(|b| load_ttf_font_from_bytes(&b).ok())
     }
@@ -1002,10 +1134,21 @@ mod mq {
         draw_text_ex(s, x, y, TextParams { font, font_size: size, color, ..Default::default() });
     }
 
+    /// A box with round corners (the picture's, the bar's: as the Windows version draws them).
+    fn soft_box(b: Rect, r: f32, color: Color) {
+        draw_rectangle(b.x + r, b.y, b.w - 2.0 * r, b.h, color);
+        draw_rectangle(b.x, b.y + r, b.w, b.h - 2.0 * r, color);
+        for (x, y) in [(b.x + r, b.y + r), (b.right() - r, b.y + r), (b.x + r, b.bottom() - r), (b.right() - r, b.bottom() - r)] {
+            draw_circle(x, y, r, color);
+        }
+    }
+
     async fn main_loop() {
         prevent_quit();
         let font = system_font();
         let f = font.as_ref();
+        let bold = system_bold();
+        let fb = bold.as_ref().or(f);
         // The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA 330 x 59.
         let title_tex = Texture2D::from_rgba8(330, 59, include_bytes!("../assets/title.rgba"));
         title_tex.set_filter(FilterMode::Linear);
@@ -1015,10 +1158,13 @@ mod mq {
             cv.notify_all();
         }
         let mut confirm_stop = false;
+        // The pictures shown, and their textures.
+        let mut shown: Vec<(std::sync::Arc<Picture>, Texture2D)> = Vec::new();
         // Resized on the first frame: the window is first made WIDTH x 250 pixels, which on a
         // scaled screen (Linux at 150% or 200%) is smaller than what's drawn at that scale.
         let mut height = -1.0;
         loop {
+            let frame = std::time::Instant::now();
             let (mx, my) = mouse_position();
             let mouse = vec2(mx, my);
             let clicked = is_mouse_button_pressed(MouseButton::Left);
@@ -1039,15 +1185,15 @@ mod mq {
                     break;
                 }
                 s.ticks += 1;
-                s.sweep = (s.sweep + 0.012) % 1.3;
-                if s.ticks.is_multiple_of(240) {
+                s.sweep = (s.sweep + 0.024) % 1.3;
+                if s.ticks.is_multiple_of(120) {
                     s.tip = (s.tip + 7) % TIPS.len();
                 }
                 clear_background(WHITE);
                 draw_rectangle(0.0, 0.0, WIDTH, 64.0, BLUE);
                 draw_texture_ex(&title_tex, 28.0, 15.0, WHITE, DrawTextureParams { dest_size: Some(vec2(165.0, 34.0)), ..Default::default() });
                 let pad = 28.0;
-                let mut want = 250.0;
+                let mut want = if !s.preparing { HEIGHTS.2 } else if !s.pictures.is_empty() { HEIGHTS.0 } else { HEIGHTS.1 } as f32;
                 // Closing the window: during a message it's the last button; while working, ask first.
                 if quit {
                     if let Some((_, _, buttons)) = &s.message {
@@ -1188,17 +1334,17 @@ mod mq {
                         want += top;
                     }
                     let stage = s.stage.clone();
-                    text(f, &stage, pad, top + 106.0, 19, INK);
+                    text(fb, &stage, pad, top + 106.0, 19, INK);
                     let bar = Rect::new(pad, top + 126.0, WIDTH - 2.0 * pad, 14.0);
-                    draw_rectangle(bar.x, bar.y, bar.w, bar.h, TRACK);
+                    soft_box(bar, bar.h / 2.0, TRACK);
                     match s.percent {
-                        Some(p) => draw_rectangle(bar.x, bar.y, (bar.w * p / 100.0).max(14.0), bar.h, BLUE),
+                        Some(p) => soft_box(Rect::new(bar.x, bar.y, (bar.w * p / 100.0).max(14.0), bar.h), bar.h / 2.0, BLUE),
                         None => {
                             let seg = bar.w / 4.0;
                             let start = bar.x + (s.sweep - 0.3) * bar.w;
                             let (a, b) = (start.max(bar.x), (start + seg).min(bar.x + bar.w));
                             if b > a {
-                                draw_rectangle(a, bar.y, b - a, bar.h, BLUE);
+                                soft_box(Rect::new(a, bar.y, (b - a).max(bar.h), bar.h), bar.h / 2.0, BLUE);
                             }
                         }
                     }
@@ -1207,12 +1353,48 @@ mod mq {
                     }
                     let eta_w = measure_text(&s.eta, f, 15, 1.0).width;
                     text(f, &s.eta, WIDTH - pad - eta_w, top + 164.0, 15, MUTED);
-                    let tip = TIPS[s.tip % TIPS.len()];
-                    let tw = measure_text(tip, f, 14, 1.0).width;
-                    text(f, tip, (WIDTH - tw) / 2.0, top + 198.0, 14, MUTED);
-                    let note = super::closing_note(!s.reason.is_empty());
-                    let nw = measure_text(note, f, 13, 1.0).width;
-                    text(f, note, (WIDTH - nw) / 2.0, top + 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
+                    let line = |f: Option<&Font>, y: f32, words: &str, size: u16, color: Color| {
+                        text(f, words, (WIDTH - measure_text(words, f, size, 1.0).width) / 2.0, y, size, color);
+                    };
+                    if !s.pictures.is_empty() {
+                        shown.retain(|(q, _)| s.pictures.iter().any(|p| std::sync::Arc::ptr_eq(p, q)));
+                        let (box_top, tall, round, side, gap) = BOX;
+                        let top = top as i32 + box_top;
+                        soft_box(Rect::new(pad, top as f32, WIDTH - 2.0 * pad, tall as f32), 12.0, SOFT);
+                        for (i, p) in s.pictures.iter().enumerate() {
+                            if !shown.iter().any(|(q, _)| std::sync::Arc::ptr_eq(p, q)) {
+                                let n = crate::pictures::SIDE as u16;
+                                let t = Texture2D::from_rgba8(n, n, &p.rgba);
+                                t.set_filter(FilterMode::Linear);
+                                shown.push((p.clone(), t));
+                            }
+                            let x = pad + (round + i as i32 * (side + gap)) as f32;
+                            if let Some((_, t)) = shown.iter().find(|(q, _)| std::sync::Arc::ptr_eq(p, q)) {
+                                draw_texture_ex(t, x, (top + round) as f32, WHITE, DrawTextureParams { dest_size: Some(vec2(side as f32, side as f32)), ..Default::default() });
+                            }
+                            // Its name: on two lines when it's long, and smaller when a word is too wide or two lines aren't enough.
+                            let wide = (side + gap - 3) as f32;
+                            for size in [15, 13, 11] {
+                                let mut lines = wrap(fb, &p.name, size, wide);
+                                if size > 11 && (lines.len() > 2 || lines.iter().any(|l| measure_text(l, fb, size, 1.0).width > wide)) {
+                                    continue;
+                                }
+                                lines.truncate(2);
+                                let step = size as f32 + 2.0;
+                                let first = (top + round + side) as f32 + ((tall - round - side) as f32 - step * lines.len() as f32) / 2.0 + size as f32 - 1.0;
+                                for (n, l) in lines.iter().enumerate() {
+                                    text(fb, l, x + (side as f32 - measure_text(l, fb, size, 1.0).width) / 2.0, first + step * n as f32, size, INK);
+                                }
+                                break;
+                            }
+                        }
+                    } else {
+                        line(f, top + 198.0, TIPS[s.tip % TIPS.len()], 14, MUTED);
+                    }
+                    if s.preparing {
+                        line(fb, want - 48.0, FASTER, 14, MUTED);
+                    }
+                    line(f, want - 24.0, super::closing_note(!s.reason.is_empty()), 13, Color::new(0.53, 0.60, 0.71, 1.0));
                 }
                 want
             };
@@ -1220,7 +1402,25 @@ mod mq {
                 height = want;
                 resize(height);
             }
+            // Debug builds, RRBTD6_WINDOW_SHOTS=<folder>: what is drawn, a picture every 60 frames.
+            #[cfg(debug_assertions)]
+            if let Some(to) = std::env::var_os("RRBTD6_WINDOW_SHOTS") {
+                let ticks = guard(lock).ticks;
+                if ticks % 60 == 50 {
+                    let shot = get_screen_data();
+                    let row = shot.width as usize * 4;
+                    let px: Vec<u8> = shot.bytes.chunks(row).rev().flatten().copied().collect();
+                    let file = std::fs::File::create(std::path::Path::new(&to).join(format!("{ticks}.png")));
+                    if let Ok(file) = file {
+                        let mut e = png::Encoder::new(file, shot.width as u32, shot.height as u32);
+                        e.set_color(png::ColorType::Rgba);
+                        let _ = e.write_header().and_then(|mut w| w.write_image_data(&px));
+                    }
+                }
+            }
             next_frame().await;
+            // 30 frames a second: with nothing to wait for (a Mac with its lid closed) it drew over 1,000, a whole core.
+            std::thread::sleep(std::time::Duration::from_millis(33).saturating_sub(frame.elapsed()));
         }
     }
 }
@@ -1228,6 +1428,57 @@ mod mq {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The window drawn into memory (Windows; no window opens). RRBTD6_WINDOW_SHOTS=<folder> RRBTD6_WINDOW_ART=<local_extracted>
+    // writes one PNG a stage.
+    #[cfg(windows)]
+    #[test]
+    fn the_window_shows_three_pictures_with_their_names() {
+        let working = |stage: &str, pictures: Vec<Arc<Picture>>| State { stage: stage.into(), percent: Some(34.0), eta: "About 9 min left".into(), preparing: true, pictures, ..Default::default() };
+        let n = crate::pictures::SIDE;
+        let made_up = |c: u8| Arc::new(Picture { name: "A tower with a really long name that needs lines".into(), rgba: [c, 30, 40, 255].repeat(n * n) });
+        let (w, h, px) = win::shot(&mut working("Preparing towers", vec![made_up(200), made_up(100)]));
+        let at = |x: i32, y: i32| px[((y * w + x) * 4) as usize..][..3].to_vec();
+        assert_eq!((w, h), (520, HEIGHTS.0));
+        assert_eq!([28 + 80, 28 + 231, 28 + 382].map(|x| at(x, BOX.0 + 80)), [[200, 30, 40], [100, 30, 40], [234, 242, 255]]);
+        assert_eq!(at(10, BOX.0 + 20), [255, 255, 255]);
+        assert_eq!(win::shot(&mut working("Preparing setup", Vec::new())).1, HEIGHTS.1);
+        assert_eq!(win::shot(&mut State::default()).1, 250);
+        let (Some(to), Some(art)) = (std::env::var_os("RRBTD6_WINDOW_SHOTS"), std::env::var_os("RRBTD6_WINDOW_ART")) else { return };
+        // (In setup's own order; the last one as a repair shows it.)
+        for (i, (stage, reason)) in [("Reading your BTD6 files", ""), ("Preparing sprites and fonts", ""), ("Preparing upgrades", ""), ("Preparing maps", ""), ("Preparing towers", ""), ("Preparing menus", ""),
+            ("Preparing heroes and more towers", ""), ("Preparing bloons and bosses", ""), ("Preparing effects", ""), ("Preparing sounds", ""), ("Packing large files", ""), ("Preparing bloons and bosses", REPAIR_CHECK)].into_iter().enumerate() {
+            let p = if i == 0 { Vec::new() } else { crate::pictures::three(std::path::Path::new(&art), stage) };
+            assert!(i == 0 || p.len() == 3, "{stage}");
+            let mut s = State { reason, ..working(stage, p) };
+            s.percent = Some(3.0 + 8.0 * i as f32);
+            let (w, h, px) = win::shot(&mut s);
+            let mut e = png::Encoder::new(std::fs::File::create(std::path::Path::new(&to).join(format!("{i:02}.png"))).unwrap(), w as u32, h as u32);
+            e.set_color(png::ColorType::Rgba);
+            e.write_header().unwrap().write_image_data(&px).unwrap();
+        }
+    }
+
+    // A 1366x768 screen with a taskbar, at 100 %, 125 % and 150 %.
+    #[test]
+    fn the_window_with_its_pictures_fits_a_small_screen() {
+        for (work, frame, dpi) in [(728, 31, 96), (718, 38, 120), (708, 46, 144)] {
+            let most = max_client_height(work, frame, dpi);
+            assert!(HEIGHTS.0 <= most, "{dpi}");
+            // A repair's reason as well: without the last lines where there's no room for them.
+            let (tall, lines) = with_pictures(HEIGHTS.0 + REASON_HEIGHT, REASON_HEIGHT, most);
+            assert!(tall <= most && lines == (dpi < 144), "{dpi}: {tall} of {most}");
+        }
+    }
+
+    // (One test for both: the window's state is one for the whole program.)
+    #[test]
+    fn a_steps_own_lines_keep_its_name() {
+        for (label, shown) in [("Preparing towers", "Preparing towers"), ("Models: 021-Druid", "Preparing towers"), ("Packing large files", "Packing large files"), ("packing files (3/40)", "Packing large files")] {
+            line(&format!("[##--]  34.0% | {label} | ETA: ~9m (estimate)"));
+            assert_eq!(guard(&state().0).stage, shown);
+        }
+    }
 
     // Linux with no display: setup's error screen ends on Close, not on "Try again" or the log.
     #[cfg(not(windows))]
@@ -1261,7 +1512,7 @@ mod tests {
         line("[###---]  12.3% | Preparing maps | ETA: ~5m (estimate)");
         {
             let s = guard(&state().0);
-            assert_eq!((s.reason, s.stage.as_str(), s.eta.as_str()), (REPAIR_DAMAGED, "Preparing maps", "About 5m left"));
+            assert_eq!((s.reason, s.stage.as_str(), s.eta.as_str()), (REPAIR_DAMAGED, "Preparing maps", "About 5 min left"));
         }
         repairing("");
         assert_eq!(guard(&state().0).reason, "");

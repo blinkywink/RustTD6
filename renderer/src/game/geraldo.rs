@@ -48,6 +48,7 @@ pub struct Wander {
     start: [f32; 2],
     /// WanderModel.MotionCurve's keys (time, value, inSlope, outSlope).
     curve: Vec<[f32; 4]>,
+    weights: Vec<[f32; 2]>,
     /// PetRabbitMerge.isMerging (P-RABBITHOP).
     merging: bool,
     /// Its mergingRabbits as the merge target (isMergeTarget): the others still on their way (P-RABBITHOP).
@@ -67,8 +68,21 @@ pub struct Were {
     at: Option<u64>,
 }
 
+impl Were {
+    /// TargetWererabbit.GetSaveMetaData / SetSaveMetaData (VERIFIED-DECOMP 58.2 @0x181132c60, @0x181133c30): teleportAwayAt, nextAttackAt,
+    /// idleAt, previousPosition, its weapon.
+    pub(super) fn saved(&self) -> (i64, i64, i64, [f32; 2], usize) {
+        (self.away, self.attack, self.idle, self.prev, self.weapon)
+    }
+    pub(super) fn loaded((away, attack, idle, prev, weapon): (i64, i64, i64, [f32; 2], usize)) -> Self {
+        Were { away, attack, idle, prev, weapon, at: None }
+    }
+}
+
 /// The Pet Rabbit's WanderModel.MotionCurve in 58.2.
 const RABBIT_CURVE: [[f32; 4]; 4] = [[0.0, 0.0, 0.0, 0.0], [0.15, 0.1, 1.054_084_7, 1.054_084_7], [0.85, 0.9, 1.062_913_4, 1.062_913_4], [1.0, 1.0, 0.0, 0.0]];
+/// Its keys' inWeight, outWeight (P-CURVEWEIGHTED), in data without them.
+const RABBIT_WEIGHTS: [[f32; 2]; 4] = [[0.0, 0.067_385_44], [0.564_465_17, 0.078_738_54], [0.069_201, 0.333_333_34], [0.0, 0.0]];
 
 impl Wander {
     /// SwitchState(Movement) / SetMovementTarget (VERIFIED-DECOMP 58.2 @0x180e2c7b0): off to `target` from where it is.
@@ -122,6 +136,76 @@ impl Game {
         })
     }
 
+    /// VERIFIED-DECOMP P-IDOLWIND: the Creepy Idol's WindyZone, which had no part in our sim. BloonEnter (58.2 @0x1810ec020), once for a
+    /// bloon coming into its towerModel.range: not one carried off the track, a BAD or miniboss, one that isn't valid for a push
+    /// (CheckFilters @0x1810ec490: IsBloonValidForPushback, FilterInvisible) or is immune to slows. Of the others (not MOABs) the
+    /// first and each fourth (oneInHowMany, bloonIndex counted after) draws once and is blown 100 to 200 back (the "Wind" mutator,
+    /// get_WindMutator @0x1815b8e50). With the durations of the V2 and V3 idols a MOAB, BFB, ZOMG or DDT counts first, so the fourth
+    /// is the first taken: two draws and "WindZoneSlow" (speed 0, get_SlowMutator @0x1815b8da0) for 3, 2, 1, 1 s. The numbers are
+    /// WindyZoneModel's (our data has the towers without it). Recording mech_idol_v1_r40; none for the V2 and V3.
+    /// RRBTD6_NO_IDOLWIND.
+    pub(super) fn idol_wind(&mut self, t: usize) {
+        let Some(stun) = self.towers[t].sub.as_ref().and_then(|s| match s.spec.name.as_str() {
+            "CreepyIdolTower" => Some([0.0; 3]),
+            "CreepyIdolTowerV2" | "CreepyIdolTowerV3" => Some([180.0, 120.0, 60.0]),
+            _ => None,
+        }).filter(|_| !env_flag!("RRBTD6_NO_IDOLWIND")) else { return };
+        let (id, p, r) = (self.towers[t].id, self.towers[t].pos, self.range(t));
+        let sees = self.buffs.get(t).is_some_and(|b| b.camo);
+        let wind = crate::data::Wind { first: false, min: 100.0, max: 200.0, chance: 1.0, moabs: false, tag_scale: 1.0, tags: Vec::new(), speed_mult: 1.0,
+            constant_speed: 0.0, tag_filter: Vec::new(), tag_inclusive: false };
+        // VERIFIED-DECOMP P-IDOLFILTER: Initialise (58.2 @0x1810ec700) hands the zone CheckFilters as its filter, so a bloon in reach that fails
+        // it isn't in yet: it comes in when it passes. Recording mech_idol_v1_r40 rt 1882: Black 661, in reach since 1866, is blown back once
+        // it is far enough on for a push. RRBTD6_NO_IDOLFILTER.
+        let filt = !env_flag!("RRBTD6_NO_IDOLFILTER");
+        let inside: Vec<u32> = (0..self.bloons.len()).filter(|&i| {
+            let b = &self.bloons[i];
+            (b.pos[0] - p[0]).powi(2) + (b.pos[1] - p[1]).powi(2) <= r * r
+                && (!filt || self.wind_valid(i, &wind) && (sees || !b.camo(&self.defs[b.kind])))
+        }).map(|i| self.bloons[i].obj).collect();
+        let was: FastSet<u32> = self.idol_in.iter().filter(|x| x.0 == id).map(|x| x.1).collect();
+        let live: FastSet<u64> = self.towers.iter().map(|o| o.id).collect();
+        self.idol_in.retain(|x| x.0 != id && live.contains(&x.0));
+        self.idol_n.retain(|k, _| live.contains(k));
+        self.idol_in.extend(inside.iter().map(|&o| (id, o)));
+        let mut n = self.idol_n.get(&id).copied().unwrap_or(0);
+        for o in inside.into_iter().filter(|o| !was.contains(o)) {
+            let Some(i) = self.bloons.iter().position(|b| b.obj == o) else { continue };
+            let d = &self.defs[self.bloons[i].kind];
+            if d.is_immune_to_slow || !self.wind_valid(i, &wind) || self.bloons[i].camo(d) && !sees {
+                continue;
+            }
+            let has = |x: &str| d.tags.iter().any(|t| t == x);
+            if !has("Moabs") {
+                if n % 4 == 0 && self.synced_tagged("idol") < 1.0 {
+                    if !Self::bad_immune_def(&self.defs[self.bloons[i].kind], &self.mutator_data, "Wind") {
+                        self.wind_push_waiting(i, &wind);
+                    }
+                }
+                n += 1;
+                continue;
+            }
+            let kinds = [has("Moab"), has("Bfb"), has("Zomg") || has("Ddt")];
+            let mut frames = 0.0;
+            for (f, _) in stun.iter().zip(kinds).filter(|(f, on)| **f > 0.0 && *on) {
+                n += 1;
+                if n % 4 == 0 && self.synced_tagged("idol") < 1.0 {
+                    frames = *f;
+                }
+            }
+            if frames > 0.0 && self.synced_tagged("idol") < 1.0 && !self.bad_immune_to(self.bloons[i].kind, "WindZoneSlow") {
+                let (seq, now) = (self.next_effect_seq(), self.sim_elapsed as u64);
+                let b = &mut self.bloons[i];
+                b.effects.retain(|e| *e.id != *"WindZoneSlow");
+                let e = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0, tm: None },
+                    id: "WindZoneSlow".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
+                let k = b.slot_for(&e, seq, now);
+                b.effects.insert(k, e);
+            }
+        }
+        self.idol_n.insert(id, n);
+    }
+
     /// A pet rabbit made by a load wanders on (Wander has nothing in the save: OnPlace again).
     pub(crate) fn item_restored(&mut self, name: &str) {
         if let Some(i) = self.geraldo_items.iter().position(|it| it.kind == "rabbit" && it.towers.iter().any(|x| x.1.name == name)) {
@@ -138,10 +222,11 @@ impl Game {
         let (speed, inner, outer) = (or(self.param(i, "wanderSpeed"), 90.0), or(self.param(i, "wanderInner"), 15.0), or(self.param(i, "wanderOuter"), 70.0));
         let idle = ((or(self.param(i, "wanderIdleMin"), 4.0) * 60.0) as i32, (or(self.param(i, "wanderIdleMax"), 10.0) * 60.0) as i32);
         let curve = self.geraldo_items[i].params.get("wanderCurve").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| RABBIT_CURVE.to_vec());
+        let weights = self.geraldo_items[i].params.get("wanderWeights").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| RABBIT_WEIGHTS.to_vec());
         let left = self.synced_range(idle.0, idle.1);
         let Some(tw) = self.towers.last_mut() else { return };
         let pos = tw.pos;
-        tw.wander = Some(Box::new(Wander { pos, target: pos, state: 1, left, elapsed: 0, total: 0, speed, inner, outer, idle, at: None, start: pos, curve, merging: false, merge: None }));
+        tw.wander = Some(Box::new(Wander { pos, target: pos, state: 1, left, elapsed: 0, total: 0, speed, inner, outer, idle, at: None, start: pos, curve, weights, merging: false, merge: None }));
     }
 
     /// Wander.Process (@0x180c34210), once a frame in the tower's turn.
@@ -178,7 +263,9 @@ impl Game {
                     w.left = self.synced_range(w.idle.0, w.idle.1);
                     w.state = 1;
                 } else {
-                    let k = crate::pets::curve(&w.curve, (w.elapsed as f32 / w.total as f32).clamp(0.0, 1.0));
+                    let t = (w.elapsed as f32 / w.total as f32).clamp(0.0, 1.0);
+                    // (P-CURVEWEIGHTED, RRBTD6_NO_CURVEWEIGHTED.)
+                    let k = if env_flag!("RRBTD6_NO_CURVEWEIGHTED") { crate::pets::curve(&w.curve, t) } else { crate::pets::curve_weighted(&w.curve, &w.weights, t) };
                     w.pos = [w.start[0] + (w.target[0] - w.start[0]) * k, w.start[1] + (w.target[1] - w.start[1]) * k];
                 }
             }
@@ -218,13 +305,44 @@ impl Game {
                 if let Some(w) = self.towers[free[0]].wander.as_mut() {
                     w.merge = Some(rest);
                 }
-                // (effectDuringMerge: BunnyTransform, there until the Wererabbit is.)
-                if let Some(fx) = self.geraldo_items.iter().find(|it| it.kind == "rabbit").and_then(|it| it.params.get("merge_fx")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                    let fx = fx.to_string();
-                    self.place_fx.push((to, fx, 1.0));
-                }
+                self.rabbit_merge_fx(to);
             }
         }
+    }
+
+    /// (effectDuringMerge: BunnyTransform, there until the Wererabbit is.)
+    fn rabbit_merge_fx(&mut self, to: [f32; 2]) {
+        if let Some(fx) = self.geraldo_items.iter().find(|it| it.kind == "rabbit").and_then(|it| it.params.get("merge_fx")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            let fx = fx.to_string();
+            self.place_fx.push((to, fx, 1.0));
+        }
+    }
+
+    /// VERIFIED-DECOMP P-SAVERABBITS: PetRabbitMerge.GetSaveMetaData (58.2 @0x1810a7660) keeps, for the rabbit the others hop to
+    /// (isMergeTarget), the ids of its mergingRabbits. SetSaveMetaData (@0x1810a7fd0) has each found again merging, all but the target
+    /// off to its Position (Wander.SetMovementTarget) from where its pet is now, its tower's own place, and the effect there again.
+    /// RRBTD6_NO_SAVERABBITS: they meet anew as the match goes on, by their ids.
+    pub(super) fn rabbits_save(&self, t: usize) -> Option<Vec<u64>> {
+        self.towers[t].wander.as_ref().and_then(|w| w.merge.clone())
+    }
+
+    pub(super) fn rabbits_restore(&mut self, t: usize, others: &[u64]) {
+        if env_flag!("RRBTD6_NO_SAVERABBITS") || self.towers[t].wander.is_none() {
+            return;
+        }
+        let to = self.towers[t].pos;
+        let mut rest = Vec::new();
+        for o in self.towers.iter_mut().filter(|o| others.contains(&o.id)) {
+            if let Some(w) = o.wander.as_mut() {
+                w.merging = true;
+                w.walk_to(to);
+                rest.push(o.id);
+            }
+        }
+        if let Some(w) = self.towers[t].wander.as_mut() {
+            (w.merging, w.merge) = (true, Some(rest));
+        }
+        self.rabbit_merge_fx(to);
     }
 
     /// (P-RABBITHOP: the target's part, after the towers' turns, so that none is taken out of the list while they run.)
@@ -365,7 +483,10 @@ impl Game {
         let r = (self.synced_double() as f32).sqrt();
         let a = self.synced_double() as f32;
         let a = (a + a) * std::f32::consts::PI;
-        let mut target = [a.dcos() * r * w.outer + home[0], home[1] - a.dsin() * r * w.outer];
+        // VERIFIED-DISASM P-WANDERRADIUS: cos x (sqrt x OuterRadius) + home (58.2 @0x180e2b8ae, @0x180e2b8fe), not (cos x sqrt) x OuterRadius. Recording
+        // cov_shop/cov_geraldo_rabbits4 rt 5584: a rabbit sets off from another last digit and the point 10 from home it gets is taken.
+        // RRBTD6_NO_WANDERRADIUS.
+        let mut target = if env_flag!("RRBTD6_NO_WANDERRADIUS") { [a.dcos() * r * w.outer + home[0], home[1] - a.dsin() * r * w.outer] } else { [a.dcos() * (r * w.outer) + home[0], home[1] - a.dsin() * (r * w.outer)] };
         if target[0].abs() > 150.0 || target[1].abs() > 116.0 {
             return None;
         }
@@ -437,7 +558,7 @@ impl Game {
     }
 
     /// The shop stock in use: the acting player's (Simulation.GetGeraldoShopInventory(inputId)).
-    fn stock_slot(&self) -> usize {
+    pub(super) fn stock_slot(&self) -> usize {
         self.item_player().unwrap_or(0) as usize
     }
 
@@ -503,7 +624,7 @@ impl Game {
         }
     }
 
-    fn ensure_stock(&mut self) {
+    pub(super) fn ensure_stock(&mut self) {
         self.ensure_stock_for(self.stock_slot());
     }
 
@@ -564,10 +685,18 @@ impl Game {
         }
     }
 
-    /// levelUnlockedAt reached and not banned in this mode (bannedForModes, by mode name).
+    /// levelUnlockedAt reached and not banned in this mode (bannedForModes, by mode name: the action figure in CHIMPS
+    /// and Deflation, Fertilizer in CHIMPS).
+    /// VERIFIED-DECOMP P-ITEMMODE: GeraldoShopMenuItemUi.ModeDisabled (58.2 @0x180ed12c0) greys out the Rare Quincy action figure
+    /// where towers can't be sold (GameModel.towerSellEnabled), too, and an item with a GeraldoChangeTowerBehavior whose target
+    /// has no towerCount left in the towerSet (Worn Hero's Cape in Military Only and Magic Monkeys Only, which lock the Dart
+    /// Monkey). RRBTD6_NO_ITEMMODE.
     pub fn item_unlocked(&self, i: usize) -> bool {
         let it = &self.geraldo_items[i];
-        self.geraldo_level() >= it.unlock && !it.banned.iter().any(|m| self.mode_name.contains(m.as_str()) || (m == "Deflation" && self.cash_mult == 0.0))
+        let mode = self.game_mode();
+        let off = !env_flag!("RRBTD6_NO_ITEMMODE")
+            && (self.no_sell && it.name.contains("RareQuincyActionFigure") || it.name == "WornHerosCape" && self.locked.iter().any(|l| l == "DartMonkey"));
+        self.geraldo_level() >= it.unlock && !off && !it.banned.iter().any(|m| m == mode)
     }
 
     /// GeraldoShopInventory.GetModifiedCost (VERIFIED-DECOMP @0x180f7e770): the item's int cost
@@ -586,6 +715,47 @@ impl Game {
             return 0.0;
         }
         round_cost(f.dmin(1.0e7f32), 0.0)
+    }
+
+    /// VERIFIED-DECOMP P-ITEMWORTH: TowerManager.CreateTower (58.2 @0x180e1f3d0) gives an item's tower without a TowerExpireModel
+    /// (the Shooty Turret, the Rare Quincy action figure, the Paragon Power Totem) the item's GetModifiedCost, without the figure's
+    /// growth, as its worth, so it sells for a share of that. Its TowerExpireModel leaves the idols and the Genie worth nothing.
+    /// RRBTD6_NO_ITEMWORTH: all of them sold for 0.
+    fn item_worth(&mut self, i: usize, id: u64, expires: bool) {
+        if env_flag!("RRBTD6_NO_ITEMWORTH") || expires {
+            return;
+        }
+        let it = &self.items_worn()[i];
+        let (worth, figure) = (round_cost((super::scaled_int(it.cost as i32, self.cost_mult) as f32).clamp(0.0, 1.0e7), 0.0), it.worth.is_some());
+        // (IncreaseTowerWorthOverRounds.Process 58.2 @0x18105f0a0, its first: GetModifiedCost with the growth, what was just paid.)
+        let price = self.item_cost(i) as i32;
+        let Some(t) = self.towers.iter_mut().rfind(|t| t.id == id) else { return };
+        t.invested = worth;
+        if figure {
+            self.figure_price.insert(id, price);
+        }
+    }
+
+    /// VERIFIED-DECOMP P-FIGUREWORTH: TowerManager.TransformSellAmount's IncreaseTowerWorthOverRounds branch (58.2 @0x180e258f0, read off
+    /// the disassembly at 0x180e26767): the figure's share is sellMultiplier + its sellbackModifierAdd, x GetWorthMultiplier from the round
+    /// its stock started at (0 when it hasn't) to this one; no CashbackZone counts and no cap. RRBTD6_NO_FIGUREWORTH: no growth.
+    pub(super) fn figure_share(&self, t: usize, share: f32) -> Option<f32> {
+        let name = &self.towers[t].sub.as_ref()?.spec.name;
+        let i = self.geraldo_items.iter().position(|it| it.worth.is_some() && it.towers.iter().any(|x| x.1.name == *name))?;
+        let w = self.geraldo_items[i].worth.filter(|_| !env_flag!("RRBTD6_NO_FIGUREWORTH"))?;
+        let start = self.geraldo_stock.get(self.stock_slot()).and_then(|v| v.get(i)).map_or(0, |s| s.start.dmax(0));
+        Some(share + (Self::worth_multiplier(w, self.round as i32, start) - 1.0) * share)
+    }
+
+    /// VERIFIED-DECOMP P-FIGUREEARNED: IncreaseTowerWorthOverRounds.OnSold (58.2 @0x18105ef40): what the figure brings over its
+    /// originalPurchasePrice counts as cash its Geraldo earned. RRBTD6_NO_FIGUREEARNED.
+    pub(super) fn figure_sold(&mut self, t: usize) {
+        let Some(price) = self.figure_price.remove(&self.towers[t].id).filter(|_| !env_flag!("RRBTD6_NO_FIGUREEARNED")) else { return };
+        let gain = self.sale_value(t) as i32 - price;
+        let parent = self.towers[t].sub.as_ref().map(|s| s.parent);
+        if let Some(g) = self.towers.iter_mut().find(|o| gain >= 1 && Some(o.id) == parent) {
+            g.cash_earned += gain as f64;
+        }
     }
 
     /// IncreaseTowerWorthOverRoundsModel.GetWorthMultiplier (VERIFIED-DISASM @0x1812191d0): from
@@ -848,7 +1018,9 @@ impl Game {
                 // HYPOTHESIS P-ITEMTOWER: placed like a land tower of its footprint, owned by
                 // Geraldo (pops credited to him when its model says so).
                 Some(spec) if self.land_clear(p, spec.radius) && !self.towers.iter().any(|t| t.sub.is_none() && self.on_tower(t, p, spec.radius)) => {
+                    let (made, expires) = (self.next_id, spec.expires);
                     self.spawn_sub(spec, p, gid, false);
+                    self.item_worth(i, made, expires);
                     true
                 }
                 _ => false,

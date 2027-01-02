@@ -774,6 +774,19 @@ def locate(model, rec, op, engine, setters, where):
     return _leaf(rec, parts[-1], engine, setters, where)
 
 
+def never_added(pkg, op):
+    """The op steps into what one of the package's own rules adds ("mod_<op id>-<guid it is added to>"), and that rule leaves
+    this node out (target.exclude.guids): it isn't there in the game either, so nothing is lost."""
+    for s in op.get("segments") or ():
+        made, _, on = str(s.get("guid") if isinstance(s, dict) else "").split("/")[0].partition("-")
+        if not made.startswith("mod_") or not on:
+            continue
+        adds = [r for b in pkg.get("modifiers") or () for r in b.get("rules") or ()
+                if any(o.get("op") == "Add" and f"mod_{o.get('id')}" == made for o in (r.get("patch") or {}).get("operations") or ())]
+        return bool(adds) and all(on in ((r.get("target") or {}).get("exclude") or {}).get("guids", ()) for r in adds)
+    return False
+
+
 def _leaf(node, name, engine, setters, where):
     """WriteLeaf's member for `name` on `node`: (node, field, decoded key). A name that is no field
     of the node's type but a writable property FindPropertyForLeaf finds is written through it:
@@ -880,6 +893,8 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         except NoSuchMember:
             continue  # (Count on a SingleEmissionModel: nothing in the game either)
         except Missed:
+            if never_added(pkg, op):
+                continue
             # TryLocateOp fails and the game leaves that one op out (a step for a node the mod's author has
             # changed since). The player is told: it could also be our own walk that misses.
             key = f"{ps.get('type') or 'node'}.{op['path'].split('.')[-1]}"
@@ -1514,9 +1529,13 @@ BOOKKEEPING = {"childDependants", "_name", "name"}
 ROUND_TYPES = {"RoundSetModel", "RoundModel", "BloonGroupModel"}
 # Fields that only change what is seen or heard.
 LOOKS = re.compile(r"display|^scale$|sprite|icon|portrait|effect|sound|assetid|mesh|animation|colou?r|description|locs", re.I)
+# What a left-out look is to the player (lost_note), by the field's name.
+LOOK_WORDS = (("sound", "sounds"), ("icon|portrait|sprite", "pictures"), ("effect", "effects"), ("description|locs", "texts"),
+              ("colou?r", "colours"), ("animation", "animations"))
 # Fields BTD6 does nothing with. RandomArcEmission.Emit (58.2 @0x180f3b6d0) turns and stretches a vector by startOffset, then
-# passes BaseEmit the eject point as it came.
-IDLE = {"RandomArcEmissionModel.startOffset"}
+# passes BaseEmit the eject point as it came. isFireBased (+0x78): of the 25 functions of 58.2 that name DamageOverTimeModel only its
+# Clone, IsEqualAfterReferenceCheck and maker touch it, and none of DamageOverTime's own do.
+IDLE = {"RandomArcEmissionModel.startOffset", "DamageOverTimeModel.isFireBased"}
 
 
 def logged_writes(model, undo):
@@ -1619,6 +1638,44 @@ def unplaced(model):
     return reach(dead) - reach(o["i"] for o in towers if o["i"] not in dead and o["i"] in top)
 
 
+def spare_uavs(model):
+    """The nodes of UCAVModel.uavTowerModel (+0x38, the unit UCAV.Deactivate 58.2 @0x1811a21c0 brings back) that says the same as
+    the one the tower's own CreateTowerModel makes, which RustTD6 brings back."""
+    def says(v, seen=()):
+        if isinstance(v, dict) and "$ref" in v and len(v) == 1:
+            i = v["$ref"]
+            if i in seen:
+                return "again"
+            o = model.objs.get(i)
+            if o is None:
+                return says(model.values.get(i), seen + (i,))
+            return [o.get("type"), {k: says(x, seen + (i,)) for k, x in o["f"].items() if k != "childDependants"}]
+        if isinstance(v, dict):
+            return {k: says([{"$ref": x} if isinstance(x, int) and not isinstance(x, bool) and x in model.objs else x for x in w]
+                            if k == "items" and isinstance(w, list) else w, seen) for k, w in v.items()}
+        return [says(x, seen) for x in v] if isinstance(v, list) else v
+
+    def reach(i):
+        seen, stack = set(), [i]
+        while stack:
+            k = stack.pop()
+            if k in seen:
+                continue
+            seen.add(k)
+            rec = model.objs.get(k)
+            stack += _child_ids(model, {n: x for n, x in rec["f"].items() if n != "childDependants"} if rec else model.values.get(k))
+        return seen
+    out = set()
+    for i in _container_items(model, model.objs[model.root]["f"].get("towers")):
+        nodes = [model.objs[k] for k in reach(i) if k in model.objs] if i in model.objs else []
+        spare = [o["f"].get("uavTowerModel") for o in nodes if o.get("type") == "UCAVModel"]
+        made = [says(o["f"].get("tower")) for o in nodes if o.get("type") == "CreateTowerModel"] if spare else []
+        for v in spare:
+            if isinstance(v, dict) and says(v) in made:
+                out |= reach(v["$ref"])
+    return out
+
+
 def base_footprints(model):
     """The footprints of upgraded models that say the same as their 0-0-0's, the one RustTD6 takes."""
     if model._base_foot is None:
@@ -1629,7 +1686,7 @@ def base_footprints(model):
         def says(i):
             return {k: v for k, v in model.objs[i]["f"].items() if k != "childDependants"} if i in model.objs else None
         towers = [o for o in model.objs.values() if o.get("type") == "TowerModel"]
-        base = {o["f"].get("baseId"): foot(o) for o in towers if not o["f"].get("tier")}
+        base = {o["f"].get("baseId"): foot(o) for o in towers if o["f"].get("_name") == o["f"].get("baseId")}
         model._base_foot = {foot(o) for o in towers if o["f"].get("tier") and base.get(o["f"].get("baseId")) is not None
                             and says(foot(o)) == says(base[o["f"].get("baseId")])}
     return model._base_foot
@@ -1651,7 +1708,7 @@ def lost_writes(model, writes, reads):
     the mod (`reads`: node -> the fields it read, "*" for all; build_json): a write to one leaves no
     difference, so RustTD6 plays the mod without it. A time and its count of frames are one."""
     model._base_radii, model._base_foot = {}, None
-    out, live, dead = {}, None, None
+    out, live, dead, spare = {}, None, None, None
     for i, fields in writes.items():
         short = str(model.objs[i].get("type", "?")).rsplit(".", 1)[-1]
         seen = reads.get(i, ())
@@ -1675,6 +1732,9 @@ def lost_writes(model, writes, reads):
                 dead = unplaced(model) if dead is None else dead
                 if i in dead:
                     break
+                spare = spare_uavs(model) if spare is None else spare
+                if i in spare:
+                    break
                 out[f"{short}.{f}"] = out.get(f"{short}.{f}", 0) + 1
     return out
 
@@ -1683,17 +1743,22 @@ def lost_note(lost):
     """What the player reads about a mod that comes in without some of its changes ("" for none)."""
     def words(s):
         return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", s).replace("_", " ").strip()
-    play, looks = [], False
+    play, looks = [], []
     for key in sorted(lost, key=lambda k: (-lost[k], k)):
         typ, field = key.split(".", 1)
+        kind = words(typ[:-len('Model')] if typ.endswith('Model') else typ)
         if LOOKS.search(field):
-            looks = True
+            thing = next((w for pattern, w in LOOK_WORDS if re.search(pattern, field, re.I)), "look")
+            looks.append(f"{kind.lower()} {thing}")
         else:
-            play.append(f"{words(typ[:-len('Model')] if typ.endswith('Model') else typ)}: {words(field).lower()}")
+            play.append(f"{kind}: {words(field).lower()}")
     if len(play) > 6:
         play = play[:6] + [f"{len(play) - 6} more"]
+    looks = list(dict.fromkeys(looks))
+    if len(looks) > 3:
+        looks = looks[:3] + [f"{len(looks) - 3} more"]
     if looks:
-        play.append("some looks or sounds")
+        play.append("the mod's own " + ", ".join(looks) + " (the usual ones show)")
     return "Works only partly in RustTD6. Without effect: " + ", ".join(play) + "." if play else ""
 
 
@@ -5832,16 +5897,42 @@ def keep_mutators(model, undo):
         FOLDS.pop((id(f), k), None)
 
 
+# VERIFIED-DECOMP P-MODFRAMES: models whose behaviour reads a frames field only the constructor and Clone fill, with no property for
+# DerivedFields (58.2's table: DERIVED) to refresh it through: ClearHitBloons.Process (58.2 @0x180fc25a0) and RefreshPierce.Process
+# (@0x180ff4ac0) read intervalFrames (+0x3c), ClearHitBloonsModel.Clone (@0x18151a9c0) makes it from interval. So a mod's new interval
+# does nothing on the tower as it stands and counts once a mutator has cloned its model (BehaviorMutator.MutateFromCache @0x1812703c0):
+# <field>Copied. Recordings btd6mod_mph_magic rt 84 (a Ninja 3-0-2's reHit of 0.5 less 0.42 still clears after 30 frames) and
+# btd6mod_mry_quincy17 rt 183 (and its pierceRegen).
+FRAMES_BUILT = {"ClearHitBloonsModel": "interval", "RefreshPierceModel": "interval"}
+
+
+def keep_frames(model, undo):
+    """Puts the built values back in the FRAMES_BUILT fields the mods wrote, the written ones beside them."""
+    at = {id(o["f"]): o for o in model.objs.values() if o.get("type") in FRAMES_BUILT}
+    first = {}
+    for f, k, old in undo:
+        o = at.get(id(f))
+        if o is not None and k == FRAMES_BUILT[o["type"]] and isinstance(old, (int, float)):
+            first.setdefault(id(f), (f, k, old))
+    for f, k, old in first.values():
+        if f[k] != old:
+            undo += [(f, k, f[k]), (f, k + "Copied", ABSENT)]
+            f[k + "Copied"], f[k] = f[k], old
+            FOLDS.pop((id(f), k), None)
+
+
 def before_mods(model, m, undo):
     """Takes the mods' numbers out of `m` (a copy of `model` with them) again, for mk_mutate.mutate: the match's Knowledge changes
     the shipped values (after_knowledge). Their added and removed nodes stay. Returns [(node, field)] of them."""
     at = {id(o["f"]): i for i, o in model.objs.items() if isinstance(o.get("f"), dict)}
     made = {k for table, k, _ in undo if table is model.objs}
-    out, seen = [], set()
+    out, seen, own = [], set(), knowledge_held(model, ("KnowledgeModel",))
     for f, k, old in undo:
         i = at.get(id(f))
         if i is None or (i, k) in seen or i in made - model.family_nodes or old is ABSENT or isinstance(old, (dict, list)) \
-                or str(model.objs[i].get("type", "")).endswith(KNOWLEDGE_TYPES):  # (the Knowledge itself: BeforeGameMods)
+                or i in own or str(model.objs[i].get("type", "")).endswith(KNOWLEDGE_TYPES):
+            # (The Knowledge itself and the models its items hold, Wingmonkey's flight or Pre-Game Prep's spikes: ModApplyPhases.PhaseOf
+            # 58.2 @0x1805ed640 puts them in BeforeGameMods, so an item hands them out with the mods' numbers.)
             continue
         seen.add((i, k))
         if i in m.objs and k in m.objs[i]["f"]:
@@ -5898,11 +5989,10 @@ def after_knowledge(model, m, undo, writes, chains, info, stored):
                         m.objs[c]["f"][k] = v
 
 
-def knowledge_kin(m, writes):
-    """Every node of the types of the written models that Knowledge mutators hold (Cold Front's FreezeModel): what
-    build_game_data.py reads of those says what it reads of these (knowledge_reads)."""
+def knowledge_held(m, kinds=("ModModel",)):
+    """The nodes that the nodes of `kinds` (type name ends) hold."""
     todo = [{k: v for k, v in o["f"].items() if k != "childDependants"} for o in m.objs.values()
-            if str(o.get("type", "")).endswith("ModModel")]
+            if str(o.get("type", "")).endswith(kinds)]
     seen = set()
     while todo:
         for i in _child_ids(m, todo.pop()):
@@ -5914,6 +6004,15 @@ def knowledge_kin(m, writes):
                 todo.append(m.values.get(i))
             elif not str(o.get("type", "")).endswith(KNOWLEDGE_TYPES):
                 todo.append({k: v for k, v in o["f"].items() if k not in ("childDependants", "mods")})
+            elif len(kinds) == 1 and kinds[0] == "KnowledgeModel":  # (the item's own mutators)
+                todo.append({k: v for k, v in o["f"].items() if k != "childDependants"})
+    return seen
+
+
+def knowledge_kin(m, writes):
+    """Every node of the types of the written models that Knowledge mutators hold (Cold Front's FreezeModel): what
+    build_game_data.py reads of those says what it reads of these (knowledge_reads)."""
+    seen = knowledge_held(m)
     types = {m.objs[i]["type"] for i in seen if i in writes and i in m.objs and not m.objs[i]["type"].endswith(KNOWLEDGE_TYPES)}
     return [i for i, o in m.objs.items() if o.get("type") in types]
 
@@ -6114,6 +6213,7 @@ class Importer:
         """Compiled game data of `model` (its decoded set written to a temporary folder); `reads`: build_json's;
         `knowledge`: with these Monkey Knowledge items applied to it (mk_mutate.py, as build_mk.py does), under the
         mods' changes `undo` logged (after_knowledge)."""
+        given = {}
         tmp = tempfile.mkdtemp(prefix="official_mod_", dir=self.root)
         try:
             os.makedirs(os.path.join(tmp, "named"))
@@ -6147,14 +6247,22 @@ class Importer:
                     reads[i] = tuple(set(reads[i]) | fields) if reads[i] != "*" else "*"
                 if reads:
                     knowledge_reads(m, reads, seen)
-                reads = None
+                    # A held model that only the Knowledge build has (Wingmonkey's flight): what is read of the item's clones of it.
+                    mine, given = reads, {c: i for c, i in m.clones.items() if i in reads and c in m.objs}
+                    reads = {c: () for c in given}
+                else:
+                    reads = None
                 mk_mutate.write(m, tmp)
             old = os.environ.get("RRBTD6_EXTRA_TOWERS")  # build_game_data exports a family mod's copies too
             os.environ["RRBTD6_EXTRA_TOWERS"] = ",".join(b for b, _ in model.family_bases.values())
             old_heroes = os.environ.get("RRBTD6_EXTRA_HEROES")  # ...and which of them copy a hero
             os.environ["RRBTD6_EXTRA_HEROES"] = ",".join(b for b, s in model.family_bases.values() if is_hero_source(model, s))
             try:
-                return self.build(self.root, tmp, os.path.basename(tmp) + ".json", **({"reads": reads} if reads else {}))
+                data = self.build(self.root, tmp, os.path.basename(tmp) + ".json", **({"reads": reads} if reads else {}))
+                for c, i in given.items():
+                    if mine[i] != "*":
+                        mine[i] = "*" if reads[c] == "*" else tuple(set(mine[i]) | set(reads[c]))
+                return data
             finally:
                 for key, was in (("RRBTD6_EXTRA_TOWERS", old), ("RRBTD6_EXTRA_HEROES", old_heroes)):
                     if was is None:
@@ -6224,12 +6332,22 @@ class Importer:
         return None
 
     def shown_shot(self, guid):
-        """`shown_as`, or for a prefab that is only particles its effect ("as:effects/<name>")."""
-        if s := self.shown_as(guid):
+        """`shown_as`, for a shot: a prefab that is only particles is drawn as its effect ("as:effects/<name>")."""
+        s = self.shown_as(guid)
+        if s and not self._no_mesh(s[3:]):
             return s
         n = os.path.splitext(self.catalog("catalog_guids").get(guid) or self.catalog("catalog_prefabs").get(guid) or "")[0]
         d = os.path.join(self.root, "effects", n)
-        return f"as:effects/{n}" if n and any(os.path.isfile(os.path.join(d, "effect.json" + e)) for e in ("", ".zst")) else None
+        return f"as:effects/{n}" if n and any(os.path.isfile(os.path.join(d, "effect.json" + e)) for e in ("", ".zst")) else s
+
+    def _no_mesh(self, folder):
+        """An exported model without a surface: the export of a prefab that is only particles or a sprite leaves one
+        (GraveGhost, SoulbindMarker), and its effect is what there is to see."""
+        try:
+            with open(os.path.join(self.root, "models", *folder.split("/"), "meta.json"), encoding="utf-8") as f:
+                return json.load(f).get("vertex_count") == 0
+        except (OSError, ValueError):
+            return False
 
     def known_displays(self):
         """The display GUIDs the renderer already draws: exported projectiles, and all the shipped data names."""
@@ -6402,6 +6520,7 @@ class Importer:
             if failed:
                 return None, failed
             keep_mutators(model, undo)
+            keep_frames(model, undo)
             writes = logged_writes(model, undo) if self.build is build_json else {}
             reads = {i: () for i in [*writes, *knowledge_kin(model, writes)]}
             modded = self.compile(model, reads)

@@ -586,9 +586,19 @@ impl Game {
     /// AcidicMixture.ProjectilesCreated takes one per emission and the mutator goes at 0: the
     /// clone's acid brew (kind "acid", no tag mods, no lifespan). The tower's sub-towers'
     /// emissions (parentTowerId) are not counted: NOT MODELLED.
-    pub(super) fn area_acid_round_start(&mut self) {
+    /// `only`: of that lake alone.
+    pub(super) fn area_acid_round_start(&mut self, only: Option<u64>) {
         let (now, added_step) = (self.sim_elapsed, self.steps as u64);
+        for l in 0..self.towers.len() {
+            let id = self.towers[l].id;
+            if only.is_none_or(|o| o == id) && self.tier(l).is_some_and(|tr| tr.area_supports.iter().any(|s| s.kind == "acid")) {
+                self.lake_acid_at.insert(id, now as i64);
+            }
+        }
         for t in 0..self.towers.len() {
+            if only.is_some_and(|o| self.towers[t].area_on.is_none_or(|a| a.0 != o)) {
+                continue;
+            }
             for s in self.area_supports_on(t, "acid") {
                 let id = if s.check_id.is_empty() { s.id.clone() } else { s.check_id.clone() };
                 let cap = s.max_ammo.max(1);
@@ -616,7 +626,10 @@ impl Game {
                             tag_mods: Vec::new(),
                             ignore: Vec::new(),
                         },
-                        shots_left: s.count.min(cap),
+                        // VERIFIED-DECOMP P-LAKEFIRSTACID: a new mutator starts with its own maxCount (AcidicMixtureCheck.Initialise 58.2
+                        // @0x1810071b0), only a top-up is held to maxAmmo (SetMutatorToMaxAmmo @0x181069010): 20 first at 0-0-3, then 10.
+                        // No recording. RRBTD6_NO_LAKEFIRSTACID.
+                        shots_left: if env_flag!("RRBTD6_NO_LAKEFIRSTACID") { s.count.min(cap) } else { s.count },
                         frames_left: f32::INFINITY,
                         added: now,
                         added_step,
@@ -624,6 +637,19 @@ impl Game {
                     });
                 }
             }
+        }
+    }
+
+    /// VERIFIED-DECOMP P-LAKEREFRESH: MakeshiftAreaAcidicMixtureSupport.Process (58.2 @0x181068a80): with canRefreshOnCooldown (only the
+    /// Portable Lake Pro 0-0-3 has it) the lake tops up its towers' acid again (MutateTowersInArea @0x181068cc0) once more than
+    /// refreshCooldown, 15 s, has passed since it last did, a round's start included. No recording. RRBTD6_NO_LAKEREFRESH.
+    pub(super) fn area_acid_turn(&mut self, t: usize) {
+        let tw = &self.towers[t];
+        if tw.tiers[2] != 3 || self.power_tower_defs.get("PortableLakePro") != Some(&tw.def) || env_flag!("RRBTD6_NO_LAKEREFRESH") {
+            return;
+        }
+        if self.lake_acid_at.get(&tw.id).copied().unwrap_or(0) + 900 < self.sim_elapsed as i64 {
+            self.area_acid_round_start(Some(tw.id));
         }
     }
 
@@ -644,9 +670,9 @@ impl Game {
             } else {
                 self.earn(v);
             }
-            self.towers[l].cash_earned += v;
+            self.towers[l].cash_earned += v * self.shown_cash();
             for p in spots {
-                self.cash_pops.push((p, amt));
+                self.cash_pops.push((p, amt * self.shown_cash()));
             }
         }
     }
@@ -667,7 +693,12 @@ impl Game {
     pub const UTILITY_POWERS: [&'static str; 4] = ["BananaFarmer", "BananaFarmerPro", "TechBot", "TechBotPrime"];
 
     /// Whether the room's Powers rule lets Power `id` be used (always, off co-op).
+    /// VERIFIED-DECOMP P-DEFLATIONPOWERS: DeflationModel.Mutate (58.2 @0x181480860) sets PowerModel.isDisabledByGameMode on these five,
+    /// which PowerButton.ModeDisabled (@0x180e51c30) greys out. RRBTD6_NO_DEFLATIONPOWERS.
     pub fn power_allowed(&self, id: &str) -> bool {
+        if self.game_mode() == "Deflation" && matches!(id, "CashDrop" | "BananaFarmer" | "BananaFarmerPro" | "Thrive" | "Skeletor") && !env_flag!("RRBTD6_NO_DEFLATIONPOWERS") {
+            return false;
+        }
         match self.powers_rule {
             rrbtd6_coop::POWERS_OFF => false,
             rrbtd6_coop::POWERS_UTILITY => Self::UTILITY_POWERS.contains(&id),
@@ -967,8 +998,9 @@ impl Game {
     }
 
     /// The co-op slot that owns tower `t` (Tower.owner; None in single player).
+    /// (Tower.owner: a sub-tower's is its creator's.)
     pub(super) fn tower_slot(&self, t: usize) -> Option<u8> {
-        self.coop_wallets.as_ref().and_then(|w| w.owners.get(&self.towers[t].id).copied())
+        self.cash_owner(self.towers[t].id)
     }
 
     /// TechBotLink.DoesTowerHaveValidAbilities (VERIFIED-DECOMP @0x1811951f0): an ability not in
@@ -1019,6 +1051,10 @@ impl Game {
         let (tb_id, id) = (self.towers[tb].id, self.towers[target].id);
         if self.tech_links.iter().all(|l| l.0 != tb_id) {
             self.tech_links.push((tb_id, Vec::new(), None));
+        }
+        // (Ability.Activate 58.2 @0x1811248c0 asks CanUseAbility @0x181194ca0 first, which plays it: see `link_button_sound`.)
+        if a.tech_link.is_some() {
+            self.named_sound(tb, "TechBotLink.activateSound", Room::plain("TechBotClickedSounds", 1));
         }
         let banned = a.tech_link.is_some() && (tb == target || self.tech_link_banned(tb, target));
         let k = self.tech_links.iter().position(|l| l.0 == tb_id).unwrap();
@@ -1206,7 +1242,10 @@ impl Game {
             self.tech_activated(tb, lt, name);
         }
         let lt = self.towers.iter().position(|x| x.id == self.towers[lt].id).unwrap_or(lt);
+        let id = self.towers[tb].id;
         let done = self.ability_on_tower_ex(lt, name, force);
+        // (Etienne's UCAV takes his UAV's place, which can stand before the Tech Bot in the list.)
+        let Some(tb) = self.towers.iter().position(|x| x.id == id) else { return done };
         // (After Ability.Activate: activatedTowerAbilityEffect at the Tech Bot, then a new travel effect there in the old one's place.)
         if let Some(l) = self.tech_link_of(tb).and_then(|a| a.tech_link) {
             let (id, p, now) = (self.towers[tb].id, self.towers[tb].pos, self.sim_elapsed);
@@ -1895,7 +1934,7 @@ impl Game {
             x.1 = v;
         }
         if let Some(v) = saved.last {
-            self.interval_last.push((id, v));
+            self.interval_last.push((id, v, 0));
         }
         if let Some(v) = saved.after.filter(|_| !env_flag!("RRBTD6_NO_SAVEAFTERABILITY")) {
             self.after_ability_restore(i, v);
@@ -2006,7 +2045,7 @@ impl Game {
 
     /// ActivateAbilityAfterInterval.Process (VERIFIED-DECOMP @0x1810076f0) in tower `t`'s turn:
     /// while its ability's CanUseAbility holds and more than intervalFrames have passed since
-    /// lastActivatedAt (Initialise: -999999999) on Simulation.time, Ability.Activate(true) (IsReady
+    /// lastActivatedAt (Initialise: -999999999) on Simulation.roundTime, Ability.Activate(true) (IsReady
     /// without the cooldown) and lastActivatedAt = now whatever it did.
     pub(super) fn interval_ability_turn(&mut self, t: usize) {
         if self.power_extras.is_empty() {
@@ -2018,15 +2057,22 @@ impl Game {
             return;
         }
         let id = self.towers[t].id;
-        let now = self.sim_elapsed as i64;
+        // (Process @0x1810076f0 reads Simulation.roundTime, sim + 0x38: it waits between rounds.)
+        let now = if env_flag!("RRBTD6_NO_GAMEUSES") { self.sim_elapsed as i64 } else { self.round_clock };
         let last = self.interval_last.iter().find(|x| x.0 == id).map_or(-999_999_999, |x| x.1);
         if now - last <= ia.frames {
             return;
         }
-        self.ability_on_tower_ex(t, &ia.ability, true);
+        // VERIFIED-DECOMP P-GAMEUSES: Ability.IsReady (58.2 @0x181126900) is false from maxActivationsPerGame uses on, Activate(true)
+        // included (Activate @0x1811248c0 counts activationsThisGame up). Of all abilities only Skeletor's Tsar Bomba has one, 3: in its
+        // 20 seconds it drops three, 3 s apart. It also went off through `auto_abilities`. A saved game doesn't keep the count.
+        // RRBTD6_NO_GAMEUSES.
+        let uses = self.interval_last.iter().find(|x| x.0 == id).map_or(0, |x| x.2);
+        let most = if self.power_tower_defs.get("Skeletor") == Some(&self.towers[t].def) && !env_flag!("RRBTD6_NO_GAMEUSES") { 3 } else { u32::MAX };
+        let used = uses < most && self.ability_on_tower_ex(t, &ia.ability, true);
         match self.interval_last.iter_mut().find(|x| x.0 == id) {
-            Some(x) => x.1 = now,
-            None => self.interval_last.push((id, now)),
+            Some(x) => (x.1, x.2) = (now, uses + used as u32),
+            None => self.interval_last.push((id, now, used as u32)),
         }
     }
 
@@ -2453,11 +2499,28 @@ mod tests {
         let mut g = game();
         let Some(l) = lake_pro(&mut g, 2, 1) else { return };
         let d = on_pool(&mut g, l, "DartMonkey", 0).unwrap();
-        g.area_acid_round_start();
+        g.area_acid_round_start(None);
         let b = &g.towers[d].brews;
         assert!(b.len() == 1 && b[0].brew.kind == "acid" && b[0].shots_left == 10, "{}", b.len());
         g.towers[d].brews[0].shots_left = 3;
-        g.area_acid_round_start();
+        g.area_acid_round_start(None);
+        assert_eq!(g.towers[d].brews[0].shots_left, 10);
+        // 0-0-3: again 15 seconds after the last time, not before (P-LAKEREFRESH).
+        let mut g = game();
+        let Some(l) = lake_pro(&mut g, 2, 1) else { return };
+        let d = on_pool(&mut g, l, "DartMonkey", 0).unwrap();
+        assert!(g.upgrade(l, 2) && g.upgrade(l, 2));
+        assert!(g.towers[d].area_on.is_some_and(|a| a.0 == g.towers[l].id));
+        g.towers[d].brews.clear();
+        g.sim_elapsed = 2000;
+        g.area_acid_round_start(None);
+        assert_eq!(g.towers[d].brews[0].shots_left, 20, "P-LAKEFIRSTACID");
+        g.towers[d].brews[0].shots_left = 3;
+        g.sim_elapsed = 2900;
+        g.area_acid_turn(l);
+        assert_eq!(g.towers[d].brews[0].shots_left, 3);
+        g.sim_elapsed = 2901;
+        g.area_acid_turn(l);
         assert_eq!(g.towers[d].brews[0].shots_left, 10);
     }
 
@@ -2623,6 +2686,42 @@ mod tests {
         g.tech_bot_turn(tb);
         assert_eq!(g.towers[d].ability_cd[fan], 0.0, "unlinked");
         assert!(g.activate_ability_at("Ambush Tech", c));
+    }
+
+    /// Etienne's UCAV takes his UAV's place, which stands before the Tech Bot: what follows is still the Tech Bot's.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn tech_bot_sets_off_a_ucav() {
+        let mut g = game();
+        let &def = g.power_tower_defs.get("TechBot").unwrap();
+        g.sandbox = true;
+        let [dart, etienne] = ["DartMonkey", "Etienne"].map(|n| g.tower_defs.iter().position(|(x, _)| x == n).unwrap());
+        let e = place_near(&mut g, dart, 300.0);
+        (g.towers[e].def, g.towers[e].tiers) = (etienne, [10, 0, 0]);
+        g.sync_abilities(e);
+        // (An attack of his makes the UAV.)
+        let is_uav = |t: &Tower| t.sub.as_ref().is_some_and(|s| &*s.spec.id == "UAV");
+        for _ in 0..300 {
+            if g.towers.iter().any(is_uav) {
+                break;
+            }
+            g.step();
+        }
+        let c = g.track.pos(400.0);
+        let spot = (0..96).map(|k| { let (r, a) = (30.0 + k as f32, k as f32 / 48.0 * std::f32::consts::TAU); [c[0] + r * a.dcos(), c[1] + r * a.dsin()] })
+            .find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.use_power("TechBot", &serde_json::json!([]), spot));
+        place_near(&mut g, dart, 600.0);
+        let tb = g.towers.iter().position(|t| t.def == def).unwrap();
+        let id = g.towers[tb].id;
+        assert!(g.own_ability_on(tb, "Link", e));
+        let uav = g.towers.iter().position(is_uav).expect("a UAV");
+        assert!(uav < tb, "the UAV came first");
+        let name = g.tier(e).unwrap().abilities.iter().find(|a| a.create_tower.iter().any(|c| c.ucav)).expect("the UCAV ability").name.clone();
+        g.tech_trails.clear();
+        assert!(g.tech_try_activate(tb, e, &name, true));
+        assert_ne!(g.towers[tb].id, id, "the list moved");
+        assert!(!g.tech_trails.is_empty() && g.tech_trails.iter().all(|x| x.0 == id), "{:?}, not {id}", g.tech_trails.iter().map(|x| x.0).collect::<Vec<_>>());
     }
 
     /// Two players' Adoras (slot 0's first) beside a Sword of Power, each in its owner's skin.
@@ -2964,6 +3063,14 @@ mod tests {
         let t = g.towers.iter().position(|t| t.def == def).unwrap();
         assert_eq!(g.towers[t].ability_round.get("Tsar Bomba").copied().unwrap_or(0), 1, "first Process uses it");
         assert!(g.power_tower_defs.contains_key("SheRa"));
+        // (maxActivationsPerGame 3, P-GAMEUSES: none after that in its 20 seconds.)
+        let mut uses = 1;
+        for _ in 0..1100 {
+            g.step();
+            let Some(t) = g.towers.iter().position(|t| t.def == def) else { break };
+            uses = uses.max(g.towers[t].ability_round.get("Tsar Bomba").copied().unwrap_or(0));
+        }
+        assert_eq!(uses, 3);
     }
 
     /// Energising Totem: its x0.75 rate support reaches towers in its range for 5 round ends, then

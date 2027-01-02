@@ -133,6 +133,14 @@ pub(super) struct Browser {
     root:PathBuf,runtime:Value,opened:f64,scanned:f64,
     /// EQAnimation re-pointed at the selected row's TrackEQ (laid out as the player's bars).
     row_eq:Option<Value>,
+    /// The track just picked and since when: shown as the one playing while the player still loads it.
+    picked:Option<(String,f64)>,
+}
+/// Whether the screen moves on to the track the player reports: not back to the old one while a picked one is loading
+/// (Next pressed again then went nowhere).
+fn follows(picked:&mut Option<(String,f64)>,reported:&str,now:f64)->bool{
+    if picked.as_ref().is_some_and(|(id,at)|id!=reported&&now-at<5.0){return false;}
+    *picked=None;true
 }
 /// EQAnimation with its bindings moved from the player's Equaliser to `to`.
 fn eq_clips(runtime:&Value,to:&str)->Option<Value>{
@@ -157,7 +165,7 @@ impl Browser {
         let playing_now=NOW_PLAYING.with(|n|n.borrow().as_ref().map(|(id,_)|id.clone()));
         let selected=playing_now.and_then(|id|tracks.iter().position(|t|t["id"]==id.as_str())).or(queue.first().copied()).unwrap_or(0);
         let mut b=Self{tracks,selected,playing:!queue.is_empty(),queue,owned,account,saved,template,labels,pending:None,
-            root:root.to_owned(),runtime,opened:get_time(),scanned:get_time(),row_eq:None};
+            root:root.to_owned(),runtime,opened:get_time(),scanned:get_time(),row_eq:None,picked:None};
         node.set_active(&format!("{BASE}/BlockClicks"),false);
         Self::add_folder_button(node);
         // Init: with no playlist the screen previews the track it shows (PlayNewTrack of
@@ -199,7 +207,7 @@ impl Browser {
         // The track the player moved on to (UpdateCurrentTrackTxt), and its time (UpdateTrackTime).
         let now_playing=NOW_PLAYING.with(|n|n.borrow().clone());
         if let Some((id,_))=&now_playing{
-            if self.playing&&self.tracks[self.selected]["id"]!=id.as_str(){
+            if self.playing&&follows(&mut self.picked,id,now)&&self.tracks[self.selected]["id"]!=id.as_str(){
                 if let Some(i)=self.tracks.iter().position(|t|t["id"]==id.as_str()){self.selected=i;self.rebuild(node);}
             }
         }
@@ -269,6 +277,12 @@ impl Browser {
         self.rebuild(node);
     }
     pub fn click(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        let was=self.selected;
+        let taken=self.press(node,pointer);
+        if self.selected!=was{self.picked=self.tracks[self.selected]["id"].as_str().map(|id|(id.to_owned(),get_time()));}
+        taken
+    }
+    fn press(&mut self,node:&mut Node,pointer:Vec2)->bool{
         let hit=|p:&str|node.rect(&format!("{BASE}/{p}")).is_some_and(|r|r.contains(pointer));
         if hit(FOLDER_BTN){
             let dir=custom_dir(&self.root);
@@ -353,6 +367,14 @@ mod tests {
         let _=std::fs::remove_dir_all(&root);
     }
     #[test]
+    fn a_picked_track_stays_while_it_loads(){
+        let mut picked=Some(("New".to_owned(),10.0));
+        assert!(!follows(&mut picked,"Old",10.1)&&follows(&mut picked,"New",10.4)&&picked.is_none());
+        // (Then the player's own move to the next one shows; a track that never starts doesn't hold for ever.)
+        assert!(follows(&mut picked,"Next",11.0));
+        assert!(follows(&mut Some(("Broken".to_owned(),10.0)),"Old",15.1));
+    }
+    #[test]
     fn trophy_music_uses_exact_wallet_ownership(){
         let t=tracks();let owned=HashSet::from(["UIMusic-Owned".into(),"Locked".into(),"".into()]);
         // Never saved: an empty playlist, every track under Songs (owned or locked).
@@ -361,7 +383,7 @@ mod tests {
         assert_eq!(queue_from_saved(&t,&all,&owned),vec![0,1,2]);
         let browser=|queue:Vec<usize>|Browser{tracks:t.clone(),queue,selected:0,playing:false,owned:owned.clone(),account:None,saved:json!({}),
             template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
-            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None,picked:None};
         assert_eq!(browser(vec![]).playable(),Vec::<usize>::new());
         assert_eq!(browser(vec![0,2,1]).playable(),vec![0,1]);
     }
@@ -379,7 +401,7 @@ mod tests {
         assert!(listed(&tracks()[2],&owned)&&!listed(&tracks()[3],&owned)&&listed(&tracks()[0],&HashSet::new()));
         let browser=Browser{tracks:tracks(),queue:vec![2,1,0],selected:0,playing:true,owned,account:None,saved:json!({}),
             template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
-            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None,picked:None};
         assert_eq!(browser.playable(),vec![1,0]);
     }
     #[test]
@@ -394,7 +416,7 @@ mod tests {
         let mut browser=Browser{tracks:tracks(),queue:vec![1,0],selected:1,playing:true,
             owned:HashSet::from(["UIMusic-Owned".into()]),account:None,saved:json!({}),
             template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
-            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None,picked:None};
         node.find_mut(&format!("{BASE}/Playlist/Scroll/Container/Content/Track1/RemoveButton")).unwrap().screen=Rect::new(10.0,10.0,40.0,40.0);
         assert!(browser.click(&mut node,vec2(20.0,20.0)));
         // RemoveTrackFromPlayList: the track goes back to Songs, still the one selected.
@@ -419,7 +441,7 @@ mod tests {
         let mut browser=Browser{tracks:tracks(),queue:vec![1],selected:1,playing:false,
             owned:HashSet::from(["UIMusic-Owned".into()]),account:None,saved:json!({}),
             template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
-            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None,picked:None};
         node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")).unwrap().screen=Rect::new(0.0,100.0,200.0,200.0);
         node.find_mut(&format!("{BASE}/AvailableTracks/Scroll/Container/Content/Track0/AddButton")).unwrap().screen=Rect::new(10.0,10.0,40.0,40.0);
         assert!(!browser.click(&mut node,vec2(20.0,20.0)));

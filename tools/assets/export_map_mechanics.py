@@ -115,6 +115,15 @@ def active_in_hierarchy(go, nodes):
     return True
 
 
+def active_below(go, root, nodes):
+    """No object from `go` up to `root` (left out) is inactive: on whenever `root` is."""
+    while go != root and go in nodes:
+        if not nodes[go].get("active", True):
+            return False
+        go = nodes[go]["parent"]
+    return True
+
+
 def off_for_good(go, toggled, nodes):
     """Inactive in the scene through an object no map event switches on."""
     while go in nodes:
@@ -672,10 +681,11 @@ def map_logic(by, components, nodes, parts, key=""):
                "interval": f.get("clickInterval", -1.0)}
         # PlayAnimationOnClick.OnActivate (VERIFIED-DECOMP 58.2 @0x180525090): after the wired
         # callback, outside the map editor, SetTrigger(trigger) on every Animator of
-        # GetComponentsInChildren<Animator>() (active ones: the scene's initial state here).
+        # GetComponentsInChildren<Animator>() at the tap (active ones then: whenever the prop itself is on,
+        # Scrapyard's dirt piles and Quarry's waterfall egg are switched on later).
         if short(h) == "PlayAnimationOnClick" and f.get("trigger"):
             paths = [scene_path(g, nodes) for g in nodes if "Animator" in (nodes[g].get("unity") or [])
-                     and under(g, h["go"], nodes) and active_in_hierarchy(g, nodes)]
+                     and under(g, h["go"], nodes) and active_below(g, h["go"], nodes)]
             if paths:
                 hd["anim"] = {"trigger": f["trigger"], "paths": paths}
         # Its BoxCollider (InGame.GetObjectFromPointer: the nearest one under the pointer), Unity world.

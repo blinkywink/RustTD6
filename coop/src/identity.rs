@@ -17,9 +17,16 @@ pub struct Build{
     pub commit:String,
     /// The BTD6 version its data was read from (game_version.json "version", e.g. "58.0").
     pub btd6:String,
-    /// The system it runs on ("windows-x86_64", "macos-aarch64"): the simulation's floating point
-    /// hasn't been shown to match across systems (coop/README.md), so matches stay on one.
+    /// The system it runs on ("windows-x86_64", "macos-aarch64"). In the identity as its
+    /// `play_group`: only systems shown to run the simulation alike share one.
     pub platform:String,
+}
+
+/// The systems that play together share a name here: Windows, Apple Silicon Macs and 64-bit Linux, whose own
+/// setups give the same simulation data, and matches between them have shown no difference (docs/dev/COOP.md, Across systems). Any other
+/// system (an Intel Mac, Windows on ARM, iOS) has its own until matches with it have been run.
+pub fn play_group(platform:&str)->&str{
+    match platform{"windows-x86_64"|"macos-aarch64"|"linux-x86_64"=>"windows+macos+linux",other=>other}
 }
 
 /// game.json fields left out of the identity: `grid_offsets` (CollisionGrid.orderedNeighborOffsets,
@@ -41,7 +48,7 @@ pub fn any_platform()->bool{
 pub fn identity(salt:&str,build:&Build,files:&[&Path])->Result<String,String>{
     let mut hash=blake3::Hasher::new();
     hash.update(b"rrbtd6-identity-2\0");
-    let platform=if any_platform(){""}else{build.platform.as_str()};
+    let platform=if any_platform(){""}else{play_group(&build.platform)};
     for part in [salt,&build.app,&build.commit,&build.btd6,platform]{hash.update(&(part.len() as u64).to_le_bytes());hash.update(part.as_bytes());}
     for path in files{
         let name=path.file_name().and_then(|n|n.to_str()).unwrap_or_default();
@@ -55,12 +62,24 @@ pub fn identity(salt:&str,build:&Build,files:&[&Path])->Result<String,String>{
     Ok(hash.finalize().to_hex().to_string())
 }
 
+/// Reads the data files ahead on a thread of its own, once per start: the first room then opens without waiting for it
+/// (`identity` takes the kept hashes, or waits for the rest of a reading under way instead of starting its own).
+pub fn warm(files:Vec<std::path::PathBuf>){
+    static STARTED:std::sync::Once=std::sync::Once::new();
+    STARTED.call_once(||{let _=std::thread::Builder::new().name("coop identity".into()).spawn(move||{
+        for path in files{if let Ok(bytes)=std::fs::read(&path){let _=cached_data_hash(&path,&bytes);}}
+    });});
+}
+
 /// data_hash, kept for the file's contents (hosting again doesn't parse 40 MB again).
 fn cached_data_hash(path:&Path,bytes:&[u8])->Result<[u8;32],String>{
     /// (file, hash of its bytes, its canonical hash)
     type Entry=(std::path::PathBuf,[u8;32],[u8;32]);
     static CACHE:std::sync::Mutex<Vec<Entry>>=std::sync::Mutex::new(Vec::new());
+    /// One at a time: who asks for a file that is being read waits for that hash.
+    static READING:std::sync::Mutex<()>=std::sync::Mutex::new(());
     let raw=*blake3::hash(bytes).as_bytes();
+    let _reading=READING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(cache)=CACHE.lock()&&let Some(e)=cache.iter().find(|e|e.0==path&&e.1==raw){return Ok(e.2);}
     let skip=if path.file_name().is_some_and(|n|n=="game.json"){DERIVED_FIELDS}else{&[]};
     let canonical=data_hash(bytes,skip)?;
@@ -141,8 +160,8 @@ pub fn mismatch(host:&Build,guest:Option<&Build>)->String{
         }
         return format!("You and the host have different builds of RustTD6 {}. Both players need the released build: {UPDATE_HINT} (the host too).",shown(&host.app));
     }
-    if guest.platform!=host.platform&&!any_platform(){
-        return format!("You're on {}, the host is on {}. Co-op works only between players on the same kind of system for now.",system(&guest.platform),system(&host.platform));
+    if play_group(&guest.platform)!=play_group(&host.platform)&&!any_platform(){
+        return format!("You're on {}, the host is on {}. 64-bit Windows and Linux and Macs with Apple Silicon play together; other systems only with their own for now.",system(&guest.platform),system(&host.platform));
     }
     if guest.btd6!=host.btd6{
         return format!("Your RustTD6 data is from BTD6 {}, the host's is from BTD6 {}. Both players need the same BTD6 version: update BTD6 in Steam or Epic, then open RustTD6 again so it reads the new version.",shown(&guest.btd6),shown(&host.btd6));
@@ -197,7 +216,13 @@ fn newer(a:&str,b:&str)->bool{
         assert_ne!(id(&f,&b),id(&f,&build("0.825","58.1")));
         assert_ne!(id(&f,&b),id(&f,&build("0.826","58.0")));
         assert_ne!(id(&f,&b),id(&f,&Build{commit:"d".into(),..b.clone()}));
-        assert_ne!(id(&f,&b),id(&f,&Build{platform:"macos-aarch64".into(),..b.clone()}));
+        // Windows, an Apple Silicon Mac and 64-bit Linux play together; an Intel Mac doesn't yet.
+        for other in ["macos-aarch64","linux-x86_64"]{
+            assert_eq!(id(&f,&b),id(&f,&Build{platform:other.into(),..b.clone()}),"{other}");
+        }
+        for other in ["macos-x86_64","linux-aarch64","windows-aarch64","ios-aarch64"]{
+            assert_ne!(id(&f,&b),id(&f,&Build{platform:other.into(),..b.clone()}),"{other}");
+        }
         assert_ne!(id(&f,&b),identity("other",&b,&f.iter().map(|p|p.as_path()).collect::<Vec<_>>()).unwrap());
         // Different simulation data, or a file one player lacks: different.
         std::fs::write(updated.join("powers.json"),r#"{"CashDrop":{"cash":501}}"#).unwrap();
@@ -218,6 +243,18 @@ fn newer(a:&str,b:&str)->bool{
         for k in DERIVED_FIELDS{v.as_object_mut().unwrap().remove(*k);}
         assert_eq!(a,data_hash(&serde_json::to_vec(&v).unwrap(),DERIVED_FIELDS).unwrap());
     }
+    #[test]fn data_read_ahead_gives_the_same_identity(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-warm-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();
+        let file=dir.join("game.json");std::fs::write(&file,br#"{"towers":[1,2.5],"x":null}"#).unwrap();
+        let b=build("0.825","58.0");
+        warm(vec![file.clone(),dir.join("missing.json")]);
+        let ids:Vec<_>=std::thread::scope(|s|{let t:Vec<_>=(0..4).map(|_|s.spawn(||identity("s",&b,&[&file]).unwrap())).collect();t.into_iter().map(|t|t.join().unwrap()).collect()});
+        assert!(ids.iter().all(|i|*i==ids[0]));
+        // Changed on disk since: read anew.
+        std::fs::write(&file,br#"{"towers":[1,3]}"#).unwrap();
+        assert_ne!(identity("s",&b,&[&file]).unwrap(),ids[0]);
+        let _=std::fs::remove_dir_all(&dir);
+    }
     #[test]fn mismatch_says_what_differs(){
         let host=build("0.825","58.0");
         let m=mismatch(&host,Some(&build("0.824","58.0")));assert!(m.contains("You're on RustTD6 0.824, the host is on RustTD6 0.825")&&m.contains(UPDATE_HINT),"{m}");
@@ -226,7 +263,11 @@ fn newer(a:&str,b:&str)->bool{
         assert!(mismatch(&host,Some(&build("0.825","57.1"))).contains("BTD6 57.1, the host's is from BTD6 58.0"));
         assert!(mismatch(&host,Some(&Build{commit:"dev-abc".into(),..host.clone()})).contains("the very same program"));
         assert!(mismatch(&host,Some(&Build{commit:"x".into(),..host.clone()})).contains("different builds"));
-        assert!(mismatch(&host,Some(&Build{platform:"macos-aarch64".into(),..host.clone()})).contains("You're on macOS (aarch64), the host is on Windows (x86_64)"));
+        assert!(mismatch(&host,Some(&Build{platform:"macos-x86_64".into(),..host.clone()})).contains("You're on macOS (x86_64), the host is on Windows (x86_64)"));
+        // (A Mac or Linux player beside a Windows host is never told the system is the trouble.)
+        for other in ["macos-aarch64","linux-x86_64"]{
+            assert!(mismatch(&host,Some(&Build{platform:other.into(),..host.clone()})).contains("game data differs"),"{other}");
+        }
         assert!(mismatch(&host,Some(&host)).contains("game data differs"));
         assert!(mismatch(&host,None).contains("different RustTD6 versions"));
         assert!(newer("0.1000","0.999")&&!newer("0.825","0.825"));

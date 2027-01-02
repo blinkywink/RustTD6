@@ -521,17 +521,18 @@ Modded recordings (2026-12-17, btd6mod_{gsc_village_dart,cbt_dart_strong,gxe_red
 ## The 100 most upvoted (2026-12-29)
 
 Packages of the 100 most upvoted mods of our own index, imported against the 58.2 data with 145 Monkey Knowledge items on (importer
-of 7b300f636, `game_data` 196). NK counts no plays for mods (0 everywhere), so upvotes are the only order. Two separate questions:
+of ccdbeadb7, `game_data` 208). NK counts no plays for mods (0 everywhere), so upvotes are the only order. Two separate questions:
 
-**Import**: does the change reach RustTD6's data, in a field the compiled game reads? Fully 67; looks only 25 (every rule arrives, the
-listed looks don't); partly 8 (the listed rules don't arrive either: the Mod Manager, the mod's page and the room say so); refused 0.
+**Import**: does the change reach RustTD6's data, in a field the compiled game reads? Fully 90; looks only 8 (every rule arrives, the
+listed looks don't); partly 2 (the listed rules don't arrive either: the Mod Manager, the mod's page and the room say so); refused 0.
 
-**Against the real game**: a recording of the real game with the mod on, replayed frame by frame. Of the 100: 30 match every recording
-they have, 1 differs in at least one, 69 are not compared (for 18 of them a scenario is written). So of the 67 full imports 26 are
-shown to play as in the game, 1 differs, 40 are unproven. A recording proves its towers and rounds, not the whole mod.
+**Against the real game**: a recording of the real game with the mod on, replayed frame by frame. Of the 100: 46 match every recording
+they have, 10 differ in at least one, 44 are not compared (for 3 of them a scenario is written). So of the 90 full imports 43 are
+shown to play as in the game, 6 differ, 41 are unproven. A recording proves its towers and rounds, not the whole mod.
 
-All 48 recordings (`btd6mod_*`), build ab0575278 (651e1ad7e): 47 match. `vpu_wizard_engi` differs: which of the Sentries placed in the
-same frame has which number; every bloon and position matches.
+All 81 recordings (`btd6mod_*`), build ccdbeadb7: 70 match, 11 differ ("What still differs, and why" below): kgb_alch_glue, lfa_dartling_555, lyr_prodigies, mph_magic, mry_quincy17, ssg_monkey_carrier, vrw_diamondback_r100, vrw_frontier_r61, vsc_primary, wgl_rounds_boomer, ymh_playable_boss.
+
+**2027-01-01 (claude/mods-rest 7c43b3e2b, data 224; 16 mods imported afresh, the others as imported with step 223): 79 of 81 match.** Left: vsc_primary, wgl_rounds_boomer.
 
 **Looks added after this table (game_data 202, particles 44; the table is from before):** TowerModel.ignoreBlockers is the range display
 (below); a tower or bloon whose display is only an effect plays it (`as:effects/<name>`, `mod_assets::body`; main.rs LOOK_FX_TAG); the
@@ -551,109 +552,127 @@ Areas with doesNotHighlight (Party Parade, #skulltweak, Tricky Tracks) don't cou
 game adds for some towers (BeastHandlerLeash, BeastHandlerPet, DrawSubtowerRangeCircle, LightningRodManager, RosaliaMovement,
 TechAmbushBotSpawner, TechBotTriggerToggle, TranceTotemSpawner, ZephyrSenseToggle; GetAdditionalDisplayMeshes).
 
-Changes left out most often (mods): TowerModel.ignoreBlockers 22, ProjectileModel.display 11, TowerModel.display 8, BloonModel.display 2,
-CreateProjectileOnExhaustPierceModel.displayLifetime 2; every other one in a single mod.
+
+Kinds of change (a package's patch kinds and new parts, `BloonModel|Set|speed` and the like) of these mods and of the recorded ones:
+
+| Kind of change | Kinds | With a recording | With a matching one |
+|---|---|---|---|
+| Looks and sounds | 36 | 33 | 32 |
+| Rounds and bloon groups | 15 | 14 | 13 |
+| Bloons | 25 | 18 | 18 |
+| Money and prices | 14 | 14 | 14 |
+| Monkey Knowledge and game rules | 51 | 51 | 49 |
+| Abilities and heroes | 5 | 5 | 5 |
+| Buffs and support | 1 | 1 | 1 |
+| Bloon effects (slow, freeze, burn, stun, push) | 11 | 11 | 11 |
+| Attack: damage, pierce, rate, range | 40 | 40 | 40 |
+| Projectiles: number, movement, what they make | 30 | 30 | 30 |
+| Towers: attacks, targets, sub-towers, new ones | 93 | 93 | 86 |
+| Other | 31 | 30 | 29 |
+| **All** | 352 | 340 | 328 |
+
+Changes left out most often (mods): TowerModel.display 4, BloonModel.display 2, CreateProjectileOnExhaustPierceModel.displayLifetime 2; every other one in a single mod.
 
 | Code | Name | Upvotes | Import | Against the real game | Edits | Rules without effect | Looks without effect |
 |---|---|---|---|---|---|---|---|
-| ZFVDGSP | Monkey Tower Defence | 6774 | fully | matches gsp_wizard | 437 | - | - |
-| ZFVDVPU | Hypersonic Towers | 3525 | fully | differs: vpu_wizard_engi | 3308 | - | - |
+| ZFVDGSP | Monkey Tower Defence | 6774 | fully | matches gsp_mortar_dartling_aim, gsp_wizard | 437 | - | - |
+| ZFVDVPU | Hypersonic Towers | 3525 | fully | matches vpu_boomer_flip, vpu_knowledge, vpu_wizard_engi | 3308 | - | - |
 | ZFVDVAF | pigeon td 6 | 1786 | fully | matches vaf_pigeon | 4834 | - | - |
-| ZFVDGBM | lore accurate dart monkey | 1034 | looks only | matches gbm_lore_dart | 421 | - | TowerModel.ignoreBlockers |
+| ZFVDGBM | lore accurate dart monkey | 1034 | fully | matches gbm_lore_dart | 421 | - | - |
 | ZFVDHGV | troll rounds | 607 | fully | matches hgv_r1 | 48 | - | - |
 | ZFVDGXE | Comically difficult red bloon | 564 | fully | matches gxe_red_dart | 365 | - | - |
 | ZFVDGSC | Bigger Beacons | 481 | fully | matches gsc_village_dart | 129 | - | - |
-| ZFVELYR | Prodigies | 472 | looks only | not compared (scenario written) | 13502 | - | TowerModel.ignoreBlockers |
+| ZFVELYR | Prodigies | 472 | fully | differs: lyr_prodigies | 13502 | - | - |
 | ZFVRYTR | Paragon 100 | 425 | fully | not compared | 990 | - | - |
 | ZFVPRDM | Boss rush | 373 | fully | matches rdm_boss_rounds | 3 | - | - |
-| ZFVYVRW | Frontier Bloon Takeover | 230 | fully | not compared (scenario written) | 191 | - | - |
-| ZFVOMYU | Balanced Mastery Mode v4 | 216 | fully | not compared | 1319 | - | - |
+| ZFVYVRW | Frontier Bloon Takeover | 230 | fully | differs: vrw_diamondback_r100, vrw_frontier_r61 | 191 | - | - |
+| ZFVOMYU | Balanced Mastery Mode v4 | 216 | fully | not compared (scenario written) | 1319 | - | - |
 | ZFWMXBY | x5 Cash but x10 bloon health | 216 | fully | matches xby_health10 | 575 | - | - |
 | ZFWMUVY | The giant monkey | 193 | fully | matches uvy_giant | 948 | - | - |
 | ZFWMRYG | Elemental monkey | 152 | fully | matches ryg_elemental | 726 | - | - |
 | ZFWKTAG | Difficulty: Insane | 142 | fully | not compared | 143 | - | - |
-| ZFWKXFG | tier 10 dreadbloon | 132 | fully | not compared | 210 | - | - |
+| ZFWKXFG | tier 10 dreadbloon | 132 | fully | not compared (scenario written) | 210 | - | - |
 | ZFWUUSK | Monkey sentry/turret -new tower- | 131 | fully | matches usk_turret | 878 | - | - |
-| ZFWULFA | 5-5-5 towers | 129 | partly | not compared (scenario written) | 17932 | DamageOverTimeModel.isFireBased | ProjectileModel.display, TowerModel.ignoreBlockers, UpgradeModel.icon |
-| ZFVOVPO | Bloons Super Monkey Tower Mod | 123 | looks only | not compared | 1682 | - | TowerModel.ignoreBlockers |
+| ZFWULFA | 5-5-5 towers | 129 | looks only | differs: lfa_dartling_555 | 17932 | - | UpgradeModel.icon |
+| ZFVOVPO | Bloons Super Monkey Tower Mod | 123 | fully | not compared | 1682 | - | - |
 | ZFVEHME | Double Projectiles Every Upgrade | 86 | fully | matches hme_double_shots | 2788 | - | - |
 | ZFVEHTR | trans glues | 86 | fully | matches htr_trans_glue | 46 | - | - |
-| ZFWGPFP | DSN - Ascendancy Beyond | 85 | looks only | not compared | 13018 | - | TowerModel.ignoreBlockers |
-| ZFWFWSH | Tewbre banana farm | 76 | fully | matches wsh_tewbre_farm | 3815 | - | - |
-| ZFWVFRS | Bloons Enhanced | 57 | looks only | not compared | 6261 | - | TowerModel.ignoreBlockers |
+| ZFWGPFP | DSN - Ascendancy Beyond | 85 | fully | not compared | 13018 | - | - |
+| ZFWFWSH | Tewbre banana farm | 76 | fully | matches wsh_tewbre_farm, wsh_up_sell | 3815 | - | - |
+| ZFWVFRS | Bloons Enhanced | 57 | fully | matches frs_enhanced_farms | 6261 | - | - |
 | ZFVDYXY | Mod 10X money | 53 | fully | matches yxy_money_knowledge | 0 | - | - |
 | ZFVRMMV | Winter's mercy over quincy | 47 | fully | not compared | 61 | - | - |
-| ZFWFMLA | True Mastery Mode 2.3 | 47 | looks only | not compared | 1825 | - | BloonModel.display |
+| ZFWFMLA | True Mastery Mode 2.3 | 47 | looks only | not compared (scenario written) | 1825 | - | BloonModel.display |
 | ZFVDWTW | 10x speed mode | 43 | fully | not compared | 3778 | - | - |
 | ZFVEHSG | Lumberjack Monkey - New Tower - | 43 | fully | not compared | 1015 | - | - |
-| ZFWFWGL | BTD6: Overtuned | 43 | partly | not compared (scenario written) | 15133 | EmissionModel.shots past 10000 at once, RoundModel.a round without bloons | ProjectileModel.display, TowerModel.display, TowerModel.ignoreBlockers |
+| ZFWFWGL | BTD6: Overtuned | 43 | partly | differs: wgl_rounds_boomer; matches wgl_super_sniper | 15133 | EmissionModel.shots past 10000 at once, RoundModel.a round without bloons | TowerModel.display |
 | ZFWVKBT | round number: bloon multiplier | 39 | fully | not compared | 277 | - | - |
-| ZFWGRYW | Slow Motion Projectiles | 38 | partly | not compared (scenario written) | 4875 | TravelStraitModel.lifespan, TravelStraitModel.speed | CreateProjectileOnExhaustPierceModel.displayLifetime |
-| ZFWFELS | Rorolink's Tower mod | 35 | looks only | not compared | 2744 | - | TowerModel.ignoreBlockers |
+| ZFWGRYW | Slow Motion Projectiles | 38 | looks only | matches ryw_slow_bomb_tack, ryw_slow_dartling_heli | 4875 | - | CreateProjectileOnExhaustPierceModel.displayLifetime |
+| ZFWFELS | Rorolink's Tower mod | 35 | fully | not compared | 2744 | - | - |
 | ZFVDVVU | plants vs monkeys | 34 | fully | not compared | 244 | - | - |
-| ZFVOCMY | Tewbre Towers V6 | 33 | looks only | not compared | 8064 | - | ProjectileModel.display |
+| ZFVOCMY | Tewbre Towers V6 | 33 | fully | not compared | 8064 | - | - |
 | ZFVDHGD | Ezili throws her stick | 30 | fully | matches hgd_ezili_stick | 113 | - | - |
-| ZFWVTKK | Leo's Custom Monkey Towers! | 30 | looks only | not compared (scenario written) | 3632 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
-| ZFVLKBB | THE F R E E DART MONKEY | 29 | looks only | matches kbb_free_dart | 404 | - | TowerModel.ignoreBlockers |
-| ZFVLLOF | 2X cash | 29 | fully | not compared | 519 | - | - |
+| ZFWVTKK | Leo's Custom Monkey Towers! | 30 | fully | matches tkk_leo_towers | 3632 | - | - |
+| ZFVLKBB | THE F R E E DART MONKEY | 29 | fully | matches kbb_free_dart | 404 | - | - |
+| ZFVLLOF | 2X cash | 29 | fully | matches lof_double_cash | 519 | - | - |
 | ZFVDHTY | BloonChipper | 28 | fully | not compared | 75 | - | - |
-| ZFWFCRH | . | 26 | looks only | not compared | 2932 | - | ProjectileModel.display |
-| ZFWUUOH | Transform Monkey | 26 | looks only | not compared | 992 | - | TowerModel.display, TowerModel.ignoreBlockers |
+| ZFWFCRH | . | 26 | fully | not compared | 2932 | - | - |
+| ZFWUUOH | Transform Monkey | 26 | looks only | not compared | 992 | - | TowerModel.display |
 | ZFWGFAE | Magma Monkey | 25 | fully | matches fae_magma | 958 | - | - |
 | ZFVDSBP | Mini Dart Monkey Mod | 23 | fully | matches sbp_mini_dart | 916 | - | - |
-| ZFVLGHE | Monkey Barracks Tower | 22 | looks only | matches ghe_barracks | 872 | - | TowerModel.ignoreBlockers |
+| ZFVLGHE | Monkey Barracks Tower | 22 | fully | matches ghe_barracks | 872 | - | - |
 | ZFWGAUV | Infinite range | 22 | fully | matches auv_infinite_range | 5624 | - | - |
-| ZFWKSSG | BEST BLOONS TD 6 MOD EVER! | 22 | looks only | not compared | 11210 | - | ProjectileModel.display, TowerModel.display, TowerModel.ignoreBlockers |
-| ZFVOFXK | Pyro Tower | 20 | fully | not compared (scenario written) | 886 | - | - |
-| ZFWHTHB | Btd6 Chaos Mode | 20 | looks only | not compared | 11594 | - | TowerModel.ignoreBlockers |
+| ZFWKSSG | BEST BLOONS TD 6 MOD EVER! | 22 | looks only | differs: ssg_monkey_carrier; matches ssg_made_up_towers | 11210 | - | TowerModel.display |
+| ZFVOFXK | Pyro Tower | 20 | fully | matches fxk_pyro | 886 | - | - |
+| ZFWHTHB | Btd6 Chaos Mode | 20 | fully | matches thb_chaos_regrow | 11594 | - | - |
 | ZFWUHUM | Bananas | 20 | fully | not compared | 2036 | - | - |
 | ZFWGMPA | Steyb's Monkey | 19 | fully | not compared | 947 | - | - |
-| ZFWGMRY | Cal | 19 | fully | not compared | 219 | - | - |
-| ZFVDACR | No Name | 18 | looks only | not compared | 0 | - | TowerModel.display |
+| ZFWGMRY | Cal | 19 | fully | differs: mry_quincy17 | 219 | - | - |
+| ZFVDACR | No Name | 18 | fully | not compared | 0 | - | - |
 | ZFVEGHW | Opposite Day - Primaries | 18 | looks only | not compared | 394 | - | TowerModel.display |
-| ZFVLUCF | V1 Ultrakill | 18 | fully | not compared (scenario written) | 2666 | - | - |
-| ZFWMLFG | Infernum Mode | 18 | looks only | not compared | 8896 | - | ProjectileModel.display |
+| ZFVLUCF | V1 Ultrakill | 18 | fully | matches ucf_ultrakill | 2666 | - | - |
+| ZFWMLFG | Infernum Mode | 18 | fully | matches mfg_infernum_knowledge | 8896 | - | - |
 | ZFVEAEU | 25x money | 17 | fully | not compared | 1203 | - | - |
 | ZFVPFCY | True Camo Bloons | 17 | looks only | matches fcy_true_camo | 8 | - | BloonModel.display |
 | ZFVRXHT | CrossPath Towers Mod | 17 | fully | not compared | 9108 | - | - |
 | ZFWFGHX | Split evolution | 17 | fully | not compared | 2508 | - | - |
-| ZFVEAMX | Free | 16 | fully | not compared | 890 | - | - |
+| ZFVEAMX | Free | 16 | fully | matches amx_free_upgrades | 890 | - | - |
 | ZFVDRUA | Stormwrath archon over quincy | 15 | fully | matches rua_stormwrath | 61 | - | - |
 | ZFVYSVG | Green Dart Monkey | 15 | fully | not compared | 255 | - | - |
 | ZFWKEFG | Arrive: The Pets | 15 | fully | not compared | 3894 | - | - |
-| ZFVDWVG | 2x cash | 14 | partly | not compared (scenario written) | 553 | RoundSetModel.a set without rounds | - |
+| ZFVDWVG | 2x cash | 14 | partly | matches dwvg_cash2 | 553 | RoundSetModel.a set without rounds | - |
 | ZFVDWXV | Banana Farm Paragon | 14 | fully | not compared | 445 | - | - |
-| ZFVEYMH | Playable Bosses | 14 | looks only | not compared (scenario written) | 8807 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
-| ZFWUFYC | The forbidden one | 14 | looks only | not compared | 4761 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
+| ZFVEYMH | Playable Bosses | 14 | fully | differs: ymh_playable_boss | 8807 | - | - |
+| ZFWUFYC | The forbidden one | 14 | fully | not compared | 4761 | - | - |
 | ZFVDGBT | Space Monkey | 13 | fully | matches gbt_space_boomer | 786 | - | - |
 | ZFVDXFM | rock mod | 13 | fully | matches xfm_rock_farm | 515 | - | - |
 | ZFVORMS | X100 bloons! | 13 | fully | matches rms_bloons100 | 587 | - | - |
-| ZFWVKPD | Ted Terror: Custom Tower Mod! | 13 | looks only | not compared (scenario written) | 1253 | - | ProjectileModel.display, TowerModel.ignoreBlockers |
-| ZFWVMPH | DSN MAGIC REIMAGINED | 13 | partly | not compared (scenario written) | 7440 | GiveCashOnPopModel.allowDoubleCash | CreateProjectileOnExhaustPierceModel.displayLifetime, ProjectileModel.display |
-| ZFWVVSC | DSN PRIMARY REIMAGINED | 13 | partly | not compared (scenario written) | 4576 | TowerModel.damage | TowerModel.display |
+| ZFWVKPD | Ted Terror: Custom Tower Mod! | 13 | fully | matches kpd_ted_terror | 1253 | - | - |
+| ZFWVMPH | DSN MAGIC REIMAGINED | 13 | looks only | differs: mph_magic | 7440 | - | CreateProjectileOnExhaustPierceModel.displayLifetime |
+| ZFWVVSC | DSN PRIMARY REIMAGINED | 13 | fully | differs: vsc_primary | 4576 | - | - |
 | ZFVDXTU | boss sandbox | 12 | fully | not compared | 2 | - | - |
 | ZFWKCYD | 10x Cash | 12 | fully | matches cyd_cash10 | 53 | - | - |
-| ZFWKTTB | No Name | 12 | fully | not compared (scenario written) | 936 | - | - |
+| ZFWKTTB | No Name | 12 | fully | matches ttb_missile_bunker | 936 | - | - |
 | ZFVDVRS | Bloons TD 1 | 11 | fully | matches vrs_children | 1950 | - | - |
 | ZFVEUBC | NO COOLDOWN! | 11 | fully | matches ubc_no_cooldown | 1201 | - | - |
 | ZFVEXRO | Plasmapults | 11 | fully | not compared | 28 | - | - |
-| ZFVPVKX | undead monkey | 11 | fully | not compared (scenario written) | 1214 | - | - |
+| ZFVPVKX | undead monkey | 11 | fully | matches vkx_undead | 1214 | - | - |
 | ZFVYFBL | 5x more bloons | 11 | fully | not compared | 1007 | - | - |
-| ZFWFDDL | DSN Support Reimagined | 11 | looks only | not compared (scenario written) | 2402 | - | TowerModel.display |
-| ZFWKVLC | Infinite Cash Banana Farm | 11 | fully | matches vlc_infinite_farm | 378 | - | - |
-| ZFWMKGB | Tier 5-5-5's cross paths | 11 | partly | not compared (scenario written) | 14156 | DamageOverTimeModel.damageOnDestroy | - |
-| ZFWUVBO | DSN Military Reimagined | 11 | partly | not compared (scenario written) | 1356 | RectangleFootprintModel.xWidth, RectangleFootprintModel.yWidth, WingmonkeyPatternModel.maxSpeed, WingmonkeyPatternModel.turningSpeed | TowerModel.ignoreBlockers |
+| ZFWFDDL | DSN Support Reimagined | 11 | fully | matches ddl_support | 2402 | - | - |
+| ZFWKVLC | Infinite Cash Banana Farm | 11 | fully | matches vlc_farm_deposit, vlc_infinite_farm | 378 | - | - |
+| ZFWMKGB | Tier 5-5-5's cross paths | 11 | fully | matches: kgb_alch_glue | 14156 | - | - |
+| ZFWUVBO | DSN Military Reimagined | 11 | fully | matches vbo_ace_heli | 1356 | - | - |
 | ZFWVGHD | Craaaaaaaaaaaaaaaaaaaaaaazzy Projectiles | 11 | fully | not compared | 2156 | - | - |
 | ZFVEWAP | T5 crosspathing | 10 | fully | not compared | 6748 | - | - |
 | ZFVOHMC | 6x elite boss | 10 | fully | not compared | 413 | - | - |
 | ZFVPGDF | Infinite money | 10 | fully | not compared | 40 | - | - |
-| ZFVPWEU | Buyable powers | 10 | looks only | not compared | 1289 | - | TowerModel.display |
+| ZFVPWEU | Buyable powers | 10 | fully | not compared | 1289 | - | - |
 | ZFVRFBA | Sentry Tower | 10 | fully | not compared | 811 | - | - |
 | ZFVYAFS | 5-5-5 Towers! | 10 | fully | not compared | 4442 | - | - |
 | ZFWHSFC | banner / thumbnail practice | 10 | fully | not compared | 2 | - | - |
 | ZFWKFRC | Cosmetics: Pet Towers | 10 | fully | not compared | 51 | - | - |
 | ZFWKHVY | Bloonscrapper Bloonchipper reskin | 10 | fully | not compared | 1 | - | - |
-| ZFVEUCD | Wumpus Tower | 9 | looks only | not compared | 612 | - | TowerModel.ignoreBlockers |
+| ZFVEUCD | Wumpus Tower | 9 | fully | not compared | 612 | - | - |
 | ZFVEWGU | gojo dart monkey | 9 | fully | not compared | 406 | - | - |
 | ZFVLYHK | Balloon chipper | 9 | fully | not compared | 345 | - | - |
 
@@ -675,3 +694,82 @@ on / off, All Mods, the gear), map select, Monkeys, Heroes, co-op lobby, and pau
   source's: ShownTower.ShopIcon @0x180e11690), the buff counter's outline. BTD6 draws no portrait at all for V1 and Infinite Cash
   Banana Farm (its fault); ours shows one.
 - Not walked: a save made with mods that are gone ("Mods Missing": unit test only), victory and defeat to the end.
+
+### What still differs, and why (2026-12-29)
+
+Replay a mod game with data that has the new bloon fields in every Knowledge set too (`game/mk/<masks>.json`), and with the `game_mk.json` the
+mods were imported against: with older ones the edits for Knowledge don't fit, or a rule stays off without a word.
+
+| Recording | First difference | Cause |
+|---|---|---|
+| wgl_rounds_boomer | rt 16 | None of ours to match: from rt 16 on the same shots hit the same bloon every frame, 150 damage a time, and it keeps its 8 health: BTD6 seems to stop in the middle of its own hit with this mod |
+| mph_magic | solved | P-MODFRAMES: a written rehit or pierce refill interval counts only once the tower has a mutator (the simulation reads intervalFrames, filled by the constructor). Needs a fresh import |
+| vsc_primary | rt 88 | The same kind: blast on a MOAB 16 in the game, 19 in ours; one of two `Inc` of 3 (rules 260, 268) on a bonus the tower had already (Seeds.MatchIn, held) counts too many. Parked; wanted: a recording of ZFWVVSC's Bomb Shooter at 2-4-0 (also 0-4-0 and 2-2-0) against MOABs, BFBs, Ceramics and Fortified ones |
+| lfa_dartling_555 | solved | Matches since claude/next-0878 |
+| ssg_monkey_carrier | Solved | P-EMPTYTARGET and RandomAngleOffset's width (min -35, max 34: 69 degrees, not 70). Needs the mod imported anew: an old import still has `spread` 35 |
+| lyr_prodigies | rt 1709 | Solved: P-FREEZEDEF (the freeze of its dart and that of its wave are two mutators) |
+| ymh_playable_boss | Solved | P-FREEZESPEED: the mod's freeze has a speed of 0.2 |
+| vrw_diamondback_r100 | solved | P-ZAPALONE, P-AURAPOPPED, P-AURAWIND, P-BAREHIT |
+| mry_quincy17 | solved | P-MODFRAMES, as mph_magic |
+| kgb_alch_glue | solved | P-SEEKARRIVE, P-ARRIVENOPOOL, P-CRITDESC (a crit reaches what the shot makes) |
+| vrw_frontier_r61 | solved | P-AURAPOPPED |
+
+**Boss changes: from the code, not recorded** (ZFWFMLA, ZFVOMYU, ZFWKXFG; scenarios mla_bloonarius_t3, myu_blasta_elite_t3, myu_vortex_elite_t3,
+xfg_dread_t3). SimRecorder refuses a mod together with a boss game, rightly: BTD6 plays no mods there. `RuntimeModService.RunsNoMods`
+(58.2 @0x18061bff0) switches them off for the game types Race 2, Boss 4, Contested Territory 5, Boss Rush 10 and Boss Challenge 11, so
+such a recording would show the unchanged boss. Bosses sent out by a mod's own rounds do play and match (`rdm_boss_rounds`).
+
+The game's own finished TowerModel, saved by SimRecorder with the mod on, would settle the two `Inc` cases and show others of the kind.
+
+### Frontier's bloons (P-FRONTIER, `game/frontier.rs`)
+
+8 of the 100 send them out or change them (ZFVDVAF, ZFVDHGV, ZFVYVRW, ZFVOMYU, ZFWKTAG, ZFWVFRS, ZFWFMLA, ZFWMLFG) and 5 more scale every
+bloon. Speed, health and children come from the BloonModel as for any bloon; their behaviours, built from the decompile (58.2 addresses;
+RRBTD6_NO_FRONTIER; `bloons.*.frontier` in game.json, so a mod may give them to any bloon):
+
+- **Aura** `BloonSpeedUpZone`: a zone round it (range 40, itself left out unless affectsSelf: Filter @0x18131ddf0); a bloon that enters
+  gets a speed mutator x1.35 for good, off again when it leaves (BloonEnter @0x18131dd20, BloonExit @0x18131ddb0).
+- **Diamond** `CapReceivedDamage.GetModifiedDamage` @0x181320100: a hit above 1 does 1 (maxHits 0 = no end); `IncreasePierceConsumption.
+  PreCollision` @0x181353e30: 4 pierce more, at least 1 left (ours for the Tombstone); BadImmunity (ours for the BAD).
+- **Glass** `GlassBloonBehavior.PreCollision` @0x18132f8b0: a shot that CanBeReflected, wouldn't damage it (Bloon.WillDamageBloon, original
+  type not None) and which was fired (Projectile.emittedFrom, +0x188) from outside radius + 8: collidedWith gets the bloon, its Direction
+  becomes emittedFrom minus position, normalised (to the bit in vrw_frontier_r61 rt 9), and its Rotation follows.
+- **Dynamite** `DynamiteBloonBehavior`: at 10 health or less after a hit (Damage @0x1813298f0) the fuse burns 3 s (Ignite @0x18132a060),
+  then Detonate @0x181329960 and the bloon takes its rest (Process @0x18132a9a0); popped sooner, it detonates in PreDegrade @0x18132a900.
+  Once only: a projectile (radius 35, pierce 10, damage 1, no Black, not itself) credited to the tower that lit it, and
+  StunTowersInRadius for 6 s, radius the projectile's (its constructor @0x1814c43c0). +1 damage from Cold, Frigid, Shatter and Glacier (IncreaseDamageFromType @0x181353b10, original type,
+  without armour).
+- **Retribution** `RetributionBloonBehavior`: every 5th hit that leaves it alive (Damage @0x1813602b0) stuns the tower that hit (not its sub-towers) for 1.5 s,
+  the pop (PreDegrade @0x1813603b0) for 6 s; a Beast Handler's beast passes it to its handler; not a tower whose model has +0x137 set or
+  the behaviour looked up at _DAT_185730ce0 (Zap @0x181360440). The first is ignoreStun; the second isn't named yet, so left out.
+- **Ringleader** `RingleaderBloonBehavior`: a barrier of 80 health, radius 50. A shot that CanBeReflected and comes in from outside
+  (last position outside, position inside; once per shot) is depleted and takes its CappedDamage off the barrier; at 0 it breaks and is
+  back after 6 s (UpdateBarrier @0x1813613c0, RestoreBarrier @0x181361160). Bloons inside it get a mutator with a speed cap of 30.
+
+The sound of a Retribution zap and of a Glass reflection is drawn with syncedRandom (Next(0, count)), so it moves every later random number on;
+Diamond's and Ringleader's use unsyncedRandom (+0x2b8). BTD6's data has 5 zapSounds (vrw_diamondback_r100 "R r 0 5").
+
+Not drawn: the barrier, the aura ring, the lit fuse and countdown, the blast, the lightning lines; no sounds of theirs.
+Recordings that have them: vrw_frontier_r61, wgl_rounds_boomer.
+
+## The 100 most upvoted, again (2027-01-01, claude/mods100)
+
+Table and script outside the repo: `rusttd6_manager/coverage/mods100.py`, `mods100.csv`. Import: 93 fully, 5 looks only, 2 partly
+(ZFWFWGL, ZFVDWVG), refused 0. Left out: the display of a sub-attack's DisplayModel (4 mods), one ProjectileModel.display, more than 10000
+shots at once, a round without bloons, a round set without rounds. Measure with Monkey Knowledge on (`game/game_mk.key`) and with
+models that a fresh setup exports (PetPropBloonchipper, PetPropChurchillSentaiDrone, HydrangeaFlowerBlue, AmbientFxConfetti were missing
+from an older folder): without them 18 mods read as partly or refused.
+
+Played by our simulation (`random_play` with RANDOM_MODS / RANDOM_MOD_CODES / RANDOM_CHALLENGE): 89 of the 100 alone or under a
+challenge, no crash, no save that loads differently. ZFVOCMY (Tewbre Towers V6: shots that never end) takes about 90 ms a frame in round 1.
+ZFVDVPU (Hypersonic Towers) puts 3000 towers on the map. A co-op pair with ZFVDGSP: 1500 frames, none different.
+
+## Played through and looks (2027-01-01)
+
+- The 14 mods among the 100 nobody had played are played: no crash, hang or save difference. ZFWMKGB was played for 1500 frames only; a longer game was stopped after 25 minutes, still running but very slow: its shots with no end pile up to thousands (the time goes into taking them out of the
+  list, `Projectiles::remove`; the same as ZFVOCMY). Open.
+- The mods' looks that were missing are two displays: `TheAntiBloonLeftArm ` (its prefab's name ends in a space, so no export found it) and `ParagonFXOrb`, an effect without a model ("as:effects/<name>"). The game side is in; the
+  importer and export side is on branch claude/mods-rest-setup, for the version after 0.878 (the setup tools are frozen).
+- Two mods stacked by hand can fail with "Content path does not exist"; the game itself combines them (`combine`), so that is the random player's own.
+- `game_mk.json` must be the one with `mk_key` (`game_mk_all.json`): with an older one mods that change Knowledge can't start.
+- A rules file naming a mod's tower was refused (`Challenge::valid`, ids with `_` or `-`); allowed now.

@@ -167,7 +167,18 @@ fn yes() -> bool { true }
 #[derive(serde::Deserialize)]
 struct StateData { name: String, clip: Option<usize>, speed: f32, transitions: Vec<TransitionData> }
 #[derive(serde::Deserialize)]
-struct ControllerClip { start: f32, stop: f32, looped: bool, nodes: Vec<(usize, Vec<Channels>)> }
+struct ControllerClip {
+    start: f32,
+    stop: f32,
+    looped: bool,
+    nodes: Vec<(usize, Vec<Channels>)>,
+    /// The clip's sound events (export_map_motion.py sounds_of).
+    #[serde(default)]
+    sounds: Vec<ClipSound>,
+}
+/// (time s, clip names: one at random, volume, chanceToPlay, groupLimit).
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct ClipSound(pub f32, pub Vec<String>, pub f32, pub f32, pub i32);
 #[derive(serde::Deserialize)]
 struct ControllerData {
     default: usize,
@@ -202,6 +213,8 @@ struct Driver {
     /// A cross-fade: (from state, its time, seconds elapsed, seconds long).
     fade: Option<(usize, f32, f32, f32)>,
     layers: Vec<Driver>,
+    /// Sound events passed since `MapMotion::take_sounds`.
+    heard: Vec<ClipSound>,
 }
 
 impl Driver {
@@ -220,7 +233,7 @@ impl Driver {
             per
         }).collect();
         let params = data.params.iter().map(|p| p.2).collect();
-        Some(Driver { state: data.default, time: 0.0, fade: None, params, channels, layers, data })
+        Some(Driver { state: data.default, time: 0.0, fade: None, params, channels, layers, data, heard: Vec::new() })
     }
 
     /// Back in its default state, its parameters at their defaults.
@@ -228,6 +241,7 @@ impl Driver {
         self.state = self.data.default;
         self.time = 0.0;
         self.fade = None;
+        self.heard.clear();
         self.params = self.data.params.iter().map(|p| p.2).collect();
         self.layers.iter_mut().for_each(Driver::reset);
     }
@@ -310,6 +324,9 @@ impl Driver {
 
     fn advance(&mut self, dt: f32) {
         self.layers.iter_mut().for_each(|l| l.advance(dt));
+        // The clips' events: both sides of a cross-fade play.
+        self.hear(self.state, self.time, dt);
+        if let Some((from, time, ..)) = self.fade { self.hear(from, time, dt); }
         let before = self.normalized(self.state, self.time);
         self.time += dt;
         if let Some(f) = &mut self.fade {
@@ -332,6 +349,24 @@ impl Driver {
             t.to < states && self.holds(t, before, now)
         }) {
             self.take(false, k);
+        }
+    }
+
+    /// The sound events of `state`'s clip from `time` to `time + dt` seconds in the state (the start in, the end out:
+    /// one at 0 plays on the first step).
+    fn hear(&mut self, state: usize, time: f32, dt: f32) {
+        let st = &self.data.states[state];
+        let Some(clip) = st.clip.and_then(|c| self.data.clips.get(c)) else { return };
+        let duration = (clip.stop - clip.start).max(0.0001);
+        let (a, b) = (time * st.speed - clip.start, (time + dt) * st.speed - clip.start);
+        for s in &clip.sounds {
+            let passed = if clip.looped {
+                ((b - s.0) / duration).ceil() > ((a - s.0) / duration).ceil() && b > s.0
+            } else {
+                // (One on the last frame: reached, the clip stays there.)
+                a <= s.0 && (b > s.0 || (b >= duration && s.0 >= duration && a < duration))
+            };
+            if passed { self.heard.push(s.clone()); }
         }
     }
 
@@ -599,6 +634,21 @@ impl MapMotion {
         }
     }
 
+    /// The sound events the Animators passed since the last call.
+    pub fn take_sounds(&mut self) -> Vec<ClipSound> {
+        let mut out = Vec::new();
+        for c in &mut self.clips {
+            // (The few map events' animations are heard from the simulation's trigger: game/sounds.rs.)
+            let listed = c.data.rig.nodes.first().is_some_and(|n| crate::game::Game::map_anim_listed(&n.path));
+            let Some(d) = &mut c.driver else { continue };
+            let from = out.len();
+            d.layers.iter_mut().for_each(|l| out.append(&mut l.heard));
+            out.append(&mut d.heard);
+            if listed { out.truncate(from); }
+        }
+        out
+    }
+
     /// Animator.SetTrigger(`name`) on the Animator at scene path `path` (every rig there).
     pub fn set_trigger(&mut self, path: &str, name: &str) {
         for c in &mut self.clips {
@@ -825,7 +875,7 @@ mod tests {
             params: vec![("Close".into(), 9, 0.0)],
             states: (0..2).map(|c| StateData { name: format!("{c}"), clip: Some(c), speed: 1.0, transitions: vec![] }).collect(),
             any: vec![tr(1, None, &["Close"])],
-            clips: chs.into_iter().map(|c| ControllerClip { start: 0.0, stop: 0.5, looped: false, nodes: vec![(0, c)] }).collect(),
+            clips: chs.into_iter().map(|c| ControllerClip { start: 0.0, stop: 0.5, looped: false, nodes: vec![(0, c)], sounds: Vec::new() }).collect(),
             layers,
         };
         let over = machine(vec![vec![up(7, 0.0)], vec![up(7, 0.6), up(1, 9.0)]], vec![]);
@@ -852,8 +902,8 @@ mod tests {
                 StateData { name: "Click".into(), clip: Some(1), speed: 1.0, transitions: vec![tr(0, Some(1.0), &[])] },
             ],
             any: vec![tr(1, None, &["ButtonClick"])],
-            clips: vec![ControllerClip { start: 0.0, stop: 0.5, looped: true, nodes: vec![] },
-                        ControllerClip { start: 0.0, stop: 1.0, looped: false, nodes: vec![] }],
+            clips: vec![ControllerClip { start: 0.0, stop: 0.5, looped: true, nodes: vec![], sounds: Vec::new() },
+                        ControllerClip { start: 0.0, stop: 1.0, looped: false, nodes: vec![], sounds: Vec::new() }],
             layers: vec![],
         };
         let mut d = Driver::new(data, 1).unwrap();
@@ -868,6 +918,30 @@ mod tests {
         assert_eq!(d.state, 1);
         d.advance(0.6);
         assert_eq!(d.state, 0, "exit time 1 reached");
+    }
+
+    #[test]
+    fn clip_events_play_once_when_passed() {
+        let s = |t: f32, n: &str| ClipSound(t, vec![n.into()], 1.0, 1.0, 1);
+        let clip = |sounds| ControllerClip { start: 0.0, stop: 1.0, looped: false, nodes: vec![], sounds };
+        let tr = TransitionData { to: 1, exit: None, duration: 0.0, fixed: true, offset: 0.0, to_self: false, conditions: vec![("Click".into(), 1, 0.0)] };
+        let data = ControllerData {
+            default: 0,
+            params: vec![("Click".into(), 9, 0.0)],
+            states: vec![StateData { name: "idle".into(), clip: None, speed: 1.0, transitions: vec![tr] },
+                StateData { name: "go".into(), clip: Some(0), speed: 1.0, transitions: vec![] }],
+            any: vec![],
+            clips: vec![clip(vec![s(0.0, "start"), s(0.5, "half"), s(1.0, "end")])],
+            layers: vec![],
+        };
+        let mut d = Driver::new(data, 1).unwrap();
+        d.advance(0.1);
+        d.set_trigger("Click");
+        d.advance(0.1);
+        assert!(d.heard.is_empty());
+        let mut got = Vec::new();
+        for _ in 0..30 { d.advance(0.1); got.extend(d.heard.drain(..).map(|s| s.1[0].clone())); }
+        assert_eq!(got, ["start", "half", "end"]);
     }
 
     /// On the exported map (RRBTD6_REC_DATA: maps/ and models/): Flooded Valley's secret by taps alone. The buttons under the hatches

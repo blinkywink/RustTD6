@@ -42,7 +42,7 @@ fn every_action()->Vec<Action>{
     let all=vec![
         Action::Place{kind:"DartMonkey".into(),at:[1.5,2.0]},Action::Upgrade{tower:1,path:2},Action::Sell{tower:1},
         Action::Target{tower:1,mode:3},Action::Point{tower:1,at:[5.0,6.0]},
-        Action::Ability{tower:1,index:0,at:Some([1.0,1.0]),target:None},Action::StartRound,
+        Action::Ability{tower:1,index:0,any:false,at:Some([1.0,1.0]),target:None},Action::StartRound,
         Action::Pointer{at:[1.0,1.0]},Action::Collect{at:[2.0,1.0]},
         Action::Speed{value:3},Action::AutoStart{value:true},Action::Freeplay,Action::Special{tower:2},
         Action::Donate{to:1,amount:50.0},Action::RequestCash,

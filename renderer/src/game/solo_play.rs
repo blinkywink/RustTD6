@@ -49,7 +49,7 @@ fn shared() -> Shared {
 }
 
 /// What the screen takes from the game each frame (main.rs); nothing draws here.
-fn drain(g: &mut Game) {
+pub(super) fn drain(g: &mut Game) {
     g.pops.clear(); g.bursts.clear(); g.tracers.clear(); g.beams.clear(); g.bolts.clear(); g.cash_pops.clear(); g.hit_texts.clear();
     g.text_fx.clear(); g.sfx.clear(); g.removed.clear(); g.sacrifices.clear(); g.vine_fx.clear(); g.line_ends_shown.clear();
     g.upgrade_fx.clear(); g.spell_fx.clear(); g.shot_fx.clear(); g.place_fx.clear(); g.muzzle_fx.clear(); g.line_tips.clear();
@@ -158,7 +158,7 @@ impl Play<'_> {
                     let to: Vec<usize> = if g.ability_targets_tower(&ability) { (0..g.towers.len()).filter(|&o| o != t && g.ability_target_valid(&ability, o)).collect() } else { Vec::new() };
                     let other = (!to.is_empty()).then(|| to[self.r.below(to.len())]);
                     let at = g.ability_targets_point(&ability).then_some(p);
-                    g.coop_ability(t, k, at, other)
+                    g.coop_ability(t, k, false, at, other)
                 };
                 format!("ability {} {ability} {ok}", g.tower_defs[g.towers.get(t).map_or(0, |x| x.def)].0)
             }

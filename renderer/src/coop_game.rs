@@ -4,14 +4,14 @@ use crate::game::{Game,TargetMode};
 use rrbtd6_coop::{Action,Frame,TowerChange,MAX_PLAYERS,STEPS_PER_FRAME};
 use std::collections::BTreeMap;
 
-const TARGETS:[TargetMode;24]=[
+const TARGETS:[TargetMode;25]=[
     TargetMode::First,TargetMode::Last,TargetMode::Close,TargetMode::Strong,
     TargetMode::Pointer,TargetMode::Point,TargetMode::Pursuit,TargetMode::Circle,
     TargetMode::FigureEight,TargetMode::Infinite,TargetMode::Centered,TargetMode::Track,
     TargetMode::CloseTrack,TargetMode::SmartTrack,TargetMode::AutoTrack,TargetMode::Submerge,
     TargetMode::Elite,TargetMode::Patrol,TargetMode::SniperParagon,
     TargetMode::Independent,TargetMode::DivideAndConquer,TargetMode::ZoneDefense,
-    TargetMode::AmbushPoints,TargetMode::NoAmbushPoints,
+    TargetMode::AmbushPoints,TargetMode::NoAmbushPoints,TargetMode::Wingmonkey,
 ];
 pub fn target_code(mode:TargetMode)->u8{TARGETS.iter().position(|&m|m==mode).unwrap_or(0) as u8}
 pub fn target_from_code(code:u8)->Option<TargetMode>{TARGETS.get(code as usize).copied()}
@@ -118,19 +118,31 @@ impl Replica{
     }
     /// How many of player `slot`'s actions the match has taken.
     pub fn taken(&self,slot:u8)->u64{self.sequences[slot as usize]}
+    /// The ability bar's button: whichever of the player's towers can use it when the action runs (the first ready one names it).
     pub fn ability(&self,g:&Game,slot:u8,name:&str)->Option<Action>{
-        (0..g.towers.len()).find_map(|i|self.tower_ability(g,slot,i,name))
+        (0..g.towers.len()).find_map(|i|self.tower_ability(g,slot,i,name)).map(|mut a|{if let Action::Ability{any,..}=&mut a{*any=true;}a})
     }
     /// The same for tower `i`'s own button.
     pub fn tower_ability(&self,g:&Game,slot:u8,i:usize,name:&str)->Option<Action>{
         let t=&g.towers[i];if !self.owns(slot,t.id){return None;}
         let index=g.tier(i)?.abilities.iter().position(|a|a.name==name)?;
         if g.ability_cooling(i,name){return None;}
-        Some(Action::Ability{tower:t.id,index:index as u16,at:None,target:None})
+        Some(Action::Ability{tower:t.id,index:index as u16,any:false,at:None,target:None})
     }
     fn tower(&self,g:&Game,slot:u8,id:u64)->Option<usize>{
         if !self.owns(slot,id){return None;}
         g.towers.iter().position(|t|t.id==id&&t.sub.is_none())
+    }
+    /// As `tower`, or a sub-tower of theirs that can be chosen (Geraldo's Shooty Turret, a Sentry): its panel sells it, sets its
+    /// target type and the rest as in single player (SellTower_Impl @0x1807e48a0 takes any tower by its id).
+    fn chosen(&self,g:&Game,slot:u8,id:u64)->Option<usize>{
+        if !self.owns(slot,id){return None;}
+        g.towers.iter().position(|t|t.id==id&&t.sub.as_ref().is_none_or(|s|s.spec.selectable))
+    }
+    /// Any tower of theirs, sub-towers too (a Beast Handler's beasts have the abilities).
+    fn mine(&self,g:&Game,slot:u8,id:u64)->Option<usize>{
+        if !self.owns(slot,id){return None;}
+        g.towers.iter().position(|t|t.id==id)
     }
     fn inherit(&mut self,g:&mut Game){
         // Newly spawned sentries and pets inherit their creator's owner.
@@ -378,7 +390,7 @@ impl Replica{
                 self.powers_used.push((slot,id.clone()));self.powers_count[slot as usize]+=1;true
             },
             Action::Sell{tower}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                let Some(t)=self.chosen(g,slot,*tower)else{return false;};
                 // (P-COOPDECKSOLD, VERIFIED-DECOMP Map.DestroyArea 58.2 @0x181295230: another player's towers on the ship don't keep it; each is
                 // sold to its own owner. RRBTD6_NO_COOPDECKSOLD: refused.)
                 if std::env::var_os("RRBTD6_NO_COOPDECKSOLD").is_some()&&g.towers.iter().any(|other|other.deck.is_some_and(|(id,_)|id==*tower)&&!self.owns(slot,other.id)){return false;}
@@ -400,18 +412,17 @@ impl Replica{
                 g.corvus_cast(t,*spell)
             },
             Action::Target{tower,mode}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                let Some(t)=self.chosen(g,slot,*tower)else{return false;};
                 let Some(&mode)=TARGETS.get(*mode as usize)else{return false;};
                 if !g.target_modes(t).contains(&mode){return false;}
                 g.set_target(t,mode);true
             },
             Action::Point{tower,at}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                let Some(t)=self.chosen(g,slot,*tower)else{return false;};
                 if g.is_necro(t){g.necro_select(t,*at);return true;}
                 if g.tech_spawn_at(t,*at)||g.ambush_at(t,*at){return true;}
-                // P-PATROL: a patrol pick's two points come one by one.
-                if g.towers[t].target==TargetMode::Patrol&&g.patrol_model(t).is_some(){return g.patrol_click(t,*at);}
-                if !g.uses_point(t){return false;}
+                // (P-PATROL: a patrol pick's two points come together, TowerChange::Patrol.)
+                if g.towers[t].target==TargetMode::Patrol||!g.uses_point(t){return false;}
                 g.set_point(t,*at)
             },
             Action::StartRound=>{g.start_round();true},
@@ -441,7 +452,7 @@ impl Replica{
             },
             // The selection menu's settings, as the single-player handlers apply them.
             Action::Tower{tower,change}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+                let Some(t)=self.chosen(g,slot,*tower)else{return false;};
                 match change{
                     TowerChange::CamoPriority(on)=>{g.towers[t].camo_prio= *on;true},
                     TowerChange::MarkedPriority(on)=>g.set_marked_prio(t,*on),
@@ -459,6 +470,8 @@ impl Replica{
                     TowerChange::SwapWeapon(b)=>g.swap_weapon(t,*b),
                     TowerChange::Pursuit(on)=>g.rosalia_pursuit(t,*on),
                     TowerChange::Jump{at}=>g.rosalia_jump(t,*at),
+                    // (SelectMultiPointInput @0x180e0e7f0 is open in Patrol only.)
+                    TowerChange::Patrol{from,to}=>g.towers[t].target==TargetMode::Patrol&&g.set_patrol(t,[*from,*to]),
                     TowerChange::ToggleAbility=>g.toggle_ability(t),
                     TowerChange::Recharge=>g.recharge(t),
                     TowerChange::CollectBank=>{g.collect_bank(t);true},
@@ -484,22 +497,21 @@ impl Replica{
                 for o in banks{g.collect_bank(o);}
                 true
             },
-            Action::Ability{tower,index,at,target}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
+            Action::Ability{tower,index,any,at,target}=>{
+                let Some(t)=self.mine(g,slot,*tower)else{return false;};
                 let other=if let Some(id)=target{let Some(index)=g.towers.iter().position(|t|t.id==*id)else{return false;};Some(index)}else{None};
-                g.coop_ability(t,*index as usize,*at,other)
+                g.coop_ability(t,*index as usize,*any,*at,other)
             },
             Action::AbilityLine{tower,index,from,to}=>{
-                let Some(t)=self.tower(g,slot,*tower)else{return false;};
-                let Some(name)=g.tier(t).and_then(|tier|tier.abilities.get(*index as usize)).map(|a|a.name.clone())else{return false;};
-                if g.mod_before_ability(Some(t),&name,Some(*to),None){return false;}
-                g.ability_line_tower(t,&name,*from,*to)
+                let Some(t)=self.mine(g,slot,*tower)else{return false;};
+                g.coop_ability_line(t,*index as usize,*from,*to)
             },
         }
     }
     pub fn active(&self)->bool{self.remaining>0}
     pub fn begin(&mut self,g:&mut Game,frame:&Frame)->Result<Vec<bool>,String>{
         if self.active()||frame.number!=self.frame+1||frame.actions.len()>128{return Err("Simulation frame is out of order".into());}
+        crate::coop_play::log_input(frame);
         // Validate the entire batch before mutating anything.
         let mut sequences=self.sequences;
         for input in &frame.actions{
@@ -560,6 +572,9 @@ pub struct States{
     /// What the game has since the match began: the hash goes with the request.
     known:Option<rrbtd6_snap::Known>,
     asked:Option<std::time::Instant>,failed:u8,
+    /// (RRBTD6_COOP_RESYNC_REPLAY=1: after a resync no state is asked for, so the digest log shows what playing
+    /// the frames from the first makes on this computer: a loaded state's fault or the computer's.)
+    replaying:bool,
     /// Players who asked, with what their game has.
     wanted:Vec<(u8,[u8;32])>,
     packing:Vec<(u8,u64,std::sync::mpsc::Receiver<Vec<u8>>)>}
@@ -579,12 +594,12 @@ impl States{
     }
     /// The request to send now, with `backlog` frames to catch up on.
     pub fn ask(&mut self,r:&Replica,backlog:usize)->Option<rrbtd6_coop::Command>{
-        if backlog<=STATE_WORTH||self.failed>=STATE_FAILS||self.asked.is_some_and(|t|t.elapsed()<STATE_ASK_AGAIN){return None;}
+        if self.replaying||backlog<=STATE_WORTH||self.failed>=STATE_FAILS||self.asked.is_some_and(|t|t.elapsed()<STATE_ASK_AGAIN){return None;}
         self.asked=Some(std::time::Instant::now());
         Some(rrbtd6_coop::Command::WantState{known:self.known(r).ok()?.hash})
     }
     /// The game starts again from the match's beginning (a resync): it may ask at once.
-    pub fn rebuilt(&mut self){self.asked=None;}
+    pub fn rebuilt(&mut self){self.asked=None;self.replaying=std::env::var_os("RRBTD6_COOP_RESYNC_REPLAY").is_some();}
     /// Player `slot` asks for this game's state (Event::WantState).
     pub fn want(&mut self,slot:u8,known:[u8;32]){self.wanted.retain(|w|w.0!=slot);self.wanted.push((slot,known));}
     /// Between two frames: the states asked for are written (compressed on another thread); the ones
@@ -1381,6 +1396,25 @@ impl Runtime{
         let before=r.digest(&g);
         assert!(r.begin(&mut g,&Frame{number:2,actions:vec![input(0,3,Action::Donate{to:1,amount:f64::NAN})]}).is_err());assert_eq!(r.digest(&g),before);
     }
+    /// Geraldo's Shooty Turret is a sub-tower with a panel of its own: its owner sells it and sets its targets, nobody else.
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_players_item_tower_is_sold_and_aimed_by_them_alone(){
+        let mut g=tests_support::game();g.cash=100_000.0;let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("Geraldo".into());
+        let spot=free_spot(&g,"Geraldo",180.0);
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"Geraldo".into(),at:spot})]}).unwrap(),vec![true]);
+        let index=g.geraldo_items().iter().position(|i|i.name=="ShootyTurret").unwrap() as u16;
+        let mut n=1;let near=g.towers[0].pos;
+        for k in 0..400{
+            n+=1;let at=[near[0]+(k%20) as f32*6.0-60.0,near[1]+(k/20) as f32*6.0-60.0];
+            if r.apply(&mut g,&Frame{number:n,actions:vec![input(0,n,Action::Item{index,at:Some(at)})]}).unwrap()==vec![true]&&g.towers.len()==2{break;}
+        }
+        let t=g.towers.iter().position(|t|t.sub.is_some()).expect("no spot for the turret");let id=g.towers[t].id;
+        let (last,other)=(TARGETS.iter().position(|m|*m==TargetMode::Last).unwrap() as u8,g.coop_wallets.as_ref().unwrap().balances[1]);
+        assert_eq!(r.apply(&mut g,&Frame{number:n+1,actions:vec![input(1,1,Action::Target{tower:id,mode:last}),input(1,2,Action::Sell{tower:id}),input(0,n+1,Action::Target{tower:id,mode:last})]}).unwrap(),vec![false,false,true]);
+        let t=g.towers.iter().position(|t|t.id==id).unwrap();assert_eq!(g.towers[t].target,TargetMode::Last);
+        let (own,refund)=(g.coop_wallets.as_ref().unwrap().balances[0],g.sale_value(t));assert!(refund>0.0);
+        assert_eq!(r.apply(&mut g,&Frame{number:n+2,actions:vec![input(0,n+2,Action::Sell{tower:id})]}).unwrap(),vec![true]);
+        assert_eq!(g.coop_wallets.as_ref().unwrap().balances,[own+refund,other,0.0,0.0]);
+    }
     #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn purchases_and_refunds_cannot_spend_another_players_wallet(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"DartMonkey".into(),at:p[0]})]}).unwrap(),vec![true]);
@@ -1586,13 +1620,13 @@ impl Runtime{
         let id=|n:u64|if n%5==0{n}else{n%8};
         let at=|n:u64|{let v=|k:u64|match k%7{0=>4096.0,1=>-4096.0,2=>0.0,3=>1e-30,_=>(k%320) as f32-160.0};[v(n),v(n>>20)]};
         let (tower,spot,index)=(id(next()),at(next()),(next()%300) as u16);
-        let change=|n:u64|match n%19{0=>TowerChange::CamoPriority(true),13=>TowerChange::MarkedPriority(true),1=>TowerChange::Submerged(true),2=>TowerChange::Reverse,3=>TowerChange::Hand{left:true},4=>TowerChange::LeftTarget((n>>8) as u8%32),
+        let change=|n:u64|match n%20{0=>TowerChange::CamoPriority(true),13=>TowerChange::MarkedPriority(true),1=>TowerChange::Submerged(true),2=>TowerChange::Reverse,3=>TowerChange::Hand{left:true},4=>TowerChange::LeftTarget((n>>8) as u8%32),
             5=>TowerChange::DefaultPoint,6=>TowerChange::Stance,7=>TowerChange::CollectBank,8=>TowerChange::BankDeposit,9=>TowerChange::MovePet{slot:(n>>8) as u8%2,at:at(n>>9)},
-            10=>TowerChange::Merge{slot:(n>>8) as u8%8,into:id(n>>9)},11=>TowerChange::RegrowLink{farm:id(n>>9)},12=>TowerChange::TechManual(true),14=>TowerChange::Pursuit((n>>9)%2==0),15=>TowerChange::Jump{at:at(n>>9)},16=>TowerChange::ToggleAbility,17=>TowerChange::Recharge,_=>TowerChange::SwapWeapon(true)};
+            10=>TowerChange::Merge{slot:(n>>8) as u8%8,into:id(n>>9)},11=>TowerChange::RegrowLink{farm:id(n>>9)},12=>TowerChange::TechManual(true),14=>TowerChange::Pursuit((n>>9)%2==0),15=>TowerChange::Jump{at:at(n>>9)},16=>TowerChange::ToggleAbility,17=>TowerChange::Recharge,18=>TowerChange::Patrol{from:at(n>>9),to:at(n>>13)},_=>TowerChange::SwapWeapon(true)};
         let word=|n:u64|["Dart","Nothing","","DartMonkey1","mod:script"][n as usize%5].to_owned();
         match n%36{
             0..=5=>Action::Place{kind:"Dart".into(),at:at(next())},6=>Action::Place{kind:word(next()),at:spot},7|8=>Action::Upgrade{tower,path:(n>>9) as u8%3},9=>Action::Sell{tower},
-            10=>Action::Target{tower,mode:(n>>9) as u8%32},11=>Action::Point{tower,at:spot},12=>Action::Ability{tower,index:index%256,at:Some(spot),target:None},13=>Action::Ability{tower,index:index%256,at:None,target:Some(id(next()))},
+            10=>Action::Target{tower,mode:(n>>9) as u8%32},11=>Action::Point{tower,at:spot},12=>Action::Ability{tower,index:index%256,any:n&1==1,at:Some(spot),target:None},13=>Action::Ability{tower,index:index%256,any:false,at:None,target:Some(id(next()))},
             14|15=>Action::StartRound,16=>Action::Pointer{at:spot},17=>Action::Collect{at:spot},18=>Action::Speed{value:3},19=>Action::AutoStart{value:n&64==0},20=>Action::Freeplay,21=>Action::Special{tower},
             22=>Action::Donate{to:(n>>9) as u8%4,amount:[1.0,1e-300,f64::MAX,50.5][(n>>12) as usize%4]},23=>Action::RequestCash,24|25=>Action::Tower{tower,change:change(next())},26=>Action::CollectBanks,
             27=>Action::Removeable{index},28=>Action::Paragon{tower,extra:[0.0,999_999_999.0,1e-300][(n>>9) as usize%3]},29=>Action::Item{index:index%256,at:Some(spot)},30=>Action::Power{id:word(next()),at:spot},

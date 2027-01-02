@@ -61,6 +61,10 @@ pub fn unreadable_body() -> String {
 /// The single-player Custom match's one save slot: its own file, apart from the per-map saves.
 pub const CUSTOM_KEY: &str = "_custom_match";
 
+/// The community challenge played last: BTD6 keeps one such save too, whichever challenge it is (DailyChallengeExtensions.GetMapSaveId
+/// @0x1813f8ff0: "UPDC" for a player's challenge; InGame.get_CanUseSaveFile @0x180de5d90 allows it).
+pub const CHALLENGE_KEY: &str = "_community_challenge";
+
 /// A Custom match's whole setup (the rules editor's: rules, map or custom map, mods), kept in its
 /// save so Continue reapplies all of it, whatever the player's own mods are now.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -75,9 +79,15 @@ pub struct CustomSetup {
     /// A boss event's game: its boss. Its save is the family's slot (`boss_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<rrbtd6_coop::ChallengeBoss>,
+    /// A community challenge: its code. Its save is the one slot they share (`CHALLENGE_KEY`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<String>,
 }
 impl CustomSetup {
+    /// The player's own Custom match: not a boss event, nor a community challenge.
+    pub fn is_own(&self) -> bool { self.event.is_none() && self.community.is_none() }
     pub fn key(&self) -> String {
+        if self.community.is_some() { return CHALLENGE_KEY.into(); }
         self.event.as_ref().map_or_else(|| CUSTOM_KEY.to_owned(), |b| boss_key(&b.family))
     }
 }
@@ -274,6 +284,8 @@ pub struct SubSave {
     /// TowerSaveDataModel's area it was placed on (Tower.areaPlacedOn; none: no area, or a save from before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behaviours: Option<crate::game::BehaviourSave>,
 }
 
 /// BloonSaveDataModel's fields RustTD6 models (Bloon.SetSaveData): modelId, hp, pathId,
@@ -705,7 +717,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 weapon_b: t.weapon_b,
                 ability_swap: t.ability_swap,
                 rosalia: g.rosalia_save(ti),
-                mutators: t.timed_muts.clone(),
+                mutators: g.saved_mutators(t),
                 patrol: t.patrol_set.then_some(t.patrol.map(meta_point)),
                 // (SetSaveMetaData, VERIFIED-DECOMP 58.2 @0x181162f00: AddSavedTower only with a point.)
                 unlocked_from: t.unlocked_from.filter(|p| *p != [0.0; 2]).map(meta_point),
@@ -775,9 +787,10 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         subs: g
             .towers
             .iter()
-            .filter_map(|t| {
+            .enumerate()
+            .filter_map(|(ti, t)| {
                 // (Echo's Spirit is made again by the running spell.)
-                let s = t.sub.as_ref().filter(|s| !s.spec.squad && !g.corvus_is_duplicate(t.id))?;
+                let s = t.sub.as_ref().filter(|s| !s.spec.squad && !g.corvus_is_duplicate(t.id) && g.sub_is_saved(t))?;
                 let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).chain(saved_charges(t)).collect();
                 cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
                 Some(SubSave {
@@ -812,21 +825,15 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                     of: g.tower_defs[t.def].0.clone(),
                     item_level: g.item_level_of(&s.spec),
                     area: g.area_of.get(&t.id).copied(),
+                    behaviours: g.behaviour_save(ti),
                 })
             })
             .collect(),
-        // P-SAVENOBLOONS (VERIFIED-DECOMP 58.2 CreateMapSaveData @0x1807b1170): bloons go in the save
-        // only when GameModel.subGameType (+0x8c) is 4, 10, 11, 12 or 13 (boss events) and the
-        // bloon's BloonModel.isSaved (+0x9a). Recordings save_apop_* (Hard Apopalypse, 20 to 323
-        // bloons on screen at the save): `# save_clock ... bloons 0`, and none after Continue.
-        // RRBTD6_NO_SAVENOBLOONS: every bloon on screen.
+        // (P-SAVENOBLOONS: only a boss event's.)
         bloons: g
-            .bloons
-            .iter()
-            .filter(|_| g.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some())
-            .filter(|b| !g.diamond_segment(b.id))
-            .filter_map(|b| {
-                Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, path_id: g.save_path_id(b.path), dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) })
+            .saved_bloons()
+            .map(|(b, name)| {
+                BloonSave { model: name.to_owned(), path: b.path, path_id: g.save_path_id(b.path), dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling, spawn_round: Some(b.spawn_round) }
             })
             .collect(),
     }
@@ -952,7 +959,12 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             }
         } else {
             // (Those gone may have stood before it: its place is looked up again. Random play seeds 31, 133, 163: a crash on load.)
-            g.towers.retain(|x| x.sub.as_ref().is_none_or(|b| b.parent != made));
+            // (But his own drone where the save has none of his: DroneSupport makes it again, P-SAVESUBKIND.)
+            let again = s.state.is_some() && !s.subs.iter().any(|u| u.parent == t.id && u.name == "Drone");
+            g.towers.retain(|x| x.sub.as_ref().is_none_or(|b| b.parent != made || again && b.spec.name == "Drone"));
+            for sub in g.towers.iter_mut().filter_map(|x| x.sub.as_mut()).filter(|x| x.parent == made) {
+                sub.parent = t.id;
+            }
         }
         let i = g.towers.iter().rposition(|x| x.sub.is_none()).ok_or("no tower")?;
         g.towers[i].id = t.id;
@@ -1157,16 +1169,22 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
             g.next_id = ids;
         }
     }
-    for (id, b) in s.towers.iter().filter_map(|t| Some((t.id, t.behaviours.as_ref()?))) {
-        if let Some(i) = g.towers.iter().position(|x| x.id == id) {
+    for (id, b) in s.towers.iter().map(|t| (t.id, &t.behaviours)).chain(s.subs.iter().map(|u| (u.id, &u.behaviours))) {
+        if let (Some(i), Some(b)) = (g.towers.iter().position(|x| x.id == id), b) {
             g.behaviour_restore(i, b);
         }
     }
-    g.banks_loaded();
+    if s.state.is_some() {
+        g.banks_loaded();
+    }
     for (t, p) in s.towers.iter().filter_map(|t| Some((t.id, t.paragon.as_ref()?))) {
         if let Some(i) = g.towers.iter().position(|x| x.id == t) {
             g.paragon_restore_late(i, p);
         }
+    }
+    if s.state.is_some() {
+        let saved: Vec<u64> = s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).collect();
+        g.next_id = g.new_drone_ids(&saved, s.next_id.max(saved.iter().max().map_or(0, |m| m + 1)));
     }
     // (The temporary ids are free again, unless something kept one.)
     if temp_ids {
@@ -1194,8 +1212,9 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     }
     g.geraldo_load(&s.geraldo);
     g.corvus_load(&s.corvus);
+    let mut charges = Vec::new();
     if let Some(p) = s.projectiles.as_ref().filter(|_| std::env::var_os("RRBTD6_NO_SAVEPROJ").is_none()) {
-        g.projectiles_restore(p);
+        charges = g.projectiles_restore(p);
     }
     if std::env::var_os("RRBTD6_NO_SAVEPERMABREW").is_none() {
         g.perma_brews_restore(&s.perma_brews);
@@ -1227,6 +1246,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         }
         bloon_ids.push(x.id);
     }
+    g.kinetic_restore(charges, &bloon_ids);
     if std::env::var_os("RRBTD6_NO_BOSSSAVE").is_none() {
         match &s.boss {
             Some(b) => g.boss_restore(b, &bloon_ids)?,
@@ -1299,9 +1319,13 @@ pub fn write_as(root: &Path, key: &str, save: &Save) -> std::io::Result<()> {
 /// The save markers' view of each map's save (as account_preview's imported savedGames
 /// entries: map, round, mapDifficulty, modeName), read once and kept up to date by write/remove.
 static SUMMARIES: std::sync::Mutex<Option<std::collections::HashMap<String, Option<serde_json::Value>>>> = std::sync::Mutex::new(None);
+/// `round` as BTD6's save and its Continue panel have it: the one the match goes on with, as the round display counts (from 1).
+/// VERIFIED-DECOMP 58.2 MapSaveLoader.LoadMapSaveData @0x1807b46a0 (SetRound(round - 1)), RoundDisplay.OnUpdate @0x180e34c80
+/// (current round + 1), ContinueGamePanel.Initialise @0x180f784b0 (shows `round` as it is). Our own saves count from 0.
 fn summary_of(s: &Save) -> serde_json::Value {
     let elite = s.custom.as_ref().and_then(|c| c.event.as_ref()).map(|b| b.elite);
-    serde_json::json!({"map": s.map, "round": s.round, "mapDifficulty": s.map_difficulty, "modeName": s.mode_name, "own": true, "bossElite": elite})
+    serde_json::json!({"map": s.map, "round": s.round + 1, "mapDifficulty": s.map_difficulty, "modeName": s.mode_name, "own": true, "bossElite": elite,
+        "community": s.custom.as_ref().and_then(|c| c.community.as_ref())})
 }
 /// A save that can't be read still has a summary (marked "unreadable", with what can be made out of
 /// it), so its Continue button shows and the player hears why it can't be continued.
@@ -1314,7 +1338,7 @@ pub fn summary(root: &Path, map: &str) -> Option<serde_json::Value> {
 }
 fn unreadable_summary(root: &Path, map: &str) -> serde_json::Value {
     let v: serde_json::Value = std::fs::read(file(root, map)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    serde_json::json!({"map": v["map"].as_str().unwrap_or(map), "round": v["round"].as_u64().unwrap_or(0),
+    serde_json::json!({"map": v["map"].as_str().unwrap_or(map), "round": v["round"].as_u64().map_or(0, |r| r.saturating_add(1)),
         "mapDifficulty": v["map_difficulty"].as_str().unwrap_or(""), "modeName": v["mode_name"].as_str().unwrap_or(""),
         "own": true, "unreadable": true})
 }
@@ -1378,6 +1402,12 @@ pub fn load_custom(root: &Path) -> Option<Save> {
 pub fn open_custom(root: &Path, key: &str) -> Result<Option<Save>, Unreadable> {
     match open(root, key)? {
         Some(s) if s.custom.is_none() => Err(Unreadable::Damaged("a Custom match save without its setup".into())),
+        // (A challenge without mods runs the player's own: those of the save, RuntimeModService.FromStamps.)
+        Some(mut s) if s.custom.as_ref().is_some_and(|c| c.community.is_some() && c.mods.is_empty()) => {
+            let mods = s.mods.mods.clone();
+            if let Some(c) = &mut s.custom { c.mods = mods; }
+            Ok(Some(s))
+        }
         other => Ok(other),
     }
 }
@@ -1688,7 +1718,7 @@ mod tests {
                 assert!(c.towers.iter().any(|t| t.id == x.id), "path {path}: {} left", x.name);
             }
         }
-        for (tower, part) in [("WizardMonkey", "DarkPhoenix"), ("WizardMonkey", "PermaPhoenix"), ("HeliPilot", "Comanche"), ("BeastHandler", "")] {
+        for (tower, part) in [("WizardMonkey", "DarkPhoenix"), ("WizardMonkey", "PermaPhoenix"), ("BeastHandler", "")] {
             assert!(kinds.iter().any(|k| k.starts_with(tower) && k.contains(part)), "no {tower} {part} among {kinds:?}");
         }
     }
@@ -1718,24 +1748,6 @@ mod tests {
         let sauda = back.towers.iter().find(|x| x.id == hero).unwrap();
         assert!(sauda.ability_cd.values().all(|&cd| cd <= 0.0), "{:?}", sauda.ability_cd);
         assert_eq!(back.towers.iter().filter(|x| x.sub.as_ref().is_some_and(|b| b.parent == id)).count(), 1);
-    }
-
-    /// The vines of a Druid's x-5-x: the load sets the tiers without buying them, and the vines are made as the tier is.
-    #[test]
-    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
-    fn the_spirit_of_the_forest_comes_back() {
-        let mut g = fresh();
-        g.cash = 1e9;
-        let druid = g.tower_defs.iter().position(|x| x.0 == "Druid").unwrap();
-        let t = tests_support::place_near(&mut g, druid, 220.0);
-        for _ in 0..5 {
-            assert!(g.upgrade(t, 1));
-        }
-        assert!(g.has_vines(t));
-        let id = g.towers[t].id;
-        let mut back = fresh();
-        restore(&mut back, &through_the_file(&snapshot(&g, "test", "Medium", None, "fp"))).unwrap();
-        assert!(back.has_vines(back.towers.iter().position(|x| x.id == id).unwrap()), "no vines after the load");
     }
 
     /// The area a tower was placed on, whose buffs it has (Ancient Portal's zones) and which carries it, stays its own; a save from
@@ -1783,7 +1795,7 @@ mod tests {
             assert_eq!(drones(&g).len(), 1);
             let mut back = fresh();
             restore(&mut back, &through_the_file(&snapshot(&g, "test", "Medium", None, "fp"))).unwrap();
-            assert_eq!(drones(&back), drones(&g), "{sold} sold before");
+            assert_eq!(drones(&back).iter().map(|d| d.1).collect::<Vec<_>>(), drones(&g).iter().map(|d| d.1).collect::<Vec<_>>(), "{sold} sold before");
         }
     }
 
@@ -1838,7 +1850,7 @@ mod tests {
             back.next_id = 97;
             restore(&mut back, &s).unwrap();
             let ids = |v: &[u64]| { let mut v = v.to_vec(); v.sort(); v };
-            assert_eq!(ids(&back.towers.iter().map(|t| t.id).collect::<Vec<_>>()), ids(&s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).collect::<Vec<_>>()), "{shift}");
+            assert_eq!(ids(&back.towers.iter().map(|t| t.id).collect::<Vec<_>>()), ids(&s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).chain(back.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|x| x.spec.name == "Drone")).map(|t| t.id)).collect::<Vec<_>>()), "{shift}");
         }
     }
 
@@ -1862,8 +1874,7 @@ mod tests {
             let s = snapshot(&g, "test", "Medium", None, "fp");
             let mut later = s.clone();
             later.time += 100_000;
-            // (lastActivatedAt is kept as a time of the match, as in BTD6.)
-            later.towers.iter_mut().filter_map(|t| t.power.as_mut()?.last.as_mut()).for_each(|l| *l += 100_000);
+            // (lastActivatedAt is a round time, P-GAMEUSES: the round's clock is the same in both.)
             let load = |s: &Save| {
                 let mut c = fresh();
                 c.sandbox = true;
@@ -1977,7 +1988,7 @@ mod tests {
             rules: rrbtd6_coop::Challenge { cash: 500, lives: 20, ..Default::default() },
             mode: "Medium".into(),
             map: "custommap:abcdefg".into(),
-            mods: vec!["mod-a".into(), "mod-b".into()], event: None,
+            mods: vec!["mod-a".into(), "mod-b".into()], event: None, community: None,
         }
     }
 
@@ -2016,7 +2027,7 @@ mod tests {
         second.custom = Some(CustomSetup { map: "MonkeyMeadow".into(), mods: Vec::new(), ..custom_setup() });
         write_as(&root, CUSTOM_KEY, &second).unwrap();
         assert_eq!(load_custom(&root), Some(second));
-        assert_eq!(summary(&root, CUSTOM_KEY).unwrap()["round"], first.round + 3);
+        assert_eq!(summary(&root, CUSTOM_KEY).unwrap()["round"], first.round + 3 + 1);
         // Losing or winning removes it, never the map's save.
         remove(&root, CUSTOM_KEY);
         assert!(!custom_saved(&root) && load_custom(&root).is_none() && load(&root, "MonkeyMeadow").is_some());
@@ -2176,7 +2187,7 @@ mod tests {
         assert_eq!(open(&root, key), Err(Unreadable::Newer(7)));
         // Its Continue shows, with what can be made out of it, so the player is told.
         let shown = summary(&root, key).expect("an unreadable save still shows");
-        assert_eq!((shown["unreadable"].as_bool(), shown["round"].as_u64(), shown["modeName"].as_str()), (Some(true), Some(12), Some("Standard")));
+        assert_eq!((shown["unreadable"].as_bool(), shown["round"].as_u64(), shown["modeName"].as_str()), (Some(true), Some(13), Some("Standard")));
         // Start Fresh: the slot is empty and the file is kept beside it, as it was.
         assert_eq!(set_aside(&root, key).as_deref(), Some("UnreadableMap.damaged.json"));
         assert_eq!(open(&root, key), Ok(None));

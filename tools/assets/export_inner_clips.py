@@ -100,6 +100,7 @@ if len(todo) > GROUP and "RRBTD6_INNER_GROUP" not in os.environ:
     sys.exit(1 if len(bad) == len(todo) else 0)
 
 os.environ["RRBTD6_ANIM_INNER"] = "1"
+os.environ["RRBTD6_ATTACH_SPRITES"] = "1"  # (A skin's lights on a player's rig go with it; the other skins' models don't list theirs.)
 work = f"local_extracted/inner_work_{os.getpid()}"
 sys.argv = [sys.argv[0], GAME, work, paths[todo[0][1]].rsplit("_", 1)[0], todo[0][1]]
 import export_animated as ea  # noqa: E402  (its own arguments are read as it loads)

@@ -230,7 +230,8 @@ fn remove_shortcuts(launcher: &Path) {
 
 /// What the player made, in local_extracted: the game's Profile > Backup set, then what its Restore only
 /// adds where it's missing (renderer/src/profile_backup.rs). And their folders beside it.
-const PROFILE_FILES: [&str; 6] = ["local-profile.json", "tower-xp.json", "settings.json", "custom_presets.json", "community_favourites.json", "player-name.json"];
+const PROFILE_FILES: [&str; 8] = ["local-profile.json", "tower-xp.json", "settings.json", "custom_presets.json", "community_favourites.json", "player-name.json",
+    "custom_avatar.png", "custom_banner.png"];
 const SAVED_GAMES: &str = "saved-games";
 const PLAYER_FOLDERS: [&str; 2] = ["mods", "Custom Music"];
 
@@ -528,6 +529,8 @@ fn remove_link(dir: &Path) {
     });
     if ours {
         win::delete(r"Software\Classes\rrbtd6");
+        // (Discord's own link type for RustTD6, registered with it: the game's links.rs.)
+        win::delete(r"Software\Classes\discord-1587898607657287802");
     }
 }
 

@@ -358,11 +358,20 @@ client never downloads a whole index: it loads chunks as the player pages throug
   _bloonModifiers {speed, moabSpeed, regrowRate, healthMultipliers {bloons, moabs}, allCamo,
   allRegen}, _towers [{tower, max, pathNNumBlockedTiers, isHero}] (ChosenPrimaryHero = the hero
   picked). Not used: _powers (counts), disableInstas, disableDoubleCash, seed.
-- Play: `community_index::plan` -> map key, game.json mode (only the difficulty's own modes:
-  game.json has no "Medium Deflation"; such mixes are refused, not approximated) and an
+- `pathNNumBlockedTiers` -1 blocks the whole path (TowerData.GetPathDisplayText @0x181406e30: 0-4 leave
+  5-1 tiers, anything else none); `community_index::blocked_tiers` (2027-01-01).
+- Play: `community_index::plan` -> map key, mode and an
   `rrbtd6_coop::Challenge` (the Challenge Editor's fields: game/challenge.rs applies it as for a
   co-op Custom match); frontend `FrontAction::PlayChallenge` -> main.rs `solo_challenge` (mode and
   rules for that game only; no map medal or Monkey Money).
+- Any mode goes with any difficulty ("Medium Deflation", "Easy Clicks"): `data.rs` `pair_mode` puts the
+  difficulty's mods down and the mode's on top, as build_game_data.py does for the listed pairs.
+- One saved challenge, whichever was played last (`saved_games::CHALLENGE_KEY`; BTD6's "UPDC" slot,
+  GetMapSaveId @0x1813f8ff0). Continue: bottom left of the browser, on its card, on its rules screen. A new
+  Play replaces it without asking, as BTD6 does.
+- Name search goes on through the sort's chunks until the page is full or the list ends.
+- `tools` of the check: RRBTD6_NET=<folder> answers every download from files (coop/src/codes.rs);
+  drive.rs's `"rules": true` reads the rules the running match really plays by.
 - Seen 2026-12-08: the published `mods/plays/0.json` starts with 0-play mods in id order (mods'
   `stats.plays` may simply all be 0 so far; challenges/plays is sorted). Worth a look on the
   indexer side if mods do have plays.

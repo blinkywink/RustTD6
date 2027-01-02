@@ -55,7 +55,7 @@ impl Game {
     /// InGameData.IsFastTrackAllowed (@0x180dfee70 / ReadonlyInGameData @0x180e0a2c0): not Deflation,
     /// not CHIMPS, a challenge's disableFastTrack (+0x75) off (Quest / Rogue / ranked boss: none here).
     pub fn fast_track_allowed(&self) -> bool {
-        !self.chimps() && self.mode_name != "Deflation" && !self.challenge.as_ref().is_some_and(|c| c.disable_fast_track)
+        !self.chimps() && self.game_mode() != "Deflation" && !self.challenge.as_ref().is_some_and(|c| c.disable_fast_track)
     }
 
     /// P-FASTTRACK, UI.ApplyFastTrack (VERIFIED-DECOMP 58.2 @0x18084b0c0) as the match is built,

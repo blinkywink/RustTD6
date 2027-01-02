@@ -256,3 +256,162 @@ fn a_lych_halves_what_a_sale_pays() {
         assert!((before - g.sell_fraction(0) - off).abs() < 1e-5, "{family}: {before} -> {}", g.sell_fraction(0));
     }
 }
+
+/// P-OVERHEATCHILD: what a shot leaves burns up as that shot does, not as one its tower throws now.
+#[test]
+fn shots_left_by_older_shots_keep_their_life() {
+    let Some(mut g) = new_game("Blastapopoulos", true, 1) else { return };
+    let def = g.tower_defs.iter().position(|d| d.0 == "DartMonkey").unwrap();
+    let at = (0..400).map(|k| [(k % 20) as f32 * 12.0 - 120.0, (k / 20) as f32 * 10.0 - 95.0]).find(|p| g.can_place(def, *p)).unwrap();
+    assert!(g.place(def, at));
+    let owner = g.towers[0].id;
+    let now = g.sim_elapsed as i64;
+    let b = g.boss_game.as_mut().unwrap();
+    b.tier = b.tiers.get(&crate::boss_logic::bloon_id("Blastapopoulos", true, 0)).cloned();
+    b.current = Some((1, 0));
+    (b.heat.active, b.heat.last) = (true, now - 10);
+    let burnt = g.boss_burn(owner);
+    assert!(burnt.is_some(), "a throw of its own");
+    g.emit_burnt = Some(false);
+    assert_eq!(g.boss_burn(owner), None, "left by a shot thrown before");
+    g.emit_burnt = Some(true);
+    g.boss_game.as_mut().unwrap().heat.active = false;
+    assert_eq!(g.boss_burn(owner), burnt, "left by one thrown in the heat, after it");
+}
+
+/// P-REFLECTPATHSTRAIGHT: a glaive with a TravelStrait beside its path stands a step along its Direction from the path's place.
+#[test]
+fn a_temple_glaive_stands_a_step_off_its_path() {
+    let mut g = crate::game::tests_support::game();
+    let def = g.tower_defs.iter().position(|(n, _)| n == "BoomerangMonkey").unwrap();
+    assert!(g.place_at(def, [-60.0, 0.0], false));
+    g.start_round();
+    for _ in 0..1200 {
+        if g.projectiles.iter().any(|p| p.spec.path.is_some()) {
+            break;
+        }
+        g.step();
+    }
+    let k = g.projectiles.iter().position(|p| p.spec.path.is_some()).unwrap();
+    let mut spec = (*g.projectiles[k].spec).clone();
+    let path = spec.path.as_mut().unwrap();
+    path.ease = None;
+    path.straight = 250.0;
+    g.projectiles[k].spec = std::sync::Arc::new(spec);
+    g.projectiles[k].dir = Some([0.6, 0.8]);
+    let uid = g.projectiles[k].uid;
+    g.step();
+    let p = g.projectiles.iter().find(|p| p.uid == uid).unwrap();
+    let (on, d, sf) = (p.path_spot().unwrap(), p.dir.unwrap(), 250.0 * FRAME_TIME);
+    assert_eq!(p.pos, [on[0] + d[0] * sf, on[1] - d[1] * sf]);
+}
+
+/// P-MARKAFTERSKULL: the Sniper Paragon's + 5 is added after the skull's cut, and only to a hit that isn't cut.
+#[test]
+fn the_sniper_paragons_mark_goes_past_a_skull() {
+    let Some(mut g) = new_game("Lych", false, 1) else { return };
+    g.start_round();
+    for _ in 0..240 {
+        g.step();
+    }
+    let mut cut = g.clone();
+    let i = boss(&cut).unwrap();
+    let max = cut.defs[cut.bloons[i].kind].max_health;
+    hit(&mut cut, max - 1);
+    let skull = cut.bloons[i].hp;
+    assert!(skull > 1);
+    let mark = Effect { mutr: 0, orig: 0, model: 0, glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Brittle { damage: 5.0 }, id: "SniperParagon:Inisghts".into(), frames_left: 600.0, total: 600.0, added: 0, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true };
+    g.bloons[i].effects.push(mark);
+    g.bloons[i].hp = skull + 30;
+    let mut more = g.clone();
+    hit(&mut g, 28 + 5);
+    assert_eq!(g.bloons[i].hp, skull - 3);
+    hit(&mut more, 40 + 5);
+    assert_eq!(more.bloons[i].hp, skull);
+}
+
+/// P-STUNINSTANTLATE: a tower counts a frame of the stun an instant shot sets off only if its count comes after that shot was made.
+#[test]
+fn a_late_instant_shot_stuns_for_the_whole_time() {
+    for (older, want) in [(1, 60.0), (0, 59.0)] {
+        let mut g = crate::game::tests_support::game();
+        let def = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        assert!(g.place_at(def, [-60.0, 0.0], false) && g.place_at(def, [60.0, 0.0], false));
+        g.start_round();
+        for _ in 0..1200 {
+            if !g.projectiles.is_empty() && !g.bloons.is_empty() {
+                break;
+            }
+            g.step();
+        }
+        g.projectiles[0].owner = g.towers[0].id;
+        (g.proj_cursor, g.in_instant) = (0, true);
+        g.towers[1].stun_counted = g.sim_elapsed as u64;
+        g.towers[1].stun_uid = g.projectiles[0].uid - older;
+        g.boss_stun_towers(0, 9999.0, 1.0, 1.0, "");
+        assert_eq!(g.towers[1].boss_stun, want);
+    }
+}
+
+/// P-BLASTFACES: in a Vortex game a standing blast faces as its tower does, not along the shot that made it.
+#[test]
+fn a_blast_faces_as_its_tower_does() {
+    let Some(mut g) = new_game("Vortex", false, 1) else { return };
+    g.start_round();
+    for _ in 0..240 {
+        g.step();
+    }
+    assert!(g.boss_reflects());
+    let mut small = crate::game::tests_support::game();
+    let def = small.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+    assert!(small.place_at(def, [-60.0, 0.0], false));
+    small.start_round();
+    for _ in 0..1200 {
+        if !small.projectiles.is_empty() {
+            break;
+        }
+        small.step();
+    }
+    (small.boss_game, small.bloons, small.bidx, small.defs) = (g.boss_game, g.bloons, g.bidx, g.defs);
+    assert!(small.boss_reflects());
+    let mut spec = (*small.projectiles[0].spec).clone();
+    (spec.speed, spec.instant) = (0.0, false);
+    small.projectiles[0].spec = std::sync::Arc::new(spec);
+    small.projectiles[0].dir = Some([0.2, 0.98]);
+    small.towers[0].game_rot = Some(0.0);
+    let (by, em) = (small.towers[0].id, small.tier(0).unwrap().attacks[0].weapons[0].emission.clone());
+    small.blast_faces(0, by, &em);
+    assert_eq!(small.projectiles[0].dir, Some([0.0, 1.0]));
+}
+
+/// P-MAGMACOUNTTURN: the fireball's slow-down runs out on a sub-tower newer than the boss a frame before its tower's; one that was out of the
+/// pool, or came after the hit, has none of its own to run out.
+#[test]
+fn a_sub_towers_magma_runs_out_a_frame_ahead() {
+    let Some(mut g) = new_game("Blastapopoulos", true, 1) else { return };
+    let def = g.tower_defs.iter().position(|d| d.0 == "EngineerMonkey").unwrap();
+    let at = (0..400).map(|k| [(k % 20) as f32 * 12.0 - 120.0, (k / 20) as f32 * 10.0 - 95.0]).find(|p| g.can_place(def, *p)).unwrap();
+    assert!(g.place(def, at));
+    assert!(g.upgrade(0, 0));
+    g.round = 0;
+    g.start_round();
+    for _ in 0..1200 {
+        if g.towers.iter().any(|t| t.sub.is_some()) {
+            break;
+        }
+        g.step();
+    }
+    let s = g.towers.iter().position(|t| t.sub.is_some()).expect("a Sentry");
+    let id = g.towers[0].id;
+    let ran = g.sim_elapsed;
+    g.boss_ran = ran;
+    (g.towers[s].magma_early, g.towers[s].magma_timed) = (true, true);
+    let mut own = |left: i32, t: usize, timed: bool| {
+        g.towers[s].magma_timed = timed;
+        g.boss_game.as_mut().unwrap().magma = vec![(id, left)];
+        g.boss_magma_own(t)
+    };
+    assert_eq!([own(2, 0, true), own(1, 0, true), own(0, 0, true)], [true, true, false], "the tower's own");
+    assert_eq!([own(2, s, true), own(1, s, true)], [true, false], "its Sentry's");
+    assert!(!own(2, s, false), "a Sentry that has lost it, or never had it");
+}

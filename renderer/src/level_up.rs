@@ -104,6 +104,13 @@ impl LevelUp {
         }
     }
 
+    /// RRBTD6_MENU=level_up (autotest looks and walker): the rank screen and one of each reward's.
+    pub fn preview(&mut self) {
+        self.gifts = vec![crate::insta::Gift { tower: "DartMonkey".into(), tiers: [0, 2, 4], new: true }];
+        self.queue = [Page::Level(40, false), Page::Money(50), Page::Knowledge, Page::Insta(0)].into();
+        self.next();
+    }
+
     pub fn is_open(&self) -> bool {
         self.current.is_some()
     }

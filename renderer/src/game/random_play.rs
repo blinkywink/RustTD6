@@ -8,6 +8,11 @@
 //!   RANDOM_FRAMES  frames a match plays (default 3000, 6 steps each)
 //!   RANDOM_OUT     a file to add one line per match and each fault to
 //! A fault repeats with RANDOM_SEED=<its seed> RANDOM_MATCHES=1 (and the same RANDOM_FRAMES).
+//!
+//! With BTD6 mods on (a room's own way, rich, no boss):
+//!   RANDOM_MODS       a folder of imported mods (official_mods.py import ... --mods <dir>)
+//!   RANDOM_MOD_CODES  share codes, comma separated, "a+b" for two together; seed n plays entry (n-1) modulo their number
+//!   RANDOM_CHALLENGE  set: as a challenge with its own rules
 use super::*;
 use crate::coop_play::{pick, Rng, Want};
 use rrbtd6_coop::{Action, Frame, Input, MatchStart, STEPS_PER_FRAME};
@@ -50,6 +55,23 @@ struct Plan {
     rich: bool,
     /// Starting round index, past the mode's own (freeplay and late rounds).
     jump: Option<usize>,
+    mods: Vec<rrbtd6_coop::ModPackage>,
+    challenge: bool,
+}
+
+/// RANDOM_MOD_CODES' entry for this seed, and its mods.
+fn modded(seed: u64) -> Option<(String, Result<Vec<rrbtd6_coop::ModPackage>, String>)> {
+    let codes = std::env::var("RANDOM_MOD_CODES").ok()?;
+    let entries: Vec<&str> = codes.split(',').map(str::trim).filter(|c| !c.is_empty()).collect();
+    let entry = entries.get(seed.saturating_sub(1) as usize % entries.len().max(1))?.to_string();
+    let dir = std::path::PathBuf::from(std::env::var_os("RANDOM_MODS")?);
+    let packages = entry.split('+').map(|code| {
+        let id = crate::community_mods::imported_manifest(&dir, code)?.id;
+        let text = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter_map(|e| std::fs::read_to_string(e.path().join("mod.json")).ok())
+            .find(|t| crate::modding::Manifest::parse(t.as_bytes()).is_ok_and(|m| m.id == id)).ok_or("mod.json gone")?;
+        rrbtd6_coop::ModPackage::new(text)
+    }).collect();
+    Some((entry, packages))
 }
 
 fn modes() -> Vec<(u8, u8)> {
@@ -79,17 +101,21 @@ fn plan(seed: u64, maps: &[String]) -> Plan {
         want: Want { knowledge, ..want },
         rich: want.paragons || r.below(2) == 0,
         jump: (r.below(4) == 0).then(|| 30 + r.below(170)),
+        mods: Vec::new(),
+        challenge: false,
     }
 }
 
 fn setup(p: &Plan, seed: u64) -> MatchStart {
     let player = |slot: u8| rrbtd6_coop::Player { slot, name: format!("P{slot}"), ready: true, connected: true,
         profile: rrbtd6_coop::PlayerProfile { hero: p.hero[slot as usize].into(), level: 1, ..Default::default() }, endpoint: String::new(), key_hash: String::new() };
-    let settings = rrbtd6_coop::Settings { map: p.map.clone(), difficulty: p.mode.0, mode: p.mode.1,
+    // (A challenge's own rules on top of the mods.)
+    let challenge = p.challenge.then(|| rrbtd6_coop::Challenge { bloon_speed: 110, moab_health: 150, ability_cooldown: 50, all_camo: seed % 2 == 0, cash: 50_000, lives: 500, start_round: 10, ..Default::default() });
+    let settings = rrbtd6_coop::Settings { challenge, map: p.map.clone(), difficulty: p.mode.0, mode: p.mode.1,
         knowledge: if p.knowledge { rrbtd6_coop::KNOWLEDGE_ALL } else { rrbtd6_coop::KNOWLEDGE_OFF },
         powers: if p.want.instas { rrbtd6_coop::POWERS_INSTAS } else if p.want.powers { rrbtd6_coop::POWERS_ON } else { rrbtd6_coop::POWERS_OFF }, ..Default::default() };
     MatchStart { seed: (seed % 1_000_000) as i32, steps_per_frame: STEPS_PER_FRAME as u8,
-        room: rrbtd6_coop::Room { revision: 1, settings, players: (0..2u8).map(player).collect(), mods: Vec::new() } }
+        room: rrbtd6_coop::Room { revision: 1, settings, players: (0..2u8).map(player).collect(), mods: p.mods.clone() } }
 }
 
 /// The actions coop_play::pick never sends.
@@ -211,6 +237,9 @@ fn differs(at: &str, a: &serde_json::Value, b: &serde_json::Value) -> Option<Str
 
 struct Result_ {
     round: usize,
+    /// The most towers with an upgrade, and the most of the mods' own towers, on the map at once.
+    upgraded: usize,
+    new_towers: usize,
     faults: Vec<(String, u64)>,
     towers: usize,
     frames: u64,
@@ -237,7 +266,7 @@ fn play(root: &std::path::Path, seed: u64, p: &Plan, frames: u64) -> Result<Resu
     let acting = &slots[..p.players];
     let mut rng = Rng(seed.wrapping_mul(0xD1B54A32D192ED03) | 1);
     let mut sequence = [0u64; 4];
-    let mut out = Result_ { round: 0, faults: Vec::new(), towers: 0, frames: 0 };
+    let mut out = Result_ { upgraded: 0, new_towers: 0, round: 0, faults: Vec::new(), towers: 0, frames: 0 };
     let mut saves = 0;
     for frame in 1..=frames {
         let mut actions = Vec::new();
@@ -259,6 +288,11 @@ fn play(root: &std::path::Path, seed: u64, p: &Plan, frames: u64) -> Result<Resu
                 }
             }
             g.lives = g.lives.max(150.0);
+        }
+        // (With mods on, rounds are sent one after another: what a mod changes in them has to come.)
+        if !p.mods.is_empty() && frame % 60 == 0 {
+            sequence[0] += 1;
+            actions.push(Input { slot: 0, sequence: sequence[0], action: Action::StartRound });
         }
         *NOW.lock().unwrap() = format!("seed {seed} frame {frame} round {}", g.round);
         replica.begin(&mut g, &Frame { number: replica.frame + 1, actions }).map_err(|e| format!("frame {frame}: {e}"))?;
@@ -282,6 +316,10 @@ fn play(root: &std::path::Path, seed: u64, p: &Plan, frames: u64) -> Result<Resu
         out.frames = frame;
         out.round = out.round.max(g.round);
         out.towers = out.towers.max(g.towers.len());
+        if frame % 25 == 0 {
+            out.upgraded = out.upgraded.max(g.towers.iter().filter(|t| t.tiers.iter().any(|&n| n > 0)).count());
+            out.new_towers = out.new_towers.max(g.towers.iter().filter(|t| g.shop.iter().any(|s| s.modded && s.id == g.tower_defs[t.def].0)).count());
+        }
         if frame % 25 == 0 {
             if let Some(why) = not_a_number(&g) {
                 out.faults.push((format!("not a number: {why}"), frame));
@@ -353,17 +391,32 @@ fn random_play() {
     });
     let (mut faults, mut rounds, mut played) = (0, 0usize, 0u64);
     for seed in first..first + matches {
-        let p = plan(seed, &maps);
+        let mut p = plan(seed, &maps);
+        let mut entry = String::new();
+        if let Some((e, mods)) = modded(seed) {
+            match mods {
+                Ok(m) => p.mods = m,
+                Err(why) => {
+                    faults += 1;
+                    out.line(&format!("FAULT seed {seed} mods {e}: {why}"));
+                    continue;
+                }
+            }
+            entry = format!(" mods {e}");
+            p.boss = None;
+            p.rich = true;
+            p.challenge = std::env::var_os("RANDOM_CHALLENGE").is_some();
+        }
         let name = crate::frontend::coop_menu::mode_name(p.mode.0, p.mode.1).unwrap_or_default();
         let what = format!("seed {seed} {} {name} players {} hero {}{}{}", p.map, p.players, p.hero[0], p.boss.map(|b| format!(" boss {b}")).unwrap_or_default(),
-            p.jump.map(|r| format!(" from r{r}")).unwrap_or_default());
+            p.jump.map(|r| format!(" from r{r}")).unwrap_or_default()) + entry.as_str() + if p.challenge { " challenge" } else { "" };
         let began = std::time::Instant::now();
         let start = p.jump.unwrap_or(0);
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(&root, seed, &p, frames))) {
             Ok(Ok(r)) => {
                 played += 1;
                 rounds += r.round.saturating_sub(start);
-                out.line(&format!("ok {what}: round {} towers {} frames {} {:.0}s rss {}MB", r.round, r.towers, r.frames, began.elapsed().as_secs_f32(), rss_mb()));
+                out.line(&format!("ok {what}: round {} towers {} upgraded {} mods' own {} frames {} {:.0}s rss {}MB", r.round, r.towers, r.upgraded, r.new_towers, r.frames, began.elapsed().as_secs_f32(), rss_mb()));
                 let mut seen = std::collections::BTreeSet::new();
                 for (f, at) in r.faults {
                     if !seen.insert(f.chars().take(40).collect::<String>()) {

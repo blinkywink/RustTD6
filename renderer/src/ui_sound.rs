@@ -107,7 +107,7 @@ pub fn play_clip(name: &str, why: &str) {
     queue(name, 1.0, 0.0, why);
 }
 
-fn queue(clip: &str, volume: f32, delay: f32, why: &str) {
+pub(crate) fn queue(clip: &str, volume: f32, delay: f32, why: &str) {
     if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
         eprintln!("ui sound: {clip} volume {volume} delay {delay} ({why})");
     }

@@ -124,7 +124,7 @@ fn a_long_three_player_match_never_diverges(){
                 0|1=>Some(Action::Place{kind:kinds[next(kinds.len() as u64) as usize].clone(),at:spots[next(spots.len() as u64) as usize]}),
                 2|3=>pick(next(1000)).map(|tower|Action::Upgrade{tower,path:next(3) as u8}),
                 4=>pick(next(1000)).map(|tower|Action::Target{tower,mode:next(4) as u8}),
-                5=>pick(next(1000)).map(|tower|Action::Ability{tower,index:0,at:None,target:None}),
+                5=>pick(next(1000)).map(|tower|Action::Ability{tower,index:0,any:false,at:None,target:None}),
                 6=>(next(8)==0).then(||pick(next(1000)).map(|tower|Action::Sell{tower})).flatten(),
                 7=>Some(Action::Donate{to:slots[next(slots.len() as u64) as usize],amount:(1+next(500)) as f64}),
                 8=>Some(Action::RequestCash),

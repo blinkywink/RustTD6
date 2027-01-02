@@ -116,7 +116,8 @@ Tried, with what was found (addresses 58.2):
 |---|---|---|
 | ZONELASTRUN | TowerExpire.Process @0x1810e38d0 destroys the tower in its own turn; ProcessRootObject @0x181280dc0 skips what is destroyed | does the zone come before TowerExpire in the Totem's behaviours |
 | SENTRYPULSE (off) | nothing in PerformAction @0x181332a10, @0x180d08150 or @0x1814cd850 says why | open |
-| ENTERZONE, ATTUNELIVE (off) | no change on rt_0698, alone or together; that recording differs from rt 103 for another reason | fix that first |
+| ENTERZONE (off) | no change on rt_0698 (ATTUNELIVE is taken out) | find a recording that shows it |
+| NOOPMODEL (off) | the code says so, rt_0698 fits, rt_0130 speaks against it | both recordings again with TM lines |
 | ZONECHARGE (off) | makes cov_late_r101 worse, 210 -> 268 bloon frames | wrong as written |
 
 Nothing noted here beyond the comment (some were looked at before, see verified-recording-rules.md in the session notes): ACIDINDEX, AUTOPLACED, CDREFRACBREWLAND, CDREFRACLANDONCE, CDREFRACTEMPLE, EFFECTDYINGLEAK, FERTPLANE, ICEFRAGLATE (replays only), LATELISTTURN,
@@ -142,4 +143,4 @@ Proven, the addresses are in the comment at each P-name: SUBOWNZ, ICEFRAGLATE, F
 - ZONELASTRUN: TowerExpire.Process @0x1810e38d0 destroys at once; but in the Totem's model TowerExpire stands before both SlowBloonsZones, so its explanation (the zone still runs that step) doesn't hold; the recordings do. Next: how the zone's mutator comes off a copy it never met.
 - "Heroes only" in CDREFRACBREWLAND only matters with RRBTD6_NO_CDREFRACLANDALL.
 - SENTRYPULSE: solved 2026-12-29 as P-PARAGONSUBPULSE (a Paragon's sub-tower refuses the plain mutator).
-- Still open: MINIHELITURN, ENTERZONE, ATTUNELIVE, ZONECHARGE (all off).
+- Still open: MINIHELITURN, ENTERZONE, ZONECHARGE (all off).

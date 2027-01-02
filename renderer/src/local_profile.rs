@@ -10,6 +10,8 @@ pub(crate) struct Profile {
     /// The hashes of the player's custom avatar / banner pictures (custom_picture.rs), empty when none; `avatar` / `banner` name one when it is in use.
     pub custom_avatar:String, pub custom_banner:String,
     pub visible_stats:std::collections::BTreeMap<String,bool>,
+    /// The same for each Named Monkey's own stats, by its key, then "PlayerStats<stat>".
+    pub visible_named_stats:std::collections::BTreeMap<String,std::collections::BTreeMap<String,bool>>,
     /// ProfileModel.xp: account XP up to the last rank's total (RankInfo, 180,000,000); the rest
     /// goes to veteran_xp (Btd6Player.GainPlayerXP).
     pub experience:f64, pub maps:Value,
@@ -88,7 +90,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_random:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),paragon_degrees:Default::default(),overall:Default::default(),overall_migrated:false,towers_placed:Default::default(),heroes_placed:Default::default(),highest_round_version:0,round_version:String::new(),mail:Default::default(),other:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),visible_named_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:true,trophy_random:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,boss_tiers:Default::default(),seen_boss_challenge:false,boss_records:Default::default(),boss_pick:Default::default(),insta_towers:Default::default(),paragon_degrees:Default::default(),overall:Default::default(),overall_migrated:false,towers_placed:Default::default(),heroes_placed:Default::default(),highest_round_version:0,round_version:String::new(),mail:Default::default(),other:Default::default()}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
@@ -171,8 +173,18 @@ pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
 pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap_or_else(|e|e.into_inner()).clone()}
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
     let mut current=state(root).lock().unwrap_or_else(|e|e.into_inner());
-    let mut next=current.clone();change(&mut next);next.revision+=1;
-    save(root,&next).map_err(|e|{crate::shader_guard::save_failed(e);"Could not save the local profile. Your previous profile is unchanged.".to_owned()})?;
+    change_saved(root,&mut current,change).map_err(|e|{crate::shader_guard::save_failed(e);"Could not save the local profile. Your previous profile is unchanged.".to_owned()})
+}
+/// Changes the profile and saves it. The change is made to what is saved now: another copy of the game may have saved
+/// since this one last did (the revision is another), and its wins stay.
+fn change_saved(root:&Path,current:&mut Profile,change:impl FnOnce(&mut Profile))->std::io::Result<()>{
+    let _turn=crate::save_file::turn(&root.join("local-profile.lock"));
+    let mut next=match read(&root.join("local-profile.json")){
+        Some(mut saved) if saved.revision!=current.revision=>{migrate(&mut saved,ranks(root));saved}
+        _=>current.clone(),
+    };
+    change(&mut next);next.revision+=1;
+    save(root,&next)?;
     *current=next;Ok(())
 }
 fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
@@ -312,6 +324,15 @@ pub(crate) fn insta_completion(list:&[InstaTower])->u8{
         if have<NEED[h as usize]{return h.saturating_sub(1);}
     }
     5
+}
+/// A stat's tick on the profile: PlayerStatsScreen.Stat_OnSelect (VERIFIED-DECOMP 58.2 @0x180f6e340) keeps one list for the
+/// overall stats and one for each Named Monkey (`monkey`, its key), and each stops at seven shared (false: it was the eighth).
+pub(crate) fn toggle_shared_stat(p:&mut Profile,monkey:Option<&str>,stat:&str)->bool{
+    let list=match monkey{Some(key)=>p.visible_named_stats.entry(key.to_owned()).or_default(),None=>&mut p.visible_stats};
+    let shared=list.get(stat)==Some(&true);
+    let room=shared||list.values().filter(|v|**v).count()<7;
+    if room{list.insert(stat.to_owned(),!shared);}
+    room
 }
 /// Adds Monkey Money won (and to the lifetime total).
 pub(crate) fn add_money(p:&mut Profile,money:u64){
@@ -581,11 +602,11 @@ fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
     let own=|id:&str|loc.get(id).cloned().unwrap_or_else(||id.to_owned());
     let mut out:Vec<Value>=shop.iter().filter(|(_,hero,_)|!hero).map(|(id,_,icon)|{
         let key=format!("{id}1");
-        json!({"key":key,"base":id,"name":monkey_name(p,&key,&own(id)),"icon":icon,"stats":stats(&key),"visible":{},"renamable":true})
+        json!({"key":key,"base":id,"name":monkey_name(p,&key,&own(id)),"icon":icon,"stats":stats(&key),"visible":p.visible_named_stats.get(&key).cloned().unwrap_or_default(),"renamable":true})
     }).collect();
     out.extend(shop.iter().filter(|(_,hero,_)|*hero).filter_map(|(id,_,icon)|{
         let key=own(id);
-        p.named_stats.contains_key(&key).then(||json!({"key":key,"base":id,"name":key,"icon":icon,"stats":stats(&key),"visible":{},"renamable":false}))
+        p.named_stats.contains_key(&key).then(||json!({"key":key,"base":id,"name":key,"icon":icon,"stats":stats(&key),"visible":p.visible_named_stats.get(&key).cloned().unwrap_or_default(),"renamable":false}))
     }));
     out
 }
@@ -630,6 +651,15 @@ pub(crate) fn preview_of(mut p:Profile)->Value {
 }
 
 #[cfg(test)] mod tests {
+    #[test]
+    fn the_overall_stats_and_each_named_monkeys_share_seven_of_their_own(){
+        let mut p=Profile::default();
+        for i in 0..9{toggle_shared_stat(&mut p,None,&format!("s{i}"));toggle_shared_stat(&mut p,Some("DartMonkey1"),&format!("s{i}"));}
+        let n=|l:&std::collections::BTreeMap<String,bool>|l.values().filter(|v|**v).count();
+        assert_eq!((n(&p.visible_stats),n(&p.visible_named_stats["DartMonkey1"])),(7,7));
+        toggle_shared_stat(&mut p,Some("DartMonkey1"),"s0");toggle_shared_stat(&mut p,Some("DartMonkey1"),"s8");
+        assert!(p.visible_stats["s0"]&&!p.visible_named_stats["DartMonkey1"]["s0"]&&p.visible_named_stats["DartMonkey1"]["s8"]);
+    }
     #[test]
     fn more_monkey_money_pays_a_tenth_more(){
         assert_eq!(super::money_amount(75.0,true,false,false),75);
@@ -712,6 +742,28 @@ pub(crate) fn preview_of(mut p:Profile)->Value {
     fn folder(name:&str)->std::path::PathBuf{
         let root=std::env::temp_dir().join(format!("rrbtd6-profile-{name}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();root
+    }
+    #[test] fn two_copies_of_the_game_keep_each_others_progress(){
+        let root=folder("two-copies");
+        let first=Profile{name:"Both".into(),overall_migrated:true,..Default::default()};
+        save(&root,&first).unwrap();
+        // Two games started from the same file, each winning in turn.
+        let (mut a,mut b)=(load(&root),load(&root));
+        for _ in 0..3{
+            change_saved(&root,&mut a,|p|{p.wins+=1;p.monkey_money+=10;}).unwrap();
+            change_saved(&root,&mut b,|p|{p.losses+=1;p.powers.insert("MoabMine".into(),1);}).unwrap();
+        }
+        let p=load(&root);
+        assert_eq!((p.wins,p.losses,p.monkey_money),(3,3,first.monkey_money+30));
+        assert_eq!(p.powers["MoabMine"],1);
+        // And at the same moment.
+        std::thread::scope(|s|{for mut own in [a,b]{let root=&root;s.spawn(move||for _ in 0..25{change_saved(root,&mut own,|p|p.wins+=1).unwrap();});}});
+        assert_eq!(load(&root).wins,53);
+        // A file damaged meanwhile doesn't take this game's profile with it.
+        let mut c=load(&root);std::fs::write(root.join("local-profile.json"),b"{\"wins\":").unwrap();
+        change_saved(&root,&mut c,|p|p.wins+=1).unwrap();
+        assert_eq!(load(&root).wins,54);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test] fn saving_over_a_damaged_profile_keeps_the_good_backup(){
         let root=folder("backup");

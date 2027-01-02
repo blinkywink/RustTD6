@@ -172,7 +172,9 @@ impl Hud{
         if button_away!=self.coop.button_away.0{self.coop.button_away=(button_away,Some(get_time()));}
         if slider_away!=self.coop.slider_away{self.coop.slider_away=slider_away;if self.coop.open{self.coop.changed=Some(get_time());}}
         let was_open=self.coop.open;
-        if !button_away&&n.clicked("SliderPanel/CoopButton/Button"){
+        // (OnCoopButtonClicked @0x180d7f4c0 only opens: the open panel, a later sibling, lies over the button and takes its
+        // presses. Its "Well Done" emote is right there.)
+        if !button_away&&!(self.coop.open&&!slider_away)&&n.clicked("SliderPanel/CoopButton/Button"){
             crate::ui_sound::play("MenuManager.buttonClickSound",1.0,"CoopManager.CoopButton");
             self.coop.open= !self.coop.open;
         }
@@ -187,10 +189,12 @@ impl Hud{
         self.coop.asks.update(requests.unwrap_or(&[None;4]),slot,&self.coop.muted,self.coop.open,was_open,now);
         n.set_active("SliderPanel/CoopButton/Notice",self.coop.asks.unseen);
         n.set_active("SliderPanel/CoopButton/ButtonGlow",self.coop.asks.unseen);
+        if self.coop.asks.unseen&&!button_away{crate::drive::shown(||"cash request: button".into());}
         // The reminder: the game's cash-request bubble with its jiggle, beside the button. (Where the game
         // puts it with the panel closed isn't read: ours is left of the button, looping.)
         const INDICATOR:&str="SliderPanel/SliderGroup/PlayerSlider/CashRequestIndicator";
         if self.coop.asks.reminding(now)&&!button_away{
+            crate::drive::shown(||"cash request: reminder".into());
             if self.coop.reminder.is_none(){self.coop.reminder=n.find(INDICATOR).cloned();}
             let jiggle=((now-self.coop.asks.since.unwrap_or(now)-REMINDER_SECS)%(5.0/3.0)) as f32;
             if let Some(bubble)=&self.coop.reminder{
@@ -251,6 +255,7 @@ impl Hud{
             let give_lbl = self.menus.loc.get("CoopGiveCashText").map(String::as_str).unwrap_or("Give");
             n.set_active(&give,player!=slot);n.set_text(&format!("{give}/Txt"),&format!("{give_lbl} {}",money(amount)));
             n.set_active(&format!("{detail}/Notice"),self.coop.asks.row[player as usize]);
+            if slider&&self.coop.asks.row[player as usize]{crate::drive::shown(||format!("cash request: row {player}"));}
             // (The same Update: Give is off in Deflation and with nothing to give.)
             let can_give=amount>0.0&&!deflation(&game.mode_name);
             n.set_interactable(&give,can_give);n.set_img_gray(&give,!can_give);
@@ -337,6 +342,7 @@ impl Hud{
             let showing=self.coop.spots[player].showing.clone();
             let node=showing.as_ref().and_then(|(id,at)|{
                 let (def,hero)=coop_emotes::find(&self.coop.emotes,id)?;
+                crate::drive::shown(||format!("emote {player} {id}"));
                 let (mut e,runtime)=CoopHud::emote_node(&mut self.coop.emote_nodes,&self.coop.dir,&def.id)?;
                 if let Some(who)=hero{set_hero_face(&mut e,&self.coop.hero_faces,who,1);}
                 let elapsed=(get_time()-at) as f32;

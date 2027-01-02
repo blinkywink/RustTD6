@@ -157,11 +157,22 @@ impl AttuneModels {
         if self.cache.is_empty() {
             self.cache.push((Vec::new(), 0));
         }
-        let mut key = ids.to_vec();
+        // HYPOTHESIS P-NOOPMODEL (off): a mutator whose Mutate gives false makes no model, the one it was given goes on (BehaviorMutator.MutateFromCache
+        // 58.2 @0x1812703c0), and Silas's FreezeDurationSupport (@0x181067640) gives false where the tower has no freeze, as the Spirit. Recording
+        // _toplevel/rt_0698 rt 59 to 180 needs it: out of the Village's zone and back the Spirit has the model of before, with the mana of 59
+        // in it. Where Silas's support is alone on him the recordings say otherwise: rt_0130 and deep_corvus14_then_silas19, deep_silas19_then_corvus14,
+        // deep_silas15_then_corvus15 (so neither the order of placing nor the level matters): his mana isn't in the base model then, which Homeland
+        // Defense's is made from at 893 (his body does 15 to a MOAB at 936, not 23). So alone it counts as a model of its own, beside others as none:
+        // no reason for that found in the code. RRBTD6_NOOPMODEL turns it on.
+        let noop = env_flag!("RRBTD6_NOOPMODEL") && ids.iter().any(|x| !x.contains("FreezeDuration"));
+        let mut key: Vec<String> = ids.iter().filter(|x| !(noop && x.contains("FreezeDuration"))).cloned().collect();
         // VERIFIED-DECOMP P-CACHERANGE: each mutator keeps the models it made (BehaviorMutator.MutateFromCache 58.2 @0x1812703c0), so the
         // same supports give the same model; the sums ours takes a range from (their order, their bases) are no part of it. Recording
         // rt_0020 rt 88: a Skywarden's range alone, then a Village's too, then alone again: the Spirit keeps his body. RRBTD6_NO_CACHERANGE.
         let mut full = full.clone();
+        if noop {
+            full.freeze_pct = 0.0;
+        }
         if !env_flag!("RRBTD6_NO_CACHERANGE") {
             full.range_ops = None;
             full.range_ms.clear();
@@ -206,7 +217,8 @@ impl AttuneModels {
         }
         let mut key: Vec<String> = Vec::with_capacity(self.order.len());
         for x in &self.order {
-            if key.contains(x) {
+            // (P-NOOPMODEL.)
+            if key.contains(x) || x.contains("FreezeDuration") && env_flag!("RRBTD6_NOOPMODEL") {
                 continue;
             }
             let d = self.cache.iter().find(|c| c.0 == key).map_or(0, |c| c.1);
@@ -619,7 +631,7 @@ impl Game {
         }
         if spell == spell::NOURISHMENT {
             // (Not in Deflation, Clicks and game type 14.)
-            if c.mana <= 0 || self.mode_name == "Deflation" || self.mode_name == "Clicks" {
+            if c.mana <= 0 || matches!(self.game_mode(), "Deflation" | "Clicks") {
                 return false;
             }
         } else if c.mana < m.cost {
@@ -807,6 +819,29 @@ impl Game {
             if let Some(m) = self.corvus_spell_model(t, s).filter(|_| self.corvus_mut(id).continuous.has(s)) {
                 self.corvus_toggle(id, &m);
             }
+        }
+    }
+
+    /// VERIFIED-DECOMP P-CORVUSRESET: the end of UnityToSimulation.ResetAbilityCooldowns (58.2 @0x1807e32a0; Continue and the sandbox's
+    /// button) for every Corvus: AddMana(99999) @0x1812d2540, ResetAllSpells @0x1812db580 (the instant spells expire, no cooldowns, the
+    /// continuous spells off). RRBTD6_NO_CORVUSRESET.
+    pub(super) fn corvus_reset(&mut self) {
+        if env_flag!("RRBTD6_NO_CORVUSRESET") {
+            return;
+        }
+        for t in 0..self.towers.len() {
+            if !self.is_corvus(t) {
+                continue;
+            }
+            let id = self.towers[t].id;
+            self.corvus_mut(id).add_mana(99999);
+            for s in self.corvus_mut(id).instant.ids() {
+                self.corvus_expire(id, s);
+            }
+            for s in self.corvus_mut(id).cooldown.ids() {
+                self.corvus_mut(id).cooldown.remove(s);
+            }
+            self.corvus_end_continuous(id);
         }
     }
 
@@ -1191,18 +1226,9 @@ impl Game {
                         gone = weapon || (attuned && a.live.1 != a.weapon.1);
                     }
                     if attuned && !gone && body.is_some() && (a.mana != mana || a.wrote) {
-                        // VERIFIED-RECORDING P-ATTUNELIVE: the mana goes into the model the Spirit has now, not the body's older one. Recording
-                        // rt_0698: out of the Village's zone since 18, his body goes with the mana at 59; back in the zone at 102 the
-                        // model of before (no mana in it) takes the body at once, as does the way out at 138; at 120 and 180 it
-                        // stays. (With the lists of P-SPIRITCOPYLIST all six fit.) Off by default: UpdateAttunmentRates writes into the
-                        // active projectile's own model, and rt_0020 rt 88 (the last zone left, the body stays) is wrong with it. RRBTD6_ATTUNELIVE=1.
-                        if !env_flag!("RRBTD6_ATTUNELIVE") {
-                            let w = a.weapon.0 as usize;
-                            a.cache[w].1 = mana;
-                        } else {
-                            let l = a.live.0 as usize;
-                            a.cache[l].1 = mana;
-                        }
+                        // (UpdateAttunmentRates 58.2 @0x1812de0d0 writes into the active body's own model; rt_0698 would need P-NOOPMODEL with it.)
+                        let w = a.weapon.0 as usize;
+                        a.cache[w].1 = mana;
                         a.weapon.1 = a.cache[a.weapon.0 as usize].1;
                         a.live.1 = a.cache[a.live.0 as usize].1;
                         gone = a.live.1 != a.weapon.1;
@@ -1746,7 +1772,9 @@ impl Game {
             spell::NOURISHMENT => {
                 let mana = std::mem::take(&mut self.corvus_mut(id).mana);
                 let cash = ((mana as f32 * m.cash_per_mana / 5.0) as f64).round_ties_even() * 5.0;
-                self.earn_for(id, cash);
+                // VERIFIED-DECOMP P-NOURISHWHOLE: NourishmentModel isn't among the models ModifyAllCashModModel.Mutate (58.2
+                // @0x181489920) scales: Half Cash pays all of it. RRBTD6_NO_NOURISHWHOLE.
+                if env_flag!("RRBTD6_NO_NOURISHWHOLE") { self.earn_for(id, cash) } else { self.add_cash_for(id, cash) }
                 if let Some(t) = self.towers.iter().position(|t| t.id == id) {
                     self.cash_pops.push((self.towers[t].pos, cash));
                 }

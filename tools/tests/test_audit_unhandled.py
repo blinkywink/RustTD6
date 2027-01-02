@@ -38,6 +38,19 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(os.path.join(t, "effects", "Zqx" + "Burst"))
     assert [r[0] for r in audit.find(t)] == ["never named", "type"]
 
+# The Monkey Knowledge tables count, packed as a fresh setup leaves them.
+try:
+    import zstandard
+except ImportError:
+    zstandard = None
+if zstandard:
+    with tempfile.TemporaryDirectory() as t:
+        small_model(t)
+        os.makedirs(os.path.join(t, "effects", "Zqx" + "Burst"))
+        os.makedirs(os.path.join(t, "game"))
+        Path(t, "game", "game_mk.json.zst").write_bytes(zstandard.ZstdCompressor().compress(json.dumps({"mk": "Zqx" + "Burst"}).encode()))
+        assert [r[0] for r in audit.find(t)] == ["type"]
+
 reviewed = json.loads(Path(audit.REVIEWED).read_text(encoding="utf-8"))
 assert all(isinstance(v, str) and v.strip() for v in reviewed.values()), "every reviewed name says why it is left"
 

@@ -1342,6 +1342,71 @@
      5892
     ]
    }
+  },
+  {
+   "date": "2027-01-02",
+   "totals": [
+    25543,
+    25744
+   ],
+   "sections": {
+    "Towers": [
+     16195,
+     16223
+    ],
+    "Heroes": [
+     1919,
+     1924
+    ],
+    "Bloon types & BADs": [
+     6590,
+     6595
+    ],
+    "Abilities & timing": [
+     1180,
+     1192
+    ],
+    "Targeting & buffs": [
+     405,
+     412
+    ],
+    "Bosses": [
+     593,
+     596
+    ],
+    "Maps": [
+     1034,
+     1034
+    ],
+    "Full games": [
+     264,
+     266
+    ],
+    "Game modes & economy": [
+     2002,
+     2006
+    ],
+    "Monkey Knowledge": [
+     2050,
+     2050
+    ],
+    "Paragons & combos": [
+     3984,
+     3994
+    ],
+    "Heroes in depth": [
+     302,
+     302
+    ],
+    "Powers & co-op": [
+     46,
+     48
+    ],
+    "Other checks": [
+     5738,
+     5892
+    ]
+   }
   }
  ]
 }

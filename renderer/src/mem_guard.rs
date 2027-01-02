@@ -142,6 +142,7 @@ mod os {
     }
 
     const JOB_OBJECT_LIMIT_PROCESS_MEMORY: u32 = 0x100;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
 
     #[link(name = "kernel32")]
@@ -194,6 +195,23 @@ mod os {
             // The handle stays open: closing it would end the limit.
         }
     }
+
+    /// Ends `child`, and every process it starts, when this one is gone (tied.rs): they share a job that closes with our only
+    /// handle to it, which Windows closes however we end.
+    pub fn end_with_app(child: &std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let job = *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectA(std::ptr::null_mut(), std::ptr::null());
+            let mut info = ExtendedLimit::default();
+            info.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = std::mem::size_of::<ExtendedLimit>() as u32;
+            if job.is_null() || SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, &mut info as *mut _ as *mut c_void, size) == 0 { 0 } else { job as usize }
+        });
+        if job == 0 || unsafe { AssignProcessToJobObject(job as *mut c_void, child.as_raw_handle() as *mut c_void) } == 0 {
+            eprintln!("The background script couldn't be tied to the game: {}", std::io::Error::last_os_error());
+        }
+    }
 }
 
 /// The hard limit in GB, for a PC with this much commit in total: well below it, so Windows keeps
@@ -204,7 +222,7 @@ pub fn process_limit(total_commit_gb: f64) -> f64 {
 }
 
 #[cfg(windows)]
-pub use os::{limit_process, read, total_ram_mb};
+pub use os::{end_with_app, limit_process, read, total_ram_mb};
 
 #[cfg(not(windows))]
 pub fn limit_process() {}

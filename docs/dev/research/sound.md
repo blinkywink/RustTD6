@@ -118,3 +118,70 @@ Columns: `sim  frame  clip  volume  limit  limiter-frames  delay  slider  heard`
   (map_mechanics step 39, audio step 16). The loop holds while the match steps; not yet compared by ear or log, and no stop clip has been seen in an export.
 - Music: the factory's changes (jukebox, a map's switch, a boss coming and going) are built as the code has them; in the
   dumps only the boss handlers and PlayMusicUnityAction change tracks, none at victory or defeat. Not checked by ear.
+
+## Real logs against ours, and animation sounds (2027-01-01)
+
+- The 14 `sound_*` recordings hold the real game's calls (`SND` lines). Replayed with `RRBTD6_SOUND_LOG` and laid beside them, every
+  sim sound of the towers, shots, pops, upgrades, sales and boss actions matches call for call. The recorder's frame count runs a few
+  behind ours; it ran at fast speed (FF limiter frames); the recording account wears water balloon pops (PopEffectSplash, which also
+  replace Ceramic and MOAB pops) and hero skins, which a replay doesn't. Blanket differences from those are not faults.
+- Fixed from them: Blastapopoulos' fireball throw (FireballAction's actionIds), impacts (FireballTower @0x18130f870) and overheat
+  (PerformHeatActions @0x181373550); armour sounds' groups and limit 2; a limiter key per boss action.
+- Sounds no model field holds: animation events (`AnimationAudio` / `PlayInteractableAudio` on AnimationClips, each clip named by an
+  `AnimationEventAudio` asset with its group, limit 1). Built by clip name: boss attacks (boss_look.rs), map animations
+  (game/sounds.rs), the boss screen's difficulty switch (boss_world.rs), the title screen's opening (startup.rs). Left: chest, gift and
+  unlock screens (we have none of those unlocks), Alchemist's possum pet, map ambient critters (kiwi, snom, pickaxes), the entry
+  animations of tower unlocks.
+- The table of all clips: `tools/assets/sound_coverage.py` (its doc says how). Open: Alchemist potion's expire sound is limited 30
+  frames in the game, our data says 0; whether the map and boss-screen animation sounds run shorter under fast forward.
+
+## Proof by our own log (2027-01-01, second round)
+
+- Delayed clips wait on scaled game time: TimeManager.Update (@0x180d07760) sets Time.timeScale to 3 in fast forward and 0
+  paused; AudioFactory counts its delayed tasks by Time.timeSinceLevelLoad (@0x1818839f0 into @0x1818835e0).
+- CreateSoundOnProjectileExpire (@0x180fd4570): limiter frames = the model's `limiter`, 30 when 0.
+- Groups held against the data and the real logs: `tools/assets/sound_groups.py`. Replaying every recording plus the test
+  `every_tower_says_its_lines` plays 913 of 1128 data clips; where a real log names the same clip and group, volume and group
+  limit agree.
+- Not drawn, so silent: tap animations of the kiwi (Bloody Puddles), Snom (Dark Dungeons), froggo (Carved).
+
+## Small gaps (2027-01-01)
+
+- Map clips' own events (kiwi's feet, Snom up / down, Carved's frog, which dives by itself): motion.json clips' "sounds"
+  (export_map_motion.py `sounds_of`), map_motion.rs `take_sounds`. The five map-event animations stay in game/sounds.rs.
+- Dreadbloon / Phayze / Bloonarius dash-out clips: their Animators enter them on the trigger "Exit" alone. The only code
+  that sets it in a match is `BossRushBehavior.OnLivesLost` (58.2 @0x18131efb0), and Boss Rush isn't built, so silence is
+  right. Proven by the ignored test `the_exit_trigger_sounds_the_dash_out` on the exported rigs.
+
+## The 215 clips no test had played (2027-01-01, third round)
+
+All callers of the two PlaySound functions (182 in 58.2) read and laid beside ours. Found and fixed:
+- AudioLimiterManager.OnRoundStart (@0x1813812a0) opens every limiter key at a round's start; ours kept them shut, so a hero's leak and MOAB
+  lines (2400 and 7200 frames) were missing in later rounds. Not in gameType 10 (Boss Rush).
+- CreateSoundOnBloonDestroyed.PlayBloonDegradeSound (@0x181040ed0): 7200 + Next(0, 600) frames, a second unsynced draw after the line's.
+- ComancheDefence.PlaySound (@0x181038fa0, group "ComancheSummonSounds"): was silent. Each of the three comings (@0x181039080), not the
+  x-x-5's immediate helis. Needs game_data 224.
+- TechBotLink.CanUseAbility (@0x181194ca0) plays activateSound ("TechBotClickedSounds"): at the Link button and again as it is used.
+- EmergencyUnlock.Activate (@0x181162710): switched off it plays disableSound, which is empty; ours played the "on" sound.
+- CreateSoundOnSelected.Process (@0x181042900): after the second annoyed line the count starts over. Geraldo, Brickell, Adora, Rosalia and
+  Corvus have no limiter on selecting.
+- CreateSoundOnBloonEnterTrack: each hero counts by itself (several heroes in co-op).
+- SniperParagonAbilityWeaponBehavior.OnDestroy (@0x180fb7090) ends the 16 s charge sound as the tower is sold.
+- A weapon that fires without a target was silent: CreateSoundOnProjectileCreated.ProjectilesCreated (@0x180f95c20) asks for none. Psi's Psychic
+  Blast pulse, the Sword of Power, the Comanche's Support Drop crates, the Super Monkey Beacon's later storms.
+- WallOfTrees.EmitCash (@0x18101d160) ends in Projectile.Expire: a full wall plays its expire sound and effect (InactivatedWallOfTrees,
+  TreeWallExhaust); ours ended it as a spent shot, without either.
+- BeastHandlerLeash.OnUpgraded (@0x181025970) calls Tower.OnUpgrade on the beast of the path bought: its new tier's own sound beside the
+  handler's. Not at a path's first tier: the beast is made after.
+- UnityToSimulation.SpawnBloons (@0x1807e6690) goes through Spawner.AddEmissions: a bloon from the sandbox's menu enters the track like a
+  round's, so the heroes warn of it (and Pre-emptive Strikes fire).
+
+Nothing else in 58.2 changes pitch but GiveCashOnBloonHit (Dosh Bloon), which isn't in this version; no crit has a sound (critSound is null), nor
+have Blood Sacrifice, PlaceProjectileAt and SetInvulnerableAction. Music: UpdateMusicFactory (@0x180520dd0) has no other change than the
+boss's coming and going; nothing at victory or defeat.
+
+Never played by BTD6 here: HitGolden, PopGolden, SpawnGolden (no Golden Bloons in this version); PlacePatMaxLvl (only Pat's level 20 model has
+it for its placing, and heroes are placed at level 1); PlaceMonkeyMud (the same with the 0-0-2 Portable Lake Pro, placed as 0-0-0);
+PlaceBeastHandlerDinoSmall02 and SelectBeastHandlerFishMedium01 (the upgrade sound of a path's first beast, which isn't out yet).
+Tests: `the_rarer_sounds_are_heard` (ignored, by hand) asks for every clip whose list had none played: 1106 of 1128 played now, 12 never by BTD6 (above), the last 10 are variants drawn
+at random from lists that do play.

@@ -83,7 +83,7 @@ fn durable_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temporary, path)
+    rename(&temporary, path)
 }
 
 /// Restore an interrupted installation before considering network access or

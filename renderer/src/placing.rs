@@ -117,7 +117,7 @@ impl Hand {
         (self.pressed, self.released, self.held)
     }
 
-    pub fn down(&mut self) {
+    pub fn down(&mut self, no_nudge: bool) {
         if !self.pressed {
             return;
         }
@@ -128,7 +128,7 @@ impl Hand {
         self.cursor_last = self.cursor;
         if self.entered && !self.input.on_button {
             let d = [self.cursor[0] - self.at[0], self.cursor[1] - self.at[1]];
-            self.mode = if d[0] * d[0] + d[1] * d[1] < PICK_UP { 0 } else { 1 };
+            self.mode = if no_nudge || d[0] * d[0] + d[1] * d[1] < PICK_UP { 0 } else { 1 };
         }
     }
 
@@ -207,6 +207,8 @@ pub(crate) struct Frame {
     /// Tower Placement Snapping, and TowerSnappingData.towerSnappingDistance.
     pub snapping: bool,
     pub far: f32,
+    /// Disable Nudge Mode (Game.DisableNudgeMode, the pause screen's switch).
+    pub no_nudge: bool,
     /// Off while a replay shows its tower.
     pub cancel_on_leave: bool,
     /// The release is on something of ours that keeps it (a mod's panel).
@@ -249,9 +251,15 @@ pub(crate) fn frame(hand: &mut Hand, f: Frame, table: &mut impl FnMut(Ask) -> bo
         if f.pad {
             done.entered = hand.follow(false).1;
         }
-        hand.down();
+        hand.down(f.no_nudge);
         match hand.up() {
             Up::Cancel => done.empty = true,
+            // CursorUp with Disable Nudge Mode (58.2 @0x180db73c0): with snapping on it is placed at the last free spot at once,
+            // and one still in hand goes on following the cursor.
+            Up::Try if f.no_nudge && !f.lock => {
+                if let Some(v) = hand.last_valid.filter(|_| f.snapping) { hand.at = v; }
+                if !f.taken { done.empty = try_place(hand, f.snapping, table); }
+            }
             Up::Try => {
                 if !f.lock && !f.taken {
                     done.empty = try_place(hand, f.snapping, table);

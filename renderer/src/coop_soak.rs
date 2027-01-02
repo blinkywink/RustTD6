@@ -80,6 +80,8 @@ pub(crate) fn build_game(root:&Path,setup:&MatchStart,me:u8)->Result<(Game,Repli
     data.mode=s.custom_mode.clone().or_else(||crate::frontend::coop_menu::mode_name(s.difficulty,s.mode)).unwrap_or_else(||["Easy","Medium","Hard"][s.difficulty.min(2) as usize].to_owned());
     data.challenge=s.challenge.clone();
     let mut g=Game::new(data);
+    // (The room's rules' boss, as main.rs: without it a boss room's recorded match couldn't be played again.)
+    if let Some(b)=s.challenge.as_ref().and_then(|c|crate::boss_event::from_rules(root,c)){g.set_boss_game(Some(b));}
     if let Some(h)=&hero{g.coop_local_hero(h);}
     g.apply_fast_track(false,setup.room.players.len());
     g.apply_double_cash(false,[false;4]);
@@ -230,6 +232,7 @@ fn run()->Result<(),String>{
                 Event::Reconnecting(n)=>log.event(&format!("RECONNECTING {n}")),
                 Event::Reconnected=>log.event("RECONNECTED"),
                 Event::Relay(up)=>log.event(&format!("RELAY {up}")),
+                Event::OverRelay(slots)=>log.event(&format!("OVER RELAY {slots:?}")),
                 Event::Latency(_)|Event::PublicProfile{..}|Event::Asset{..}|Event::AssetProgress{..}|Event::Picture{..}|Event::RoomCode(_)=>{},
                 Event::Error(e)=>{errors+=1;log.event(&format!("ERROR {e}"));if !running{return Err(e);}},
                 Event::Disconnected(e)=>{

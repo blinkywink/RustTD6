@@ -95,6 +95,24 @@ pub struct Rig {
     paths: Vec<String>,
 }
 
+/// The sounds a boss's animation clips play (AnimationEvent PlaySound -> AnimationAudio, each clip named by an AnimationEventAudio
+/// asset: group, one at a time, volume 1): (animation clip, seconds into it, sound clip, group). From the 58.2 bundles; the
+/// real game's log of sound_boss and sound_boss_bloonarius hears the vomit and the Lych's absorbing.
+const CLIP_SOUNDS: [(&str, f32, &str, &str); 11] = [
+    ("Phayze_DashExit", 0.1, "BossPhayzeSummonPortal", "BossPhayzeRush01"),
+    ("BloonariusDashExit", 0.042, "BloonariusRush01", "BloonariusRush01"),
+    ("BloonariusDashExit", 4.125, "BloonariusRush02", "BloonariusRush02"),
+    ("AttackVomitLong", 0.462, "BossBloonariusVomit", "BossBloonariusVomit"),
+    ("EliteAttackVomit", 0.402, "BossBloonariusVomit", "BossBloonariusVomit"),
+    ("AttackAbsorbBuffs", 0.0, "BossLychAbsorbBuffs", "BossLychAbsorbBuffs"),
+    ("Dreadbloon_Placement", 0.149, "DreadbloonRush04", "DreadbloonRush04"),
+    ("Dreadbloon_PlacementPostDash", 0.149, "DreadbloonRush04", "DreadbloonRush04"),
+    ("Dreadbloon_Dash1", 0.017, "DreadbloonRush01", "DreadbloonRush01"),
+    ("Dreadbloon_Dash1", 0.667, "DreadbloonRush02", "DreadbloonRush02"),
+    ("Dreadbloon_Dash1", 2.5, "DreadbloonRush03", "DreadbloonRush03"),
+];
+const ARMOUR_CLIP: (&str, f32, &str, &str) = ("Dreadbloon_RockArmorDS4", 0.0, "BossDreadBloonArmourBreak", "BossDreadBloonArmourBreak");
+
 /// A CustomRotationAnimator or CustomRotationSimple: it sets `node`'s local rotation by its own clock, which runs while `host`, the object it
 /// is on, is on (VERIFIED-DECOMP CustomAnimationComponent.Update @0x1804e2830, OnEnable @0x180521770: `reset` starts it over).
 struct Turner {
@@ -272,6 +290,8 @@ struct Run {
 
 /// One boss's Animator.
 pub struct Look {
+    /// The animation events' sounds passed since they were last taken: (sound clip, group).
+    pub heard: Vec<(&'static str, &'static str)>,
     runs: Vec<Run>,
     params: BTreeMap<String, (u8, f32)>,
     /// GameObjects events switched on or off.
@@ -311,6 +331,7 @@ impl Look {
             steps: 0,
             woke: HashMap::new(),
             clocks: vec![(0, None); rig.turns.len()],
+            heard: Vec::new(),
         }
     }
 
@@ -332,6 +353,7 @@ impl Look {
     pub fn step(&mut self, rig: &Rig, dt: f32) {
         self.steps += 1;
         let mut used: Vec<String> = Vec::new();
+        let mut heard: Vec<(&'static str, &'static str)> = Vec::new();
         let mut fired: Vec<(bool, String)> = Vec::new();
         for (li, l) in rig.layers.iter().enumerate() {
             let run = self.runs[li].clone();
@@ -351,6 +373,12 @@ impl Look {
             let mut events = |r: &Run, prev: f32, first: bool| {
                 let Some(c) = l.states[r.state].clip.and_then(|c| rig.clip(c)) else { return };
                 let (a, b) = (prev, r.t);
+                for &(_, t, sound, group) in CLIP_SOUNDS.iter().chain([&ARMOUR_CLIP]).filter(|s| s.0 == c.name) {
+                    let hit = if c.looping && c.dur > 0.0 { ((b - t) / c.dur).floor() > ((a - t) / c.dur).floor() } else { t <= b && (t > a || first) };
+                    if hit {
+                        heard.push((sound, group));
+                    }
+                }
                 for (t, on, name) in &c.events {
                     let hit = if c.looping && c.dur > 0.0 { ((b - t) / c.dur).floor() > ((a - t) / c.dur).floor() || first && *t <= b % c.dur } else { *t <= b && (*t > a || first) };
                     if hit {
@@ -383,6 +411,7 @@ impl Look {
                 events(r, run.t, !begun);
             }
         }
+        self.heard.append(&mut heard);
         for u in used {
             if let Some(p) = self.params.get_mut(&u) {
                 p.1 = 0.0;
@@ -606,6 +635,8 @@ pub struct Looks {
     pub wait: u64,
     /// The next one's yaw.
     pub yaw: f32,
+    /// The animation events' sounds of the last steps (a boss catching up after a load says nothing of its past).
+    pub heard: Vec<(&'static str, &'static str)>,
 }
 
 impl Looks {
@@ -641,7 +672,11 @@ impl Looks {
                 look.set(c, 1.0);
             }
             look.step(rig, if look.begun || *at > *born + 1 + wait { 1.0 / 60.0 } else { 0.0 });
+            if *at + 10 < now {
+                look.heard.clear();
+            }
         }
+        self.heard.append(&mut look.heard);
         // An Animator of its own inside the model starts as its node comes on (Bloonarius' FogLayer).
         let mut free: Vec<usize> = rig.inner.iter().map(|i| i.0).filter(|&k| !rig.overlays.values().any(|&g| rig.within(k, g))).collect();
         free.dedup(); // (one entry per layer)
@@ -712,6 +747,45 @@ mod tests {
         assert!(l.pose(&r, &[]).mats.is_empty(), "back to the empty state");
         assert_eq!(damage_state(10.0, 10.0, 5), 0);
         assert_eq!(damage_state(0.0, 10.0, 5), 5);
+    }
+
+    /// A clip the sound table names is heard once as the Animator passes its event, not again while it stays.
+    #[test]
+    fn an_animation_event_sounds_once() {
+        let mut r = rig();
+        r.clips[1].as_mut().unwrap().name = "AttackAbsorbBuffs".into();
+        let mut l = Look::new(&r);
+        l.step(&r, 1.0 / 60.0);
+        assert!(l.heard.is_empty());
+        l.set("Die", 1.0);
+        for _ in 0..3 {
+            l.step(&r, 1.0 / 60.0);
+        }
+        assert_eq!(l.heard, [("BossLychAbsorbBuffs", "BossLychAbsorbBuffs")]);
+    }
+
+    /// The dash-out clips' sounds, on the exported boss rigs (RRBTD6_REC_DATA: models/bosses). Their Animators enter those clips
+    /// on the trigger "Exit" alone, which the game sets only in BossRushBehavior.OnLivesLost (VERIFIED-DECOMP 58.2 @0x18131efb0;
+    /// Boss Rush isn't in RustTD6), so no match of ours plays them.
+    #[test]
+    #[ignore = "needs exported bosses"]
+    fn the_exit_trigger_sounds_the_dash_out() {
+        let root = std::path::PathBuf::from(std::env::var("RRBTD6_REC_DATA").unwrap()).join("models/bosses");
+        for (boss, sounds) in [
+            ("PhayzeStandardLvl1", &["BossPhayzeSummonPortal"][..]),
+            ("DreadbloonStandardLvl1", &["DreadbloonRush01", "DreadbloonRush02", "DreadbloonRush03"]),
+            ("BloonariusStandardLvl1", &["BloonariusRush01", "BloonariusRush02"]),
+        ] {
+            let meta: serde_json::Value = serde_json::from_slice(&crate::packed::read(&root.join(boss).join("meta.json")).unwrap()).unwrap();
+            let r = Rig::load(&root.join(boss), &meta["parts"]).unwrap();
+            let mut l = Look::new(&r);
+            for _ in 0..900 { l.step(&r, 1.0 / 60.0); }
+            l.heard.clear();
+            l.set("Exit", 1.0);
+            for _ in 0..600 { l.step(&r, 1.0 / 60.0); }
+            let heard: Vec<&str> = l.heard.iter().map(|h| h.0).collect();
+            assert_eq!(heard, sounds, "{boss}");
+        }
     }
 
     /// The entrance: a layer whose empty state (0.01 s) waits for its end before it takes the trigger. Alone it starts 0.0067 s in on the first step

@@ -230,3 +230,14 @@ uvStartsAtTop True). Measured from them:
   the spline; path edges look right as drawn.
 - custom_map_render.rs now differs from them by a mean 1.8-3.9 / 255 per pixel. Left: corner
   sprites, sprite borders, fillOffset, edge tiling phase, the game's slightly softer fill sampling.
+- 2027-01-01, from SpriteShapeGenerator 58.2 (TessellateSegments @0x183921f80, GenerateSegments @0x18391b5e0, InsertCorner
+  @0x18391c820, FetchStretcher @0x183919d40, StretchCorners @0x18391f240, GenerateContour @0x18391ab10):
+  - Corner sprites are never used: InsertCorner wants Linear nodes with corner mode Automatic, and the editor's are Continuous
+    (smooth) or Linear with Stretched (sharp).
+  - Smooth shapes are one run; a sharp one has a run per side, each with its own whole number of tiles, its long edges
+    stretched to where they meet the next side's (`sharp_edge`).
+  - A tile is the sprite between its borders; only LandEdge1 (area 40000) has any. Its ends would show only at the ends of an open
+    shape or unstretched corners. fillOffset (40000: 0.5) moves the fill's outline along the left normal.
+  - Mean difference before and after, 0 to 255: ZFGTGVP 2.48 -> 2.36, ZFMCVXR 1.11 -> 1.10 (sharp areas); ZFUYDAD 1.00, ZMLHHVA 2.33, ZMYWROV
+    1.87 unchanged. What is left is softer sampling of stamps and fills and a shift of some tiles. No picture of the game has area 40000,
+    so its borders and fillOffset are from the code only. Test: `like_the_games_own_bakes` (ignored, needs the pictures).

@@ -53,11 +53,43 @@ the new build reads today's catalogue and installs a mod from it.
 
 ## Still untested
 
-- A real update from 0.876 (`sh tools/test_update_from.sh`), on Windows; no macOS or Linux update at all.
-- Linux: a fresh setup, an update and Repair with today's tools (no Linux system at hand).
+- A real update from 0.876 with its own launcher and download (`sh tools/test_update_from.sh`); setup's part of it is proven on Windows (below). No macOS or Linux update at all.
+- Setup on a second Windows PC, and from an Epic copy of BTD6.
+- Linux: sound, and the main menu (the game's start was seen up to the welcome screen, below).
 - macOS: the setup and Repair windows (checked without a window, below), starting `Repair RustTD6.command` by a double click, an Intel Mac.
 - Co-op across two machines on protocol 40.
 - A 0.876 saved game, profile and installed mods carried over by the real update.
+
+## Setup, Repair and updates, 2027-01-01 (claude/repair-0877 05658c389, data-f651e6e51d90, BTD6 58.2.12456)
+
+Each finished install was compared with the one content list, `tools/content_list.json.gz`. Times are beside other work.
+
+| System | Case | Differ | Time |
+|---|---|---|---|
+| Windows | clean setup | 0 of 77,278 | 2,764 s |
+| Windows | setup stopped for a missing game program, then gone on | 0 of 77,280 (sums) | 1,919 s + about 9 min |
+| Windows | 0.876 with old, readable files and leftovers, then updated; own files and mod kept | 0 of 77,278 | 2,421 s |
+| Windows | 38 readable but wrong files with sums of their own, Repair by hand | 0, all 38 right | 2,946 s |
+| Windows | the same once more, nothing wrong | 0 | 75 s |
+| Windows | a list of an older BTD6 than the player's | not compared, says so | 7 s |
+| Windows | three repairs that fail in a row (the game starts each time), then Repair | 0 of 77,280 (sums) | 4,979 s |
+| Windows launcher | three damaged files: that start goes straight to the game, the check behind it notes them, the next start repairs | 0 of 77,280 (sums) | 19 s, then 2,310 s |
+| Windows launcher | start without `MainMenuUI.json` | the file is back | 1,048 s |
+| Windows launcher | Repair RustTD6, three damaged files; then once more | 0 of 77,280 (sums) | 1,743 s, then 92 s |
+| Windows launcher | a repair that breaks off: the game starts all the same and the repair stays noted | | 161 s |
+| Windows launcher | the start after it, which repairs; then one more start | 0 of 77,280 (sums), all 3 right | 1,987 s, then 18 s |
+| Linux (mini PC) | clean setup, at most 7.7 GB memory and 16.9 GB on disk | 0 of 78,287 | 7,826 s |
+| Linux | next start / Repair, nothing wrong | 0 | 3 s / 119 s |
+| Linux | Repair, three damaged files | 0 | 5,458 s |
+| Linux | a repair broken off, then the next start | 0 | 914 s |
+| macOS (M4 Pro) | a broken-off install of other tools gone on, which made everything again from nothing | 0 of 77,371 | 3,933 s |
+
+- The Linux and Mac setups ran with the check before 05658c389 and reported 9 map descriptions (a shared shadow picture's PNG that only Windows
+  kept). Their 0 is the corrected check on the finished installs.
+- Linux: the real game started in a container without network or sound and drew its welcome screen.
+- Repair of a few files can take longer than a whole setup. Right, but slow: after 0.877. The 4,979 s were two passes that left files missing
+  (1,183 s and 1,196 s of steps), then everything from nothing (2,233 s).
+- Not tested: a file that can't be put right (does Repair end, say so and not go round?). To be run with the faster repair.
 
 ## macOS setup, 2026-12-31 (0d3e5a2a1, data-f651e6e51d90, BTD6 58.2, an M4 Pro)
 

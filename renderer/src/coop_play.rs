@@ -8,6 +8,8 @@
 //!   RRBTD6_COOP_PLAY_KINDS=<n>   only the first n kinds of TOWERS, heroes and Paragon kinds (default all)
 //!   RRBTD6_COOP_PLAY_CAST=A,B    this player's hero to level 20 and a Paragon of each of these kinds, their
 //!                                abilities used as they are ready; the first use of each in the log and in a picture
+//!   RRBTD6_COOP_PLAY_WRATH=druid+temple   a Druid Paragon with its Primordial Wrath on, and Sun Temples and True Sun Gods
+//!                                upgraded meanwhile (either part alone, too); both in the log
 //!   RRBTD6_COOP_PLAY_CHAOS=...   drop@F (the connection drops), crash@F (exit 3): the first time a menu
 //!                                is open from match frame F on
 //!   RRBTD6_COOP_PLAY_LOSE=1      the end screens' own buttons instead of actions (Continue, Restart)
@@ -52,13 +54,13 @@ fn paragon_of(r:&mut Rng,g:&Game,own:&[usize],kind:&str)->Option<Action>{
     if let Some(&t)=mine.get(p){return Some(Action::Upgrade{tower:g.towers[t].id,path:p as u8});}
     place_near_track(r,g,def,kind)
 }
-fn place_near_track(r:&mut Rng,g:&Game,def:usize,kind:&str)->Option<Action>{
+pub(crate) fn place_near_track(r:&mut Rng,g:&Game,def:usize,kind:&str)->Option<Action>{
     let len=g.track.length();
     // (Admiral Brickell, the Sub: the water may be far from the track.)
     let (tries,far)=if g.tower_defs[def].1.areas==[1]{(60,250.0)}else{(12,50.0)};
     for _ in 0..tries{
         let c=g.track.pos(r.unit()*len);let a=r.unit()*std::f32::consts::TAU;let d=12.0+r.unit()*far;
-        let p=[c[0]+d*a.cos(),c[1]+d*a.sin()];
+        let p=[c[0]+d*libm::cosf(a),c[1]+d*libm::sinf(a)];
         if g.can_place_now(def,p,0.0,0,false){return Some(Action::Place{kind:kind.into(),at:p});}
     }
     None
@@ -96,18 +98,49 @@ fn cast_step(r:&mut Rng,g:&Game,replica:&Replica,me:u8,own:&[usize],kinds:&[Stri
         if !ready.is_empty(){
             let (t,k)=ready[r.below(ready.len())];let (tower,index)=(g.towers[t].id,k as u16);let name=g.tier(t).unwrap().abilities[k].name.clone();
             let c=g.track.pos(r.unit()*g.track.length());
-            if let Some(len)=g.ability_line_min(&name){let a=r.unit()*std::f32::consts::TAU;let d=len+20.0;return Some(Action::AbilityLine{tower,index,from:c,to:[c[0]+d*a.cos(),c[1]+d*a.sin()]});}
+            if let Some(len)=g.ability_line_min(&name){let a=r.unit()*std::f32::consts::TAU;let d=len+20.0;return Some(Action::AbilityLine{tower,index,from:c,to:[c[0]+d*libm::cosf(a),c[1]+d*libm::sinf(a)]});}
             if g.ability_targets_tower(&name){
                 let to:Vec<u64>=(0..g.towers.len()).filter(|&o|o!=t&&g.ability_target_valid(&name,o)).map(|o|g.towers[o].id).collect();
-                return (!to.is_empty()).then(||Action::Ability{tower,index,at:None,target:Some(to[r.below(to.len())])});
+                return (!to.is_empty()).then(||Action::Ability{tower,index,any:true,at:None,target:Some(to[r.below(to.len())])});
             }
             // (A spot in the tower's range, off the track.)
             let (a,d)=(r.unit()*std::f32::consts::TAU,15.0+r.unit()*40.0);let from=g.towers[t].pos;
-            let at=g.ability_targets_point(&name).then(||[from[0]+d*a.cos(),from[1]+d*a.sin()]);
-            return Some(Action::Ability{tower,index,at,target:None});
+            let at=g.ability_targets_point(&name).then(||[from[0]+d*libm::cosf(a),from[1]+d*libm::sinf(a)]);
+            return Some(Action::Ability{tower,index,any:false,at,target:None});
         }
     }
     kinds.iter().find_map(|k|paragon_of(r,g,own,k))
+}
+
+/// RRBTD6_COOP_PLAY_WRATH: this player's part in it, "druid", "temple" or "druid+temple". The druid makes a Druid Paragon and keeps its
+/// Primordial Wrath on; the temple, while anybody's is on, takes a Super Monkey to Sun Temple (one crosspath) and True Sun God (the
+/// second), sells it and starts again.
+fn wrath()->&'static str{
+    static PART:std::sync::LazyLock<String>=std::sync::LazyLock::new(||env("RRBTD6_COOP_PLAY_WRATH").unwrap_or_default());
+    &PART
+}
+/// Whether that part has the towers of `kind` to itself.
+fn wrath_kind(kind:&str)->bool{kind=="Druid"&&wrath().contains("druid")||kind=="SuperMonkey"&&wrath().contains("temple")}
+fn wrath_step(r:&mut Rng,g:&Game,replica:&Replica,own:&[usize])->Option<Action>{
+    if wrath().contains("druid")&&r.below(4)==0{
+        let dp=own.iter().find(|&&t|g.towers[t].paragon.is_some()&&g.tower_defs[g.towers[t].def].0=="Druid");
+        let Some(&t)=dp else{return paragon_of(r,g,own,"Druid");};
+        if g.towers[t].pab.primordial.is_none()&&let Some(k)=g.tier(t)?.abilities.iter().position(|a|a.primordial.is_some()&&!g.ability_cooling(t,&a.name)){
+            eprintln!("co-op play: WRATH asked for, frame {}",replica.frame);
+            return Some(Action::Ability{tower:g.towers[t].id,index:k as u16,any:false,at:None,target:None});
+        }
+    }
+    if wrath().contains("temple")&&r.below(40)==0{
+        let def=g.tower_defs.iter().position(|(id,_)|id=="SuperMonkey")?;
+        let Some(&t)=own.iter().find(|&&t|g.towers[t].def==def)else{return place_near_track(r,g,def,"SuperMonkey");};
+        let (id,tiers)=(g.towers[t].id,g.towers[t].tiers);let on=g.towers.iter().any(|w|w.pab.primordial.is_some());
+        if tiers[0]>=3&&!on{return None;}
+        let other=1+id as usize%2;
+        let path=match (tiers[0],tiers[other]){(0..=3,_)=>0,(4,0)=>other,(4,_)=>0,(_,0|1)=>other,_=>return Some(Action::Sell{tower:id})};
+        if tiers[0]>=4{eprintln!("co-op play: TEMPLE {id} {tiers:?} path {path} with the Wrath on, frame {}",replica.frame);}
+        return Some(Action::Upgrade{tower:id,path:path as u8});
+    }
+    None
 }
 
 /// One random action for player `me` from its own view of the game (invalid ones are fine: every
@@ -126,7 +159,7 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
         // On the track (spikes, traps) or beside it (towers); one that can't go there is refused alike.
         let id=replica.powers.keys().nth(r.below(replica.powers.len()))?.clone();
         let c=g.track.pos(r.unit()*g.track.length());let (a,d)=(r.unit()*std::f32::consts::TAU,if r.below(2)==0{0.0}else{15.0+r.unit()*45.0});
-        return Some(Action::Power{id,at:[c[0]+d*a.cos(),c[1]+d*a.sin()]});
+        return Some(Action::Power{id,at:[c[0]+d*libm::cosf(a),c[1]+d*libm::sinf(a)]});
     }
     if want.instas&&r.below(8)==0{
         // Any Insta Monkey, whatever its rules say of it: every peer refuses the same ones.
@@ -158,7 +191,7 @@ pub fn pick(r:&mut Rng,g:&mut Game,replica:&Replica,me:u8,players:&[u8],want:Wan
         85..=90 if g.is_corvus(t)=>Action::Spell{tower:id,spell:r.below(16) as u8},
         85..=90=>{
             let n=g.tier(t).map_or(0,|x|x.abilities.len());if n==0{return None;}
-            Action::Ability{tower:id,index:r.below(n) as u16,at:None,target:None}
+            Action::Ability{tower:id,index:r.below(n) as u16,any:false,at:None,target:None}
         },
         91..=92=>Action::Speed{value:[1,3][r.below(2)]},
         93..=94=>{let others:Vec<u8>=players.iter().copied().filter(|s|*s!=me).collect();if others.is_empty(){return None;}Action::Donate{to:others[r.below(others.len())],amount:(1+r.below(200)) as f64}},
@@ -190,8 +223,25 @@ pub fn log_digest(replica:&Replica,g:&Game,digest:&[u8]){
     thread_local!(static OUT:RefCell<Option<std::fs::File>> =RefCell::new(env("RRBTD6_COOP_DIGESTS").and_then(|p|std::fs::OpenOptions::new().create(true).append(true).open(p).ok())));
     OUT.with(|o|if let Some(f)=o.borrow_mut().as_mut(){
         let hex:String=digest.iter().map(|b|format!("{b:02x}")).collect();
-        let _=writeln!(f,"{} {hex} r{} c{:.0} t{} b{}",replica.frame,g.round,g.cash,g.towers.len(),g.bloons.len());
+        let _=write!(f,"{} {hex} r{} c{:.0} t{} b{}",replica.frame,g.round,g.cash,g.towers.len(),g.bloons.len());
+        // (RRBTD6_COOP_TRACE=1: a short hash of each part of the game's state after it, to name what differs.)
+        if env("RRBTD6_COOP_TRACE").is_some(){
+            let mut parts:Vec<(&str,blake3::Hasher)>=Vec::new();let mut at=std::collections::HashMap::new();
+            for (label,bytes) in g.coop_digest_trace(){
+                let i=*at.entry(label).or_insert_with(||{parts.push((label,blake3::Hasher::new()));parts.len()-1});
+                parts[i].1.update(&bytes);
+            }
+            for (label,hash) in parts{let _=write!(f," {}={}",label.split_whitespace().collect::<String>(),&hash.finalize().to_hex()[..6]);}
+        }
+        let _=writeln!(f);
     });
+}
+
+/// RRBTD6_COOP_FRAMES=<file>: what a match is made of, as it comes: its start (a MatchStart) and every frame applied, one
+/// JSON value a line, so a difference can be played again (a rejoin or a resync writes its frames again, in order).
+pub fn log_input<T:serde::Serialize>(value:&T){
+    thread_local!(static OUT:RefCell<Option<std::fs::File>> =RefCell::new(env("RRBTD6_COOP_FRAMES").and_then(|p|std::fs::OpenOptions::new().create(true).append(true).open(p).ok())));
+    OUT.with(|o|if let Some(f)=o.borrow_mut().as_mut()&&let Ok(text)=serde_json::to_string(value){let _=writeln!(f,"{text}");});
 }
 
 #[derive(Clone)]
@@ -353,6 +403,10 @@ pub fn drive(g:&mut Game,replica:&Replica,me:u8,players:&[u8],behind:bool,select
             if p.idle>40&&!g.won&&!g.game_over{p.idle=0;out.push(Action::StartRound);}
             if replica.frame%200==0&&replica.speed!=3{out.push(Action::Speed{value:3});}
         }
+        if !wrath().is_empty()&&!g.game_over{
+            g.coop_project_cash(me);
+            if let Some(a)=wrath_step(&mut p.rng,g,replica,&own){out.push(a);return (out,None);}
+        }
         if let Some(kinds)=cast()&&!g.game_over&&p.rng.below(100)<25{
             g.coop_project_cash(me);
             if let Some(a)=cast_step(&mut p.rng,g,replica,me,&own,kinds){out.push(a);return (out,None);}
@@ -361,8 +415,9 @@ pub fn drive(g:&mut Game,replica:&Replica,me:u8,players:&[u8],behind:bool,select
             let kinds=env("RRBTD6_COOP_PLAY_KINDS").and_then(|v|v.parse().ok()).unwrap_or(TOWERS.len());
             let skip=matches!(&a,Action::Place{kind,..} if own.len()>=p.towers||TOWERS.iter().skip(kinds).any(|k|k==kind)&&!PARAGONS.contains(&kind.as_str()));
             // (The cast's own towers are cast_step's.)
-            let kept=match &a{Action::Sell{tower}|Action::Upgrade{tower,..}|Action::Paragon{tower,..}=>cast().is_some_and(|k|g.towers.iter().position(|t|t.id==*tower).is_some_and(|t|in_cast(g,replica,me,k,t))),
-                Action::Place{kind,..}=>cast().is_some_and(|k|k.contains(kind)),_=>false};
+            let kept=match &a{Action::Sell{tower}|Action::Upgrade{tower,..}|Action::Paragon{tower,..}=>cast().is_some_and(|k|g.towers.iter().position(|t|t.id==*tower).is_some_and(|t|in_cast(g,replica,me,k,t)))
+                    ||!wrath().is_empty()&&g.towers.iter().find(|t|t.id==*tower).is_some_and(|t|wrath_kind(&g.tower_defs[t.def].0)),
+                Action::Place{kind,..}=>cast().is_some_and(|k|k.contains(kind))||wrath_kind(kind),_=>false};
             if !skip&&!kept{out.push(a);}
         }
         (out,None)

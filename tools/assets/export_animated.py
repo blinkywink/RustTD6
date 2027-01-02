@@ -43,7 +43,9 @@ _clips = ClipCopies()
 # export_model.TRANSLATED plus the tower ones (Desperado x5x / xx5's phantom fire: Molotov; Apex Plasma Master's APMLightning: a 2x2 atlas
 # flipbook). Their GLSL goes to local_extracted/shaders.
 # (Cloud02: the fog Bloonarius comes out of.)
-ANIM_TRANSLATED = em.TRANSLATED | {"Lightning", "Shader Graphs/Molotov", "NinjaKiwi/BTD6/Cloud02"}
+# (CircusGunFire: the fire ring of Circus Gwendolin's gun, its scrolling noise drawn as a picture without; Flame: the fire on Joan of Arc's head.)
+ANIM_TRANSLATED = em.TRANSLATED | {"Lightning", "Shader Graphs/Molotov", "NinjaKiwi/BTD6/Cloud02", "Unlit/Transparent", "NinjaKiwi/BTD6/CircusGunFire",
+                                   "NinjaKiwi/BTD6/Flame"}
 _le = os.path.abspath(OUT)
 while os.path.basename(_le) != "local_extracted" and os.path.dirname(_le) != _le:
     _le = os.path.dirname(_le)
@@ -294,10 +296,12 @@ M_ISACTIVE = 2086281974  # crc32("m_IsActive"): a GameObject binding's attribute
 STILL = {("PermanentBrew", "StimulantGrp")}
 
 
-def write_inner(inner, clips, remaps, parts, world, T, order):
+def write_inner(inner, clips, remaps, parts, world, T, order, attach=()):
     """The parts that hang wholly from a clip player's own rig. inner<k>/ holds them as a model of their own (skin.bin, one frame per
     1 / FPS of the player's clip) in the space of the transform above the player; inner_anchor.bin that transform's world matrix (3x4 f32,
-    row-major) for each frame of the body's clips, k by k; inner.json the parts and the players. The runtime draws anchor x inner pose."""
+    row-major) for each frame of the body's clips, k by k; inner.json the parts and the players. The runtime draws anchor x inner pose.
+    `attach`: the (transform, path) pairs of attach.bin; those on a player's rig go with its clip: inner<k>/attach.bin, their matrices in the
+    same space, per frame (3x4 f32, row-major), their paths in the player's "attach" (the flames on Circus Gwendolin's hat bells)."""
     import skin_anims
     out = []
     for p in inner:
@@ -350,6 +354,8 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
             drawn_by += [r["tid"]] * (len(slots) - b0)
             rows.append((r["v"][used], r["n"][used], idx, wts))
         mats = np.zeros((n, len(slots), 3, 4))
+        hung = [(tid, path) for tid, path in attach if tid in p["tids"]]
+        hung_mats = np.zeros((n, len(hung), 3, 4), dtype="<f4")
         for f in range(n):
             pose, W = c.pose(c.start + f / FPS), {up: np.eye(4)}
             for tid in order:
@@ -360,8 +366,13 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
                 W[tid] = W[t["parent"]] @ trs_mat(h.get(1, t["p"]), q, h.get(3, t["s"]))
             for i, (b, bind) in enumerate(slots):
                 mats[f, i] = ((W[b] if b in W else np.eye(4)) @ bind)[:3, :4]
+            for i, (tid, _) in enumerate(hung):
+                hung_mats[f, i] = W[tid][:3, :4]
             if switched:
                 vals = c.values(c.start + f / FPS)
+                for i, (tid, _) in enumerate(hung):
+                    if off(tid, vals):
+                        hung_mats[f, i] = 0.0
                 for i, tid in enumerate(drawn_by):
                     if off(tid, vals):
                         mats[f, i] = 0.0
@@ -373,9 +384,11 @@ def write_inner(inner, clips, remaps, parts, world, T, order):
         skin_anims.write(folder, v, nrm, idx, wts, mats.astype(np.float32))
         with open(os.path.join(folder, "meta.json"), "w") as f:
             json.dump({"vertex_count": len(v), "frames": n, "quant": {"min": lo.tolist(), "max": hi.tolist()}}, f)
+        if hung:
+            hung_mats.tofile(os.path.join(folder, "attach.bin"))
         runs = lambda at: [[int(g[0]), len(g)] for g in np.split(at, np.flatnonzero(np.diff(at) != 1) + 1)]
         players.append({"parts": [k for k, _ in whole], "some": [{"part": k, "verts": runs(at)} for k, _, at in some], "path": T[p["tid"]]["name"], "clip": c.name, "frames": n, "fps": FPS, "loop": bool(c.loop), "duration": dur, "speed": p["speed"],
-                        "random_start": p["random_start"], "random_speed": p["random_speed"], "worst": round(float(worst), 2)})
+                        "random_start": p["random_start"], "random_speed": p["random_speed"], "worst": round(float(worst), 2), **({"attach": [path for _, path in hung]} if hung else {})})
     # (The body's frames, in the bake's order.)
     rows = []
     for c in clips:
@@ -673,7 +686,7 @@ def main():
     if os.environ.get("RRBTD6_ANIM_TIMELINE"):
         root_tid = order[0]
         T[root_tid]["p"], T[root_tid]["q"] = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)
-        chain = (em.state_chain(af, T[a_tid]["go"]) or placed_chain(af, T[a_tid]["go"])) if animator else None
+        chain = (em.state_chain(af, T[a_tid]["go"], hold=True) or placed_chain(af, T[a_tid]["go"])) if animator else None
         if not chain:
             Path(OUT, "none").write_text(NO_CHAIN, encoding="utf-8")
             Path(OUT, "meta.json").unlink(missing_ok=True)
@@ -866,7 +879,12 @@ def main():
                 for k in order:
                     if T[k]["parent"] in own:
                         own.add(k)
-                inner.append({"tid": rig, "tids": own, "clip": _clips.get(o, Clip), "obj": o, "script": True, "by_hash": hashes_from(rig), "speed": float(f["playbackSpeed"]),
+                # (The clip may name its bones from a node below the rig (the Village flags', from "Positioning" inside the RedFlag prefab):
+                # by the rig's own paths then nothing binds and the flag stands still.)
+                bound, moved = hashes_from(rig), {b["path"] for b in _clips.get(o, Clip).bindings if b["typeID"] == 4}
+                if moved and not any(h in bound for h in moved):
+                    bound = next((c for c in (hashes_from(k) for k in order if k in own) if all(h in c for h in moved)), bound)
+                inner.append({"tid": rig, "tids": own, "clip": _clips.get(o, Clip), "obj": o, "script": True, "by_hash": bound, "speed": float(f["playbackSpeed"]),
                               "random_start": bool(f.get("randomStartTime")),
                               "random_speed": [(f.get("randomSpeedRange") or {}).get(k, 1.0) for k in ("min", "max")] if f.get("randomizeSpeed") else None})
             # A second Animator with a controller of its own, which nothing drives: its default state's clip, from the display's start (every
@@ -1348,7 +1366,7 @@ def main():
         export_boss_rig.write(OUT, af, T, order, a_tid, by_hash, rig_clips, animator[1], slots, parts, describe, rig_parts, rig_inner)
     if af_attach:
         af_attach.close()
-    write_inner(inner, clips_baked if INNER_ONLY else clips, remaps, parts, world_mats_fast, T, order)
+    write_inner(inner, clips_baked if INNER_ONLY else clips, remaps, parts, world_mats_fast, T, order, [(tid, path_of(tid)) for tid in attach])
     if INNER_ONLY:
         write_turns(turning, clips_baked, remaps, world_mats_fast, T, parent_world)
         return

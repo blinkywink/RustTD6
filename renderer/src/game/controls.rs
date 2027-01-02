@@ -271,6 +271,7 @@ impl Game {
         tw.blood = None;
         tw.timed_muts.clear();
         tw.waves.clear();
+        tw.wave_keys.clear();
         tw.boosts.retain(|b| !b.1.is_finite());
         (tw.biohacked, tw.hack_stun) = (0.0, 0.0);
         (tw.boss_stun, tw.stun_inner, tw.stun_first) = (0.0, 0.0, 0);

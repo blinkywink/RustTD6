@@ -3,6 +3,22 @@
  "next": [],
  "releases": [
   {
+    "version": "0.878",
+    "date": "2027-01-02",
+    "notes": [
+      "Added crossplay: Windows, Mac and Linux players can play co-op together",
+      "Added mod towers to the Challenge Editor",
+      "Added saving and continuing for community challenges",
+      "Added portraits, bosses and map pictures to the setup window",
+      "Fixed many things that changed when you saved and continued a match",
+      "Fixed missing sounds, and sounds that played at the wrong time",
+      "Fixed hundreds more small differences to BTD6 in towers, Paragons, heroes, bosses and game modes",
+      "Improved Custom Match: its first screen now shows every rule of the match",
+      "Improved tower animations, attack effects and shadows to look closer to BTD6",
+      "For co-op, everyone needs this version"
+    ]
+  },
+  {
    "version": "0.877",
    "date": "2027-01-01",
    "notes": [

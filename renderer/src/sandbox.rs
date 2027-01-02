@@ -306,6 +306,8 @@ impl Hud {
     /// The sandbox bloon menu over the shop; returns the game actions clicked.
     /// `hide` is temporary placement blocking, preserving the user's open state.
     pub fn draw_sandbox(&mut self, game: &crate::game::Game, full: R, canvas_h: f32, s: f32, hide: bool, out: &mut Vec<Action>) {
+        // (The shop's tiles behind the menu are no place for a controller's hand to go.)
+        crate::controller::cover(|p| self.sandbox_blocks(p));
         let powers_open = self.powers.open;
         // The Powers slide out over the list, toggles and fields: a press there is theirs alone, as Unity gives it to the
         // graphic on top (BloonMenu.TogglePowers 58.2 @0x180eb4f50 only opens the panel, the list stays behind it). The

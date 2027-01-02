@@ -32,6 +32,23 @@ pub fn damaged_copy(path: &Path) -> PathBuf {
     }
 }
 
+/// Held while a file of the player's is read, changed and written back, by every copy of the game that is open: two open
+/// at once each kept the profile as it was when they started, and the last to save took away what the other had won.
+/// (A lock of the system's: gone with the program that had it. Two seconds at most, and where a disk has no locks none:
+/// a save is never given up for it.)
+pub struct Turn(#[allow(dead_code)] Option<std::fs::File>);
+pub fn turn(lock: &Path) -> Turn {
+    let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock) else { return Turn(None) };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Turn(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => return Turn(None),
+        }
+    }
+}
+
 /// Puts `bytes` at `path` in one step (see the module comment). Creates the folder if needed.
 pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {

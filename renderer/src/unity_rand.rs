@@ -15,6 +15,11 @@ impl Rand {
         Self([seed, y, z, next(z)])
     }
 
+    /// Its first word as it stands: what a sub-emitter's parent particles seed theirs with.
+    pub fn x(&self) -> u32 {
+        self.0[0]
+    }
+
     pub fn bits(&mut self) -> u32 {
         let [x, y, z, w] = self.0;
         let t = x ^ (x << 11);
@@ -68,6 +73,9 @@ pub mod key {
     pub const SIZE: u32 = 0x8d2c_8431;
     pub const SIZE_SPEED: u32 = 0xf385_7f6f;
     pub const ROT_SPEED: u32 = 0xdec4_aea1;
+    /// The renderer's Flip, three draws (read in the mesh particles' code, 0x181536ca1: drawn < share turns the axis round). That
+    /// billboards use the same one is INFERRED.
+    pub const MIRROR: u32 = 0xee4f_2bc1;
     pub const SHEET: u32 = 0x1374_0583;
     pub const SHEET_START: u32 = 0x56b3_dbb0;
     /// The noise's strength (three draws with separate axes), its position, rotation and size amounts.
@@ -77,6 +85,8 @@ pub mod key {
     pub const NOISE_SIZE: u32 = 0x3868_3aaf;
     /// (Not traced to their modules yet; any fixed number keeps them apart.)
     pub const TRAIL: u32 = 0xcab3_921d;
+    /// SubModule's emit probability (0x180f569e0).
+    pub const SUB: u32 = 0x5aa4_7f98;
     pub const OTHER: u32 = 0x3089_705f;
 }
 

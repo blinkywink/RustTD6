@@ -44,7 +44,7 @@ def load_bundle(bundle):
     there (asset_references_assets_all is ~900 MB packed: decompressing it again runs out of
     memory), else the bundle itself."""
     cached = sorted(glob.glob(os.path.join("local_extracted/_bundle_cache", glob.escape(bundle) + "-*")))
-    cached = [d for d in cached if os.path.isdir(d)]
+    cached = [d for d in cached if os.path.isfile(os.path.join(d, ".complete"))]  # (else another process is still writing it)
     if cached:
         return UnityPy.load(*[os.path.join(cached[0], f) for f in sorted(os.listdir(cached[0]))])
     return UnityPy.load(os.path.join(AA, bundle))

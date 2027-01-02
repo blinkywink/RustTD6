@@ -218,7 +218,13 @@ fn rules_page(root:&Path,card:&Node)->Option<Node>{
     info.rt.amin=vec2(0.0,0.0);info.rt.amax=vec2(1.0,0.0);info.rt.pivot=vec2(0.0,0.0);info.rt.pos=vec2(120.0,70.0);info.rt.size=vec2(-900.0,150.0);info.rt.scale=Vec2::ONE;
     if let Some(t)=&mut info.txt{t.text=String::new();t.auto=true;t.max=48.0;t.min=26.0;t.wrap=true;}
     let content=rules.find_mut("Content")?;
-    content.children.push(info);content.children.push(play);
+    // (ChallengeEditorPlay has both: the saved game's Continue, and Play for a new one.)
+    let mut cont=play.clone();
+    cont.name="ContinueChallenge".into();cont.active=false;cont.rt.pos.x-=play.rt.size.x*1.6+60.0;
+    for (p,on) in [("ContinueBtn",true),("PlayBtn",false)]{cont.set_active(p,on);}
+    // (The line has a strip of its own under the two lists.)
+    for p in ["ModifiersScroll","RightPanel"]{if let Some(n)=content.find_mut(p){n.rt.pos.y+=90.0;n.rt.size.y-=180.0;}}
+    content.children.push(info);content.children.push(play);content.children.push(cont);
     rules.name=CHAL_RULES.into();rules.active=false;
     Some(rules)
 }
@@ -437,6 +443,8 @@ struct Extra{
     /// card, then the cells from `hub_at`), and whether it opened the Mod Editor (closing that
     /// comes back to it).
     hub_cell:Option<Node>,hub:bool,hub_hid:Vec<String>,hub_drafts:Vec<(PathBuf,String,u32,usize,u64)>,hub_at:usize,hub_section:usize,hub_editing:bool,
+    /// The hub's introduction to the Mod Editor (hub_info.rs).
+    info:super::hub_info::HubInfo,
     /// The Content Browser's Challenges tab (community_index.rs): whether it is the tab shown, its
     /// card (ContentBrowserChallengePanel), the chunked index and its sort (community_index::SORTS),
     /// the challenges fetched by code from NK, the one whose rules show (ChallengeRulesScreen,
@@ -445,13 +453,13 @@ struct Extra{
     cb_ody:bool,cb_chal:bool,chal_card:Option<Node>,map_card:Option<Node>,chal_index:Option<crate::community_index::Loader>,chal_sort:usize,
     chal_fetch:crate::community_index::ChallengeFetch,chal_open:Option<String>,chal_body:Option<Result<serde_json::Value,String>>,
     chal_play:bool,chal_error:Option<String>,chal_rules:bool,rules_detail:Option<super::event_details::Detail>,
-    play:Option<crate::community_index::Planned>,
+    play:Option<Option<(crate::community_index::Planned,String)>>,
     /// The cards' creator names, avatars, banners and win rates (card_info.rs), fetched for the cards shown.
     card_fetch:crate::card_info::Cards,
     /// The Maps tab (cb_chal is on with it: the cards and paging are the challenges'): its
     /// chunked index, the map being downloaded for Play (code and answer) and why one couldn't start.
     cb_maps:bool,nk_maps:crate::nk_maps::Lists,maps_index:Option<crate::community_index::Loader>,
-    map_choice:Option<String>,map_job:Option<(String,std::sync::mpsc::Receiver<Result<serde_json::Value,String>>)>,map_error:Option<String>,
+    map_choice:Option<String>,map_job:Option<(String,std::sync::mpsc::Receiver<Result<serde_json::Value,String>>)>,
 }
 /// Listed mods shown at first, and added per Show More.
 const LISTING_PAGE:usize=50;
@@ -1209,14 +1217,15 @@ impl Browser {
     }
     /// Grafts 58.0's Creator Hub (CreatorHubUI's CreatorHub, which the Content Browser's Create
     /// opens on the Mods tab) as `{BASE}/CreatorHub`: the rail of creation kinds, the Continue
-    /// card and the draft grid. Accolades, Nexus, the info popup, Play, sharing and deleting
+    /// card and the draft grid. Accolades, Nexus, Play, sharing and deleting
     /// (NK account, the game's editor session) are left out.
     fn graft_hub(&mut self,node:&mut Node){
         let Some(scene)=Node::load(&self.root.join("ui/prefabs/CreatorHubUI.json")) else{return};
         let Some(mut hub)=scene.find("Canvas/CreatorHub").cloned() else{return};
         hub.common=None;hub.active=false;hub.name=HUB.into();unsafe_area(&mut hub);
-        hub.children.retain(|c|c.name!="AccoladeNotificationsPanel"&&c.name!="PopupLayer");
-        for p in ["Content/TopInfo/InfoPanelButton","Content/AccoladeNexusBtnGroup"]{hub.set_active(p,false);}
+        hub.children.retain(|c|c.name!="AccoladeNotificationsPanel");
+        hub.set_active("Content/AccoladeNexusBtnGroup",false);
+        self.extra.info=super::hub_info::HubInfo::new(&self.root,&mut hub);
         let root="Content/Panel/HubRoot";
         // (The Odyssey row goes: RustTD6 has no Odysseys, and the row only said so.)
         if let Some(rail)=hub.find_mut(&format!("{root}/Rail")){for (c,name) in rail.children.iter_mut().zip(HUB_ROWS){c.name=name.into();}rail.children.retain(|c|c.name!="Odyssey");}
@@ -1245,7 +1254,7 @@ impl Browser {
     }
     fn close_hub(&mut self,node:&mut Node){
         if !std::mem::take(&mut self.extra.hub){return;}
-        node.set_active(&format!("{BASE}/{HUB}"),false);
+        if let Some(hub)=node.find_mut(&format!("{BASE}/{HUB}")){self.extra.info.put_away(hub);hub.active=false;}
         for n in std::mem::take(&mut self.extra.hub_hid){node.set_active(&format!("{BASE}/{n}"),true);}
     }
     /// The hub's Mods row (selected: its drafts and when the last was saved; the other kinds
@@ -1306,6 +1315,10 @@ impl Browser {
     /// the Mod Editor, New a new mod, More the next drafts.
     fn click_hub(&mut self,node:&mut Node,pointer:Vec2)->bool{
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        if let Some(hub)=node.find_mut(&format!("{BASE}/{HUB}")){
+            if self.extra.info.click(hub,pointer){return true;}
+            if hit(hub,super::hub_info::BUTTON){self.extra.info.open(hub,false);return true;}
+        }
         let rail=format!("{BASE}/{HUB}/Content/Panel/HubRoot/Rail");
         for (i,row) in HUB_ROWS.iter().enumerate(){
             if hit(node,&format!("{rail}/{row}")){self.extra.hub_section=i;self.refresh_hub(node);return true;}
@@ -1315,7 +1328,11 @@ impl Browser {
         let at=self.extra.hub_at.min(self.extra.hub_drafts.len());
         let mut open=None;
         if hit(node,&format!("{h}/ContinueCard")){open=self.extra.hub_drafts.first().map(|d|Some(d.0.clone()));}
-        else if hit(node,&format!("{h}/DraftGrid/NewCellBtn")){open=Some(None);}
+        else if hit(node,&format!("{h}/DraftGrid/NewCellBtn")){
+            // (The first new mod: the introduction, then the editor as it closes. ModCreationSource.CreateNewAsync 58.2 @0x180652d60.)
+            if let Some(hub)=node.find_mut(&format!("{BASE}/{HUB}"))&&self.extra.info.first_time(&self.root){self.extra.info.open(hub,true);return true;}
+            open=Some(None);
+        }
         else if hit(node,&format!("{h}/DraftGrid/MoreCell")){
             self.extra.hub_at=if self.extra.hub_at+6>=self.extra.hub_drafts.len(){0}else{self.extra.hub_at+6};
             self.refresh_hub(node);
@@ -1558,6 +1575,12 @@ impl Browser {
         if self.extra.listing_file{return;}
         self.extra.listing=crate::community_mods::listing_from(&self.extra.mods_index.pager,self.extra.listing_sort);
     }
+    /// How many of a sort's rows a page needs: the page and the one after; for a search one more than loaded until its words
+    /// have filled them or the list ends.
+    fn rows_wanted(&self,loaded:usize,matching:usize)->usize{
+        let page=(self.extra.cb_page+2)*Self::CB_PAGE;
+        if self.extra.cb_query.trim().is_empty(){page}else if self.extra.cb_focus||matching>=page{0}else{loaded+1}
+    }
     /// The index of the tab shown (Challenges or Maps).
     fn chal_index(&mut self)->&mut crate::community_index::Loader{
         use crate::community_index::{Kind,Loader};
@@ -1627,8 +1650,8 @@ impl Browser {
     /// then the game on the map it names with the difficulty and mode it sets (poll_community).
     fn play_map(&mut self,code:&str){
         if self.extra.map_job.is_some(){return;}
-        self.extra.map_error=None;
-        if !crate::community_index::Kind::Maps.valid_id(code){self.extra.map_error=Some("A map code is letters and digits.".into());return;}
+        self.notice=None;
+        if !crate::community_index::Kind::Maps.valid_id(code){self.notice=Some("A map code is letters and digits.".into());return;}
         let (tx,rx)=std::sync::mpsc::channel();
         let (root,c)=(self.root.clone(),code.to_owned());
         std::thread::spawn(move||{let _=tx.send(crate::custom_maps::download(&root,&c));});
@@ -1657,7 +1680,7 @@ impl Browser {
         let Some(Ok(body))=&self.extra.chal_body else{return};
         let maps:Vec<String>=map_sprites(&self.root).into_iter().map(|(id,_)|id).collect();
         match crate::community_index::plan(body,&maps){
-            Ok(p)=>{self.extra.play=Some(p);self.extra.chal_error=None;}
+            Ok(p)=>{self.extra.play=Some(Some((p,self.extra.chal_open.clone().unwrap_or_default())));self.extra.chal_error=None;}
             Err(e)=>self.extra.chal_error=Some(e),
         }
     }
@@ -1670,12 +1693,13 @@ impl Browser {
         let c=format!("{BASE}/ContentBrowser/Container");let vl=format!("{c}/CenterGroup/VerticalLayout");
         let sort=ci::SORTS[self.extra.chal_sort].0;
         let list=self.chal_list();
+        let searching=!self.extra.cb_query.trim().is_empty()&&!self.extra.cb_focus;
         let (count,pending,error)=if self.maps_fallback(){
             let sort=ci::SORTS[self.extra.chal_sort].0;
             let have=self.extra.nk_maps.rows(sort).len();
             (have+if self.extra.nk_maps.more(sort){Self::CB_PAGE}else{0},self.extra.nk_maps.pending()||self.extra.nk_maps.more(sort),self.extra.nk_maps.error(sort).map(str::to_owned))
         }else{match self.shown_index(){
-            Some(i)=>(i.pager.count(sort),i.pager.pending(sort,(self.extra.cb_page+1)*Self::CB_PAGE),i.pager.error(sort).map(|e|e.to_string())),
+            Some(i)=>(i.pager.count(sort),i.pager.pending(sort,if searching{i.pager.rows(sort).len()+1}else{(self.extra.cb_page+1)*Self::CB_PAGE}),i.pager.error(sort).map(|e|e.to_string())),
             None=>(0,true,None),
         }};
         let listed=if self.extra.cb_library||!self.extra.cb_query.trim().is_empty(){0}else{count};
@@ -1687,6 +1711,7 @@ impl Browser {
         let at=self.extra.cb_page*Self::CB_PAGE;
         let maps=map_sprites(&self.root);
         let busy=self.extra.chal_fetch.pending().map(str::to_owned);
+        let saved=self.saved_challenge();
         let mut cards=Vec::new();
         for (k,m) in list.iter().enumerate().skip(at).take(Self::CB_PAGE){
             let mut card=template.clone();card.name=format!("Card{k}");card.active=true;
@@ -1751,17 +1776,18 @@ impl Browser {
             };
             card.set_text(&format!("{b}/SecondaryActions/RatingTxt"), &likes);
             let loading=if maps_tab{self.extra.map_job.as_ref().is_some_and(|(c,_)|c==&m.id)}else{busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play};
-            for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",!loading),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
+            // (ChallengeBrowserPanelPlayButton.SetState: the saved one's is Continue.)
+            let cont=!maps_tab&&saved.as_deref()==Some(m.id.as_str());
+            for (p,on) in [("ContinueBtn",cont&&!loading),("ReplayBtn",false),("PlayBtn",!loading&&!cont),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
             if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate= -270.0;}
             cards.push(card);
         }
         let none=cards.is_empty();
         if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children=cards;g.rt.scale=Vec2::splat(CB_SCALE);}
-        let loading=none&&!self.extra.cb_library&&pending&&(at<listed||self.shown_index().as_ref().is_none_or(|i|i.pager.meta.is_none()));
+        let loading=none&&!self.extra.cb_library&&pending&&(searching||at<listed||self.shown_index().as_ref().is_none_or(|i|i.pager.meta.is_none()));
         node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
         let maps=self.extra.cb_maps;
-        let nothing=if let Some(e)=self.extra.map_error.clone().filter(|_|maps){Some(e)}
-        else if loading||!none{None}else if let Some(e)=error.filter(|_|!self.extra.cb_library){
+        let nothing=if loading||!none{None}else if let Some(e)=error.filter(|_|!self.extra.cb_library){
             Some(if maps{format!("The community maps couldn't be loaded ({e}). A map's code still plays it.")}
                 else{format!("The community challenges couldn't be loaded ({e}). A challenge's code still opens it.")})
         }else if self.extra.cb_library{Some(if maps{"No maps downloaded yet. Pick one in Content Browser, or type its code."}else{"No challenges opened yet. Pick one in Content Browser, or type its code."}.to_owned())}
@@ -1771,6 +1797,7 @@ impl Browser {
         node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
         page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
         page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        self.browser_notice(node,none);
         node.set_active(&format!("{BASE}/ContentBrowser/{MOD_PAGE}"),false);
         self.refresh_rules(node);
     }
@@ -1801,6 +1828,7 @@ impl Browser {
                 (body["name"].as_str().map(str::to_owned).or(listed).unwrap_or_else(||code.clone()),line)
             }
             Some(Err(e))=>(listed.unwrap_or_else(||code.clone()),e.clone()),
+            None if crate::official_mods::running()=>(listed.unwrap_or_else(||code.clone()),format!("Importing this challenge's mods... {} s",crate::official_mods::progress().1)),
             None=>(listed.unwrap_or_else(||code.clone()),format!("Loading {code}'s rules from Ninja Kiwi...")),
         };
         node.set_text(&format!("{base}/TopInfo/Title"),&title);
@@ -1812,11 +1840,14 @@ impl Browser {
         node.set_active(&format!("{p}/LoadingIcon"),waiting);
         node.set_active(&format!("{p}/PlayBtn"),!waiting);
         if let Some(n)=node.find_mut(&p){n.alpha=if ok{1.0}else{0.5};}
+        node.set_active(&format!("{base}/ContinueChallenge"),self.saved_challenge().as_deref()==Some(code.as_str()));
     }
     /// Clicks while a challenge's rules show: Play; the rest is under its click blocker.
     fn click_rules(&mut self,node:&mut Node,pointer:Vec2){
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
-        if hit(node,&format!("{BASE}/ContentBrowser/{CHAL_RULES}/Content/PlayChallenge")){
+        if node.find(&format!("{BASE}/ContentBrowser/{CHAL_RULES}/Content/ContinueChallenge")).is_some_and(|n|n.active)&&hit(node,&format!("{BASE}/ContentBrowser/{CHAL_RULES}/Content/ContinueChallenge")){
+            self.extra.play=Some(None);
+        }else if hit(node,&format!("{BASE}/ContentBrowser/{CHAL_RULES}/Content/PlayChallenge")){
             match &self.extra.chal_body{
                 Some(Ok(_))=>self.play_challenge(),
                 // (After a failure, Play asks again; the fetcher keeps NK's pace.)
@@ -1883,7 +1914,10 @@ impl Browser {
         node.set_text(&format!("{c}/FlavorDropdown/Text"),&crate::lang::ours(label));
         if let Some(t)=node.find_mut(&format!("{c}/FlavorDropdown/Text")).and_then(|n|n.txt.as_mut()){t.size=72.0;t.max=72.0;t.min=36.0;t.auto=true;}
         // (Create opens the Creator Hub on the Mods tab; challenges aren't made here.)
-        node.set_active(&format!("{c}/ButtonsGroup"),!chal&&!ody);node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),true);
+        // (ContentBrowser.UpdateContinueButton 58.2 @0x180ca9200: Continue for the last challenge played, while it is saved.)
+        let cont=chal&&!maps&&self.saved_challenge().is_some();
+        node.set_active(&format!("{c}/ButtonsGroup"),(!chal&&!ody)||cont);node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),!chal);
+        node.set_active(&format!("{c}/ButtonsGroup/ContinueBtn"),cont);
         // (The Odysseys tab is RustTD6's own mods: Odysseys aren't in RustTD6; owner, 2026-12-23.)
         node.set_text(&format!("{vl}/FiltersBar/FiltersLayout/OdysseysTog/Title"),"RustTD6 Mods");
         node.set_active(&format!("{c}/FlavorDropdown"),!ody);
@@ -1939,7 +1973,8 @@ impl Browser {
         }
         let shown_none=cards.is_empty();
         if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children=cards;g.rt.scale=Vec2::splat(CB_SCALE);}
-        let loading=!self.extra.cb_library&&self.extra.listing.is_none()||(shown_none&&at<listed&&self.extra.mods_index.pager.pending(self.extra.listing_sort.key(),at+1));
+        let loading=!self.extra.cb_library&&self.extra.listing.is_none()||(shown_none&&at<listed&&self.extra.mods_index.pager.pending(self.extra.listing_sort.key(),at+1))
+            ||(shown_none&&!self.extra.cb_library&&!self.extra.listing_file&&!self.extra.cb_focus&&!self.extra.cb_query.trim().is_empty()&&{let (p,k)=(&self.extra.mods_index.pager,self.extra.listing_sort.key());p.pending(k,p.rows(k).len()+1)});
         node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
         let nothing=match &self.extra.listing{
             _ if self.extra.cb_library&&list.is_empty()=>Some("No mods added yet. Pick one in Content Browser, or type its code.".to_owned()),
@@ -1954,18 +1989,23 @@ impl Browser {
         node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
         page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
         page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
-        if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
+        self.browser_notice(node,list.is_empty());
+        self.refresh_mod_page(node);
+    }
+    /// A message of the browser: in the empty list's place, or under the cards.
+    fn browser_notice(&self,node:&mut Node,empty:bool){
+        let c=format!("{BASE}/ContentBrowser/Container");let t=format!("{c}/CenterGroup/VerticalLayout/ScrollArea/FoundNothingTxt");
+        if let Some(n)=&self.notice{node.set_text(&t,n);node.set_active(&t,empty);}
         if let Some(cont)=node.find_mut(&c) {
             cont.children.retain(|x|x.name!="Notice");
             if let Some(msg)=&self.notice
-                && !list.is_empty() && self.extra.cb_page_of.is_none() {
+                && !empty && self.extra.cb_page_of.is_none() {
                     let mut n=self.para("Notice",msg,40.0,1260.0);
                     place(&mut n,vec2(0.0,0.0),vec2(0.0,0.0),vec2(55.0,64.0),vec2(1260.0,110.0));
                     if let Some(t)=&mut n.txt{t.h=1;t.color=BAD;}
                     cont.children.push(n);
                 }
         }
-        self.refresh_mod_page(node);
     }
     /// The RustTD6 Mods tab: the online catalogue's mods as the Mods tab's cards (Library: the ones
     /// installed), an installed one marked so and one with a newer version with its update pip;
@@ -2025,12 +2065,13 @@ impl Browser {
         node.set_text(&format!("{c}/Pagination/PageTxt"),&page_x_of_y(self.extra.cb_page+1,pages));
         page_arrow(node,&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
         page_arrow(node,&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        self.browser_notice(node,shown_none);
         self.refresh_mod_page(node);
     }
     /// A controller's LB and RB, or its hand past the page's edge: the Content Browser's page before or after, where
     /// there's an arrow for it.
     pub fn turn_page(&mut self,node:&mut Node,step:i32)->bool{
-        if !self.extra.cb||self.extra.cb_page_of.is_some()||self.extra.chal_open.is_some(){return false;}
+        if !self.extra.cb||self.extra.cb_page_of.is_some()||self.extra.cb_cat_of.is_some()||self.extra.chal_open.is_some(){return false;}
         let arrow=format!("{BASE}/ContentBrowser/Container/{}",if step<0{"Pagination/PreviousPageBtn"}else{"Pagination/NextPageBtn"});
         if !node.find(&arrow).is_some_and(|n|n.active&&n.alpha==1.0){return false;}
         self.extra.cb_page=(self.extra.cb_page as i64+step as i64).max(0) as usize;self.refresh_browser(node);true
@@ -2050,12 +2091,12 @@ impl Browser {
         // The filter tabs: Challenges (when its card was exported) and Mods.
         for (tab,chal,maps) in [("ChallengesTog",true,false),("MapsTog",true,true),("ModsTog",false,false)]{
             if hit(node,&format!("{vl}/FiltersBar/FiltersLayout/{tab}"))&&(!chal||self.extra.chal_card.is_some()){
-                if self.extra.cb_chal!=chal||self.extra.cb_ody||self.extra.cb_maps!=maps{self.extra.cb_chal=chal;self.extra.cb_maps=maps;self.extra.map_error=None;self.extra.cb_ody=false;self.extra.cb_page=0;self.extra.cb_query.clear();}
+                if self.extra.cb_chal!=chal||self.extra.cb_ody||self.extra.cb_maps!=maps{self.extra.cb_chal=chal;self.extra.cb_maps=maps;self.extra.cb_ody=false;self.notice=None;self.extra.cb_page=0;self.extra.cb_query.clear();}
                 self.refresh_browser(node);return true;
             }
         }
         if hit(node,&format!("{vl}/FiltersBar/FiltersLayout/OdysseysTog")){
-            if !self.extra.cb_ody{self.extra.cb_ody=true;self.extra.cb_chal=false;self.extra.cb_maps=false;self.extra.cb_page=0;self.extra.cb_query.clear();}
+            if !self.extra.cb_ody{self.extra.cb_ody=true;self.notice=None;self.extra.cb_chal=false;self.extra.cb_maps=false;self.extra.cb_page=0;self.extra.cb_query.clear();}
             self.refresh_browser(node);return true;
         }
         if hit(node,&format!("{c}/FlavorDropdown")){
@@ -2076,7 +2117,9 @@ impl Browser {
             self.extra.cb_page=0;self.refresh_browser(node);return true;
         }
         // (Create on the Mods tab opens the Creator Hub: ContentBrowser.OnClickCreate.)
-        if hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.show_hub(node);return true;}
+        let shown=|p:&str|node.find(&format!("{c}/ButtonsGroup")).is_some_and(|g|g.active&&g.find(p).is_some_and(|n|n.active));
+        if shown("ContinueBtn")&&hit(node,&format!("{c}/ButtonsGroup/ContinueBtn")){self.extra.play=Some(None);return true;}
+        if shown("CreateBtn")&&hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.show_hub(node);return true;}
         let in_grid=node.in_view(&format!("{vl}/ScrollArea/Viewport"),pointer);
         if self.extra.cb_chal{
             // (A card's Play starts it; the rest of the card opens its rules: ChallengePanel.)
@@ -2094,7 +2137,7 @@ impl Browser {
                     if hit(node,&card){self.play_map(&m.id);self.refresh_browser(node);return true;}
                     continue;
                 }
-                if hit(node,&format!("{card}/PlayButton")){self.open_challenge(&m.id,true);self.refresh_browser(node);return true;}
+                if hit(node,&format!("{card}/PlayButton")){if self.saved_challenge().as_deref()==Some(m.id.as_str()){self.extra.play=Some(None);}else{self.open_challenge(&m.id,true);}self.refresh_browser(node);return true;}
                 if hit(node,&card){self.open_challenge(&m.id,false);self.refresh_browser(node);return true;}
             }
             if was{self.refresh_browser(node);}
@@ -2132,7 +2175,14 @@ impl Browser {
     fn browser_text(&mut self,node:&mut Node,text:&str,erase:bool,enter:bool){
         if erase{self.extra.cb_query.pop();}
         for ch in text.chars().filter(|c|!c.is_control()){if self.extra.cb_query.chars().count()<128{self.extra.cb_query.push(ch);}}
-        if enter&&self.extra.cb_chal{
+        // (A share link opens its own kind's tab, wherever it is pasted: BrowserBase.TryReadShareLink.)
+        let link=self.extra.cb_query.contains("join.btd6.com/");
+        if enter&&link{
+            let kind=["Challenge","Map","Mod"].into_iter().find(|k|crate::community_mods::parse_code_of(&self.extra.cb_query,k).is_ok());
+            if let Some(k)=kind{self.extra.cb_ody=false;self.extra.cb_chal=k!="Mod"&&self.extra.chal_card.is_some();self.extra.cb_maps=k=="Map"&&self.extra.cb_chal;self.notice=None;}
+        }
+        if enter&&self.extra.cb_ody&&!link{self.extra.cb_focus=false;}
+        else if enter&&self.extra.cb_chal{
             // (A challenge's code or join.btd6.com/Challenge link opens its rules; other text
             // searches the challenges loaded.)
             self.extra.cb_focus=false;
@@ -2177,18 +2227,26 @@ impl Browser {
     }
     /// Create Mod / Edit Mod was clicked: open the Mod Editor on this (None: a new mod).
     pub fn take_editor_request(&mut self)->Option<Option<PathBuf>>{self.extra.editor.take()}
-    /// A community challenge's Play: the game to start (map, mode, rules).
-    pub fn take_play_request(&mut self)->Option<crate::community_index::Planned>{self.extra.play.take()}
+    /// A community challenge's Play: the game to start (map, mode, rules) and its code; none within: the saved one goes on.
+    pub fn take_play_request(&mut self)->Option<Option<(crate::community_index::Planned,String)>>{self.extra.play.take()}
+    /// The challenge whose game is saved.
+    fn saved_challenge(&self)->Option<String>{
+        crate::saved_games::summary(&self.root,crate::saved_games::CHALLENGE_KEY).map(|s|s["community"].as_str().unwrap_or_default().to_owned())
+    }
     fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{self.protos().text(name,value,height,title)}
     /// A paragraph of the details, `width` across (DW when 0) and as tall as its text needs at
     /// `size` (shrinking a little rather than overflowing if the estimate is short).
     fn para(&self,name:&str,value:&str,size:f32,width:f32)->Node{self.protos().para(name,value,size,width)}
     fn protos(&self)->RowProtos<'_>{RowProtos{title:&self.title,body:&self.body,button:&self.button}}
     pub fn dismiss(&mut self,node:&mut Node)->bool{
-        if self.extra.hub{self.close_hub(node);return true;}
+        if self.extra.hub{
+            if self.extra.info.dismiss(){return true;}
+            self.close_hub(node);return true;
+        }
         if self.extra.cb_focus{self.extra.cb_focus=false;self.refresh_browser(node);return true;}
         // (Back on a mod's page returns to the browser.)
         if self.extra.cb&&self.extra.cb_page_of.take().is_some(){self.refresh_browser(node);return true;}
+        if self.extra.cb&&self.extra.cb_cat_of.take().is_some(){self.notice=None;self.refresh_browser(node);return true;}
         if self.extra.cb&&self.extra.chal_open.take().is_some(){self.extra.chal_play=false;self.extra.chal_error=None;self.refresh_browser(node);return true;}
         if self.cancel_edit(node){return true;}
         false
@@ -2474,6 +2532,7 @@ impl Browser {
         let (w,h)=(screen_width(),screen_height());
         self.fit(node,vec2(w,h)/crate::render3d::canvas_scale(w,h));
         self.poll_catalog(node);
+        if self.extra.hub&&let Some(hub)=node.find_mut(&format!("{BASE}/{HUB}"))&&self.extra.info.frame(hub){self.extra.editor=Some(None);self.extra.hub_editing=true;}
         self.poll_community(node);
         if self.extra.cb&&self.extra.cb_focus{
             let ctrl=crate::text_input::command_down();
@@ -2614,12 +2673,19 @@ impl Browser {
         if let Some((code,rx))=&self.extra.map_job
             && let Ok(r)=rx.try_recv(){
                 let code=code.clone();self.extra.map_job=None;changed=true;
-                match r{Ok(_)=>self.extra.map_choice=Some(code),Err(e)=>self.extra.map_error=Some(e)}
+                match r{Ok(_)=>self.extra.map_choice=Some(code),Err(e)=>self.notice=Some(e)}
             }
         if self.extra.cb&&self.extra.cb_chal{
-            if !self.extra.cb_library{let (sort,want)=(crate::community_index::SORTS[self.extra.chal_sort].0,(self.extra.cb_page+2)*Self::CB_PAGE);self.chal_index().ensure(sort,want);}
+            if !self.extra.cb_library{
+                let sort=crate::community_index::SORTS[self.extra.chal_sort].0;
+                let loaded=self.chal_index().pager.rows(sort).len();
+                let want=self.rows_wanted(loaded,self.chal_list().len());
+                self.chal_index().ensure(sort,want);
+            }
         }else if self.extra.cb&&!self.extra.cb_library{
-            self.extra.mods_index.ensure(self.extra.listing_sort.key(),(self.extra.cb_page+2)*Self::CB_PAGE);
+            let sort=self.extra.listing_sort.key();
+            let want=self.rows_wanted(self.extra.mods_index.pager.rows(sort).len(),self.browser_list().len());
+            self.extra.mods_index.ensure(sort,want);
         }else if !self.extra.cb&&self.filter==ModFilter::Browse{
             self.extra.mods_index.ensure(self.extra.listing_sort.key(),self.extra.listing_limit.max(LISTING_PAGE)+LISTING_PAGE);
         }
@@ -2644,6 +2710,9 @@ impl Browser {
             if (running||self.extra.status_tick.is_some())&&self.extra.status_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_secs(1)){
                 self.extra.status_tick=running.then(std::time::Instant::now);changed=true;
             }
+        }
+        else if self.extra.chal_fetch.pending().is_some()&&crate::official_mods::running()&&self.extra.status_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_secs(1)){
+            self.extra.status_tick=Some(std::time::Instant::now());changed=true;
         }
         if self.extra.cb&&!self.extra.cb_chal{
             // (The Content Browser's page of cards: their packages and icons, a few times a second.)
@@ -2999,12 +3068,13 @@ mod tests {
         let want=(browser.extra.cb_page+2)*8;assert_eq!(browser.chal_index().pager.next_chunk("newest",want),Some(1));
         click(&mut browser,&mut node,&format!("{cb}/Pagination/PreviousPageBtn"));
         // A kept copy answers at once (unit tests never go online); the card's Play starts it.
-        let body=json!({"name":"Challenge 0","id":"CHALAAB","map":"Tutorial","mode":"Standard","difficulty":"Medium","startingCash":5000,"maxTowers":2,
+        let body=json!({"name":"Challenge 0","id":"CHALAAB","map":"Tutorial","mode":"Standard","difficulty":"Medium","startingCash":5000,"maxTowers":2,"_opened":true,
             "_bloonModifiers":{},"_towers":[{"tower":"DartMonkey","max":-1}]});
         let dir=ci::challenge_folder(&root);
         ci::fetch_challenge_with(&dir,"CHALAAB",crate::community_mods::now(),|_|Ok(rrbtd6_coop::codes::Fetched{status:200,etag:None,body:json!({"success":true,"body":body}).to_string().into_bytes()})).unwrap();
         click(&mut browser,&mut node,&format!("{grid}/Card0/PlayButton"));
-        let p=browser.take_play_request().expect("Play starts the challenge");
+        let (p,code)=browser.take_play_request().flatten().expect("Play starts the challenge");
+        assert_eq!(code,"CHALAAB");
         assert_eq!((p.map.as_str(),p.mode.as_str(),p.challenge.cash,p.challenge.max_towers),("tutorial","Medium",5000,2));
         // A code typed in the search opens that challenge; Back closes it; Library lists it.
         browser.extra.chal_open=None;

@@ -15,11 +15,27 @@ SECONDS = {"metadata": 10, "sim_model": 12, "cab_index": 19, "catalogs": 9,
            "tower_indices": 2, "particles": 400, "audio": 25, "bloon_models": 20,
            "frontend": 113, "startup": 40, "home": 100, "social": 95,
            "menu_additions": 40, "profile_menu": 30, "builtin_ui_sprites": 10, "map_mechanics": 60, "finish": 69, "dedupe": 17, "pack_storage": 40, "hosted_data": 10, "projectile_effects": 60, "prune_achievements": 1}
-LABELS = {"rounds_maps": "Preparing maps", "tower_models": "Preparing tower models",
-          "extended_towers": "Preparing heroes and remaining towers", "finish": "Compressing assets",
-          "dedupe": "Sharing duplicate files", "pack_storage": "Packing large files", "hosted_data": "Applying the RustTD6 game data", "projectile_effects": "Preparing projectile effects", "prune_achievements": "Removing unused achievement assets",
-          "profile_menu": "Preparing the profile page", "builtin_ui_sprites": "Preparing UI sprites",
-          "map_mechanics": "Reading map mechanics", "hero_skins": "Preparing hero skins"}
+# What the launcher's window shows for a step; its pictures go by these words too (launcher/src/pictures.rs, `what`).
+LABELS = {"upgrade_art": "Preparing upgrades", "bloon_models": "Preparing bloons and bosses",
+          "particles": "Preparing effects", "rounds_maps": "Preparing maps", "tower_models": "Preparing towers",
+          "extended_towers": "Preparing heroes and more towers", "finish": "Compressing assets",
+          "dedupe": "Sharing duplicate files", "pack_storage": "Packing large files",
+          "hosted_data": "Applying the RustTD6 game data", "projectile_effects": "Preparing projectile effects",
+          "prune_achievements": "Removing unused achievement assets", "profile_menu": "Preparing the profile page",
+          "builtin_ui_sprites": "Preparing UI sprites", "map_mechanics": "Reading map mechanics",
+          "metadata": "Reading BTD6's code", "sim_model": "Reading BTD6's rules", "cab_index": "Finding BTD6's files",
+          "container_index": "Finding BTD6's files", "catalogs": "Finding BTD6's files",
+          "sprites": "Preparing sprites and fonts", "languages": "Preparing the texts",
+          "mapset": "Preparing the map list", "misc_art": "Preparing sprites and fonts",
+          "ingame_ui": "Preparing the in-game menus", "core_menus": "Preparing the menus",
+          "game_data": "Preparing the game's numbers", "tower_indices": "Preparing towers",
+          "audio": "Preparing sounds", "frontend": "Preparing the main menu",
+          "startup": "Preparing the startup screen", "home": "Preparing the home screen",
+          "social": "Preparing co-op and event menus", "menu_additions": "Preparing more menus",
+          "map_props": "Preparing map objects", "map_editor": "Preparing the map editor",
+          "pending_models": "Preparing more tower models", "anim_states": "Preparing tower animations",
+          "gpu_assets": "Packing textures",
+          "hero_skins": "Preparing hero skins"}
 
 
 def duration(seconds):

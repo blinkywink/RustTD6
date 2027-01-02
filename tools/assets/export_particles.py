@@ -166,6 +166,10 @@ def system(ps, out_tex, env):
         s["awake"] = False
     if t.get("useUnscaledTime"):
         s["unscaled"] = True
+    # A system without "auto random seed" makes the same particles each time it plays (234 displays: the placement puff's eight
+    # clouds have the sizes its seed gives in every picture).
+    if not t.get("autoRandomSeed", True):
+        s["seed"] = t.get("randomSeed", 0) & 0xffffffff
     im = t["InitialModule"]
     s["init"] = {"lifetime": curve(im["startLifetime"]), "speed": curve(im["startSpeed"]),
                  "color": color(im["startColor"]), "size": curve(im["startSize"]),
@@ -309,14 +313,16 @@ TRANSLATED = {"Shader Graphs/Dissolve_Particle_Alpha", "Shader Graphs/Dissolve_P
               "DartlingLightning", "Shader Graphs/WindBoost", "Unlit/DroneLight", "NinjaKiwi/BTD6/Gradient_3Color",
               "Shader Graphs/ScrollingCutOut", "NinjaKiwi/BTD6/Pool",
               # Joan of Arc's Balls of Light: a grey texture, the red is the shader's.
-              "NinjaKiwi/BTD6/SpikyBall",
+              "NinjaKiwi/BTD6/SpikyBall", "NinjaKiwi/BTD6/Explosion",
               # The texture alone, no colour and no fade: Bloonarius' roar (its material's colour has alpha 0: it drew nothing), and
               # Blastapopoulos' and Dreadbloon's flying rocks and dirt.
               "NinjaKiwi/BTD6/UnlitWithDiffuseTransparent", "NinjaKiwi/BTD6/UnlitWithDiffuse",
               # The ghost bloons over Lych's graveyard (the boss screen's scene).
               "NinjaKiwi/BTD6/Ghost",
               # The rocks Dreadbloon's drill throws up there.
-              "TwoTextureLerp"}
+              "TwoTextureLerp",
+              # Meshes with no plain texture, which drew nothing: ripples on water and chocolate, the portal's swirl.
+              "Shader Graphs/WaterRipples", "Shader Graphs/Swirl"}
 # (RRBTD6_SHADERS: another folder for the translated shaders, for a test export that must not touch the game data.)
 SHADERS = os.environ.get("RRBTD6_SHADERS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local_extracted", "shaders")
 
@@ -465,7 +471,8 @@ def _flat(a, n):
 
 
 
-def renderer(r, out_tex):
+def renderer(r, out_tex, part=False):
+    """A renderer's settings and its first material's look. `part`: of a mesh, also "see" when its URP material is see-through."""
     t = r.read_typetree()
     out = {"mode": t.get("m_RenderMode", 0), "length": t.get("m_LengthScale", 2.0), "vel_scale": t.get("m_VelocityScale", 0.0),
            "max_size": t.get("m_MaxParticleSize", 0.5), "min_size": t.get("m_MinParticleSize", 0.0),
@@ -473,6 +480,12 @@ def renderer(r, out_tex):
            "align": t.get("m_RenderAlignment", 0), "enabled": bool(t.get("m_Enabled", 1)),
            # Renderer.sortingOrder: transparent renderers draw in this order (then by distance).
            "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0)}
+    # Flip: the share of the particles mirrored along each axis. Sort mode (2 oldest in front, 3 youngest in front).
+    fl = t.get("m_Flip") or {}
+    if any(fl.get(k) for k in "xyz"):
+        out["flip"] = vec(fl)
+    if t.get("m_SortMode"):
+        out["sort"] = t["m_SortMode"]
     # Custom vertex streams (ParticleSystemVertexStream): what follows UV in TEXCOORD0.zw.
     if t.get("m_UseCustomVertexStreams"):
         out["uv_extra"] = uv_extra(t.get("m_VertexStreams", []))
@@ -553,6 +566,8 @@ def renderer(r, out_tex):
         out["shader"] = so.read().m_ParsedForm.m_Name if so else None
     except Exception:
         out["shader"] = None
+    if part and floats.get("_Surface") == 1 and (out["shader"] or "").startswith("Universal Render Pipeline/"):
+        out["see"] = True
     cull = shader_cull(so, floats) if so is not None else 0
     if cull:
         out["cull"] = cull
@@ -583,6 +598,9 @@ def renderer(r, out_tex):
     if urp:
         kw = set(m.get("m_ValidKeywords") or []) | set((m.get("m_ShaderKeywords") or "").split())
         out["color_mode"] = (1 if "_COLORADDSUBDIFF_ON" in kw else 3 if "_COLOROVERLAY_ON" in kw else 4 if "_COLORCOLOR_ON" in kw else 0)
+    # (The mobile particle shaders have no colour of their own: a _TintColor is left over from another shader.)
+    if (out.get("shader") or "").startswith("Mobile/Particles/"):
+        tint, out["tint_x2"] = None, False
     if tint:
         out["tint"] = [tint["r"], tint["g"], tint["b"], tint["a"]]
     for k, v in props.get("m_TexEnvs", []):
@@ -1551,6 +1569,9 @@ def part_outline(r):
         if sh == "NinjaKiwi/BTD6/3DMoabOutline" and c:
             w = dict(p.get("m_Floats", [])).get("_OutlineThickness", 0.0)
             return [c["r"], c["g"], c["b"], w, False, False] if w > 0 else None
+        # (Its second pass: every vertex out by 0.7 x _OutlineColor.a, whatever the vertex colours. Joan of Arc's Ball of Light.)
+        if i == 0 and sh == "NinjaKiwi/BTD6/SpikyBall" and c and c["a"] > 0:
+            return [c["r"], c["g"], c["b"], 0.7 * c["a"], False, False]
         if i == 0 and sh == "NinjaKiwi/SimpleUnlitOutline" and c and c["a"] > 0:
             keywords = set(t.get("m_ValidKeywords") or []) | set((t.get("m_ShaderKeywords") or "").split())
             return [c["r"], c["g"], c["b"], 0.7 * c["a"], True, "BAKED_MESHES" in keywords]
@@ -1587,14 +1608,14 @@ def mesh_node(mf, mr, out_dir):
         col = _flat(h.m_Colors, 4) or [[1.0] * 4] * len(v)
         part["n"] = [[round(x, 4) for x in a + b] for a, b in zip(nrm, col)]
     json.dump(part, open(old, "w"))
-    mat = renderer(mr.object_reader, os.path.join(out_dir, "tex"))
+    mat = renderer(mr.object_reader, os.path.join(out_dir, "tex"), True)
     t = mr.object_reader.read_typetree()
     return {"file": fn, "enabled": bool(t.get("m_Enabled", 1)), "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayer", 0),
             "material": mat.get("material"), "shader": mat.get("shader"),
             "texture": mat.get("texture"), "tint": mat.get("tint"), "blend": mat.get("blend", "alpha"),
             **({"outline": outline} if outline else {}),
             # (A translated shader's material properties: the Sniper Paragon's laser beam, BeamLightMesh.)
-            **{k: mat[k] for k in ("shader_file", "props") if k in mat}}
+            **{k: mat[k] for k in ("shader_file", "props", "see") if k in mat}}
 
 
 def text_node(t, tr, mr=None):

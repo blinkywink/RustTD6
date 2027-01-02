@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Plays matches through the app's own mouse, keys and touch, and checks what the screen and the match do (renderer/src/drive.rs).
 
-    python3 -I tools/match_walk.py --exe <btd6-game> --data <local_extracted> --out <folder> [--only shop,pause] [--window 1920x1080]
+    python3 -I tools/match_walk.py --exe <btd6-game> --data <local_extracted> --out <folder> [--only shop,pause] [--window 1920x1080] [--language 15]
     ... --script <file.py>      a script of one's own instead: it finds `app` (class App) there
 
 The game runs in a folder of its own (tools/sweep.py's Sandbox), its window hidden; on a Mac without network. Each case starts the
 app once at the home screen. Written: match_walk.tsv (case, check, ok or what went wrong), a log and the pictures of each case.
-Ends with 1 if a check fails.
+Ends with 1 if a check fails. Co-op rooms play with every Monkey Knowledge item: --data's game/game_mk.json has to be the models of all of
+them (game_mk_all.json) and game_mk.key their list, or no match starts ("couldn't build its Monkey Knowledge data").
+--language (lang.rs's number: 15 German): for the cases that read no English words, hero_points to rewards below.
+--how finger|pad: every plain press with a finger or a made-up controller (panel, sandbox, coop_continue, coop_boss_won).
 """
 import argparse, json, math, os, random, re, subprocess, sys, threading, time, traceback
 from pathlib import Path
@@ -49,11 +52,23 @@ def with_profile(box, change):
         file.write_text(json.dumps({**old, **change}), encoding="utf-8")
 
 
+LANGUAGE = 10
+# --how: what every plain press of a case is made with.
+HOW = "mouse"
+
+
+def new_box(out, exe, data):
+    """A folder of its own for one copy, in the language asked for."""
+    box = sweep.Sandbox(out, exe, data)
+    box.base.setdefault("settings.json", {})["language"] = LANGUAGE
+    return box
+
+
 class App:
     def __init__(self, box, out, name, window="1920x1080", settings=None, env=None, keep=False, profile=None):
         self.box, self.out, self.name, self.window = box, out, name, window
         self.env, self.p, self.now, self.heard, self.checks, self.peer = env or {}, None, {}, [], [], None
-        self.others = []
+        self.others, self.seat = [], 0
         box.reset(settings=settings, keep_saves=keep)
         with_profile(box, profile)
         self.start()
@@ -61,7 +76,7 @@ class App:
     def start(self):
         """The app from its start to the home screen (again after `close`: the profile and saves stay)."""
         e = dict(os.environ, RRBTD6_AUTOTEST=str(self.out / f"{self.name}.end.png"), RRBTD6_WINDOW=self.window, RRBTD6_FRAMES="4000000000",
-                 RRBTD6_DRIVE="1", RRBTD6_FRONT="main", RRBTD6_REAL_FX="1", RRBTD6_AUTOTEST_SAVES="1") | self.env
+                 RRBTD6_DRIVE="1", RRBTD6_FRONT="main", RRBTD6_REAL_FX="1", RRBTD6_AUTOTEST_SAVES="1") | (PAD if HOW == "pad" else {}) | self.env
         cmd = [str(self.box.exe)]
         if sys.platform == "darwin":
             cmd = ["sandbox-exec", "-p", ONLY_UDP if "RRBTD6_COOP_PLAYTEST" in self.env else NO_NET] + cmd
@@ -125,6 +140,10 @@ class App:
     def has(self, end):
         return bool(self.all(end))
 
+    def shows(self, what):
+        """A picture drive.rs names: "emote 1 EmoteGG", "cash request: button"."""
+        return any(re.search(what, i) for i in self.now.get("shown", ()))
+
     def dimmed(self, end):
         """A control is drawn in its Disabled colour."""
         return any(re.search(end, i) for i in self.now["dimmed"])
@@ -136,11 +155,13 @@ class App:
         return any(re.search(words, t[1]) for t in self.now["texts"])
 
     def at(self, what):
-        """A place on the window: a control's id, "=words" (a text), or a pair."""
+        """A place on the window: a control's id, "=words" (a text), "#id" (a text by its id), or a pair."""
         if not isinstance(what, str):
             return what
         if what.startswith("="):
             r = next((t[2] for t in self.now["texts"] if re.fullmatch(what[1:], t[1])), None)
+        elif what.startswith("#"):
+            r = next((t[2] for t in self.now["texts"] if re.search(what[1:], t[0])), None)
         else:
             r = next((c[1] for c in self.all(what)), None)
         if r is None:
@@ -165,6 +186,11 @@ class App:
 
     # What a player does.
     def click(self, what, held=2, after=3, real=0.0):
+        if HOW != "mouse":
+            return self.press(HOW, what, real=real)
+        return self.mouse(what, held, after, real)
+
+    def mouse(self, what, held=2, after=3, real=0.0):
         x, y = self.at(what)
         self.step(("move", x, y), frames=1)
         self.step(("down",), frames=held)
@@ -174,6 +200,67 @@ class App:
         x, y = self.at(what)
         self.step(("touch", "start", x, y), frames=held)
         return self.step(("touch", "end", x, y), frames=after, real=real)
+
+    def button(self, name, held=3, after=3, real=0.0):
+        """A button of the made-up controller (PAD)."""
+        self.step(("pad", name, True), frames=held)
+        return self.step(("pad", name, False), frames=after, real=real)
+
+    def under_hand(self, what):
+        """The pointer stands on this control."""
+        x, y = self.now["pointer"]
+        if not isinstance(what, str):
+            return math.hypot(x - what[0], y - what[1]) < 6
+        if what[0] in "=#":
+            # (The hand comes to rest at the button's own middle, a little off the text it is named by.)
+            return math.hypot(x - self.at(what)[0], y - self.at(what)[1]) < 20
+        r = next((c[1] for c in self.all(what)), None)
+        return r is not None and r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]
+
+    def dpad(self, what, most=30):
+        """The D-pad's way to a control, always towards it; False: it leads nowhere there."""
+        tried = {}
+        for _ in range(most):
+            if self.under_hand(what):
+                return True
+            (x, y), (a, b) = self.now["pointer"], self.at(what)
+            ways = ["Right" if a > x else "Left", "Down" if b > y else "Up"]
+            if abs(b - y) > abs(a - x):
+                ways.reverse()
+            # (Where it has been before the other way is next.)
+            spot = round(x / 8), round(y / 8)
+            n = tried[spot] = tried.get(spot, -1) + 1
+            if n > 3:
+                return False
+            self.button(ways[n % 2], real=0.15)
+        return self.under_hand(what)
+
+    def stick(self, what, most=900):
+        """The left stick pushed till the hand is there."""
+        # (A hand the D-pad led to the shop's tiles leaves them, back to the map, with a real push only.)
+        self.step(("stick", "LeftX", -1.0), frames=4)
+        self.step(("stick", "LeftX", 0.0), frames=2)
+        for _ in range(most):
+            (x, y), (a, b) = self.now["pointer"], self.at(what)
+            far = math.hypot(a - x, b - y)
+            if far < 5:
+                break
+            push = 1.0 if far > 250 else 0.6 if far > 80 else 0.4 if far > 30 else 0.3
+            self.step(("stick", "LeftX", (a - x) / far * push), ("stick", "LeftY", (y - b) / far * push), frames=1)
+        self.step(("stick", "LeftX", 0.0), ("stick", "LeftY", 0.0), frames=3)
+        return self.under_hand(what) if isinstance(what, str) else far < 12
+
+    def pad(self, what, after=3, real=0.0):
+        """The hand led there by the D-pad, or by the stick where that doesn't lead, then A."""
+        by = "D-pad" if isinstance(what, str) and self.dpad(what) else "stick" if self.stick(what) else None
+        self.by = by
+        if by is None:
+            raise KeyError(f"no controller's way to {what} from {self.now['pointer']}")
+        return self.button("South", after=after, real=real)
+
+    def press(self, how, what, real=0.0):
+        """A press with the mouse, a finger or the controller."""
+        return {"mouse": self.mouse, "finger": self.tap, "pad": self.pad}[how](what, real=real)
 
     def spam(self, what, n, gap=1):
         """n clicks at one place, `gap` frames down and up each, whatever opens meanwhile."""
@@ -300,6 +387,8 @@ class App:
 
 
 CASES = {}
+PAD = {"RRBTD6_AUTOTEST_PAD": "none"}        # (A made-up controller that only `button` and `stick` press.)
+HOWS = ("mouse", "finger", "pad")
 
 
 def case(f):
@@ -516,6 +605,127 @@ def confirm_buttons(app):
 
 
 @case
+def nudge_mode(app):
+    """The pause screen's Disable Nudge Mode: kept, and what it changes when a tower is let go where it can't stand."""
+    m, switch = app.m, "DisableNudgeMode/DisableNudgeHitBox"
+    track, free = (-40, -3), (60, 60)
+
+    def let_go(what, stays, free=free):
+        n = len(m("towers"))
+        app.mouse(app.tile("DartMonkey"), real=0.5)
+        app.mouse(app.ground(*track), real=0.4)
+        app.check(f"{what}: on the track it is refused and stays in the hand", m("placing") and len(m("towers")) == n, m("placing"))
+        app.mouse(app.ground(*free), real=0.4)
+        app.check(f"{what}: {'pressed far off it is nudged, not picked up' if stays else 'the next click places it there'}", (len(m("towers")) == n) == stays, m("towers"))
+        app.key("Escape", real=0.4) if m("placing") else None
+
+    app.begin()
+    rich(app, 50_000)
+    app.click("PauseButton/Button", real=1.0)
+    if HOW == "pad":
+        app.check("a controller has no such switch", not app.has(switch))
+        return
+    app.check("the pause screen has the switch", app.has(switch))
+    app.click("Buttons/ContinueBtn", real=0.8)
+    let_go("nudging", True)
+    app.click("PauseButton/Button", real=1.0)
+    app.click(switch, real=0.6)
+    app.shot("off")
+    app.click("Buttons/ContinueBtn", real=0.8)
+    let_go("switched off", False)
+    app.close()
+    app.start()
+    app.begin()
+    rich(app, 50_000)
+    let_go("after a new start", False, (60, -60))
+
+
+@case
+def eighth_stat(app):
+    """Seven stats are shared with other players; the eighth is refused, and the line that says so bumps."""
+    app.until(lambda: app.has("Play/PlayAnim/Button"))
+    app.wait(1.0)
+    app.click("PlayerInfo/PlayerAvatar", real=1.5)
+    line, toggles = "OverallStats/SharedStats$", "PlayerStats/Stats/AccountStat_.*/Toggle$"
+
+    def wide():
+        return max((t[2][2] for t in app.now["texts"] if re.search(line, t[0])), default=0)
+
+    done, rest = set(), wide()
+    said = lambda: " ".join(app.texts(line))
+    for _ in range(40):
+        c = next((c for c in app.all(toggles) if c[0] not in done and c[1][3] >= 30), None)
+        if not c:
+            app.step(("move", *app.at(toggles)), ("wheel", -3), frames=3, real=0.6)
+            continue
+        was = said()
+        app.click(c[0], real=0.0)
+        done.add(c[0])
+        sizes = []
+        for _ in range(12):
+            app.wait(0.02)
+            sizes.append(wide())
+        if said() == was:
+            app.shot("bump")
+            app.check("the line bumps when one more is refused", max(sizes) > rest * 1.03, (rest, sizes))
+            app.wait(1.0)
+            app.check("and is as before", abs(wide() - rest) < 2 and said() == was, (rest, wide(), said()))
+            return
+    app.check("the eighth is refused", False, (len(done), said()))
+
+
+@case
+def editor_intro(app):
+    """The Creator Hub's introduction to the Mod Editor: by its button, its pages, and before the first new mod only."""
+    popup = "ModEditorFirstTimeInfoPopup/Panel/"
+    ok, pip = popup + "OKButton$", popup + "Info/PagePips/Pip"
+
+    def page():
+        return " ".join(app.texts("InfoSlides/Page[0-9]+/Body"))
+
+    def hub():
+        app.until(lambda: app.has("Play/PlayAnim/Button"))
+        app.wait(1.0)
+        app.click("CoOp/CoopAnim/Button", real=2.0)
+        app.click("TopButtons/Create$", real=2.0)
+
+    hub()
+    app.click("TopInfo/InfoPanelButton", real=1.2)
+    app.check("the info button opens it", app.has(ok) and page())
+    app.check("nothing under it takes a press", not app.has("DraftGrid/NewCellBtn"))
+    first, seen = page(), []
+    for n in range(5):
+        seen.append(page())
+        app.wait(1.8)
+        app.shot(f"page{n + 1}")
+        app.click(popup + "Info/Buttons/ArrowNext", real=0.4)
+    app.check("five pages, and round again", len(set(seen)) == 5 and page() == first, (len(set(seen)), page()))
+    app.click(popup + "Info/Buttons/ArrowPrev", real=0.4)
+    app.check("back over the start to the last", page() == seen[4], page())
+    if HOW == "pad":
+        # (The dots that say which page it is are no stops for the hand, here or anywhere: controller/targets.rs. The arrows turn it.)
+        for _ in range(2):
+            app.click(popup + "Info/Buttons/ArrowNext", real=0.4)
+        app.check("the arrow leads on to the second page", page() == seen[1], page())
+    else:
+        app.click(pip + "1$", real=0.4)
+        app.check("a pip turns to its page", page() == seen[1], page())
+    app.check("it turns by itself after 20 s", app.until(lambda: page() == seen[2], 24), page())
+    app.click(ok, real=0.8)
+    app.check("OK closes it, back to the hub", not app.has(ok) and app.has("DraftGrid/NewCellBtn"))
+    app.click("DraftGrid/NewCellBtn", real=1.2)
+    app.check("the first new mod shows it", app.has(ok))
+    app.click(ok, real=1.5)
+    app.check("then the editor opens", not app.has(ok) and not app.has("DraftGrid/NewCellBtn"))
+    app.shot("editor")
+    app.close()
+    app.start()
+    hub()
+    app.click("DraftGrid/NewCellBtn", real=1.5)
+    app.check("the next new mod goes straight to the editor", not app.has(ok) and not app.has("DraftGrid/NewCellBtn"))
+
+
+@case
 def victory(app):
     app.begin()
     m = app.m
@@ -665,6 +875,216 @@ def hero(app):
     app.wait(0.5)
     app.click("Tower0/Button")
     app.check("and bought again", m("placing") is not None, m("placing"))
+
+
+SET_TARGET = "TSMActionButton$"
+# Whose ability goes to a set point, and from which level (P-ABILSETPOINT).
+POINT_HEROES = (("Gwendolin", 3), ("Ezili", 7), ("Obyn", 10))
+LEVEL_UP = "HeroDetails/Buttons/UnlockNextLevel$"
+
+
+def same_spot(t, at, off=3):
+    """A tower's set point is this map point."""
+    return bool(t and t["point"]) and math.hypot(t["point"][0] - at[0], t["point"][1] - at[1]) < off
+
+
+def levels(app, ident, to):
+    """The level button pressed until the hero has this level."""
+    for _ in range(to + 4):
+        if app.tower(ident)["tiers"][0] >= to or not app.has(LEVEL_UP):
+            break
+        was = app.tower(ident)["tiers"][0]
+        app.click(LEVEL_UP, real=0.35)
+        app.until(lambda: app.tower(ident)["tiers"][0] > was, 15)
+        if app.tower(ident)["tiers"][0] != was + 1:
+            app.check(f"one press, one level (from {was})", False, (app.tower(ident)["tiers"], app.m("cash"), app.texts("UnlockNextLevel")))
+    return app.tower(ident)["tiers"][0]
+
+
+def set_points(app, ident, who, hows=HOWS):
+    """The Set Target button and a place on the map, by each device; the same in every copy. Within the hero's range, which some need."""
+    x, y = app.tower(ident)["pos"]
+    was = app.tower(ident)["point"]
+    app.click(SET_TARGET, real=0.4)
+    app.click(app.ground(x + 70 if x < 0 else x - 70, y), real=0.3)
+    app.shot(f"{who.split()[0]}_far")
+    app.check(f"{who}: a place out of its range isn't taken, and it goes on asking", app.m("picking") and app.tower(ident)["point"] == was, (app.m("picking"), app.tower(ident)["point"]))
+    app.key("Escape", real=0.4)
+    for how, off in zip(hows, ((18, -4), (-15, 12), (4, 20))):
+        at = x + off[0], y + off[1]
+        app.press(how, SET_TARGET, real=0.5)
+        app.check(f"{who}, {how}: Set Target asks for a place", app.m("picking"), app.m("picking"))
+        app.press(how, app.ground(*at), real=0.5)
+        there = lambda: all(same_spot(a.tower(ident), at) for a in [app, *app.others])
+        app.check(f"{who}, {how}: the place is set, the panel stays", app.until(there, 8) and not app.m("picking") and app.m("selected") == ident,
+                  (at, [a.tower(ident)["point"] for a in [app, *app.others]], app.m("picking"), app.m("selected")))
+
+
+@case
+def hero_points(app):
+    """Gwendolin's, Ezili's and Obyn's Set Target."""
+    m = app.m
+    for hero, first in POINT_HEROES:
+        app.close()
+        app.env = PAD
+        app.start()
+        app.begin(hero=hero)
+        rich(app, lives=1_000_000)
+        ident = app.place("Tower0/Button", -40, 45)
+        app.check(f"{hero} stands and is chosen", ident and app.select(ident), ident)
+        # (With every Knowledge item a hero starts at level 3, Empowered Heroes: Gwendolin has hers at once.)
+        levels(app, ident, first - 1)
+        app.check(f"{hero}: no Set Target at level {first - 1}", app.tower(ident)["tiers"][0] == first == 3 or app.tower(ident)["tiers"][0] == first - 1 and not app.has(SET_TARGET), app.tower(ident)["tiers"])
+        levels(app, ident, first)
+        app.check(f"{hero}: Set Target from level {first}", app.until(lambda: app.has(SET_TARGET), 3))
+        app.wait(1.5)
+        app.shot(hero)
+        set_points(app, ident, hero)
+        app.shot(f"{hero}_set")
+        was = app.tower(ident)["point"]
+        app.click(SET_TARGET, real=0.3)
+        app.key("Escape", real=0.4)
+        app.check(f"{hero}: Escape leaves the place as it was, without the pause screen", not m("picking") and not m("menu") and app.tower(ident)["point"] == was, (m("picking"), m("menu")))
+
+
+def rosalia_targets(app, ident, who):
+    row = r"TSMTheme\w+/TargetType"
+    said = lambda: " ".join(app.texts(f"{row}/Text$"))
+    state = lambda a=app: a.tower(ident)["target"]
+    words = {}
+    for how in HOWS if app.env.get("RRBTD6_AUTOTEST_PAD") else HOWS[:2]:
+        for arrow, want in (("Forwards", ["Last", "Close", "Strong", "First"]), ("Backwards", ["Strong", "Close", "Last", "First"])):
+            got = []
+            for w in want:
+                was = state()
+                app.press(how, f"{row}/{arrow}Button$", real=0.3)
+                app.until(lambda: all(state(a) != was for a in [app, *app.others]), 8)
+                got.append(state())
+                words.setdefault(state(), set()).add(said())
+                if any(state(a) != state() for a in app.others):
+                    got.append([state(a) for a in app.others])
+            app.check(f"{who}, {how}: {arrow} goes round", got == want, got)
+    app.check(f"{who}: a name for each on the panel", len(set.union(*words.values())) == 4 and all(len(w) == 1 for w in words.values()) and (LANGUAGE != 10 or all(w == {k} for k, w in words.items())), words)
+
+
+@case
+def rosalia(app):
+    """Rosalia's target type row."""
+    app.close()
+    app.env = PAD
+    app.start()
+    app.begin(hero="Rosalia")
+    rich(app)
+    ident = app.place("Tower0/Button", -40, 45)
+    app.check("Rosalia stands and is chosen", ident and app.select(ident), ident)
+    app.wait(1.0)
+    app.shot("panel")
+    rosalia_targets(app, ident, "Rosalia")
+
+
+def two_hands(app, ident, who):
+    """Both rows, both arrows: a hand goes past the type the other one has."""
+    hand = lambda side: f"TSMTargetType{side}Hand"
+    state = lambda a: (a.tower(ident)["target"], a.tower(ident)["left"])
+    shown = lambda: (" ".join(app.texts("TSMThemeSuperMonkey/Text$")), " ".join(app.texts(hand("Left") + "/Text$")))
+    app.check(f"{who}: they begin as First and Strong", state(app) == ("First", "Strong") and (LANGUAGE != 10 or shown() == ("First", "Strong")), (state(app), shown()))
+    for how in HOWS if app.env.get("RRBTD6_AUTOTEST_PAD") else HOWS[:2]:
+        for side, arrow, want in (("Left", "Forwards", ("Last", "Close", "Strong")), ("Left", "Backwards", ("Close", "Last", "Strong")),
+                                  ("Right", "Forwards", ("Last", "Close", "First")), ("Right", "Backwards", ("Close", "Last", "First"))):
+            got = []
+            for w in want:
+                was = state(app)
+                app.press(how, f"{hand(side)}/{arrow}Button$", real=0.3)
+                app.until(lambda: all(state(a) != was for a in [app, *app.others]), 8)
+                got.append(state(app)[side == "Left"])
+                if LANGUAGE == 10 and shown() != state(app) or any(state(a) != state(app) for a in app.others) or state(app)[0] == state(app)[1]:
+                    got.append(f"shown {shown()}, {[state(a) for a in [app, *app.others]]}")
+            app.check(f"{who}, {how}: {side} {arrow} goes past the other hand's", got == list(want), got)
+
+
+@case
+def hands(app):
+    """A Super Monkey's two hands (0-3-0)."""
+    app.close()
+    app.env = PAD
+    app.start()
+    app.begin()
+    rich(app, 50_000_000)
+    ident = app.place(app.tile("SuperMonkey"), -40, 45)
+    app.check("a Super Monkey stands", ident and app.select(ident), ident)
+    for _ in range(3):
+        app.click(up(2), real=0.4)
+    app.check("0-3-0", app.tower(ident)["tiers"] == [0, 3, 0], app.tower(ident)["tiers"])
+    app.wait(0.5)
+    app.shot("panel")
+    two_hands(app, ident, "Super Monkey")
+
+
+# Geraldo's towers that stay: their place in his shop and what it calls them.
+STAYING = ((0, "Shooty Turret"), (4, "Rare Quincy Action Figure"), (15, "Paragon Power Totem"))
+
+
+def item_card(app, n):
+    """Item `n` of Geraldo's open shop scrolled into sight (by its price: the cards aren't named as buttons)."""
+    price = f"#ItemGroup/Item{n}/.*CostBanner/Cost$"
+    top = app.at("#Top/ShopTitle$")
+    for way in (*[-1] * 30, *[1] * 30):
+        if app.texts(price[1:]) and top[1] + 80 < app.at(price)[1] < app.at("SelectedTowerWorth/Sell$|UpgradeTreeButton$")[1] + 900:
+            return price
+        app.step(("move", top[0], top[1] + 250), ("wheel", way), frames=3, real=0.3)
+    return None
+
+
+def geraldo_sells(app, ident, who, names=STAYING, spots=((-70, 40), (-10, 48), (-45, 72)), hows=("mouse", "finger", "mouse")):
+    """Each bought, placed, its panel's Sell worth something, sold once for that; in every copy."""
+    purse = lambda a=app: a.m("wallets")[str(app.seat)] if a.m("wallets") else a.m("cash")
+    for (number, name), at, how in zip(names, spots, hows):
+        app.select(ident)
+        app.click(SET_TARGET, real=1.0) if not app.texts("Top/ShopTitle") else None
+        card = item_card(app, number)
+        app.check(f"{who}: {name} is in the shop", card, app.texts("ItemGroup"))
+        if not card:
+            continue
+        was, cash = {t["id"] for t in app.m("towers")}, purse()
+        app.press(how, card, real=0.5)
+        app.shot(f"{name.split()[0]}_shop")
+        said = " ".join(app.texts("Info/ShopItemName"))
+        app.check(f"{who}, {how}: the shop tells about {name}", LANGUAGE != 10 or not said or said.lower() == name.lower(), said)
+        new = lambda: [t["id"] for t in app.m("towers") if t["id"] not in was]
+        for off in ((0, 0), (8, 8), (-10, 10), (12, -8)):
+            app.press(how, app.ground(at[0] + off[0], at[1] + off[1]), real=0.5)
+            if app.until(lambda: new(), 5 if app.others else 1):
+                break
+        app.check(f"{who}, {how}: {name} is placed and paid", len(new()) == 1 and purse() < cash, (new(), cash, purse()))
+        if not new():
+            app.key("Escape", real=0.5)
+            continue
+        item = new()[0]
+        for _ in range(3):
+            if app.m("selected"):
+                app.key("Escape", real=0.4)
+        app.check(f"{who}: {name} opens its panel", app.select(item) and app.has("SelectedTowerWorth/Sell$"), app.m("selected"))
+        app.wait(0.5)
+        app.shot(f"{name.split()[0]}_panel")
+        title = app.texts("TowerNameText$")
+        app.check(f"{who}: its panel is {name}'s, short, with no level or upgrades", title and (LANGUAGE != 10 or " ".join(title[0].split()).lower() == name.lower()) and not app.texts("SelectedTowerOptions"), (title, app.texts("SelectedTowerOptions")))
+        worth, cash = money(app.texts("SellTxt")), purse()
+        app.press(how, "SelectedTowerWorth/Sell$", real=0.6)
+        gone = app.until(lambda: not any(a.tower(item) for a in [app, *app.others]), 8)
+        app.wait(0.5)
+        app.check(f"{who}, {how}: {name} is sold for the {worth} it says", gone and worth and abs(purse() - cash - worth) < 1.01 and all(abs(purse(a) - purse()) < 1.01 for a in app.others),
+                  (worth, cash, [purse(a) for a in [app, *app.others]]))
+
+
+@case
+def geraldo_sales(app):
+    """Geraldo's Shooty Turret, Paragon Power Totem and Rare Quincy figure sold again."""
+    app.begin(hero="Geraldo")
+    rich(app, 50_000_000, round=30)
+    ident = app.place("Tower0/Button", -40, 45)
+    app.check("Geraldo stands and is chosen", ident and app.select(ident), ident)
+    app.check("at level 20", levels(app, ident, 20) == 20, app.tower(ident)["tiers"])
+    geraldo_sells(app, ident, "Geraldo")
 
 
 @case
@@ -928,6 +1348,14 @@ def sandbox(app):
     ident = app.place(app.tile("DartMonkey"), -40, 45)
     app.click("ToggleBloons", real=1.0)
     app.check("the bloon menu opens", app.has("BloonList/Red$"))
+    if HOW == "pad":
+        # (The shop's tiles lie under the bloon menu.)
+        under = [c[0] for c in app.all(r"Sorter/Tower\d+/Button$")]
+        stops = set()
+        for way in ["Down"] * 6 + ["Left"] * 3 + ["Up"] * 6 + ["Right"] * 4:
+            app.button(way, real=0.15)
+            stops |= {c for c in under if app.under_hand(c)}
+        app.check("the D-pad keeps to the bloon menu", not stops, stops)
     app.click("BloonList/Red$", real=0.3)
     app.check("Red sends bloons", m("bloons") > 0, m("bloons"))
     app.click("BloonList/Bad$", real=0.3)
@@ -1181,7 +1609,7 @@ def monkey(app, seed=1, steps=1500):
     print("  at the end", {k: m(k) for k in ("cash", "lives", "round", "menu", "sim")}, len(m("towers") or []), "towers")
 
 
-def party(app, n=2, rules="round=1:cash=100000:lives=200", tile_map="Tutorial", mode=None, both=None, guest_env=None, guest_settings=None, lag=None, profile=None, limit=240):
+def party(app, n=2, rules="round=1:cash=100000:lives=200", tile_map="Tutorial", mode=None, both=None, guest_env=None, guest_settings=None, lag=None, profile=None, limit=240, host_settings=None):
     """The app and n - 1 more copies in one co-op match: [host, guest, ...]. A step of one lets the others run as long. `lag`: every guest's line."""
     app.close()
     code, port = app.out / "invite.txt", app.out / "port.txt"
@@ -1194,6 +1622,8 @@ def party(app, n=2, rules="round=1:cash=100000:lives=200", tile_map="Tutorial", 
            "RRBTD6_FRONT": "coop_lobby", **(both or {})}
     app.env = {**env, "RRBTD6_COOP_HOST": "1", "RRBTD6_COOP_MAP": tile_map, "RRBTD6_COOP_INVITE_OUT": str(code), "RRBTD6_COOP_DIGESTS": str(states[0]),
                **({"RRBTD6_COOP_CUSTOM": rules} if rules else {}), **({"RRBTD6_COOP_MODE": mode} if mode else {})}
+    if host_settings:
+        app.box.reset(settings=host_settings)
     with_profile(app.box, profile)
     app.start()
     if not app.until(lambda: code.exists() and port.exists(), 60):
@@ -1202,10 +1632,10 @@ def party(app, n=2, rules="round=1:cash=100000:lives=200", tile_map="Tutorial", 
     for i in range(1, n):
         side = app.out / ("guest" if i == 1 else f"guest{i}")
         side.mkdir(exist_ok=True)
-        box = sweep.Sandbox(side, app.box.exe, app.box.data)
+        box = new_box(side, app.box.exe, app.box.data)
         guest = App(box, app.out, f"{app.name}.guest" + (str(i) if i > 1 else ""), app.window, profile=profile, settings=guest_settings,
                     env={**env, "RRBTD6_COOP_JOIN": f"@{code}", "RRBTD6_COOP_DIGESTS": str(states[i]), **({"RRBTD6_COOP_TEST_LAG": lag} if lag else {}), **(guest_env or {})})
-        guest.checks = app.checks
+        guest.checks, guest.seat = app.checks, i
         table.append(guest)
         for a in table:
             a.others = [o for o in table if o is not a]
@@ -1582,6 +2012,74 @@ def coop_victory(app):
 
 
 @case
+def freeplay_popup(app):
+    """Free Play! (InGame.StartFreePlay) pauses a solo match: no round starts under it, though Auto Start is on."""
+    app.env = {**app.env, "RRBTD6_MODE_POPUP": "1"}
+    app.close()
+    app.start()
+    app.begin()
+    m = app.m
+    rich(app, 3_000_000, lives=5000)
+    i = app.place(app.tile("SuperMonkey"), -40, 45)
+    app.select(i)
+    for _ in range(4):
+        app.click(up(1), real=0.3)
+    put_away(app)
+    app.set(round=40)
+    app.click("FastFoward-Go") if not m("active") else None
+    app.set(speed=3)
+    app.check("the last round is won", app.until(lambda: m("menu") == "Victory", 240), (m("menu"), m("round")))
+    app.wait(5.0)
+    app.click("NextButton/NextButton", real=2.0) if app.has("NextButton/NextButton") else None
+    app.spam("FreePlayBtn", 4)
+    app.wait(2.0)
+    was = m("round")
+    app.check("the Free Play! popup is up", app.has("OKButton$"), app.texts("AnimatedObject")[:4])
+    app.wait(6.0)
+    app.check("nothing starts under it", not m("active") and m("round") == was, (m("active"), m("round"), was))
+    app.click("OKButton$", real=1.0)
+    app.check("OK: the match goes on", app.until(lambda: m("active"), 10) or app.click("FastFoward-Go", real=0.5) or app.until(lambda: m("active"), 10), (m("active"), m("round")))
+
+
+@case
+def coop_freeplay_popup(app):
+    """Co-op's Freeplay: both players get the popup, also the one looking at the map, and it holds nobody's match."""
+    h, g = pair(app, "round=39:cash=3000000:lives=5000", mode="Easy", both={"RRBTD6_MODE_POPUP": "1"})
+    for a in (h, g):
+        for _ in range(3):
+            a.wait(1.0)
+            a.click("OKButton$", real=1.0) if a.has("OKButton$") else None
+    for a, x in ((h, -40), (g, 20)):
+        i = a.place(a.tile("SuperMonkey"), x, 45 if a is h else 20)
+        a.select(i)
+        for _ in range(4):
+            a.click(up(1), real=0.5)
+        put_away(a)
+    h.click("FastFoward-Go", real=0.5)
+    app.check("the last round is won for both", h.until(lambda: h.m("menu") == g.m("menu") == "CoopVictory" or not h.m("active") and not h.m("menu") and h.has("FastFoward-Go") and not h.click("FastFoward-Go", real=0.5), 240)
+              and h.m("menu") == g.m("menu") == "CoopVictory", (h.m("menu"), g.m("menu"), h.m("round")))
+    h.wait(5.0)
+    for a in (h, g):
+        a.until(lambda: a.has("NextButton"), 20)
+        a.click("NextButton", real=2.0)
+    h.wait(6.0)
+    h.click("Buttons/FreeplayButton$", real=1.0)
+    h.click("ReviewMapBtn$", real=1.5)
+    h.check("the one who pressed may look at the map meanwhile", not h.m("menu"), h.m("menu"))
+    g.click("Buttons/FreeplayButton$", real=2.0)
+    app.check("both: Freeplay goes on", h.until(lambda: not h.m("menu") and not g.m("menu"), 20) and h.m("freeplay") and g.m("freeplay"), (h.m("menu"), g.m("menu")))
+    h.wait(2.0)
+    for a in (h, g):
+        a.check("the Free Play! popup is up", a.has("OKButton$"), a.texts("AnimatedObject")[:4])
+        a.shot("popup")
+    g.click("OKButton$", real=1.0)
+    g.click("FastFoward-Go", real=0.5) if not g.m("active") else None
+    app.check("one player's popup holds neither match", g.until(lambda: g.m("active") and h.m("active"), 15) and h.has("OKButton$"), (g.m("active"), h.m("active")))
+    h.click("OKButton$", real=1.0)
+    app.check("and it closes for the other", not h.has("OKButton$"))
+
+
+@case
 def boss_last(app):
     """The fifth boss beaten: the victory screen. (The driver takes its health down; the towers' hits do the rest.)"""
     boss_match(app)
@@ -1736,6 +2234,265 @@ def coop_hero(app):
         g.click("CommonPopup.*ConfirmButton", real=1.0)
     app.check("the guest's hero is sold in both games", not h.tower(ids[1]) and not g.tower(ids[1]) and h.tower(ids[0]), h.m("towers"))
     agree(app, "heroes")
+
+
+@case
+def coop_hero_buttons(app):
+    """Set Target, target types and Geraldo's sales as the guest (mouse, finger, controller) and as the host, the same in both games."""
+    names = {"Obyn": "ObynGreenfoot"}
+    for guest, host in (("Gwendolin", "Ezili"), ("Ezili", "Obyn"), ("Obyn", "Rosalia"), ("Rosalia", "Geraldo"), ("Geraldo", "Gwendolin")):
+        for a in app.others:
+            a.close()
+        h, g = pair(app, "round=30:cash=5000000:lives=1000000", both=PAD, host_settings={"hero": names.get(host, host)}, guest_settings={"hero": names.get(guest, guest)})
+        app.others = [g]
+        ids = {}
+        for a, at, hero in ((g, (-40, 45), guest), (h, (60, 45), host)):
+            ids[a.seat] = ident = a.place("Tower0/Button", *at)
+            kind = a.tower(ident)["kind"] if ident else None
+            app.check(f"{hero} stands and is chosen", kind == names.get(hero, hero) and a.select(ident), kind)
+            hows = HOWS if a is g else HOWS[:1]
+            who = f"{hero} as {'guest' if a is g else 'host'}"
+            first = dict(POINT_HEROES).get(hero)
+            if first:
+                levels(a, ident, first - 1)
+                app.check(f"{who}: no Set Target at level {first - 1}", a.tower(ident)["tiers"][0] == first == 3 or a.tower(ident)["tiers"][0] == first - 1 and not a.has(SET_TARGET), a.tower(ident)["tiers"])
+                levels(a, ident, first)
+                app.check(f"{who}: Set Target from level {first}", a.until(lambda: a.has(SET_TARGET), 3))
+                set_points(a, ident, who, hows)
+            elif hero == "Rosalia":
+                rosalia_targets(a, ident, who)
+            else:
+                app.check(f"{who}: at level 20", levels(a, ident, 20) == 20, a.tower(ident)["tiers"])
+                geraldo_sells(a, ident, who, spots=((-70, 40), (-10, 48), (-45, 72)) if a is g else ((30, 40), (88, 48), (60, 72)), hows=("finger", "pad", "mouse"))
+            put_away(a), put_away(a)
+        # The other one's hero: looked at only.
+        point = h.tower(ids[1])["point"], h.tower(ids[1])["target"]
+        h.select(ids[1])
+        h.wait(0.5)
+        h.shot(f"{guest}_other")
+        for b in (SET_TARGET, "TargetType/ForwardsButton$"):
+            if h.has(b) and guest != "Geraldo":
+                h.click(b, real=0.5)
+                if h.m("picking"):
+                    h.click(h.ground(-30, 50), real=0.8)
+                    h.key("Escape", real=0.4) if h.m("picking") else None
+        app.check(f"the host can't aim the guest's {guest}", (h.tower(ids[1])["point"], h.tower(ids[1])["target"]) == point == (g.tower(ids[1])["point"], g.tower(ids[1])["target"]) and not h.m("picking"),
+                  (point, h.tower(ids[1])["point"], h.tower(ids[1])["target"], h.m("picking")))
+        put_away(h)
+        h.click("FastFoward-Go", real=1.0)
+        h.wait(3.0)
+        agree(app, f"{guest} and {host}")
+
+
+@case
+def coop_hands(app):
+    """A Super Monkey's two hands as the guest and as the host."""
+    h, g = pair(app, "round=1:cash=5000000:lives=200", both=PAD)
+    for a, at in ((g, (-40, 45)), (h, (60, 45))):
+        ident = a.place(a.tile("SuperMonkey"), *at)
+        put_away(a) if a.m("placing") else None
+        app.check("a Super Monkey stands", ident and a.select(ident), ident)
+        for _ in range(3):
+            a.click(up(2), real=0.8)
+        app.check("0-3-0 in both", a.until(lambda: all(x.tower(ident)["tiers"] == [0, 3, 0] for x in (h, g)), 8), a.tower(ident)["tiers"])
+        two_hands(a, ident, "guest" if a is g else "host")
+        put_away(a)
+    agree(app, "hands")
+
+
+COOP = "SliderPanel/CoopButton/Button$"
+
+
+@case
+def coop_emotes(app):
+    """An emote sent with each device, seen by both; the cash request: the button's notice, the row's, the reminder, the gift."""
+    h, g = pair(app, "round=1:cash=100000:lives=200", both=PAD)
+    # (The third, "Well Done", lies over the button that opened the panel.)
+    for a, how in ((g, "mouse"), (g, "finger"), (g, "pad"), (h, "mouse")):
+        seat = a.seat
+        a.press(how, COOP, real=0.8)
+        app.check(f"{how}: the co-op button opens the panel", a.has("RequestActionButton/Button$"), sorted(screen(a))[:10])
+        a.press(how, "SliderGroup/EmoticButton$", real=0.6)
+        emotes = [c[0] for c in a.all(r"EmoticSorter/\w+$")]
+        app.check(f"{how}: the emotes are there", len(emotes) >= 6, emotes)
+        pick = emotes[HOWS.index(how)]
+        name = pick.rsplit("/", 1)[-1]
+        a.sounds(), a.peer.sounds()
+        where = [c[:2] for c in a.all(r"EmoticSorter/\w+$")][:4]
+        a.press(how, pick, real=0.2)
+        seen = app.until(lambda: all(x.shows(f"^emote {seat} ") for x in (h, g)), 5)
+        for x in (h, g):
+            x.shot(f"emote_{how}_{seat}")
+        app.check(f"{how}: player {seat + 1}'s {name} shows in both games", seen and all(x.shows(f"^emote {seat} {name}$") for x in (h, g)), (h.now["shown"], g.now["shown"], getattr(a, "by", None), a.now["pointer"], where))
+        app.check(f"{how}: the panel closes", a.until(lambda: not a.has("RequestActionButton/Button$") and not a.has("EmoticSorter"), 4))
+        app.check(f"{how}: and it goes again", app.until(lambda: not any(x.shows("^emote") for x in (h, g)), 15), h.now["shown"])
+    g.press("mouse", COOP, real=0.8)
+    h.sounds()
+    g.press("mouse", "RequestActionButton/Button$", real=0.5)
+    app.check("the request's notice is on the other's button", h.until(lambda: h.shows("cash request: button"), 5), h.now["shown"])
+    h.shot("request_button")
+    app.check("not on one's own", not g.shows("cash request"), g.now["shown"])
+    print("   sounds of a request", sorted(set(h.sounds())), flush=True)
+    h.press("mouse", COOP, real=0.8)
+    app.check("opened: on the asker's row, no more on the button", h.shows("cash request: row 1") and not h.shows("cash request: button"), h.now["shown"])
+    h.shot("request_row")
+    cash = dict(h.m("wallets"))
+    h.press("mouse", "Player2Info/CoopActiveDetail/GoldGiveBtn$", real=0.8)
+    app.check("Give: cash goes over, the notice goes", app.until(lambda: g.m("wallets")["1"] > cash["1"] and h.m("wallets") == g.m("wallets"), 5) and not h.shows("cash request"), (cash, h.m("wallets"), h.now["shown"]))
+    app.check("none made or lost", abs(sum(h.m("wallets").values()) - sum(cash.values())) < 0.01, (cash, h.m("wallets")))
+    h.press("mouse", "SliderGroup/CloseButton$", real=0.8)
+    if not g.has("RequestActionButton/Button$"):
+        g.press("mouse", COOP, real=0.8)
+    g.press("mouse", "RequestActionButton/Button$", real=0.5)
+    if not h.until(lambda: h.shows("cash request: button"), 5):
+        # (Too soon after the last one: a request is taken again a little later.)
+        h.wait(10.0)
+        g.press("mouse", "RequestActionButton/Button$", real=0.5)
+    app.check("a request later shows too", h.until(lambda: h.shows("cash request: button"), 5), h.now["shown"])
+    h.wait(31.0)
+    h.shot("request_reminder")
+    app.check("half a minute on the reminder is beside the button", h.shows("cash request: reminder"), h.now["shown"])
+    agree(app, "emotes")
+
+
+@case
+def rewards(app):
+    """A rank up at home with its Monkey Money, one with its knowledge point, and round 100's Insta Monkey."""
+    ranks = json.loads((app.box.data / "ui/runtime/rank_info.json").read_text(encoding="utf-8"))
+    gives = lambda what: next(i for i, s in enumerate(ranks["unlockStrings"]) if i > 1 and s.startswith(what))
+    saved = lambda: json.loads((app.box.root / "local-profile.json").read_text(encoding="utf-8"))
+    for what, rank in (("Monkey Money", gives("MM:")), ("Knowledge", gives("Knowledge"))):
+        for how in HOWS:
+            app.close()
+            app.box.reset()
+            with_profile(app.box, {"rank": rank, "experience": ranks["thresholds"][rank], "ranks_migrated": True, "monkey_money": 100, "knowledge_points": 0})
+            app.env = {**PAD, "RRBTD6_LEVELUP": "1"}
+            app.start()
+            app.check(f"{what}, {how}: the rank up shows at home", app.until(lambda: str(rank + 1) in app.texts("LevelTxt"), 20), app.texts("Level"))
+            app.wait(4.0)
+            app.shot(f"{what.split()[-1]}_rank")
+            go = lambda: app.button("South", real=0.3) if how == "pad" else app.press(how, (960, 540), real=0.3)
+            go()
+            app.until(lambda: not app.texts("LevelTxt"), 6)
+            app.wait(4.0)
+            app.shot(f"{what.split()[-1]}_reward")
+            words = app.texts("Item/Quantity")
+            go()
+            app.check(f"{what}, {how}: and then home", app.until(lambda: app.has("Play/PlayAnim/Button") and not app.texts("LevelTxt|Item/Quantity"), 8))
+            p, n = saved(), ranks["unlockStrings"][rank]
+            app.check(f"{what}, {how}: it is given, as shown", p["rank"] == rank + 1 and (p["monkey_money"] == 100 + int(n[3:]) and words == [n[3:]] if n.startswith("MM") else p["knowledge_points"] == 1),
+                      (n, words, p["rank"], p["monkey_money"], p["knowledge_points"]))
+            app.click("Play/PlayAnim/Button", real=1.0)
+            app.check(f"{what}, {how}: nothing lies over the menu", app.has("/Map_1"))
+    app.close()
+    app.box.reset()
+    app.start()
+    app.begin("Impoppable", "Hard")
+    had, money_before = saved().get("insta_towers", {}), saved()["monkey_money"]
+    rich(app, 1_000_000, round=100, lives=5_000_000)
+    app.click("FastFoward-Go", real=0.5)
+    app.set(speed=3)
+    app.check("round 100 is won", app.until(lambda: app.m("menu") == "Victory", 400, 0.5), (app.m("round"), app.m("menu"), app.m("lives")))
+    app.wait(5.0)
+    app.shot("victory")
+    p = saved()
+    new = [(t, e["tiers"]) for t, e in ((t, e) for t, list_ in p.get("insta_towers", {}).items() for e in list_) if e["quantity"] > sum(x["quantity"] for x in had.get(t, []) if x["tiers"] == e["tiers"])]
+    app.check("one Insta Monkey more", len(new) == 1, new)
+    app.click("NextButton/NextButton$", real=2.0)
+    app.shot("victory_money")
+    won = app.texts("TrophyReward/Description")
+    app.check("the win's Monkey Money is on the screen and given", won and int(won[0].strip("+")) == p["monkey_money"] - money_before > 0, (won, money_before, p["monkey_money"]))
+    app.click("HomeBtn", real=1.0)
+    if app.has("CommonPopup.*ConfirmButton"):
+        app.click("CommonPopup.*ConfirmButton", real=0.5)
+    shown = app.until(lambda: app.texts("SubText/TierText"), 40)
+    app.wait(4.0)
+    app.shot("insta")
+    app.check("its Insta Monkey shows, with name and tiers", shown and re.fullmatch(r"\d-\d-\d", app.texts("SubText/TierText")[0]) and app.texts("SubText/Text$")
+              and [int(x) for x in app.texts("SubText/TierText")[0].split("-")] == new[0][1], (new, app.texts("SubText")))
+    # (The win's XP owes ranks: their screens come after it.)
+    over = "SubText/|LevelTxt|Item/Quantity"
+    for _ in range(12):
+        app.click((960, 540), real=0.5)
+        if app.until(lambda: not app.texts(over), 4) and not app.until(lambda: app.texts(over), 1.5):
+            break
+    app.check("and then home", app.has("Play/PlayAnim/Button") and not app.texts(over), app.texts(over))
+    app.click("Play/PlayAnim/Button", real=1.0)
+    app.check("the menu takes presses again", app.has("/Map_1"))
+
+
+@case
+def jukebox_profile(app):
+    """What menu_walk.py can't tell apart from a dead control: the Jukebox's playlist buttons and the profile's shared stats."""
+    def front(screen, there):
+        app.close()
+        app.env = {**PAD, "RRBTD6_FRONT": screen}
+        app.start()
+        app.until(lambda: app.has(there), 60)
+        app.wait(1.0)
+
+    front("jukebox", "TrackPlayer/NextTrack")
+    rows = lambda side: [re.search(r"Track(\d+)/", t[0])[1] for t in sorted((t for t in app.now["texts"] if re.search(rf"{side}/Scroll/.*Track\d+/TrackName", t[0])), key=lambda t: t[2][1])]
+    playing = lambda: app.texts("InnerPanel/TrackName")
+    picked = rows("AvailableTracks")[1:5]
+    for i, how in zip(picked, ("mouse", "finger", "pad", "mouse")):
+        app.press(how, f"AvailableTracks/Scroll/.*Track{i}/AddButton$", real=0.3)
+        app.check(f"jukebox, {how}: + puts track {i} in the playlist", i in rows("Playlist") and i not in rows("AvailableTracks"), (rows("Playlist"), rows("AvailableTracks")[:6]))
+    app.shot("playlist")
+    for how in HOWS:
+        for button, step in (("EditDownBtn", 1), ("EditUpBtn", -1)):
+            i = picked[1]
+            app.press(how, f"Playlist/Scroll/.*Track{i}/SelectTrackButton", real=0.3)
+            was = rows("Playlist")
+            app.press(how, f"EditTrack/{button}", real=0.3)
+            app.check(f"jukebox, {how}: {button} moves the picked track", rows("Playlist").index(i) == was.index(i) + step, (i, was, rows("Playlist")))
+        for button, step in (("NextTrack", 1), ("PreviousTrack", -1)):
+            was = playing()
+            app.press(how, f"TrackPlayer/{button}$", real=0.3)
+            app.check(f"jukebox, {how}: {button} goes to another", playing() and playing() != was, (was, playing()))
+    for i, how in zip(picked, HOWS):
+        app.press(how, f"Playlist/Scroll/.*Track{i}/RemoveButton$", real=0.3)
+        app.check(f"jukebox, {how}: - takes track {i} out again", i not in rows("Playlist") and i in rows("AvailableTracks"), rows("Playlist"))
+    app.click("RemoveAllBtn/RemoveAllBtn$", real=0.3)
+    app.check("jukebox: Remove All empties it", not rows("Playlist"), rows("Playlist"))
+
+    front("profile", "AccountStat_")
+    saved = lambda: json.loads((app.box.root / "local-profile.json").read_text(encoding="utf-8"))
+    shared = lambda: {k for k, on in saved()["visible_stats"].items() if on}
+    says = lambda n: any(f"{n}/7" in t for t in app.texts("OverallStats/SharedStats"))
+    stat = lambda key: f"AccountStat_{key}/Toggle$"
+    listed = [c[0].split("AccountStat_")[1].split("/")[0] for c in app.all("ConfigureStats/.*" + stat(".*"))]
+    for key in listed[:4]:
+        app.click(stat(key), real=0.3)
+    # (Further down: three more ticked, so rows with and without a tick are in sight.)
+    app.step(("move", *app.at(stat(listed[3]))), ("wheel", -6), frames=3, real=0.8)
+    listed = [c[0].split("AccountStat_")[1].split("/")[0] for c in app.all("ConfigureStats/.*" + stat(".*")) if c[1][3] > 10]
+    for key in [k for k in listed if k not in shared()][-3:]:
+        app.click(stat(key), real=0.3)
+    had = shared()
+    on, off = [k for k in listed if k in had], [k for k in listed if k not in had]
+    app.check("profile: seven stats are shared", len(had) == 7 and says(7) and len(on) > 2 and len(off) > 2, (had, listed, app.texts("SharedStats")))
+    for how, mine, other in zip(HOWS, on, off):
+        app.press(how, stat(other), real=0.3)
+        app.check(f"profile, {how}: an eighth isn't taken", shared() == had, shared() ^ had)
+        app.press(how, stat(mine), real=0.3)
+        app.check(f"profile, {how}: one of the seven goes", says(6) and shared() == had - {mine}, shared() ^ had)
+        app.press(how, stat(other), real=0.3)
+        app.check(f"profile, {how}: now another fits", says(7) and shared() == had - {mine} | {other}, shared() ^ had)
+        had = shared()
+    # A Named Monkey's rows are a list of their own.
+    app.click("Content/Named1/NamedMonkeyPanel", real=0.5)
+    own = lambda: {k for m in saved()["visible_named_stats"].values() for k, on in m.items() if on}
+    rows_ = [c[0].split("NamedStat_")[1].split("/")[0] for c in app.all("NamedStat_.*/Toggle$")][:3]
+    for how, key in zip(HOWS, rows_):
+        was = len(own())
+        app.press(how, f"NamedStat_{key}/Toggle$", real=0.3)
+        app.check(f"profile, {how}: a Named Monkey's {key} is shared", len(own()) == was + 1 and says(was + 1) and app.has("NamedStat_"), (own(), app.texts("SharedStats")))
+    app.shot("monkey_stats")
+    app.click("Content/Named0/NamedMonkeyPanel", real=0.5)
+    app.check("profile: the overall ones are as they were", says(7) and shared() == had, shared() ^ had)
+    app.click("Content/Named1/NamedMonkeyPanel", real=0.5)
+    app.check("profile: and so are the monkey's", says(3) and len(own()) == 3, own())
 
 
 @case
@@ -1928,7 +2685,7 @@ def coop_tower_looks_back(app):
     h.click("FastFoward-Go", real=1.0)
     stop.write_text("Connection lost")
     app.check("the guest is out", g.until(lambda: g.has("RejoinButton$"), 20), g.texts("Container/")[:8])
-    h.wait(30.0)
+    h.wait(10.0)
     stop.unlink()
     g.click("RejoinButton$", real=1.0)
     app.check("and back", g.until(lambda: g.m() and not g.m("menu") and not g.has("RejoinButton$|HomeButton$") and len(g.m("towers")) == 2, 120), g.texts("Container/")[:8])
@@ -2091,10 +2848,13 @@ def main():
     p.add_argument("--only", default="")
     p.add_argument("--script", type=Path)
     p.add_argument("--window", default="1920x1080")
+    p.add_argument("--language", type=int, default=LANGUAGE)
+    p.add_argument("--how", choices=HOWS, default=HOW, help="the plain presses of the cases with a finger or a controller instead")
     a = p.parse_args()
+    globals().update(LANGUAGE=a.language, HOW=a.how)
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
-    box = sweep.Sandbox(a.out, a.exe.resolve(), a.data.resolve())
+    box = new_box(a.out, a.exe.resolve(), a.data.resolve())
     only = [s for s in a.only.split(",") if s]
     cases = {n: f for n, f in CASES.items() if not only or n in only}
     if a.script:

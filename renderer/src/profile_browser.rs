@@ -11,7 +11,7 @@ const OPTIONS:&str="Canvas/StatsCategoryOptions";
 const CATEGORIES:[&str;1]=["Overall Stats"];
 const CUSTOM_CARD:&str="CosmeticCustom";
 pub(super) const MODAL:&str="Canvas/PlayerStatsScreen/SettingsMenu";
-pub(super) struct Browser {category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool,custom:Custom}
+pub(super) struct Browser {warned:Option<f64>,category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool,custom:Custom}
 /// The Custom slot's state: the picture hashes in use (avatar, banner), the picture being chosen,
 /// and what went wrong with the last one.
 #[derive(Default)]
@@ -20,7 +20,7 @@ impl Browser {
     pub fn load(root:&Path,node:&mut Node)->Option<Self>{
         let catalog:Value=serde_json::from_str(&std::fs::read_to_string(root.join("ui/runtime/profile_cosmetics.json")).ok()?).ok()?;
         let mut runtime:Value=serde_json::from_str(&std::fs::read_to_string(root.join("ui/runtime/PlayerStatsUI.json")).ok()?).ok()?;
-        if let Some(animators)=runtime["animators"].as_array_mut(){animators.retain(|a|a["controller"]=="PlayerStatsSettings");}
+        if let Some(animators)=runtime["animators"].as_array_mut(){animators.retain(|a|a["controller"]=="PlayerStatsSettings"||a["controller"]=="PlayableAnimatorSimple");}
         for (category,template,group) in [("avatars","ProfileAvatarItem","ScrollAvatar/AvatarGroup"),("banners","ProfileBannerItem","ScrollBanner/BannerGroup")] {
             let template=Node::load(&root.join(format!("ui/prefabs/{template}.json")))?;
             if let Some(list)=node.find_mut(&format!("{MODAL}/Panel/Container/{group}")){
@@ -38,7 +38,7 @@ impl Browser {
         }
         node.set_active(&format!("{DROPDOWN}/Arrow"),CATEGORIES.len()>1);
         let own=crate::local_profile::get(root);
-        let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Custom{digests:[own.custom_avatar,own.custom_banner],..Default::default()}};
+        let mut browser=Self{warned:None,category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Custom{digests:[own.custom_avatar,own.custom_banner],..Default::default()}};
         // Another player's profile: their public stats only (PlayerStatsScreen for others).
         if super::account_preview::viewing_other(){browser.public_stats=true;browser.stats_view(node);}
         if let Ok(tab)=std::env::var("RRBTD6_PROFILE_PICKER"){
@@ -61,7 +61,15 @@ impl Browser {
                 self.select_category(node,category);
                 if std::env::var_os("RRBTD6_PROFILE_DROPDOWN").is_some(){self.open_categories(node);}
             }
+        // The lists were filled again (a tick, a new picture) with the overall stats: a Named Monkey's back in their place.
+        if let Some(i)=self.named.filter(|_|node.find(&format!("{BASE}/Stats/OverallStats/ConfigureStats/PlayerStats/Stats"))
+            .and_then(|n|n.children.first()).is_some_and(|r|r.name.starts_with("AccountStat_"))){
+            self.overall=None;self.select_named(node,i+1);
+        }
         self.stats_view(node);
+        // PlayerStatsScreen.Stat_Warning (58.2 @0x180f6e6f0): the "7/7" bumps (its clip player's TextBump, from the start).
+        if let Some(since)=self.warned
+            && super::apply_animation(node,&self.runtime,"PlayableAnimatorSimple","TextBump",Some((get_time()-since) as f32)){self.warned=None;}
         if !self.open{return;}
         self.sync_equipped(node);self.poll_job(node);
         let clip=if self.closing{"ClosedSettings"}else{"OpenSettings"};
@@ -266,15 +274,19 @@ impl Browser {
         if !self.open && !self.public_stats && super::account_preview::is_local()
             && node.in_view(&format!("{BASE}/Stats/OverallStats/ConfigureStats"),pointer) {
             let list=format!("{BASE}/Stats/OverallStats/ConfigureStats/PlayerStats/Stats");
-            let clicked=node.find(&list).and_then(|n|n.children.iter().find(|r|hit(node,&format!("{list}/{}/Toggle",r.name)))).map(|n|n.name.trim_start_matches("AccountStat_").to_owned());
-            if let Some(key)=clicked {
-                if crate::local_profile::update(&self.root,|p|{
-                    // PlayerStatsScreen.Stat_OnSelect caps the shared list at seven.
-                    let selected=p.visible_stats.get(&key)==Some(&true);
-                    if selected || p.visible_stats.values().filter(|v|**v).count()<7{
-                        p.visible_stats.insert(key,!selected);
+            let clicked=node.find(&list).and_then(|n|n.children.iter().find(|r|hit(node,&format!("{list}/{}/Toggle",r.name)))).map(|n|n.name.clone());
+            if let Some(row)=clicked {
+                // (A Named Monkey's rows are its own list, not the overall one.)
+                let (monkey,stat)=match row.strip_prefix("NamedStat_"){
+                    Some(key)=>(self.named.and_then(super::account_preview::named_monkey).and_then(|m|m["key"].as_str().map(str::to_owned)),
+                        NAMED_STATS.iter().find(|s|s.0==key).map(|s|format!("PlayerStats{}",s.2))),
+                    None=>(None,Some(row.trim_start_matches("AccountStat_").to_owned())),
+                };
+                let mut room=true;
+                if let Some(stat)=stat.filter(|_|monkey.is_some()||!row.starts_with("NamedStat_"))
+                    && crate::local_profile::update(&self.root,|p|room=crate::local_profile::toggle_shared_stat(p,monkey.as_deref(),&stat)).is_ok(){
+                        if room{self.overall=None;super::account_preview::refresh_local(&self.root);}else{self.warned=Some(get_time());}
                     }
-                }).is_ok(){super::account_preview::refresh_local(&self.root);}
                 return true;
             }
         }
@@ -362,7 +374,7 @@ mod tests {
     use super::*;
     #[test]
     fn closing_picker_keeps_modal_input_capture_during_native_close_animation(){
-        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Default::default()};
+        let mut browser=Browser{warned:None,category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Default::default()};
         let mut node=Node::from_json(&serde_json::json!({"name":"Scene","children":[{"name":"Canvas","children":[
             {"name":"PlayerStatsScreen","children":[{"name":"SettingsMenu","active":true}]}]}]}));
         assert_eq!(browser.modal(),Some(MODAL));
@@ -375,7 +387,7 @@ mod tests {
     }
     #[test]
     fn scroll_lists_and_cosmetic_grid_clip_clicks_to_viewports(){
-        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),
+        let mut browser=Browser{warned:None,category:0,dropdown:false,public_stats:false,root:Default::default(),
             catalog:serde_json::json!({"avatars":[{},{}],"banners":[]}),runtime:Value::Null,
             open:true,banners:false,selected:None,began:None,closing:false,equipped:[None,None],
             overall:None,named:None,stats_changed:false,custom:Default::default()};
@@ -398,7 +410,7 @@ mod tests {
     }
     fn custom_browser(banners:bool,digest:&str,equipped:Option<&str>)->Browser{
         let mut custom=Custom::default();custom.digests[banners as usize]=digest.to_owned();
-        Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),
+        Browser{warned:None,category:0,dropdown:false,public_stats:false,root:Default::default(),
             catalog:serde_json::json!({"avatars":[{"icon":"ProfileAvatar01"},{"icon":"ProfileAvatar02"}],"banners":[{"icon":"ProfileBanner01"}]}),runtime:Value::Null,
             open:true,banners,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom}
             .with_equipped(banners,equipped)

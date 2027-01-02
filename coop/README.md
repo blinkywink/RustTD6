@@ -8,7 +8,7 @@ rooms, invites, connections and the order of each match's inputs. The game's sid
 ## How it works
 
 - **Connections** use QUIC through [iroh](https://www.iroh.computer). Players connect directly when they
-  can and through a relay when they can't, so nobody has to forward a port. This depends on iroh's public
+  can and through a relay when they can't, so nobody needs to forward a port (it can help, see below). This depends on iroh's public
   discovery and relay servers.
 - **Room codes** are 8 characters. The code service in [`web/rooms`](../web/rooms/README.md) swaps a code
   for the room's invite, which holds a random 128-bit secret. If the service is offline, the lobby shows
@@ -24,6 +24,23 @@ rooms, invites, connections and the order of each match's inputs. The game's sid
 Everyone in a room needs the same RustTD6 release, the same BTD6 version and the same game data. All of this
 is hashed when a player joins (`src/identity.rs`), and a refused player is told what differs. Windows, macOS
 and Linux players can play together.
+
+## Forwarding a port (advanced)
+
+Only do this if you know how to change your router's settings. Most players never need it:
+RustTD6 connects players directly when it can, and goes through a relay server when it
+cannot (a bit slower, nothing else changes). A wrong router setting can open your network to
+others.
+
+1. In RustTD6, turn on Settings > Advanced > Help > Fixed Co-op Port (Advanced). It is used from
+   your next room.
+2. In your router, forward UDP port 47777 to the computer you play on (its address in your home
+   network). No TCP port is needed.
+3. Host or join again. One computer per router can have the forwarded port; one player of a room
+   having it is usually enough.
+
+Another port: put `"coop_port": 51000` (1024 to 65535) in settings.json and forward that one.
+Turn the setting and the router's rule off again when you no longer need them.
 
 Players send each other their display name, profile and pictures, the room's settings and mods, their
 inputs and checksums, and the match's state when someone rejoins. No Ninja Kiwi account is used.

@@ -396,7 +396,8 @@ fn closest_on_segment(p: V2, a: V2, b: V2) -> V2 {
 /// ((d.x * cos - d.y * sin) + o.x, (d.y * cos + d.x * sin) + o.y).
 fn rotate_around(p: V2, o: V2, angle: f32) -> V2 {
     let a = -angle;
-    let (s, c) = ((a as f64).sin() as f32, (a as f64).cos() as f32);
+    // (libm, not the system's own sin/cos: each computer in co-op converts the map itself.)
+    let (s, c) = (libm::sin(a as f64) as f32, libm::cos(a as f64) as f32);
     let (dx, dy) = (p[0] - o[0], p[1] - o[1]);
     [(dx * c - dy * s) + o[0], (dy * c + dx * s) + o[1]]
 }
@@ -887,11 +888,12 @@ pub fn download(root: &std::path::Path, code: &str) -> Result<Value, String> {
             return Ok(v);
         }
     }
-    let f = rrbtd6_coop::codes::https_fetch(&format!("{CDN_MAPS}{code}"), 16 << 20, None, std::time::Duration::from_secs(20))?;
+    let f = rrbtd6_coop::codes::https_fetch(&format!("{CDN_MAPS}{code}"), 16 << 20, None, std::time::Duration::from_secs(20))
+        .map_err(|e| format!("Couldn't reach Ninja Kiwi's server ({e}). Check your internet connection."))?;
     match f.status {
         200 => {}
-        404 | 403 => return Err(format!("no map with the code {code}")),
-        s => return Err(format!("the map server answered {s}")),
+        404 | 403 => return Err(format!("No BTD6 map has the code {code}. Its maker may have deleted it.")),
+        s => return Err(format!("Ninja Kiwi's server answered {s}. Try again later.")),
     }
     let v = parse_document(&f.body)?;
     std::fs::create_dir_all(folder(root)).map_err(|e| e.to_string())?;
@@ -937,8 +939,8 @@ pub fn resolve_challenge(body: &mut Value, maps_folder: &std::path::Path, code: 
     let doc = decode_any(&f.body)?;
     let (maps, mods) = challenge_references(&doc);
     body["_mods"] = json!(mods);
-    body["_refs"] = json!(true);
     if body["map"].as_str() != Some(EDITOR_MAP) {
+        body["_refs"] = json!(true);
         return Ok(());
     }
     let Some(map) = maps.first() else { return Err("the challenge names no custom map".into()) };
@@ -954,6 +956,7 @@ pub fn resolve_challenge(body: &mut Value, maps_folder: &std::path::Path, code: 
         std::fs::write(&p, &f.body).map_err(|e| e.to_string())?;
     }
     body["_custom_map"] = json!(map.to_ascii_uppercase());
+    body["_refs"] = json!(true);
     Ok(())
 }
 
@@ -978,12 +981,28 @@ pub fn editor_data(root: &std::path::Path) -> Result<MapEditorData, String> {
     serde_json::from_slice(&s).map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// How far from the middle a map file's points may lie. The editor's map ends at 150 (tangents reach 240); a spline
+/// millions long is walked in steps too small to count (`gather`) and never ended.
+const FARTHEST: f32 = 2000.0;
+
+/// The document's map, if its points are where a map can have them.
+pub fn read_map(doc: &Value) -> Result<CustomMap, String> {
+    let map: CustomMap = serde_json::from_value(doc["customMapModel"].clone()).map_err(|e| e.to_string())?;
+    let nodes = map.paths.iter().flat_map(|p| &p.nodes).chain(map.areas.iter().flat_map(|a| &a.nodes));
+    let placed = map.props.iter().map(|p| &p.positional_data).chain(map.stamps.iter().map(|s| &s.positional_data));
+    let mut points = nodes.flat_map(|n| [n.position, n.left_tangent, n.right_tangent]).chain(placed.map(|p| p.position));
+    if points.any(|p| p.iter().any(|x| !(x.abs() <= FARTHEST))) {
+        return Err("a point of it lies far outside the map".into());
+    }
+    Ok(map)
+}
+
 /// The downloaded map `code` as the simulation's map data.
 pub fn load_map(root: &std::path::Path, code: &str) -> Result<crate::data::MapData, String> {
     let p = folder(root).join(format!("{code}.json"));
     let body = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let doc = parse_document(&body)?;
-    let map: CustomMap = serde_json::from_value(doc["customMapModel"].clone()).map_err(|e| format!("map {code}: {e}"))?;
+    let map = read_map(&doc).map_err(|e| format!("map {code}: {e}"))?;
     let editor = editor_data(root)?;
     serde_json::from_value(map_json(&map, &editor)).map_err(|e| format!("map {code}: {e}"))
 }
@@ -1082,6 +1101,15 @@ mod tests {
         assert_eq!(a[2]["points"][0], json!([99.0, 1.0]));
         assert_eq!(a[2]["renderHeightOffset"], json!(0.5));
         assert_eq!(base_type(&map, &editor), Some(1));
+    }
+    /// A spline to a point this far is walked in steps too small to add up: loading the map never ended.
+    #[test]
+    fn a_map_with_a_point_far_outside_is_refused() {
+        let doc = |x: Value| json!({"customMapModel": {"PathData": [{"nodes": [{"position": {"x": 0, "y": 0, "z": 0}}, {"position": {"x": x, "y": 10, "z": 0}}]}]}});
+        assert_eq!(path_points(&read_map(&doc(json!(100.0))).unwrap().paths[0]).last().unwrap().point[0], 100.0);
+        for x in [json!(1e7), json!(-1e30), json!(1e300)] {
+            assert!(read_map(&doc(x.clone())).is_err(), "{x}");
+        }
     }
     #[test]
     fn path_pattern_spawner() {

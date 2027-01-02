@@ -50,7 +50,7 @@ pub(crate) fn split_indexed_mesh(idx:&[u16],vcount:usize)->Vec<(Vec<u16>,Vec<u16
         let mesh=||macroquad::models::Mesh{vertices:Vec::new(),indices:Vec::new(),texture:None};
         let mut m=super::Model{parts:(0..4).map(|_|mesh()).collect(),hulls:Vec::new(),names:vec![String::new();4],source:vec![0,1,1,2],over:Vec::new(),over_queued:Default::default(),paths:vec![String::new();4],
             hidden:vec![false;4],base_hidden:vec![false;4],events:vec![None;4],decor:0,grads:vec![None;4],fx:(0..4).map(|_|None).collect(),transparent_order:Vec::new(),gpu_map:None,
-            blend:vec![0;4],below:Vec::new(),dynamic:vec![false;4],gpu_parts:Default::default(),kept_indices:Default::default(),tweens:Vec::new(),blinks:Vec::new(),root_turn:None};
+            blend:vec![0;4],below:Vec::new(),dynamic:vec![false;4],gpu_parts:Default::default(),kept_indices:Default::default(),tweens:Vec::new(),blinks:Vec::new(),pulses:Vec::new(),root_turn:None};
         m.set_source_hidden(2,true);assert_eq!(m.hidden,[false,false,false,true]);
         m.set_source_hidden(1,true);m.set_source_hidden(2,false);assert_eq!(m.hidden,[false,true,true,false]);
     }
@@ -347,6 +347,21 @@ pub fn set_hull_material(shaders: &crate::anim::Shaders) {
     HULL_MAT.with(|m| *m.borrow_mut() = Some((shaders.outline.clone(), shaders.outline_depth().clone(), shaders.forward)));
 }
 
+/// A sprite part's CustomColorAnimator (export_map_sprites.py `pulses`).
+#[derive(serde::Deserialize)]
+pub struct Pulse { colors: [[f32; 4]; 2], curve: Vec<[f32; 4]>, duration: f32, speed: f32, #[serde(rename = "loop")] looped: bool }
+
+impl Pulse {
+    /// CustomColorAnimator.UpdateAnimation (VERIFIED-DECOMP 58.2 @0x18051bc80), `elapsed` seconds from the start.
+    fn at(&self, elapsed: f32) -> [u8; 4] {
+        let x = elapsed / self.duration.max(0.0001) * self.speed;
+        let k = crate::particles::eval_keys(&self.curve, if self.looped || x <= 1.0 { x % 1.0 } else { 1.0 }).clamp(0.0, 1.0);
+        let [a, b] = self.colors;
+        let c: [u8; 4] = std::array::from_fn(|i| ((a[i] + (b[i] - a[i]) * k).clamp(0.0, 1.0) * 255.0) as u8);
+        c
+    }
+}
+
 pub struct Model {
     /// CPU meshes retained for streaming/transformed draws. Before directly
     /// editing map geometry/materials, call `invalidate_map_geometry`.
@@ -397,6 +412,8 @@ pub struct Model {
     pub tweens: Vec<Tween>,
     /// A map's eyelids that shut for a blink (blinks.json: the part numbers of each).
     pub blinks: Vec<Vec<usize>>,
+    /// (part, its pulse, when it was switched on).
+    pulses: Vec<(usize, Pulse, Option<f32>)>,
     /// A CustomRotationSimple on the prefab root itself (tweens.json "root": degrees a second, first angle): its angle about the
     /// vertical replaces the display's own (the Village's Shuriken).
     pub root_turn: Option<[f32; 2]>,
@@ -821,6 +838,7 @@ impl Model {
         let mut events = Vec::new();
         let mut grads = Vec::new();
         let mut fxs = Vec::new();
+        let mut pulses: Vec<(usize, Pulse, Option<f32>)> = Vec::new();
         // Every part texture decoded up front, in parallel.
         let mut names_t: Vec<String> = meta["parts"].as_array()?.iter().filter_map(|p| p["texture"].as_str().map(str::to_string)).collect();
         // Textures of translated-shader materials (noise, distortion...).
@@ -947,6 +965,7 @@ impl Model {
                 names.push(p["name"].as_str().unwrap_or("").to_string());
                 part_mats.push(p["material"].as_str().unwrap_or("").to_string());
                 scene_paths.push(p["path"].as_str().unwrap_or("").to_string());
+                if let Ok(x) = serde_json::from_value::<Pulse>(p["pulse"].clone()) { pulses.push((inactive.len(), x, None)); }
                 inactive.push(p["inactive"] == true);
                 events.push(p["events"].as_array().map(|a| a.iter().filter_map(|e| e.as_u64()).map(|e| e as u8).collect::<Vec<u8>>()));
                 grads.push(grad);
@@ -967,12 +986,13 @@ impl Model {
         let mut dynamic: Vec<bool> = scene_paths.iter().map(|p| moving.contains(p)).collect();
         // (Drawn over their outlines: `draw_outlined`.)
         hulls.iter().for_each(|h| dynamic[h.0] = true);
+        pulses.iter().for_each(|x| dynamic[x.0] = true);
         let mut transparent_order: Vec<usize> = (0..parts.len()).filter(|&i| fxs[i].as_ref().is_some_and(|f| f.shader.transparent && !f.over)).collect();
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
         let over = transparent_order.iter().copied().filter(|&i| fxs[i].as_ref().is_some_and(|f| f.queue > 2500) && parts[i].vertices.iter().any(|v| v.position.y > 15.0)).collect();
         let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
-        let mut model=Model { parts, hulls, names, source: mesh_part, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order, over, over_queued: Default::default(),gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), kept_indices: Default::default(), tweens, blinks: Vec::new(), root_turn: load_root_turn(dir) };
+        let mut model=Model { parts, hulls, names, source: mesh_part, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order, over, over_queued: Default::default(),gpu_map:None, blend, below, dynamic, gpu_parts: Default::default(), kept_indices: Default::default(), tweens, blinks: Vec::new(), pulses, root_turn: load_root_turn(dir) };
         model.sync_decorations();
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){
             model.blinks=std::fs::read_to_string(dir.join("blinks.json")).ok().and_then(|t|serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -981,6 +1001,17 @@ impl Model {
             if std::env::var_os("RRBTD6_TIMING").is_some(){if let Some(g)=&model.gpu_map{let (runs,bytes)=g.resource_sizes();eprintln!("static-map: {runs} immutable draws, {bytes} buffer bytes");}}
         }
         Some(model)
+    }
+
+    /// The colour pulses' parts at `time` (seconds since the map loaded). CustomAnimationComponent.Update (VERIFIED-DECOMP 58.2
+    /// @0x18051ba50): elapsed over duration x speed, the curve at its fraction (looping) or up to 1; a part switched on again
+    /// starts over (resetOnEnable).
+    pub fn pulse(&mut self, time: f32) {
+        for (part, p, since) in &mut self.pulses {
+            if self.hidden.get(*part) != Some(&false) { *since = None; continue; }
+            let colour = p.at(time - *since.get_or_insert(time));
+            for v in &mut self.parts[*part].vertices { v.color = colour; }
+        }
     }
 
     /// The shown parts by scene path (developer notes).
@@ -1586,7 +1617,7 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
     let tip = v.iter().map(|x| x.position - c).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let verts = v.iter().map(|x| Vertex { position: x.position - c, ..*x }).collect();
     let part = Mesh { vertices: verts, indices: p.indices.clone(), texture: p.texture.clone() };
-    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], source: vec![0], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(), over: Vec::new(), over_queued: Default::default(), gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), kept_indices: Default::default(), tweens: Vec::new(), blinks: Vec::new(), root_turn: None }, tip.normalize_or_zero()))
+    Some((Model { parts: vec![part], hulls: Vec::new(), names: vec![name.into()], source: vec![0], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(), over: Vec::new(), over_queued: Default::default(), gpu_map:None, blend: vec![0], below: Vec::new(), dynamic: vec![false], gpu_parts: Default::default(), kept_indices: Default::default(), tweens: Vec::new(), blinks: Vec::new(), pulses: Vec::new(), root_turn: None }, tip.normalize_or_zero()))
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).

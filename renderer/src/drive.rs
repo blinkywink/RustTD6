@@ -2,10 +2,12 @@
 //! a frame it reads one line of JSON from standard input, puts its mouse and keys into the window's own input queue, lets the
 //! asked frames go by and answers with a "drive: {...}" line on standard output: what is on the screen (walk.rs's controls and
 //! texts), the match's state and the sounds since the last answer. The frames wait for the next line, so nothing is missed.
-//!   {"in": [["move",x,y],["down"],["up"],["rdown"],["rup"],["key","Escape",true],["char","a"],["wheel",1],["touch","start",x,y]],
+//!   {"in": [["move",x,y],["down"],["up"],["rdown"],["rup"],["key","Escape",true],["char","a"],["wheel",1],["touch","start",x,y],
+//!           ["pad","South",true],["stick","LeftX",0.8]],
 //!    "frames": 3, "real": 0.5, "set": {"cash":n,"lives":n,"round":n,"speed":n,"boss":most health}, "shot": "<file.png>"}
 //! Everything in one "in" happens within one frame. "real": at least that many seconds. "set" prepares a match (an early or a
-//! late round); nothing else goes around the player's own input. The end of the input ends the game, as a closed window would.
+//! late round); nothing else goes around the player's own input. "pad" and "stick" need a made-up
+//! controller (RRBTD6_AUTOTEST_PAD=none). The end of the input ends the game, as a closed window would.
 use std::cell::RefCell;
 use std::io::BufRead;
 
@@ -25,6 +27,7 @@ struct Drive {
     state: Value,
     sounds: Vec<String>,
     dimmed: Vec<String>,
+    shown: Vec<String>,
     frame: u64,
 }
 thread_local! { static DRIVE: RefCell<Drive> = RefCell::default(); }
@@ -42,6 +45,11 @@ pub fn sound(name: &str) {
 /// A control drawn in its Disabled colour this frame.
 pub fn dimmed(id: String) {
     if on() { DRIVE.with_borrow_mut(|d| d.dimmed.push(id)); }
+}
+
+/// A picture without words or a press that this frame draws: an emote, a notice.
+pub fn shown(what: impl FnOnce() -> String) {
+    if on() { DRIVE.with_borrow_mut(|d| d.shown.push(what())); }
 }
 
 /// The match's own variables outside `Game`.
@@ -68,9 +76,12 @@ pub fn state(game: &mut Game, o: Outside, screen: impl Fn([f32; 2]) -> Vec2) {
         }
         if d.left > 1 { return; }
         let at = |p: [f32; 2]| { let s = screen(p); json!([s.x, s.y]) };
-        let towers: Vec<Value> = game.towers.iter().filter(|t| t.sub.is_none()).map(|t| json!({
-            "id": t.id, "kind": game.tower_defs[t.def].0, "tiers": t.tiers, "pos": t.pos, "at": at(t.pos),
+        // (Of what towers made only what can be sold: Geraldo's that stay.)
+        let towers: Vec<Value> = game.towers.iter().filter(|t| t.sub.is_none() || t.invested > 0.0).map(|t| json!({
+            "id": t.id, "kind": t.sub.as_ref().map_or(&game.tower_defs[t.def].0, |s| &s.spec.name), "tiers": t.tiers, "pos": t.pos, "at": at(t.pos),
             "paragon": t.paragon.as_ref().map(|p| p.0), "pops": t.pops, "owner": game.coop_wallets.as_ref().and_then(|w| w.owners.get(&t.id)),
+            // (What the panel's buttons set: both hands' ways to target, and the set point.)
+            "target": format!("{:?}", t.target), "left": format!("{:?}", t.left_target), "point": t.point,
             // (Whose Trophy looks it wears, and its first shot's display and effects with them.)
             "look": game.look_of(t.id), "names": game.tier_of(t).map(|x| x.attacks.iter().flat_map(|a| &a.weapons).flat_map(|w| w.projectile.contact_fx.iter().chain(&w.projectile.exhaust_fx).map(|f| f.0.to_string())).take(4).collect::<Vec<_>>()),
         })).collect();
@@ -127,6 +138,8 @@ fn input(e: &Value) -> bool {
             let phase = match e[1].as_str() { Some("start") => T::Started, Some("move") => T::Moved, Some("end") => T::Ended, _ => return false };
             Input::Touch { phase, x, y }
         }
+        ("pad", ..) => return e[1].as_str().is_some_and(|b| crate::controller::scripted_button(b, e[2].as_bool().unwrap_or(true))),
+        ("stick", ..) => return e[1].as_str().zip(n(2)).is_some_and(|(a, v)| crate::controller::scripted_stick(a, v)),
         _ => return false,
     };
     push(what);
@@ -137,16 +150,16 @@ fn input(e: &Value) -> bool {
 pub fn frame(controls: Vec<(String, Rect, bool)>, texts: Vec<(String, String, Rect)>) {
     DRIVE.with_borrow_mut(|d| {
         d.frame += 1;
-        let dimmed = std::mem::take(&mut d.dimmed);
+        let (dimmed, shown) = (std::mem::take(&mut d.dimmed), std::mem::take(&mut d.shown));
         d.left = d.left.saturating_sub(1);
         if d.begun && (d.left > 0 || get_time() < d.until) { return; }
         if let Some(path) = d.shot.take() { get_screen_data().export_png(&path); }
         let r = |r: Rect| json!([r.x.round(), r.y.round(), r.w.round(), r.h.round()]);
         let answer = json!({
-            "frame": d.frame, "time": get_time(), "window": [screen_width(), screen_height()], "match": d.state.take(),
+            "frame": d.frame, "time": get_time(), "window": [screen_width(), screen_height()], "pointer": <[f32; 2]>::from(mouse_position()), "match": d.state.take(),
             "controls": controls.into_iter().map(|(id, at, blocked)| json!([id, r(at), blocked])).collect::<Vec<_>>(),
             "texts": texts.into_iter().map(|(id, words, at)| json!([id, words, r(at)])).collect::<Vec<_>>(),
-            "sounds": std::mem::take(&mut d.sounds), "dimmed": dimmed,
+            "sounds": std::mem::take(&mut d.sounds), "dimmed": dimmed, "shown": shown,
         });
         println!("drive: {answer}");
         d.begun = true;

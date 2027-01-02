@@ -8,10 +8,9 @@
 //! maps use (closed areas with fill + edges, open paths with edges; splineDetail 16, adaptive UV,
 //! one edge sprite per shape), checked against the game's own bakes (SimRecorder
 //! CustomMap_<CODE>_bake.png: mean difference 1.8-3.9 / 255 on 5 maps, 2026-12-09). Measured there:
-//! fills at 20 texels per unit (FILL_PPU), area edges with the sprite's top outside the shape.
-//! STAND-IN: corner sprites, sprite borders and fillOffset are not drawn; edges are centred by the
-//! sprite pivot and tiled a whole number of times per closed / open run (path edges: right side,
-//! slightly different tiling phase in ZFMCVXR / ZFUYDAD).
+//! fills at 20 texels per unit (FILL_PPU). Edges are centred by the sprite pivot and tiled a whole
+//! number of times per run. Corner sprites need nodes that are Linear and Automatic at once, which
+//! the map editor never makes (smooth: Continuous; sharp: Linear and Stretched, `sharp_edge`).
 //!
 //! The result is written as a map model (`models/map_custommap-<code>/`: one quad, `bake.png`) so
 //! the ordinary map path (mod_maps::model_dir, render3d::Model::load) draws it, plus a smaller
@@ -23,7 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the picture's rules change (a cached bake older than this is made again).
-const BAKE_VERSION: u32 = 3;
+const BAKE_VERSION: u32 = 4;
 /// StandardTerrain's mesh (HalfSizeTerrain): x +-192.397888, z +-119.070801.
 const HALF_W: f32 = 192.397888;
 const HALF_H: f32 = 119.070801;
@@ -52,6 +51,8 @@ struct Sprite {
     img: RgbaImage,
     pivot: [f32; 2],
     ppu: f32,
+    /// Left and right border, in pixels.
+    border: [f32; 2],
 }
 
 struct Assets {
@@ -72,6 +73,7 @@ impl Assets {
                 img: i.to_rgba8(),
                 pivot: [f(&m["pivot"][0], 0.5), f(&m["pivot"][1], 0.5)],
                 ppu: f(&m["ppu"], SPRITE_PPU),
+                border: [f(&m["border"][0], 0.0), f(&m["border"][2], 0.0)],
             })
         });
         self.cache.insert(png.to_string(), s.clone());
@@ -228,8 +230,8 @@ fn contour(nodes: &[PathNode], closed: bool, linear: bool) -> Vec<[f32; 2]> {
 
 /// The edge sprite laid along `pts` (an open run; `closed` adds the closing segment), tiled a whole
 /// number of times over the run's length (adaptive UV), its height `height` x the sprite's,
-/// the sprite's pivot on the line and its top on the `outward` side.
-fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height: f32, outward: f32) {
+/// the sprite's pivot on the line and its top left of the way along it.
+fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height: f32) {
     let mut run: Vec<[f32; 2]> = pts.to_vec();
     if closed && !pts.is_empty() {
         run.push(pts[0]);
@@ -247,7 +249,7 @@ fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height
     if total <= 0.0 {
         return;
     }
-    let sw = sprite.img.width() as f32 / sprite.ppu;
+    let (sw, uv) = middle(sprite);
     let sh = sprite.img.height() as f32 / sprite.ppu * height;
     let tiles = (total / sw).round().max(1.0);
     let (below, above) = (sprite.pivot[1] * sh, (1.0 - sprite.pivot[1]) * sh);
@@ -255,7 +257,7 @@ fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height
     let seg_n: Vec<[f32; 2]> = run.windows(2).map(|w| {
         let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
         let l = (dx * dx + dy * dy).sqrt().max(1e-6);
-        [-dy / l * outward, dx / l * outward]
+        [-dy / l, dx / l]
     }).collect();
     let normal = |i: usize| -> [f32; 2] {
         let a = if i > 0 { seg_n[i - 1] } else if closed { seg_n[seg_n.len() - 1] } else { seg_n[0] };
@@ -282,7 +284,7 @@ fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height
             let (p0, p1) = (lerp(a, b, t0), lerp(a, b, t1));
             let (n0, n1) = (lerp(na, nb, t0), lerp(na, nb, t1));
             let base = w[0].floor();
-            let (u0, u1) = (w[0] - base, w[1] - base);
+            let (u0, u1) = (uv(w[0] - base), uv(w[1] - base));
             let lo0 = [p0[0] - n0[0] * below, p0[1] - n0[1] * below];
             let hi0 = [p0[0] + n0[0] * above, p0[1] + n0[1] * above];
             let lo1 = [p1[0] - n1[0] * below, p1[1] - n1[1] * below];
@@ -293,12 +295,79 @@ fn edge(cv: &mut Canvas, pts: &[[f32; 2]], closed: bool, sprite: &Sprite, height
     }
 }
 
-/// Twice the signed area (positive: counter-clockwise in spline-local x right / y up).
-fn signed_area(p: &[[f32; 2]]) -> f32 {
-    (0..p.len()).map(|i| {
-        let (a, b) = (p[i], p[(i + 1) % p.len()]);
-        a[0] * b[1] - b[0] * a[1]
-    }).sum()
+/// The part of an edge sprite that is tiled, between its left and right border (TessellateSegments @0x183921f80: a tile is
+/// width - left - right long): its length, and a place 0..1 in it as the sprite's u. The borders themselves are drawn at the
+/// ends of an open shape or at corners that aren't stretched; no shape of these maps with a border has either.
+fn middle(s: &Sprite) -> (f32, impl Fn(f32) -> f32) {
+    let w = s.img.width() as f32;
+    let [l, r] = s.border;
+    ((w - l - r) / s.ppu, move |t| (l + t * (w - l - r)) / w)
+}
+
+/// Where the lines a..b and c..d meet (GetIntersection's LineIntersection), None when they run alongside each other.
+fn meet(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> Option<[f32; 2]> {
+    let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+    let det = r[0] * s[1] - r[1] * s[0];
+    if det.abs() < 1e-5 * ((r[0].hypot(r[1])) * (s[0].hypot(s[1]))).max(1e-9) {
+        return None;
+    }
+    let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / det;
+    Some([a[0] + r[0] * t, a[1] + r[1] * t])
+}
+
+/// A shape with sharp corners: every side is a run of its own with its own whole number of tiles, and both long edges of its
+/// strip are stretched to where they meet the next side's (corner mode Stretched: FetchStretcher @0x183919d40 and
+/// StretchCorners @0x18391f240; the map editor's sharp corners are never Automatic, so the corner sprites aren't used).
+fn sharp_edge(cv: &mut Canvas, nodes: &[[f32; 2]], sprite: &Sprite) {
+    let (sw, uv) = middle(sprite);
+    let sh = sprite.img.height() as f32 / sprite.ppu;
+    let (below, above) = (sprite.pivot[1] * sh, (1.0 - sprite.pivot[1]) * sh);
+    // Each side's strip: bottom start / end, top start / end.
+    let sides: Vec<([[f32; 2]; 4], f32)> = (0..nodes.len()).filter_map(|i| {
+        let (a, b) = (nodes[i], nodes[(i + 1) % nodes.len()]);
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if len < 1e-4 {
+            return None;
+        }
+        let n = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+        let off = |p: [f32; 2], d: f32| [p[0] + n[0] * d, p[1] + n[1] * d];
+        Some(([off(a, -below), off(b, -below), off(a, above), off(b, above)], len))
+    }).collect();
+    let n = sides.len();
+    for i in 0..n {
+        let (mut q, len) = sides[i];
+        let (was, next) = (sides[(i + n - 1) % n].0, sides[(i + 1) % n].0);
+        for (j, other) in [(0, was), (1, next)] {
+            let here = sides[i].0;
+            if let (Some(lo), Some(hi)) = (meet(here[0], here[1], other[0], other[1]), meet(here[2], here[3], other[2], other[3])) {
+                (q[j], q[2 + j]) = (lo, hi);
+            }
+        }
+        let tiles = (len / sw).round().max(1.0) as usize;
+        let at = |a: [f32; 2], b: [f32; 2], k: usize| { let t = k as f32 / tiles as f32; [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+        for k in 0..tiles {
+            let (lo0, lo1, hi0, hi1) = (at(q[0], q[1], k), at(q[0], q[1], k + 1), at(q[2], q[3], k), at(q[2], q[3], k + 1));
+            let (u0, u1) = (uv(0.0), uv(1.0));
+            cv.tri([lo0, hi0, hi1], [[u0, 0.0], [u0, 1.0], [u1, 1.0]], &sprite.img, false);
+            cv.tri([lo0, hi1, lo1], [[u0, 0.0], [u1, 1.0], [u1, 0.0]], &sprite.img, false);
+        }
+    }
+}
+
+/// The fill's outline: each point moved by the shape's fillOffset along its normal, left of the way round (GenerateContour
+/// @0x18391ab10: the two unit normals at the point added and made one long).
+fn filled(pts: &[[f32; 2]], offset: f32) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    if offset == 0.0 {
+        return pts.to_vec();
+    }
+    let unit = |a: [f32; 2], b: [f32; 2]| { let (x, y) = (b[0] - a[0], b[1] - a[1]); let l = x.hypot(y); (l > 1e-4).then(|| [-y / l, x / l]) };
+    (0..n).filter_map(|i| {
+        let (p, q) = (unit(pts[(i + n - 1) % n], pts[i])?, unit(pts[i], pts[(i + 1) % n])?);
+        let m = [p[0] + q[0], p[1] + q[1]];
+        let l = m[0].hypot(m[1]);
+        (l > 0.0).then(|| [pts[i][0] + m[0] / l * offset, pts[i][1] + m[1] / l * offset])
+    }).collect()
 }
 
 /// MapEditorPath.SetSplineWidth @0x180e8a2a0: the points' height by pathWidth.
@@ -368,11 +437,14 @@ pub fn bake(root: &Path, map: &CustomMap, doc: &Value) -> Option<RgbaImage> {
                 }
                 if let Some(fill) = shape["fill_png"].as_str().and_then(|f| assets.sprite(f)) {
                     let (tw, th) = (fill.img.width() as f32 / FILL_PPU, fill.img.height() as f32 / FILL_PPU);
-                    cv.fill(&pts, |p| sample(&fill.img, p[0] / tw, p[1] / th, true));
+                    cv.fill(&filled(&pts, shape["fill_offset"].as_f64().unwrap_or(0.0) as f32), |p| sample(&fill.img, p[0] / tw, p[1] / th, true));
                 }
-                let outward = if signed_area(&pts) > 0.0 { 1.0 } else { -1.0 };
                 if let Some(e) = shape["angles"][0]["sprites"][0].as_str().and_then(|f| assets.sprite(f)) {
-                    edge(&mut cv, &pts, true, &e, 1.0, outward);
+                    if a.sharp_corners {
+                        sharp_edge(&mut cv, &a.nodes.iter().map(node_xy).collect::<Vec<_>>(), &e);
+                    } else {
+                        edge(&mut cv, &pts, true, &e, 1.0);
+                    }
                 }
             }
             Item::Path(p) => {
@@ -381,7 +453,7 @@ pub fn bake(root: &Path, map: &CustomMap, doc: &Value) -> Option<RgbaImage> {
                 let end = p.nodes.iter().position(|n| n.is_exit_node).map_or(p.nodes.len(), |k| k + 1);
                 let pts = contour(&p.nodes[..end], false, false);
                 if let Some(e) = shape["angles"][0]["sprites"][0].as_str().and_then(|f| assets.sprite(f)) {
-                    edge(&mut cv, &pts, false, &e, path_height(p.path_width), 1.0);
+                    edge(&mut cv, &pts, false, &e, path_height(p.path_width));
                 }
             }
             Item::Stamp(s) => {
@@ -436,7 +508,7 @@ pub fn ensure_model(root: &Path, key: &str, code: &str) {
     }
     let result = (|| -> Result<(), String> {
         let doc = crate::custom_maps::parse_document(&body)?;
-        let map: CustomMap = serde_json::from_value(doc["customMapModel"].clone()).map_err(|e| e.to_string())?;
+        let map = crate::custom_maps::read_map(&doc)?;
         let img = bake(root, &map, &doc).ok_or("the map editor textures aren't extracted")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         img.save(dir.join("bake.png")).map_err(|e| e.to_string())?;
@@ -554,6 +626,23 @@ impl Props {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against the game's own pictures: BAKES=<folder with CODE.json and CustomMap_CODE_bake.png>, DATA=<local_extracted>.
+    #[test]
+    #[ignore]
+    fn like_the_games_own_bakes() {
+        let (Ok(bakes), Ok(data)) = (std::env::var("BAKES"), std::env::var("DATA")) else { return };
+        for code in ["ZFGTGVP", "ZFMCVXR", "ZFUYDAD", "ZMLHHVA", "ZMYWROV", "ZFFMCKR"] {
+            let doc = crate::custom_maps::parse_document(&std::fs::read(Path::new(&bakes).join(format!("{code}.json"))).unwrap()).unwrap();
+            let ours = bake(Path::new(&data), &crate::custom_maps::read_map(&doc).unwrap(), &doc).unwrap();
+            if let Ok(out) = std::env::var("BAKE_OUT") { ours.save(Path::new(&out).join(format!("{code}.png"))).unwrap(); }
+            let Ok(real) = image::open(Path::new(&bakes).join(format!("CustomMap_{code}_bake.png"))) else { continue };
+            let real = real.to_rgba8();
+            assert_eq!(real.dimensions(), ours.dimensions());
+            let sum: u64 = real.pixels().zip(ours.pixels()).map(|(a, b)| (0..3).map(|k| a.0[k].abs_diff(b.0[k]) as u64).sum::<u64>()).sum();
+            println!("{code}: mean difference {:.3}", sum as f64 / (W as f64 * H as f64 * 3.0));
+        }
+    }
 
     #[test]
     fn pixel_frame_round_trips() {

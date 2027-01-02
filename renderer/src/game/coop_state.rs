@@ -26,30 +26,27 @@ impl<A:Feed,B:Feed,C:Feed,D:Feed> Feed for (A,B,C,D){fn feed(&self,h:&mut Sink){
 impl<K:Feed,V:Feed> Feed for std::collections::BTreeMap<K,V>{fn feed(&self,h:&mut Sink){self.len().feed(h);for (key,value) in self{key.feed(h);value.feed(h);}}}
 macro_rules! feed{($h:expr,$($value:expr),+)=>{$($h.label=stringify!($value);$value.feed($h);)+};}
 impl Game{
-    /// A player's ability on their tower `t` (index into its tier's abilities): the single-player
-    /// activation for that tower (Game::ability_on_tower_plain / ability_at_tower / ability_tower_on:
-    /// Ability.IsReady, the per-round count, Overclock's tier duration and so on), the input it
-    /// takes checked first.
-    pub(crate) fn coop_ability(&mut self,t:usize,index:usize,point:Option<[f32;2]>,target:Option<usize>)->bool{
+    /// A player's ability `index` of their tower `t`, by single player's own functions and with the input it takes: that tower's
+    /// (its panel's button, own_ability*) or, with `any` (the ability bar), the first of the player's towers with an ability of
+    /// that name that can use it now (player_ability*). The acting player is set.
+    pub(crate) fn coop_ability(&mut self,t:usize,index:usize,any:bool,point:Option<[f32;2]>,target:Option<usize>)->bool{
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
         let name=ability.name.clone();
-        if self.mod_before_ability(Some(t),&name,point,target){return false;}
-        if Self::is_redeploy(&ability){
-            let (Some(other),Some(p))=(target.filter(|&i|i<self.towers.len()),point)else{return false;};
-            if self.redeploy_banned(t,other)||!self.redeploy_drop_ok(other,p){return false;}
-            self.ability_redeploy(t,&name,other,p)
-        }else if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
-
-            let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
-            if point.is_some()||!self.ability_target_valid(&name,other){return false;}
-            self.ability_tower_on(t,&name,other)
-        }else if ability.place_at.is_some()||ability.darkshift.is_some()||ability.ambush_radius.is_some(){
-            let Some(p)=point else{return false;};if target.is_some(){return false;}
-            self.ability_at_tower(t,&name,p)
-        }else{
-            if point.is_some()||target.is_some(){return false;}
-            self.ability_on_tower_plain(t,&name)
+        let from=(!any).then_some(t);
+        // (Carpet Bomb takes a line: coop_ability_line.)
+        if target.is_some_and(|o|o>=self.towers.len())||ability.carpet.is_some(){return false;}
+        match (Self::is_redeploy(&ability),self.ability_targets_tower(&name),self.ability_targets_point(&name),point,target){
+            (true,_,_,Some(p),Some(other))=>!self.mod_before_ability(from,&name,point,target)&&self.redeploy_from(from,&name,other,p),
+            (false,true,_,None,Some(other))=>match from{Some(t)=>self.own_ability_on(t,&name,other),None=>self.player_ability_on(&name,other)},
+            (false,false,true,Some(p),None)=>match from{Some(t)=>self.own_ability_at(t,&name,p),None=>self.player_ability_at(&name,p)},
+            (false,false,false,None,None)=>match from{Some(t)=>self.own_ability(t,&name),None=>self.player_ability(&name)},
+            _=>false,
         }
+    }
+    /// A player's Carpet Bomb along `from` -> `to`: the first of their towers that can (player_ability_line).
+    pub(crate) fn coop_ability_line(&mut self,t:usize,index:usize,from:[f32;2],to:[f32;2])->bool{
+        let Some(name)=self.tier(t).and_then(|tier|tier.abilities.get(index)).map(|a|a.name.clone())else{return false;};
+        self.player_ability_line(&name,from,to)
     }
     /// Co-op: the hero this player places, into the shop's hero slot (what the HUD offers). A co-op
     /// match's game data is built without the player's own hero (`game_data_with(.., None, ..)`):
@@ -70,7 +67,6 @@ impl Game{
         let mut sink=Sink{h:blake3::Hasher::new(),trace:None,label:""};self.coop_digest_into(&mut sink);*sink.h.finalize().as_bytes()
     }
     /// What `coop_digest` hashes, value by value with its name (a soak replay's dump, tools/coop_soak).
-    #[cfg(test)]
     pub(crate) fn coop_digest_trace(&self)->Vec<(&'static str,Vec<u8>)>{
         let mut sink=Sink{h:blake3::Hasher::new(),trace:Some(Vec::new()),label:""};self.coop_digest_into(&mut sink);sink.trace.unwrap_or_default()
     }
@@ -101,7 +97,7 @@ impl Game{
             for e in &b.effects{
                 feed!(h,e.id,e.frames_left,e.layers,e.owner);
                 match &e.kind{
-                    EffectKind::Slow{mult,glue,bonus,..}=>{feed!(h,0u8,mult,glue,bonus);},EffectKind::Freeze{immune}=>{feed!(h,1u8,immune);},
+                    EffectKind::Slow{mult,glue,bonus,..}=>{feed!(h,0u8,mult,glue,bonus);},EffectKind::Freeze{immune,speed}=>{feed!(h,1u8,immune,speed);},
                     EffectKind::Dot{damage,interval,tick,immune,..}=>{feed!(h,2u8,damage,interval,tick,immune);},
                     EffectKind::Brittle{damage}=>{feed!(h,3u8,damage);},
                     EffectKind::Emit{interval,tick,..}=>{feed!(h,4u8,interval,tick);},EffectKind::PopEmit{..}=>5u8.feed(h),EffectKind::DestroyEmit{..}=>13u8.feed(h),

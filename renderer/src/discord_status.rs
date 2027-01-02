@@ -1,8 +1,9 @@
 //! What the Discord status says (ours; DEVIATIONS.md): one table from screen to text, and the
-//! match's lines. Never a room code, a join secret, anyone's name or a file path.
+//! match's lines. Never anyone's name or a file path; a room's code only as Discord's invite to an
+//! open lobby, never in the text.
 //! The connection to Discord is discord_ipc.rs. Windows, macOS and Linux (compiled out on iOS).
 
-use crate::discord_ipc::{Activity, Config, Presence};
+use crate::discord_ipc::{Activity, Config, Invite, Presence};
 use crate::frontend::{MenuPage, Screen};
 use std::path::Path;
 
@@ -47,6 +48,11 @@ impl Status {
         if let Some(presence) = &self.presence {
             presence.set(Some(activity));
         }
+    }
+
+    /// The room link of an invite the player took in Discord, once.
+    pub fn joined(&self) -> Option<String> {
+        self.presence.as_ref()?.joined().map(|code| format!("{}{code}", crate::links::PREFIX)).filter(|link| crate::links::join_code(link).is_some())
     }
 
     /// The match's names, worked out when a match on another map is first seen.
@@ -119,15 +125,18 @@ fn players(n: usize) -> String {
     format!("{n} player{}", if n == 1 { "" } else { "s" })
 }
 
-/// Outside a match. `room`: the players in this player's co-op room.
-pub fn outside(place: Place, mods_entry: u8, room: Option<usize>) -> Activity {
+/// Outside a match. `room`: the players in this player's co-op room; `code`: that room's code.
+/// While the room has a free place, friends can be invited to it from Discord.
+pub fn outside(place: Place, mods_entry: u8, room: Option<usize>, code: Option<&str>) -> Activity {
     let details = place_text(place, mods_entry).to_owned();
     let state = match room {
         Some(n) if place == Place::Screen(Screen::Menu(MenuPage::CoopLobby)) => players(n),
         Some(n) => format!("Co-op lobby, {}", players(n)),
         None => String::new(),
     };
-    Activity { timer: details.clone(), details, state }
+    let max = rrbtd6_coop::MAX_PLAYERS;
+    let invite = room.zip(code).filter(|(n, _)| (1..max).contains(n)).map(|(players, code)| Invite { code: code.to_owned(), players, max });
+    Activity { timer: details.clone(), details, state, invite }
 }
 
 /// What a match keeps from its start: read from disk once, not every second.
@@ -234,7 +243,7 @@ pub fn playing(names: &MatchNames, m: &Playing) -> Activity {
     let map = names.map.as_deref().unwrap_or("a custom map");
     let mut under: Vec<String> = m.coop.map(|n| format!("Co-op, {}", players(n))).into_iter().collect();
     under.extend(names.mods.clone());
-    Activity { details: format!("{what} on {map} \u{2022} Round {}", m.round), state: under.join(" \u{2022} "), timer: format!("match {} {}", m.map_key, m.mode_name) }
+    Activity { details: format!("{what} on {map} \u{2022} Round {}", m.round), state: under.join(" \u{2022} "), timer: format!("match {} {}", m.map_key, m.mode_name), invite: None }
 }
 
 #[cfg(test)]
@@ -290,10 +299,12 @@ mod tests {
 
     #[test]
     fn a_lobby_says_how_many_and_never_the_code() {
-        let lobby = outside(Place::Screen(Screen::Menu(MenuPage::CoopLobby)), 0, Some(2));
+        let lobby = outside(Place::Screen(Screen::Menu(MenuPage::CoopLobby)), 0, Some(2), Some("K7QPM3XD"));
         assert_eq!((lobby.details.as_str(), lobby.state.as_str()), ("Private Co-op Lobby", "2 players"));
-        let maps = outside(Place::Screen(Screen::Maps), 0, Some(1));
+        assert_eq!(lobby.invite, Some(Invite { code: "K7QPM3XD".into(), players: 2, max: 4 }));
+        assert_eq!(outside(Place::Screen(Screen::Maps), 0, Some(4), Some("K7QPM3XD")).invite, None, "a full room");
+        let maps = outside(Place::Screen(Screen::Maps), 0, Some(1), None);
         assert_eq!((maps.details.as_str(), maps.state.as_str()), ("Browsing Maps", "Co-op lobby, 1 player"));
-        assert_eq!(outside(Place::Screen(Screen::Menu(MenuPage::Mods)), 0, None).details, "Browsing Mods");
+        assert_eq!(outside(Place::Screen(Screen::Menu(MenuPage::Mods)), 0, None, None).details, "Browsing Mods");
     }
 }

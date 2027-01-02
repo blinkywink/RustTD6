@@ -4918,7 +4918,9 @@ static class SimulatePatch
                         // "Spell:<CorvusSpellType number>" (the spellbook: UnityToSimulation.ActivateCorvusSpell) and
                         // "Jump:x,y" (Rosalia: ApplyTowerBehaviorCustomInputData "JumpButton"). The written flag is
                         // whether the call could be made. No Recharge press: its button spends Monkey Money.
-                        if (ss.press.StartsWith("Spell:") || ss.press.StartsWith("Jump:") || ss.press == "Recharge")
+                        // "Move:x,y" / "MoveSecond:x,y" (Beast Handler's two move buttons: BeastHandlerLeash.ApplyCustomInputData
+                        // @0x181021280 reads the buttonId "MoveButton" / "MoveButtonSecond" and the point).
+                        if (ss.press.StartsWith("Spell:") || ss.press.StartsWith("Jump:") || ss.press.StartsWith("Move:") || ss.press.StartsWith("MoveSecond:") || ss.press == "Recharge")
                         {
                             bool made = false;
                             if (tw != null)
@@ -4949,6 +4951,24 @@ static class SimulatePatch
                                         made = true;
                                     }
                                 }
+                                else if (ss.press.StartsWith("Move"))
+                                {
+                                    var xy = ss.press.Substring(ss.press.IndexOf(':') + 1).Split(',');
+                                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                                    Il2CppAssets.Scripts.Simulation.Towers.Behaviors.BeastHandlerLeash leash = null;
+                                    var list = tw.towerBehaviors?.list;
+                                    for (int q = 0; leash == null && list != null && q < list.Count; q++)
+                                        leash = list[q]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.BeastHandlerLeash>();
+                                    if (leash != null)
+                                    {
+                                        var data = new Il2CppAssets.Scripts.Simulation.Towers.CustomInputData();
+                                        data.buttonId = ss.press.StartsWith("MoveSecond:") ? "MoveButtonSecond" : "MoveButton";
+                                        data.towerBehaviorObjectId = leash.Id;
+                                        data.vector2Value = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(float.Parse(xy[0], inv), float.Parse(xy[1], inv));
+                                        bridge.ApplyTowerBehaviorCustomInputData(bridge.GetInputId(), tw.Id, data);
+                                        made = true;
+                                    }
+                                }
                             }
                             Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} press {ss.press} {made}");
                         }
@@ -4960,6 +4980,10 @@ static class SimulatePatch
                                 var info = new Il2CppAssets.Scripts.Models.TowerSelectionMenuTheme.TSMInfoModel();
                                 info.int1 = bridge.GetInputId();
                                 bridge.PerformTsmThemeAction(info.int1, tw.Id, ss.press, info);
+                                // The bank's two buttons also collect by their own calls: the theme action alone does nothing
+                                // (TSMThemeBananaFarm.OnButtonPress @0x180ee38c0).
+                                if (ss.press == "Collect") bridge.CollectFromBank(info.int1, tw.Id);
+                                if (ss.press == "CollectAll") bridge.CollectFromAllBanks(info.int1);
                             }
                             Recorder.Out?.WriteLine($"# set {kk} {Recorder.Recorded} press {ss.press} {tw != null}");
                         }

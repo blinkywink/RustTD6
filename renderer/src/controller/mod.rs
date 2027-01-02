@@ -44,7 +44,7 @@ pub use self::beside::spot as beside_spot;
 pub use self::panel::{Can, Slot};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
 pub use self::raw::takes_clicks;
-pub use self::targets::{OnCard, a_card, asked as asked_for, curtain, drawn, nowhere, on_card, watching};
+pub use self::targets::{OnCard, a_card, asked as asked_for, cover, curtain, drawn, nowhere, on_card, watching};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;
@@ -94,6 +94,7 @@ impl Out for GameInput<'_> {
     fn drop_button(&mut self) { inject::drop_button(MouseButton::Left); }
     // (The wheel as the platform reports it: hud::wheel_notches.)
     fn wheel(&mut self, notches: f32) { inject::wheel(0.0, if cfg!(windows) { notches * 120.0 } else { notches }); }
+    fn across(&mut self, notches: f32) { inject::wheel(if cfg!(windows) { notches * 120.0 } else { -notches }, 0.0); }
     fn key(&mut self, key: KeyCode, down: bool) { inject::key(key, down); }
     fn pause(&mut self) { self.asked.pause = true; }
     fn ask(&mut self, action: &str) { self.asked.actions.push(action.to_string()); ANY.set(true); }
@@ -134,21 +135,34 @@ pub fn scripted(frame: u32) {
         if frame != at && frame != at + held { continue; }
         if frame == at { eprintln!("autotest pad {frame}: {name}"); }
         // (A stick: LeftX=0.8*20, back in the middle after 20 frames.)
-        if let Some((axis, value)) = name.split_once('=') {
-            use pad::Axis::*;
-            let Some(axis) = [LeftX, LeftY, RightX, RightY].into_iter().find(|a| format!("{a:?}") == axis) else { continue };
-            device::push(pad::Event::Axis { pad: 0, axis, value: if frame == at { value.parse().unwrap_or(0.0) } else { 0.0 } });
-            continue;
+        match name.split_once('=') {
+            Some((axis, value)) => { scripted_stick(axis, if frame == at { value.parse().unwrap_or(0.0) } else { 0.0 }); }
+            None => { scripted_button(name, frame == at); }
         }
-        use pad::Button::*;
-        let Some(button) = [South, East, West, North, L1, R1, L2, R2, Select, Start, L3, R3, Up, Right, Down, Left].into_iter().find(|b| format!("{b:?}") == name) else { continue };
-        // (The triggers count by how far they're pulled.)
-        let axis = match button { L2 => Some(pad::Axis::L2), R2 => Some(pad::Axis::R2), _ => None };
-        device::push(match axis {
-            Some(axis) => pad::Event::Axis { pad: 0, axis, value: if frame == at { 1.0 } else { 0.0 } },
-            None => pad::Event::Button { pad: 0, button, down: frame == at },
-        });
     }
+}
+
+/// A button of the made-up pad by its name; false: there is none of that name (or no made-up pad).
+pub fn scripted_button(name: &str, down: bool) -> bool {
+    use pad::Button::*;
+    let Some(button) = [South, East, West, North, L1, R1, L2, R2, Select, Start, L3, R3, Up, Right, Down, Left].into_iter().find(|b| format!("{b:?}") == name) else { return false };
+    if !script_set() { return false; }
+    // (The triggers count by how far they're pulled.)
+    let axis = match button { L2 => Some(pad::Axis::L2), R2 => Some(pad::Axis::R2), _ => None };
+    device::push(match axis {
+        Some(axis) => pad::Event::Axis { pad: 0, axis, value: if down { 1.0 } else { 0.0 } },
+        None => pad::Event::Button { pad: 0, button, down },
+    });
+    true
+}
+
+/// A stick of the made-up pad ("LeftX", ...), pushed and left there.
+pub fn scripted_stick(axis: &str, value: f32) -> bool {
+    use pad::Axis::*;
+    let Some(axis) = [LeftX, LeftY, RightX, RightY].into_iter().find(|a| format!("{a:?}") == axis) else { return false };
+    if !script_set() { return false; }
+    device::push(pad::Event::Axis { pad: 0, axis, value });
+    true
 }
 
 /// RRBTD6_AUTOTEST_PAD=crawl: the D-pad really pressed until every way from every button that can be got to was taken, then which of the

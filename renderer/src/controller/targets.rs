@@ -120,6 +120,9 @@ pub fn seen_now() -> usize { SEEN.with_borrow(Vec::len) }
 /// What comes next lies over everything so far and takes every click, as a popup does.
 pub fn curtain() { if ON.get() { SEEN.with_borrow_mut(Vec::clear); } }
 
+/// What comes next lies over a part of the screen: the buttons drawn so far whose middle is there can't be clicked.
+pub fn cover(there: impl Fn(Vec2) -> bool) { if ON.get() { SEEN.with_borrow_mut(|s| s.retain(|t| !there(t.rect.center()))); } }
+
 /// An option of an open dropdown's list (TMP_Dropdown: "Option" and its number).
 fn option(name: &str) -> bool { name.rsplit('/').next().and_then(|n| n.strip_prefix("Option")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) }
 

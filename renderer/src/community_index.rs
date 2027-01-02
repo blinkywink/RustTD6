@@ -426,7 +426,8 @@ pub fn cached_codes(dir: &Path) -> Vec<String> {
     let mut out: Vec<(u64, String)> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         let code = name.strip_suffix(".json")?.to_owned();
-        cached(dir, &code).map(|(_, t)| (t, code))
+        // (The cards keep their answers here too.)
+        cached(dir, &code).filter(|(b, _)| b["_opened"] == true).map(|(_, t)| (t, code))
     }).collect();
     out.sort_by(|a, b| b.cmp(a));
     out.into_iter().map(|(_, c)| c).collect()
@@ -454,7 +455,11 @@ pub fn fetch_challenge_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce
             },
         });
     match got {
-        Ok(body) => {
+        Ok(mut body) => {
+            // (What was looked up for it once: a published challenge never changes.)
+            for key in ["_refs", "_mods", "_custom_map", "_mod_ids", "_opened"] {
+                if let Some(v) = kept.as_ref().and_then(|(old, _)| old.get(key)) { body[key] = v.clone(); }
+            }
             let _ = std::fs::create_dir_all(dir);
             let tmp = dir.join(format!("{code}.json.tmp"));
             if std::fs::write(&tmp, serde_json::to_vec(&Cached { fetched: now, body: body.clone() }).unwrap_or_default()).is_ok() {
@@ -467,6 +472,12 @@ pub fn fetch_challenge_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce
             None => Err(e),
         },
     }
+}
+
+/// It was opened before and everything it names was there. (A copy kept for a card, or one whose map or mods didn't download,
+/// is asked for again when the challenge is opened.)
+fn ready(body: &serde_json::Value) -> bool {
+    body["_opened"] == true && ["_custom_map_error", "_refs_error", "_mods_error"].iter().all(|k| body[*k].is_null())
 }
 
 /// Fetches challenges by code on a background thread: one at a time, never two NK requests
@@ -493,6 +504,8 @@ impl ChallengeFetch {
     pub fn request(&mut self, root: &Path, code: &str) -> Option<Result<serde_json::Value, String>> {
         let dir = challenge_folder(root);
         if let Some((body, t)) = cached(&dir, code)
+            && ready(&body)
+            && body["_mods"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).all(|c| matches!(crate::community_mods::import_state(root, c), crate::community_mods::Import::Imported(_)))
             && (now().saturating_sub(t) < REFETCH_SECS || cfg!(test)) {
                 return Some(Ok(body));
             }
@@ -519,6 +532,7 @@ impl ChallengeFetch {
             let mut r = fetch_challenge_with(&dir, &code_kept, now(), |url| rrbtd6_coop::codes::https_fetch(url, MAX_CHALLENGE, None, TIMEOUT));
             // Its references (custom_maps.rs): a community custom map, mods.
             if let Ok(body) = &mut r {
+                if let Some(b) = body.as_object_mut() { b.retain(|k, _| !matches!(k.as_str(), "_custom_map_error" | "_refs_error" | "_mods_error")); }
                 if body["_refs"].as_bool() != Some(true) {
                     std::thread::sleep(Duration::from_secs(1));
                     let maps = dir.parent().unwrap_or(&dir).join(crate::custom_maps::FOLDER);
@@ -528,6 +542,7 @@ impl ChallengeFetch {
                     }
                 }
                 challenge_mods(&root, body);
+                body["_opened"] = true.into();
                 // (Kept with the challenge, so a cached copy plays the same.)
                 let _ = std::fs::write(dir.join(format!("{code_kept}.json")), serde_json::to_vec(&Cached { fetched: now(), body: body.clone() }).unwrap_or_default());
             }
@@ -583,7 +598,7 @@ fn challenge_mods(root: &Path, body: &mut serde_json::Value) {
         match import_state(root, code) {
             Import::Imported(id) => ids.push(id),
             Import::Skipped(why) if !failed.iter().any(|f| f.starts_with(code.as_str())) => failed.push(format!("{code} ({})", why.join("; "))),
-            _ if !failed.iter().any(|f| f.starts_with(code.as_str())) => failed.push(format!("{code} (not imported)")),
+            _ if !failed.iter().any(|f| f.starts_with(code.as_str())) => failed.push(format!("{code} ({})", crate::official_mods::last_error().unwrap_or_else(|| "not imported".into()))),
             _ => {}
         }
     }
@@ -617,12 +632,15 @@ pub fn mode_name(difficulty: &str, mode: &str) -> Option<String> {
     let d = ["Easy", "Medium", "Hard"].iter().position(|x| x.eq_ignore_ascii_case(difficulty))?;
     let mode = if mode.is_empty() { "Standard" } else { mode };
     let modes = crate::frontend::MODE_BUTTONS[d];
-    // Only the difficulty's own modes: game.json has a model for each of those, and none for a
-    // mix like Medium Deflation (not approximated). Sandbox isn't a challenge mode.
+    // (Sandbox isn't a challenge mode.)
     let mode = if mode.eq_ignore_ascii_case("Chimps") { "Clicks" } else { mode };
     modes.iter().filter(|(button, _)| *button != "Sandbox")
         .find(|(button, name)| button.eq_ignore_ascii_case(mode) || name.eq_ignore_ascii_case(mode) || name.split_once(' ').is_some_and(|(_, m)| m.eq_ignore_ascii_case(mode)))
         .map(|(_, name)| (*name).to_owned())
+        // (Any mode goes with any difficulty in a challenge: one the mode select doesn't have is put together, GameData::pair_mode.)
+        .or_else(|| crate::frontend::MODE_BUTTONS.iter().flat_map(|m| m.iter()).map(|(button, name)| (*button, crate::data::game_mode_of(name)))
+            .find(|(button, name)| *button != "Sandbox" && (button.eq_ignore_ascii_case(mode) || name.eq_ignore_ascii_case(mode)))
+            .map(|(_, name)| format!("{} {name}", ["Easy", "Medium", "Hard"][d])))
 }
 
 fn percent(v: &serde_json::Value, lo: u32, hi: u32) -> u32 {
@@ -633,6 +651,12 @@ fn percent(v: &serde_json::Value, lo: u32, hi: u32) -> u32 {
 }
 fn int(v: &serde_json::Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
+}
+
+/// A tower's pathNNumBlockedTiers as the tiers taken off that path. VERIFIED-DECOMP TowerData.GetPathDisplayText (58.2
+/// @0x181406e30): 0-4 leave 5-1 tiers, anything else none; the editor writes a wholly blocked path as -1.
+pub fn blocked_tiers(v: &serde_json::Value) -> u8 {
+    match int(v) { None => 0, Some(n @ 0..=4) => n as u8, Some(_) => 5 }
 }
 
 /// The Open Data body as RustTD6's challenge rules (rrbtd6_coop::Challenge, the Challenge Editor's
@@ -716,7 +740,7 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
             if max == 0 || c.towers.iter().any(|x| x.tower == id) {
                 continue;
             }
-            let blocked: [u8; 3] = std::array::from_fn(|p| int(&t[format!("path{}NumBlockedTiers", p + 1)]).unwrap_or(0).clamp(0, 5) as u8);
+            let blocked: [u8; 3] = std::array::from_fn(|p| blocked_tiers(&t[format!("path{}NumBlockedTiers", p + 1)]));
             c.towers.push(ChallengeTower { tower: id.to_owned(), max, blocked });
             if t["restrictParagon"].as_bool().unwrap_or(false) {
                 c.no_paragon.push(id.to_owned());
@@ -860,7 +884,7 @@ mod tests {
             "lives":0,"maxLives":0,"startRound":80,"endRound":80,"maxTowers":1,"maxParagons":0,"plays":835053,"upvotes":147165,"playsUnique":100,"winsUnique":90,
             "_bloonModifiers":{"speedMultiplier":1.5,"moabSpeedMultiplier":1,"regrowRateMultiplier":1,"healthMultipliers":{"bloons":1,"moabs":2.25},"allCamo":true,"allRegen":false},
             "_towers":[{"tower":"ChosenPrimaryHero","max":0},{"tower":"Quincy","max":1,"path1NumBlockedTiers":0,"path2NumBlockedTiers":0,"path3NumBlockedTiers":0},
-                {"tower":"Gwendolin","max":0},{"tower":"DartMonkey","max":-1,"path1NumBlockedTiers":2,"path2NumBlockedTiers":0,"path3NumBlockedTiers":5},{"tower":"BombShooter","max":0}]})
+                {"tower":"Gwendolin","max":0},{"tower":"DartMonkey","max":-1,"path1NumBlockedTiers":2,"path2NumBlockedTiers":0,"path3NumBlockedTiers":-1},{"tower":"BombShooter","max":0}]})
     }
 
     #[test]
@@ -925,10 +949,10 @@ mod tests {
         b["_towers"] = serde_json::json!([{"tower":"DartMonkey","max":0}]);
         assert_eq!(plan(&b, &maps).unwrap().challenge.towers.len(), 1);
         assert_eq!(plan(&b, &maps).unwrap().challenge.towers[0].max, 0);
-        // (A difficulty and mode game.json has no model for: refused, not approximated.)
+        // (A difficulty and mode the mode select doesn't pair: "1 monkey vs 1 ZOMG" is Medium Deflation.)
         let mut b = body();
         b["difficulty"] = "Medium".into();
-        assert!(plan(&b, &maps).unwrap_err().contains("Medium Deflation"));
+        assert_eq!(plan(&b, &maps).unwrap().mode, "Medium Deflation");
         assert_eq!(details_line(&body()), "Easy Deflation \u{2022} Tutorial \u{2022} 835,053 plays \u{2022} 147,165 upvotes \u{2022} 90% of players won");
     }
 
@@ -940,7 +964,10 @@ mod tests {
         assert_eq!(mode_name("Hard", "Impoppable").as_deref(), Some("Impoppable"));
         assert_eq!(mode_name("Hard", "DoubleMoabHealth").as_deref(), Some("Hard DoubleMoabHealth"));
         assert_eq!(mode_name("Hard", "Sandbox"), None);
-        assert_eq!(mode_name("Medium", "Deflation"), None);
+        assert_eq!(mode_name("Medium", "Deflation").as_deref(), Some("Medium Deflation"));
+        assert_eq!(mode_name("Easy", "Clicks").as_deref(), Some("Easy Clicks"));
+        assert_eq!(mode_name("Medium", "Impoppable").as_deref(), Some("Medium Impoppable"));
+        assert_eq!(mode_name("Hard", "PrimaryOnly").as_deref(), Some("Hard PrimaryOnly"));
         assert_eq!(mode_name("Expert", "Standard"), None);
         let tower = |id: &str, max| rrbtd6_coop::ChallengeTower { tower: id.into(), max, blocked: [0; 3] };
         let mut c = rrbtd6_coop::Challenge { towers: vec![tower(CHOSEN_HERO, 1), tower("DartMonkey", -1)], ..Default::default() };
@@ -965,6 +992,12 @@ mod tests {
         assert_eq!(calls.get(), 1);
         let down = |_: &str| -> Result<Fetched, String> { Err("no network".into()) };
         assert_eq!(fetch_challenge_with(&dir, "ZMHGUWC", 1000 + REFETCH_SECS + 1, down).unwrap()["id"], "ZMHGUWC");
+        // Only for its card so far: the Library doesn't list it, and opening it asks again. What an opening looked up stays.
+        assert!(cached_codes(&dir).is_empty() && !ready(&b));
+        let opened = serde_json::json!({"success":true,"body":{"map":"Tutorial","_refs":true,"_opened":true,"_mods":["ZFVOFXK"]}}).to_string();
+        fetch_challenge_with(&dir, "ZMHGUWC", 9000, |_| Ok(Fetched { status: 200, etag: None, body: opened.into_bytes() })).unwrap();
+        let b = fetch_challenge_with(&dir, "ZMHGUWC", 9000 + REFETCH_SECS, ok).unwrap();
+        assert!(ready(&b) && b["_mods"][0] == "ZFVOFXK" && b["id"] == "ZMHGUWC");
         assert_eq!(cached_codes(&dir), ["ZMHGUWC"]);
         // Unknown codes and errors are worded; nothing kept.
         let missing = |_: &str| Ok(Fetched { status: 404, etag: None, body: Vec::new() });

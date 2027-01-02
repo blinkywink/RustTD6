@@ -90,6 +90,8 @@ pub enum MenuAction {
     Volume([f32; 3]),
     /// The pause screen's Drag & Drop radio: true for Drag & Drop, false for Lock & Drop.
     DragAndDrop(bool),
+    /// Disable Nudge Mode switched (on: no nudging).
+    DisableNudge(bool),
     /// Pet Sounds switched (on).
     PetSounds(bool),
     /// The pause screen's Store.
@@ -518,6 +520,8 @@ pub struct Menus {
     /// Drag & Drop chosen over Lock & Drop (the game's PlayerPrefs "dropAndLock" 0, unset by
     /// default; settings.json "drop_and_lock").
     pub drag_and_drop: bool,
+    /// Disable Nudge Mode (settings.json "disable_nudge_mode"; Game.DisableNudgeMode).
+    pub no_nudge: bool,
     /// Pet Sounds on (settings.json "pet_sounds_muted" off; AudioPrefs.PetSoundsMuted).
     pub pet_sounds: bool,
     upgrades: Option<Node>,
@@ -798,6 +802,9 @@ impl Menus {
             drag_and_drop: std::fs::read_to_string(crate::settings_path(&root)).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .is_none_or(|v| v["drop_and_lock"].as_bool() != Some(true)),
+            no_nudge: std::fs::read_to_string(crate::settings_path(&root)).ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .is_some_and(|v| v["disable_nudge_mode"].as_bool() == Some(true)),
             pet_sounds: std::fs::read_to_string(crate::settings_path(&root)).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .is_none_or(|v| v["pet_sounds_muted"].as_bool() != Some(true)),
@@ -1463,7 +1470,7 @@ impl Hud {
             self.menus.radio_since = now;
         }
         self.menus.pause_drawn = now;
-        let (opened, radio_since, drag_and_drop, pet_sounds) = (self.menus.pause_opened, self.menus.radio_since, self.menus.drag_and_drop, self.menus.pet_sounds);
+        let (opened, radio_since, drag_and_drop, pet_sounds, no_nudge) = (self.menus.pause_opened, self.menus.radio_since, self.menus.drag_and_drop, self.menus.pet_sounds, self.menus.no_nudge);
         let runtime = &self.menus.pause_runtime;
         let Some(p) = self.menus.pause.as_mut() else { return out };
         // PauseScreenUI's opening animation (PauseAnimation.Open).
@@ -1543,6 +1550,14 @@ impl Hud {
         if p.clicked(&format!("{cp}/ContinuousPlayHitBox")) {
             out.push(MenuAction::ToggleAuto);
         }
+        // Disable Nudge Mode: PauseScreen.SetupNudgeLogic (58.2 @0x180903aa0) shows it in InputSystemMode.Standard (1: mouse or
+        // finger), not with a controller. ToggleDisableNudgeMode @0x180904c90.
+        let nudge = format!("{PAUSE}/Bg/HorzLayout/DisableNudgeModeObject");
+        p.set_active(&nudge, !crate::controller::driving());
+        set_toggle(p, &[&format!("{nudge}/DisableNudgeMode/BtnOn")], no_nudge);
+        if p.clicked(&format!("{nudge}/DisableNudgeMode/DisableNudgeHitBox")) {
+            out.push(MenuAction::DisableNudge(!no_nudge));
+        }
         // Pet Sounds (PetSoundToggleControl.TogglePetSounds; Open sets it from
         // AudioPrefs.PetSoundsMuted).
         let pet = format!("{PAUSE}/Bg/HorzLayout/PetSoundsObject/PetSounds");
@@ -1575,6 +1590,9 @@ impl Hud {
         self.menus.drag = drag;
         if let Some(&MenuAction::PetSounds(v)) = out.iter().find(|a| matches!(a, MenuAction::PetSounds(_))) {
             self.menus.pet_sounds = v;
+        }
+        if let Some(&MenuAction::DisableNudge(v)) = out.iter().find(|a| matches!(a, MenuAction::DisableNudge(_))) {
+            self.menus.no_nudge = v;
         }
         if let Some(&MenuAction::DragAndDrop(v)) = out.iter().find(|a| matches!(a, MenuAction::DragAndDrop(_))) {
             self.menus.drag_and_drop = v;

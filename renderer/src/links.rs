@@ -9,8 +9,16 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+/// The running game's own end of its link inbox (`listen`).
+static INBOX: std::sync::OnceLock<mpsc::Sender<String>> = std::sync::OnceLock::new();
+
+/// Opens a room link in this game, as one clicked in a browser (an invite taken in Discord).
+pub fn open(link: String) {
+    if let Some(tx) = INBOX.get() { let _ = tx.send(link); }
+}
+
 const INSTANCE: &str = "instance.json";
-const PREFIX: &str = "rrbtd6://join/";
+pub const PREFIX: &str = "rrbtd6://join/";
 
 /// A link's room code (an invite, or a short code), if `text` is a room link.
 pub fn join_code(text: &str) -> Option<String> {
@@ -44,6 +52,7 @@ pub fn listen(root: &Path) -> Option<Receiver<String>> {
     let key = random_key();
     crate::save_file::write(&root.join(INSTANCE), serde_json::json!({ "port": port, "key": key }).to_string().as_bytes()).ok()?;
     let (tx, rx) = mpsc::channel();
+    let _ = INBOX.set(tx.clone());
     std::thread::Builder::new().name("room-links".into()).spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
@@ -73,24 +82,28 @@ fn random_key() -> String {
     }).collect()
 }
 
-/// Windows: rrbtd6:// links open this game (for this player only), once per game location.
+/// Windows: rrbtd6:// links open this game (for this player only), once per game location. So does
+/// Discord's own link type for RustTD6, which it opens when an invite is taken and the game isn't on.
 #[cfg(windows)]
 pub fn register(root: &Path) {
     use std::os::windows::process::CommandExt;
     let Ok(exe) = std::env::current_exe() else { return };
     let command = format!("\"{}\" \"%1\"", exe.display());
     let marker = root.join("link-registered.txt");
-    if std::fs::read_to_string(&marker).ok().as_deref() == Some(command.as_str()) { return; }
+    let done = format!("{command}\ndiscord");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(done.as_str()) { return; }
     std::thread::spawn(move || {
         const NO_WINDOW: u32 = 0x0800_0000;
-        let key = r"HKCU\Software\Classes\rrbtd6";
         let reg = |args: &[&str]| std::process::Command::new("reg").args(args).creation_flags(NO_WINDOW)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
             .status().is_ok_and(|s| s.success());
-        let open = format!(r"{key}\shell\open\command");
-        if reg(&["add", key, "/ve", "/d", "URL:RustTD6 room link", "/f"]) && reg(&["add", key, "/v", "URL Protocol", "/d", "", "/f"])
-            && reg(&["add", &open, "/ve", "/d", &command, "/f"]) {
-            let _ = std::fs::write(marker, command);
+        let kind = |name: &str| {
+            let key = format!(r"HKCU\Software\Classes\{name}");
+            reg(&["add", &key, "/ve", "/d", "URL:RustTD6 room link", "/f"]) && reg(&["add", &key, "/v", "URL Protocol", "/d", "", "/f"])
+                && reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &command, "/f"])
+        };
+        if kind("rrbtd6") && kind(&format!("discord-{}", crate::discord_status::APP_ID)) {
+            let _ = std::fs::write(marker, done);
         }
     });
 }

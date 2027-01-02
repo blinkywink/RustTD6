@@ -113,7 +113,7 @@ pub(crate) fn restore_files(root: &Path, backup: &Path) -> Result<crate::local_p
 /// What only the uninstaller's backup also holds (launcher/src/uninstall.rs): put back where this install
 /// has none, never over what it has.
 fn restore_extras(root: &Path, backup: &Path) -> std::io::Result<()> {
-    for file in ["custom_presets.json", "community_favourites.json", "player-name.json"] {
+    for file in ["custom_presets.json", "community_favourites.json", "player-name.json", "custom_avatar.png", "custom_banner.png"] {
         if backup.join(file).is_file() && !root.join(file).exists() {
             std::fs::copy(backup.join(file), root.join(file))?;
         }
@@ -154,13 +154,14 @@ mod tests {
         let (root, backup) = (temp("extras-root"), temp("extras-backup"));
         std::fs::create_dir_all(backup.join("saved-games")).unwrap();
         std::fs::create_dir_all(root.join("saved-games")).unwrap();
-        for (file, text) in [("saved-games/Logs.json", "old"), ("saved-games/Cubism.json", "old"), ("custom_presets.json", "old")] {
+        for (file, text) in [("saved-games/Logs.json", "old"), ("saved-games/Cubism.json", "old"), ("custom_presets.json", "old"), ("custom_avatar.png", "mine")] {
             std::fs::write(backup.join(file), text).unwrap();
         }
         std::fs::write(root.join("saved-games/Logs.json"), "newer").unwrap();
         restore_extras(&root, &backup).unwrap();
         let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
         assert_eq!((read("saved-games/Logs.json"), read("saved-games/Cubism.json"), read("custom_presets.json")), ("newer".into(), "old".into(), "old".into()));
+        assert_eq!(read("custom_avatar.png"), "mine");
         let empty = temp("extras-none");
         restore_extras(&root, &empty).unwrap();
         for d in [root, backup, empty] { std::fs::remove_dir_all(d).unwrap(); }

@@ -343,7 +343,9 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                 && c!=choice {self.select_pro_upgrade(c);}
             return;
         }
-        if !crate::uitree::input_blocked()
+        // (Not in the frame a press ends: a card or picture that arrives builds the page's buttons anew, and they have no place
+        // on the screen until they are drawn, so the press was lost.)
+        if !input.released&&!crate::uitree::input_blocked()
             && let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
         self.reset_mod_scrolls();
         if !crate::uitree::input_blocked()
@@ -1496,7 +1498,6 @@ impl MenuPage {
         let coop=if self==Self::CoopLobby{
             let mut l = super::coop_menu::Lobby::new(&mut node);
             l.set_loc(&mut node, crate::menus::load_loc(&root.join("text/English.xml")));
-            l.load_divisions(root);
             Some(l)
         }else{None};
         let profile=if self==Self::Profile{super::profile_browser::Browser::load(root,&mut node)}else{None};

@@ -9,12 +9,12 @@ const NAMES: &str = "
     Action AddAllBtn AddBtn AddButton AddCode AddListed AddMonkeyButton AddRestrictionsButton AllModsToggle ApplyAllButton Avatars
     Back BackButton BannerSettingsBtn Banners BaseTowerButton BossCheck BossDropdown Browse CamoToggle Cancel CancelButton Card# Cat# CatalogAction
     ChallengesTog Choice# Clear ClearBtn CloseBtn CloseSlotBtn Code CodeInput CollectionViewToggle Confirm ConfirmButton
-    ContentBrowserTab ContinueCard ContinueToggle Cosmetic# CosmeticCustom CreateBtn CreateModBtn Custom CustomMapBtn DefaultBtn
+    ContentBrowserTab ContinueBtn ContinueCard ContinueChallenge ContinueToggle Cosmetic# CosmeticCustom CreateBtn CreateModBtn Custom CustomMapBtn DefaultBtn
     Delete DeleteBtn DifficultyDropdown DoneDescriptionIcon Draft# E# EditBtn EditButton EditDownBtn EditMod EditModNameIcon EditNameBtn
     EditParameterBtn EditUpBtn EliteCheck EnableCheck EndRoundInput F# FavouriteCheck FavouriteToggle Favourites FlavorDropdown G#
     GalleryNext GalleryPrev GameModeDropdown Gear Hero# HomeButton I# InfoBtn Input InputField InstaTowerMenuBtn InventoryTab L# LeftBtn LibraryTab
     LikeToggle LinkBtn LinkTypeBtn Lst# M# MKToggle Manager MapMask MapsTog MaxLivesInput MaxTowersInput Minus MinusBtn Mod#
-    ModDescription ModEnabledToggle ModListBtn ModNameInput ModOPBtn ModsTog MoreCell MoveDown MoveDownButton MoveUp MoveUpButton
+    ModDescription ModEnabledToggle ModInfoIcon ModListBtn ModNameInput ModOPBtn ModsTog MoreCell MoveDown MoveDownButton MoveUp MoveUpButton
     NameField New NewCellBtn NextPageBtn NextTrack NotificationPip OKButton OdysseysTog OkButton OpenFolderBtn OpenSlotBtn Option# P#
     ParagonButton ParameterAmount Pip# PlayBtn PlayButton PlayChallenge Plus PlusBtn Power# PowersTitle PowersToggle PresetsBtn
     PresetsSaveBtn PreviewContentBtn PreviousPageBtn PreviousTrack PublicSwapButton R# RailBloonBtn RailKnowledgeBtn RailMonkeyBtn
@@ -54,7 +54,7 @@ mod tests {
     /// place to go to (lists and panels, where a click beside them closes them; a closure's own argument; no node at all).
     /// "=": the game's own files have it as a button, toggle, dropdown or slider, which the hand finds by itself. That was
     /// not checked here: those files aren't in the repository.
-    const SAME: [(&str, &str, &str); 110] = [
+    const SAME: [(&str, &str, &str); 116] = [
         // (A scrolling list's visible part: its rows are the buttons.)
         ("list_scroll.rs", "l.view", ""),
         ("map_clicks.rs", "p", ""),
@@ -66,6 +66,7 @@ mod tests {
         ("challenge_editor.rs", "MaxMonkeysBanner", ""),
         ("challenge_editor.rs", "Path {}", "UpgradeButton"),
         ("challenge_editor.rs", "{}", "="),
+        ("challenge_editor.rs", "{MARKER_ICON}", "ModInfoIcon"),
         ("challenge_editor.rs", "Paths", ""),
         ("challenge_editor.rs", "SPECIAL_INPUT", "SpecialConditionInput"),
         ("challenge_editor.rs", "ScrollRect", ""),
@@ -107,6 +108,11 @@ mod tests {
         ("hud.rs", "ReviewMapReturn", ""),
         ("hud.rs", "{g}", ""),
         ("hero_in_game.rs", "card", "="),
+        // (Buttons in the game's files; the panel is only where a click doesn't close it.)
+        ("hub_info.rs", "ArrowNext", ""),
+        ("hub_info.rs", "ArrowPrev", ""),
+        ("hub_info.rs", "Panel", ""),
+        ("hub_info.rs", "path", ""),
         ("insta_collection.rs", "Button", "="),
         ("insta_collection.rs", "p", ""),
         ("insta_collection.rs", "toggle", "CollectionViewToggle"),
@@ -137,6 +143,7 @@ mod tests {
         ("mod_browser.rs", "card", "Card0"),
         ("mod_browser.rs", "path", ""),
         ("mod_browser.rs", "row", "="),
+        ("mod_browser.rs", "super::hub_info::BUTTON", "="),
         ("mod_browser.rs", "{action}", "Minus Plus"),
         ("mod_browser.rs", "{btn}", "PreviousPageBtn NextPageBtn"),
         ("mod_browser.rs", "{name}", "MoveUpButton MoveDownButton"),

@@ -20,6 +20,8 @@ pub(super) struct Session{
     /// Hosting while the relay service hasn't answered (Event::Relay): the room is open, but no one
     /// can find it over the internet yet.
     pub relay_waiting:bool,
+    /// The slots whose connection goes through the relay service (Event::OverRelay).
+    pub over_relay:Vec<u8>,
     /// A lobby message for the player (an OK popup): the host left the room and another player
     /// hosts it now (an intended difference: the game's lobby closes). Taken by the menu.
     pub notice:Option<String>,
@@ -91,7 +93,8 @@ impl Session{
         if self.active(){self.offer=Default::default();return false;}
         let now=Instant::now();
         let offer=&mut self.offer;
-        if social&&!offer.social{offer.next=None;}
+        // (The data files a room needs checked are read ahead here: Create Match then shows its code without that wait.)
+        if social&&!offer.social{offer.next=None;rrbtd6_coop::identity::warm(Self::identity_files(root));}
         offer.social=social;
         if offer.pending.as_ref().is_some_and(|(_,client,_)|client.is_closed()){
             let (ticket,_,result)=offer.pending.take().unwrap();
@@ -113,13 +116,22 @@ impl Session{
     }
     pub fn clear_offer(&mut self){self.offer=Default::default();}
 
+    fn identity_files(root:&Path)->Vec<std::path::PathBuf>{
+        ["game.json","powers.json","bosses.json","boss_minions.json","anim_curves.json","coop_areas.json"].iter().map(|name|root.join("game").join(name)).collect()
+    }
     fn options(root:&Path)->Options{
         let mut options=Options::new(crate::local_profile::get(root).name,"rrbtd6-private-coop-1");
         options.build=Self::build(root);
         options.mods_dir=Some(crate::modding::directory(root));
         // What the simulation loads (hashed canonically on the worker: rrbtd6_coop::identity).
-        for name in ["game.json","powers.json","bosses.json","boss_minions.json","anim_curves.json","coop_areas.json"]{options.identity_files.push(root.join("game").join(name));}
-        options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();options
+        options.identity_files=Self::identity_files(root);
+        options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();
+        options.port=Self::port(root);options
+    }
+    /// The fixed port of Settings > Fixed Co-op Port (Advanced) (0: off).
+    fn port(root:&Path)->u16{
+        let settings:serde_json::Value=std::fs::read(crate::settings_path(&root.to_path_buf())).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+        port_setting(&settings)
     }
     /// This copy's versions: RustTD6's, its release build (version.json beside the install, when
     /// it is this version's), the BTD6 version its data was read from, and the system.
@@ -245,7 +257,7 @@ impl Session{
         // rejoining it after); a host's match goes on with another player hosting.
         if self.running&& let Some(root)=&self.root{Self::forget_ticket(root);}
         self.ticket=None;self.away.clear();self.departures.clear();self.names.clear();self.public_profiles.clear();self.public_sent=None;self.public_checked=0.0;
-        self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;self.relay_waiting=false;
+        self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;self.relay_waiting=false;self.over_relay.clear();
         self.error=false;self.status.clear();self.latency=None;self.slow_at=None;self.revision+=1;self.notice=None;self.room_note=None;self.mods_failed=None;self.handover=None;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;self.rejoining=false;
         self.start_requested=false;self.test_readied=false;self.mod_job=None;self.mod_next=None;
@@ -371,6 +383,7 @@ impl Session{
                 },
                 Event::RoomCode(code)=>{self.room_code=Some(code);},
                 Event::Relay(up)=>{self.relay_waiting=!up;self.revision+=1;},
+                Event::OverRelay(slots)=>{if self.over_relay!=slots{self.over_relay=slots;self.revision+=1;}},
                 Event::Joined{slot}=>{self.slot=Some(slot);self.status="Connected".into();self.error=false;},
                 Event::Room(room)=>{
                     if let Some((old,endpoint,mods))=self.handover.take(){
@@ -394,7 +407,7 @@ impl Session{
                     self.status=crate::lang::ours_fmt("Reconnecting... ({0})",&[&n]);self.error=false;self.reconnecting=true;
                 },
                 Event::Reconnected=>{self.status=if self.running{"Private co-op: individual wallets"}else{"Connected"}.into();self.error=false;self.reconnecting=false;},
-                Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
+                Event::Prepare(setup)=>{crate::coop_play::log_input(&setup);self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{
                     self.running=true;self.status="Private co-op: individual wallets".into();
                     // From now this match can be rejoined after closing the game.
@@ -565,6 +578,19 @@ mod tests{
 }
 
 /// Someone came into the lobby or left it (VERIFIED-DECOMP CoopLobbyScreen.PlayerJoined 58.2 @0x180d6c510 / PlayerLeft @0x180d6cab0).
+fn port_setting(settings:&serde_json::Value)->u16{
+    if !crate::advanced::Advanced::load(settings).fixed_coop_port{return 0;}
+    settings["coop_port"].as_u64().and_then(|p|u16::try_from(p).ok()).filter(|p|*p>=1024).unwrap_or(crate::advanced::COOP_PORT)
+}
+/// The lobby's line while someone is connected through a relay: the host's names who, a guest's is about itself.
+/// It only says what is so (the fixed port is for those who know routers: Settings, coop/README.md).
+pub fn relay_line(room:&rrbtd6_coop::Room,over:&[u8],host:bool)->Option<String>{
+    if over.is_empty(){return None;}
+    if !host{return Some(crate::lang::ours("Connected through a relay server. This can be a bit slower."));}
+    let names:Vec<&str>=room.players.iter().filter(|p|over.contains(&p.slot)).map(|p|p.name.as_str()).collect();
+    let line=match names.len(){0=>return None,1=>crate::lang::ours("{0} is connected through a relay server. This can be a bit slower."),_=>crate::lang::ours("{0} are connected through a relay server. This can be a bit slower.")};
+    Some(line.replace("{0}",&names.join(", ")))
+}
 fn lobby_sound(old:&rrbtd6_coop::Room,new:&rrbtd6_coop::Room)->Option<&'static str>{
     let has=|r:&rrbtd6_coop::Room,p:&rrbtd6_coop::Player|r.players.iter().any(|q|q.slot==p.slot&&q.endpoint==p.endpoint);
     if new.players.iter().any(|p|!has(old,p)){Some("CoopLobbyScreen.playerJoinedSound")}
@@ -628,6 +654,13 @@ fn test_lag(events:Vec<Event>)->Vec<Event>{
     fn room(host:&str,endpoint:&str,mods:usize)->rrbtd6_coop::Room{
         let mut r:rrbtd6_coop::Room=serde_json::from_value(serde_json::json!({"revision":1,"settings":rrbtd6_coop::Settings::default(),"players":[{"slot":0,"name":host,"ready":false,"connected":true,"endpoint":endpoint}]})).unwrap();
         r.mods=Vec::new();let _=mods;r
+    }
+    #[test]fn the_fixed_port_is_off_until_turned_on(){
+        assert_eq!(port_setting(&serde_json::json!({})),0);
+        assert_eq!(port_setting(&serde_json::json!({"coop_port":5000})),0);
+        assert_eq!(port_setting(&serde_json::json!({"advanced":{"fixed_coop_port":true}})),47777);
+        assert_eq!(port_setting(&serde_json::json!({"advanced":{"fixed_coop_port":true},"coop_port":5000})),5000);
+        assert_eq!(port_setting(&serde_json::json!({"advanced":{"fixed_coop_port":true},"coop_port":80})),47777);
     }
     #[test]fn the_lobby_sounds_when_someone_comes_or_goes(){
         let one=room("Ann","a",0);let mut two=one.clone();

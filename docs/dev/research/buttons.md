@@ -1111,7 +1111,7 @@ Written by `tools/ui/button_table.py` from `button_calls.py` (the game's scenes)
 | incJewelBarBtn | JewelBar/inc (+2) | GamepadSliderStep.Inc | gamepad prompt: ours has its own controller keys (controller.rs) |
 | Slider | Bg/FXBG (+1) | FXVolumeControl.OnSliderChanged | read; 3 of our 3 of this name answer |
 | GameHintsHitBox | Bg/GameHints | PauseScreen.ToggleGameHints | left out: the hints toggle (DEVIATIONS) |
-| DisableNudgeHitBox | DisableNudgeModeObject/DisableNudgeMode | PauseMenuPanel.disableNudgeModeToggle | not offered on a computer in the game either (touch and controller only) |
+| DisableNudgeHitBox | DisableNudgeModeObject/DisableNudgeMode | PauseMenuPanel.disableNudgeModeToggle | built 2027-01-01 (menus.rs). PauseScreen.SetupNudgeLogic (58.2 @0x180903aa0) shows it in InputSystemMode.Standard, so with mouse and keyboard on a computer too, and not with a controller |
 | PetSoundsHitBox | PetSoundsObject/PetSounds | PetSoundsObject.petSoundToggleButton | pressed: 1 of 1 answer |
 | LoopTrackButton | Jukebox/Controls | Jukebox.loopTrackBtn, ToggleLoopTrack.toggle | read |
 | NextTrack | Jukebox/Controls | Jukebox.nextTrackBtn, NextTrack.button | read |

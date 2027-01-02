@@ -335,3 +335,15 @@ real time); MapEventReveal 1624; MapEventFlood 1664; RemovablePlate (Removeable 
 | 5 | **Event-object visuals**: SwapEventObject, EnableEventObjects (seasonal sets), ScrollTextureChangeAction (Workshop / Tinkerton reverse), terrain / prop change for destroyed areas (Erosion, Flooded Valley water, Dam), AdoraSunGodDarkMap shader | ~20 | Visual capture only |
 | 6 | **Moving areas visuals**: Sanctuary platforms, Geared gears, Covered Garden / Midnight Mansion cycles follow the sim | 4 | Visual capture; sim exact |
 | 7 | Stale MAP_FEATURES.md rows; CustomMoveAnimator props (Infernal 47, High Finance, Cornfield ...) into map_motion | docs / 12 | No |
+
+## What a tap reaches in a match (2027-01-01, all 85 exported maps' scenes)
+
+- `OnClickHandler`'s subclasses (PlayAnimationOnClick 160, PlayEffectOnClick 88, PlaySoundOnMapInteractableClick 143,
+  RotateObjectOnClick 2, plain ones wired to InteractableClick): all built (map_clicks.rs). Their clips' sound events
+  (kiwi's feet, Snom, Carved's frog, which dives on its own) come from motion.json clips' "sounds" (map_motion.rs).
+- `PlayInteractableClip` (1300, 1297 with a BoxCollider) and `PlayInteractableEffect` (1218): NOT tappable in a match.
+  Only `InteractionChecker.Update` (58.2 @0x180bb9c70) calls `OnInteract`, only while `MenuManager.AreOnlyMainMenusOpen`,
+  and no map scene has an InteractionChecker; in a match `InGame.GetObjectFromPointer` is used by `OnClickHandler.OnSceneHit`
+  alone. So Halloween's grave wisps (PlayInteractableClip on the grave) never appear in a match.
+- Colour pulses (`CustomColorAnimator`, export_map_sprites.py `pulses`, render3d.rs `Model::pulse`): Quiet Street's festoon
+  lights are the only shown ones; One Two Tree's are switched off in the scene; the wisps see above.

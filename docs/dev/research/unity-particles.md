@@ -45,6 +45,9 @@ Purpose: our particles drawn exactly as the real game's for the same seed and th
 - A dead particle's place goes to the last one (seen in the engine's own lists): that is the draw order of systems without a sort mode.
 - **A world-space force on a Local system is divided by the system's own scale** (RingOfFireBurst's ExplosionOp2, scale 0.5: its flames rise half as far as ours
   did). Seen in captured positions; the same for world-space velocity is inferred, not measured.
+- **A world-space system under a node an animator scales**: a particle's start speed takes the node's scale at its birth, its start size stays whole in the list
+  and is scaled when drawn (real skin_Adora_JoanOfArcAdora_abilities 1205 to 1212, Ball of Light's Fire: born at a tenth of the scale with a tenth of the speed;
+  the drawing half is inferred, pictures 1203, 1206, 1222 slightly nearer with it, none farther in 90 of Adora's, Corvus's and Rosalia's scenes). `RRBTD6_NO_WPARTSCALE`.
 - **Gravity isn't scaled**: a local-space system's own gravity is -9.81 x modifier divided by its scale (Hierarchy: the whole one, Local: its own), so the
   world always sees the plain value. Exact in captured velocities: Dreadbloon's ExplosionRocks (Hierarchy 3.5, 490.5 / 3.5), Blastapopoulos' Splash01
   (Local 0.142857, 88.29 / 0.142857 = 618.03).
@@ -108,9 +111,24 @@ The flag shader moves a vertex by sin(_Frequency (u - _Speed t)) u^_Stiffness _A
 ## Smaller rules found with the boss and tower scenes (2026-12-28)
 
 - **Sub-emitters** (playback 0x180f67ec0 to 0x180f68820): the child's shape is turned by the parent's particle.
+- **Sub-emitters, birth** (0x180f39c10, 0x180f569e0): every step a fresh generator, seeded with the parent particle's seed + the first word of the parent
+  system's emission generator, draws the child's rate, then its bursts. Emitted per step: (rate + rate over distance x |velocity + the modules' velocity|) x dt;
+  the rest is kept per particle (its two `acc` floats; real Firecracker 723 to 780: 211 of 261 to four decimals, the others differ by the third burst's
+  share; HeMan's stars at 285 and 300). emitProbability: the particle's seed + 0x5aa47f98. The third and later birth sub-emitters keep nothing (not built).
+- **PauseAndCatchup** (cullingMode 1) on a sub-emitter's system: its first birth takes the time since the system's start along (32 of 32 of the Fire Storm's
+  rings). Set for the two with pictures (`CATCH_UP`); the same mode, no pictures: ArcticRadialFreeze, Firework / PumpkinClusterExplosion, FinalStrikeEffectOnLaunchEject,
+  PreemptiveStrikeMissilePodFX.
 - **Prewarm** places procedural systems' particles in blocks of four.
 - **Animator clock:** normalized time is an f32; keys near a loop's end can come a frame late by it.
 - **Play On Awake off** and no script that plays it: the system never shows. A disabled OffsetTowardsCamera (m_Enabled 0) never moves its node.
 - **TrailRenderer** alignment 1 (TransformZ) faces the node's own z axis.
 - **Flipbook keys:** start frame 0x56b3dbb0, frame over time 0x13740583, random row 0xaf502044.
 - **Local scaling takes the system's own scale only**, not its parents' (Ancient Portal's glow was their size too): an effect's root has it as `"own"`.
+
+## Settings followed since 2027-01-01 (found by tools/rec/effects_audit.py)
+
+- `autoRandomSeed` off: the system plays from its own `randomSeed` every time (PlacementEffect: the eight sizes of its first burst, worked out from the seed, equal the real quads). The recorder's `visual_seed` overrides it, so recorded pictures do not show it.
+- Renderer flip: three draws (x, y, z) from seed + 0xee4f2bc1, mirrored when the draw is under the share. Read from the mesh particle code (0x181536ca1, 0x1815384f4, 0x18153951f); for billboards the same key is assumed (a share of 1 needs none).
+- Sort mode 2 draws the youngest first, the oldest in front (real quads of SuperStormTornado / DruidStormTornado InnerDust); 3 is the reverse by its name. 1 (distance) and 4 are not followed: seven displays have more than one such particle.
+- Camera-facing billboards with a 3D start rotation are tilted about X / Y: order Y, X, Z (2,085 real quads of DustTrail, mean error 0.0015).
+- `RRBTD6_NO_FXDATA=1` draws without all of these, for a before picture.

@@ -318,7 +318,7 @@ pub fn in_profile(root: &std::path::Path, change: impl FnOnce(&mut Profile) + Se
         return;
     }
     let root = root.to_path_buf();
-    std::thread::spawn(move || {
+    crate::save_threads::spawn(move || {
         if crate::local_profile::update(&root, change).is_ok() {
             crate::frontend::account_preview::refresh_local(&root);
         }

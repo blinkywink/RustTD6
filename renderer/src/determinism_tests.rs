@@ -385,14 +385,10 @@ fn two_loads_of_the_same_save_stay_identical() {
     assert!(sa.len() > 300, "enough frames after the save");
 }
 
-/// Not a pass/fail check: where a loaded game first parts from the same game played on without
-/// the save. They are not expected to agree, because a map save, as BTD6's MapSaveLoader, leaves
-/// out the weapons' cooldowns (`weapons.last`), the projectile counter and the pop / shot
-/// statistics; with those set aside the first difference is a new projectile's uid. Run it by
-/// hand (`cargo test -p btd6-game loaded_game_against -- --ignored --nocapture`) after a change to
-/// saved_games.rs to see what a load still loses.
+/// A loaded game against the same one played on without the save: given what BTD6 leaves out of a save (`take_unsaved`: last
+/// shots, the synced random's place, the 60-frame flush, the factories' objects and lists), it plays the same to the end, so
+/// nothing else is lost. `-- --nocapture` also prints where the match as loaded parts from it.
 #[test]
-#[ignore = "diagnostic: prints where a loaded game parts from an uninterrupted one"]
 fn a_loaded_game_against_an_uninterrupted_one() {
     let script = script(&fixture_game(), seed());
     let (frame, g) = save_frame(&script, seed());
@@ -403,18 +399,27 @@ fn a_loaded_game_against_an_uninterrupted_one() {
         v.into_iter().map(|mut s| {
             s.digest = [0; 32];
             s.fields.retain(|f| !["popped", ".pops", ".shots", ".weapons.last"].iter().any(|k| f.0.ends_with(k)));
+            // (Nor the count of projectiles made so far, which names them.)
+            for f in &mut s.fields {
+                if let Some((i, j)) = f.0.find(" (uid ").and_then(|i| Some((i, i + f.0[i..].find(')')? + 1))) {
+                    f.0.replace_range(i..j, "");
+                }
+            }
             s
         }).collect::<Vec<_>>()
     };
     let sa = strip(run(&mut straight, &script, frame + 1));
-    let sb = strip(run(&mut loaded, &script, frame + 1));
-    for (i, (x, y)) in sa.iter().zip(&sb).enumerate() {
-        if let Some(what) = first_difference(x, y) {
-            eprintln!("saved after frame {frame}; first difference at frame {}: {what}", frame + 2 + i);
-            return;
+    let mut given = loaded.clone();
+    given.take_unsaved(&g);
+    let mut given_too = given.clone();
+    for (name, l) in [("as loaded", &mut loaded), ("with what BTD6 doesn't save", &mut given)] {
+        let sb = strip(run(l, &script, frame + 1));
+        match sa.iter().zip(&sb).enumerate().find_map(|(i, (x, y))| Some((i, first_difference(x, y)?))) {
+            Some((i, what)) => eprintln!("saved after frame {frame}, {name}; first difference at frame {}: {what}", frame + 2 + i),
+            None => eprintln!("saved after frame {frame}, {name}; no difference in {} frames", sa.len()),
         }
     }
-    eprintln!("saved after frame {frame}; no difference in {} frames", sa.len());
+    compare("a loaded game with what BTD6 doesn't save", frame + 2, &sa, &strip(run(&mut given_too, &script, frame + 1)));
 }
 
 /// The guard itself: a run that parts from the other is caught at that frame, with the field.
